@@ -513,3 +513,24 @@ test("the hum's step gives its notches in whole hertz, and does not name a singl
   assert.equal(step(50.02, [2]), "Notched out the 50 Hz hum (one line, at 100 Hz).");
   assert.equal(step(50.004, [1, 2, 3, 4, 5]), "Notched out the 50 Hz hum (5 lines from 50 to 250 Hz).");
 });
+
+test("the loudness of a file whose sample rate changes part way is measured over all of it, not over the part after the change alone", async () => {
+  const { loudness } = require(path.join(lib, "ffmpeg"));
+  const { spawnSync } = require("node:child_process");
+  const make = (args) => assert.equal(spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" }).status, 0);
+  // Six seconds at 24 kHz, 12 dB quieter than the six at 44.1 kHz after them.
+  const quiet = path.join(dir, "meter-24k.mp3");
+  const loud = path.join(dir, "meter-44k.mp3");
+  make(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=6", "-af", "volume=0.05", "-ar", "24000", "-ac", "1", quiet]);
+  make(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=6", "-af", "volume=0.2", "-ar", "44100", "-ac", "1", loud]);
+  const joined = path.join(dir, "meter-joined.mp3");
+  fs.writeFileSync(joined, Buffer.concat([fs.readFileSync(quiet), fs.readFileSync(loud)]));
+  // The whole of it as one steady WAV, measured the same way.
+  const steady = path.join(dir, "meter-joined.wav");
+  make(["-i", joined, "-ar", "44100", "-ac", "1", steady]);
+  const whole = await loudness(steady, { dualMono: true });
+  const read = await loudness(joined, { dualMono: true });
+  const after = await loudness(loud, { dualMono: true });
+  assert.ok(Math.abs(read.integrated - whole.integrated) < 0.3, `${read.integrated} LUFS against ${whole.integrated} for the whole file`);
+  assert.ok(after.integrated - read.integrated > 1.5, `the part after the change alone is ${after.integrated} LUFS`);
+});

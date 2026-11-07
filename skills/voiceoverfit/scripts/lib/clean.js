@@ -9,8 +9,8 @@
 // video's timeline throughout, so every time is a time in the picture.
 
 const path = require("node:path");
-const { RATE, TIMELINE, ffmpeg, ffmpegStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
-const { scan, channelMap, speech, quietRuns, hum, sibilance, HOP } = require("./scan");
+const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
+const { scan, channelMap, speech, quietRuns, hum, sibilance, clockOf, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -29,8 +29,9 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   const sp = speech(map.levels, { absent: s.absent });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
   const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent });
-  // A video's sound is read on the video's timeline, where the times are.
-  const timeline = Boolean(info.video);
+  // A video's sound is read on the video's timeline, where the times are:
+  // `timeline` is the start of its clock (see soundFrom), else false.
+  const timeline = clockOf(info);
   const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration, { timeline });
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
@@ -221,9 +222,8 @@ function bandProfile(x) {
 // the gain, the high-pass and the notches), and its band profile.
 async function noiseProfile(a, st) {
   const { sample } = st.denoise;
-  const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
   const parts = [];
-  await ffmpeg(["-v", "error", "-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from).toFixed(4), "-i", a.file, "-map", "0:a:0", "-af", `${pre},${chain(st, { until: "denoise" })}`, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+  await readSound(a.file, { timeline: a.timeline, seek: sample.from.toFixed(4), length: (sample.to - sample.from).toFixed(4) }, (head) => ["-af", [head, front(st), chain(st, { until: "denoise" })].filter(Boolean).join(","), "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
     onData: floatReader(1, (x) => parts.push(x)),
   });
   const x = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
@@ -287,7 +287,7 @@ async function passesFor(a, st) {
   if (!st.denoise || !st.denoise.sample || (await floorOffset()) === 0) return 1;
   const spans = a.speech.spans;
   if (!spans.length) return 1;
-  const pre = `${a.timeline ? `${TIMELINE},` : ""}${front(st)},${chain(st, { until: "denoise" })}`;
+  const pre = `${front(st)},${chain(st, { until: "denoise" })}`;
   const { sample } = st.denoise;
   const room = await stretchOf(a, pre, sample.from, sample.to);
   const longest = spans.reduce((m, x) => (x.to - x.from > m.to - m.from ? x : m), spans[0]);
@@ -402,13 +402,14 @@ async function delayOf(st) {
   return delay;
 }
 
-// A stretch of the take through the front of the chain, exactly as many
-// samples long as it lasts, padded with silence where the file has less.
+// A stretch of the take through `pre`, the front of the chain, exactly as
+// many samples long as it lasts, padded with silence where the file has
+// less. A video's sound is read on its timeline.
 async function stretchOf(a, pre, from, to) {
   const n = Math.round((to - from) * RATE);
   const out = new Float32Array(n);
   let at = 0;
-  await ffmpeg(["-v", "error", "-ss", from.toFixed(4), "-t", (to - from + 0.5).toFixed(4), "-i", a.file, "-map", "0:a:0", "-af", pre, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+  await readSound(a.file, { timeline: a.timeline, seek: from.toFixed(4), length: (to - from + 0.5).toFixed(4) }, (head) => ["-af", [head, pre].filter(Boolean).join(","), "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
     onData: floatReader(1, (x) => {
       const k = Math.min(x.length, n - at);
       if (k > 0) out.set(k < x.length ? x.subarray(0, k) : x, at);
@@ -432,12 +433,13 @@ async function stretchOf(a, pre, from, to) {
 // alike.
 //
 // The take is opened once for the chain, by an ffmpeg that brings it to one
-// channel at 48 kHz and hands it on as raw floats, the quiet stretches read
-// apart before it: a take whose sample rate or channels change part way
-// (MP3s at 24 and 44.1 kHz joined into one file, a chained Ogg, a capture
-// that goes from stereo to mono) is followed by such a plain chain, where
-// ffmpeg 8 stalls when it has to do so for one file opened several times in
-// one graph. The chain itself then reads one steady stream.
+// channel at 48 kHz and hands it on as raw floats (two ffmpegs for a
+// video's sound, see soundFrom), the quiet stretches read apart before it:
+// a take whose sample rate or channels change part way (MP3s at 24 and
+// 44.1 kHz joined into one file, a chained Ogg, a capture that goes from
+// stereo to mono) is followed by such a plain chain, where ffmpeg 8 stalls
+// when it has to do so for one file opened several times in one graph. The
+// chain itself then reads one steady stream.
 async function run(a, st, { file = null } = {}) {
   if (st.denoise && st.denoise.sample && !st.denoise.bands) {
     st.denoise.bands = await noiseProfile(a, st);
@@ -446,7 +448,7 @@ async function run(a, st, { file = null } = {}) {
   }
   const delay = await delayOf(st);
   const total = a.scan.samples;
-  const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
+  const pre = front(st);
   const hz = st.notches.length ? a.hum.hz : 0;
   const sample = st.denoise && st.denoise.sample ? st.denoise.sample : null;
   // The pre-roll for the notches: the first quiet stretch, ending a whole
@@ -462,7 +464,7 @@ async function run(a, st, { file = null } = {}) {
   const lead = leads.reduce((sum, x) => sum + x.length, 0);
   const body = `apad=pad_len=${delay},${chain(st)},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS`;
   const args = ["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "pipe:0", "-af", body, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
-  const source = ffmpegStream(["-v", "error", "-i", a.file, "-map", "0:a:0", "-af", pre, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
+  const source = soundStream(a.file, { timeline: a.timeline }, (head) => ["-af", [head, pre].filter(Boolean).join(","), "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
   async function* feed() {
     for (const x of leads) yield x;
     for await (const chunk of source.stdout) yield chunk;

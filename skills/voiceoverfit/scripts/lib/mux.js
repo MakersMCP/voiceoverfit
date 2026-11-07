@@ -53,19 +53,19 @@ function duck(stereo, spans, depth) {
   }
 }
 
-// The loudness of a video's own sound on its timeline, the first `seconds`
-// of it, as stereo.
-function videoLoudness(file, seconds) {
-  return loudness(file, { timeline: true, filter: `atrim=end=${seconds.toFixed(6)},aformat=channel_layouts=stereo` });
+// The loudness of a video's own sound on its timeline (`start` is the start
+// of its clock, see soundFrom), the first `seconds` of it, as stereo.
+function videoLoudness(file, seconds, start = 0) {
+  return loudness(file, { timeline: start, until: seconds, filter: `atrim=end=${seconds.toFixed(6)},aformat=channel_layouts=stereo` });
 }
 
-// Adds the video's own sound, read on the video's timeline as stereo at
-// 48 kHz, into `bed` (a Raw of interleaved stereo, in memory or in a file,
-// `seconds` long) as it is read: at `gain`, and ducked `depth` dB under the
-// voice's `spans`. A sound that starts after the picture, or stops before it
-// ends, is silence there; one longer than the timeline is read no further.
-// Nothing of it is held whole.
-async function addVideoSound(bed, file, { seconds, gain = 1, spans = [], depth = 10 }) {
+// Adds the video's own sound, read on the video's timeline (`start` is the
+// start of its clock) as stereo at 48 kHz, into `bed` (a Raw of interleaved
+// stereo, in memory or in a file, `seconds` long) as it is read: at `gain`,
+// and ducked `depth` dB under the voice's `spans`. A sound that starts after
+// the picture, or stops before it ends, is silence there; one longer than
+// the timeline is read no further. Nothing of it is held whole.
+async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10 }) {
   const frames = bed.frames;
   const fill = ducking(spans, depth);
   const fd = bed.data ? null : fs.openSync(bed.file, "r+");
@@ -74,7 +74,7 @@ async function addVideoSound(bed, file, { seconds, gain = 1, spans = [], depth =
   try {
     await decode(file, {
       channels: 2,
-      timeline: true,
+      timeline: start,
       until: seconds,
       onChunk: (x) => {
         const n = Math.min(x.length / 2, frames - at);

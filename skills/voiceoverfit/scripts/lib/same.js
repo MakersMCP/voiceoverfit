@@ -27,8 +27,9 @@ const HELD = RATE;
 // The level every 20 ms in dB, floored at the quietest tenth, so a room
 // cleaned of its noise and the same room as recorded compare alike, and the
 // sound above 200 Hz (out of the hum and the rumble) as 16-bit samples.
-// `until` (seconds) stops reading there; `seconds`, how long the sound is
-// about, sizes the samples' array.
+// `timeline` reads a video's sound on its timeline (see decode); `until`
+// (seconds) stops reading there; `seconds`, how long the sound is about,
+// sizes the samples' array.
 async function envelope(file, { timeline = false, until = null, seconds = null } = {}) {
   const levels = [];
   let wave = new Int16Array(Math.max(RATE, Math.ceil((until || seconds || 60) * RATE) + RATE));

@@ -327,14 +327,18 @@ test("a video whose sound starts late and stops early keeps its own sound in ste
   const film = path.join(dir, "late.mp4");
   ffmpeg(["-i", picture, "-itsoffset", "1", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", film]);
   const voice = take("late-voice.wav", { seconds: 2, spans: [[0.2, 1.6]] });
-  const out = path.join(dir, "fit-late");
-  const r = run([voice, "--cues", "6", "--video", film, "--duck", "0", "--out", out]);
-  assert.equal(r.status, 0, r.stderr);
-  const m = decode(path.join(out, "mix.mp4"));
-  let loudest = 0;
-  for (let i = 0; i < Math.round(5 * 48000); i++) if (Math.abs(m[i]) > Math.abs(m[loudest])) loudest = i;
-  assert.ok(Math.abs(loudest / 48000 - 2.01) < 0.05, `the click is at ${loudest / 48000} s`);
-  assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - 10) < 0.05);
+  // The same in MPEG-TS, where ffmpeg reads the sound alone from its first packet.
+  const ts = path.join(dir, "late-sound.ts");
+  ffmpeg(["-i", film, "-c", "copy", "-f", "mpegts", ts]);
+  for (const [video, out] of [[film, path.join(dir, "fit-late")], [ts, path.join(dir, "fit-late-ts")]]) {
+    const r = run([voice, "--cues", "6", "--video", video, "--duck", "0", "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const m = decode(path.join(out, "mix.mp4"));
+    let loudest = 0;
+    for (let i = 0; i < Math.round(5 * 48000); i++) if (Math.abs(m[i]) > Math.abs(m[loudest])) loudest = i;
+    assert.ok(Math.abs(loudest / 48000 - 2.01) < 0.05, `${path.basename(video)}: the click is at ${loudest / 48000} s`);
+    assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - 10) < 0.05);
+  }
 });
 
 test("a take that is the video's own sound is not mixed under itself", () => {
@@ -581,10 +585,13 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   const measured = require("node:child_process").spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,4,8", "--video", longSound, "--out", path.join(dir, "fit-long-sound")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
   assert.equal(measured.status, 0, measured.stderr);
   // Every read of its sound stops at the picture's end, or (to look for the
-  // take in it) ten seconds past it.
-  const reads = fs.readFileSync(log, "utf8").split("\n").filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f f32le pipe:1/.test(l));
-  assert.ok(reads.length >= 2, reads.join("\n"));
-  for (const l of reads) assert.match(l, / -t (12|22)\.0+ /, l);
+  // take in it) ten seconds past it: the ffmpeg that reads it from the file
+  // for another to lay on the timeline, and that other one.
+  const lines = fs.readFileSync(log, "utf8").split("\n");
+  const reads = lines.filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f nut pipe:1/.test(l));
+  const laid = lines.filter((l) => / -f nut -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
+  assert.ok(reads.length >= 3 && laid.length >= 2, lines.join("\n"));
+  for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.0+ /, l);
   const kb = Number(/maxrss (\d+)/.exec(measured.stderr)[1]);
   // Holding the 600 s whole would take over 400 MB.
   assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);

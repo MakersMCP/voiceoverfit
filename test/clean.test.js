@@ -220,6 +220,60 @@ test("a video whose sound starts late is cleaned in step with its picture, and c
   assert.match(read(path.join(out, "clean.json")).notes.join(" "), /The sound starts (0\.9\d|1(\.0\d)?) s after the picture/);
 });
 
+test("a video in MPEG-TS or MPEG-PS whose sound starts after the picture keeps that start, as ffmpeg reads the sound alone from its first packet there", () => {
+  const voice = take("ts-late-voice.wav", { seconds: 6, spans: [[0.5, 2.5], [3.5, 5.5]], noise: 0.003 });
+  const picture = path.join(dir, "ts-late-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  for (const [name, codecs] of [["ts-late.ts", ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-f", "mpegts"]], ["ts-late.mpg", ["-c:v", "mpeg2video", "-q:v", "4", "-c:a", "mp2", "-b:a", "192k", "-f", "mpeg"]]]) {
+    const film = path.join(dir, name);
+    ffmpeg(["-i", picture, "-itsoffset", "1", "-i", voice, "-map", "0:v", "-map", "1:a", ...codecs, film]);
+    const out = path.join(dir, `clean-${name}`);
+    const r = run(["clean", film, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(out, "clean.json"));
+    // The second of silence before the sound, and its six seconds.
+    assert.ok(Math.abs(c.length.after - 7) < 0.1, `${name}: voice.wav is ${c.length.after} s`);
+    // clean.mp4 is as long as the picture, which MPEG-PS keeps at 8.88 s.
+    assert.ok(Math.abs(probe(path.join(out, "clean.mp4")).duration - Number(probe(film).video.duration)) < 0.05, name);
+    assert.match(c.notes.join(" "), /The sound starts (0\.9\d|1(\.0\d)?) s after the picture/, name);
+    // The first word: 0.5 s into the sound, 1.5 s into the picture.
+    const b = decode(path.join(out, "clean.mp4"));
+    let first = -1;
+    for (let k = 0; k * 480 < b.length && first < 0; k++) if (rms(b, k * 0.01, k * 0.01 + 0.01) > -40) first = k * 0.01;
+    assert.ok(Math.abs(first - 1.5) < 0.08, `${name}: the voice starts at ${first} s`);
+  }
+});
+
+test("a video whose sound goes from stereo to mono part way, as two MPEG-TS files joined into one, is read once on its timeline, with nothing put in at the change", () => {
+  const voice = take("switch-voice.wav", { seconds: 12, spans: [[0.5, 2.5], [3.5, 5.5], [6.5, 8.5], [9.5, 11.5]], noise: 0.004 });
+  const parts = [0, 1].map((k) => {
+    const part = path.join(dir, `switch-${k}.ts`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=6", "-ss", String(6 * k), "-t", "6", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", k ? "1" : "2", ...(k ? ["-output_ts_offset", "6"] : []), "-f", "mpegts", part]);
+    return fs.readFileSync(part);
+  });
+  const film = path.join(dir, "switch.ts");
+  fs.writeFileSync(film, Buffer.concat(parts));
+  const out = path.join(dir, "clean-switch");
+  const r = run(["clean", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  // As long as the file, not with the six seconds before the change in again.
+  assert.ok(Math.abs(c.length.after - 12) < 0.2, `voice.wav is ${c.length.after} s`);
+  // The room is the noise between the words, and it is taken down.
+  assert.ok(c.room.recorded > -70, `room ${c.room.recorded}`);
+  assert.ok(c.denoise, "its noise is taken down");
+  // The voice after the change is in clean.mp4, where it is in the file.
+  const b = decode(path.join(out, "clean.mp4"));
+  assert.ok(rms(b, 9.6, 11.4) > -35, `${rms(b, 9.6, 11.4)} dB after the change`);
+  assert.ok(rms(b, 6.6, 8.4) > -35, `${rms(b, 6.6, 8.4)} dB after the change`);
+  // And in a fit's mix, under a line placed before the change.
+  const line = take("switch-line.wav", { seconds: 2, spans: [[0.2, 1.6]], seed: 5 });
+  const fit = run([line, "--cues", "1", "--video", film, "--video-sound", "duck", "--out", path.join(dir, "fit-switch")]);
+  assert.equal(fit.status, 0, fit.stderr);
+  const m = decode(path.join(dir, "fit-switch", "mix.mp4"));
+  assert.ok(rms(m, 9.6, 11.4) > -40, `${rms(m, 9.6, 11.4)} dB in the mix after the change`);
+});
+
 test("noise a little under the voice is taken down too, since the compression lifts it, and the result passes check", () => {
   const file = take("near-threshold.wav", { noise: 0.001 });
   const out = path.join(dir, "clean-near");

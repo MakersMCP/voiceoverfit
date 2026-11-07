@@ -18,7 +18,7 @@ const RATE = 48000;
 const MARK = /^voiceoverfit (fit|clean): /;
 // A video's sound read on the video's own timeline: silence where the sound
 // starts after the picture, or has a gap, so that a second into the sound is
-// a second into the picture.
+// a second into the picture. It is the second of two ffmpegs (see soundFrom).
 const TIMELINE = "aresample=async=1:first_pts=0";
 const HOW = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
 
@@ -118,6 +118,7 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
       // either comes, so a long input leaves none behind.
       const writable = () =>
         new Promise((resolve) => {
+          if (child.stdin.destroyed) return resolve();
           const done = () => {
             child.stdin.off("drain", done);
             child.stdin.off("close", done);
@@ -130,6 +131,8 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
         (async () => {
           try {
             for await (const piece of input) {
+              // ffmpeg may have all it asked for while the next piece came.
+              if (child.stdin.destroyed) break;
               const buf = Buffer.isBuffer(piece) ? piece : Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength);
               if (!child.stdin.write(buf)) await writable();
               if (child.stdin.destroyed) break;
@@ -154,16 +157,25 @@ function ffmpeg(args, options = {}) {
 
 // ffmpeg's output as a stream, for another ffmpeg to read in turn: `stdout`
 // is read with for await, so it waits while the reader is busy; `done`
-// settles once ffmpeg ends, as ffmpeg() would; `stop` ends it early.
-function ffmpegStream(args) {
+// settles once ffmpeg ends, as ffmpeg() would; `stop` ends it early, and
+// `done` then fails with `stopped` set. `input`, a stream, is piped into it.
+function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
-  const child = track(spawn(program, ["-hide_banner", "-nostdin", ...args], { stdio: ["ignore", "pipe", "pipe"] }));
+  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
+  if (input) {
+    // ffmpeg may stop reading early, when it has what it was asked for or
+    // when it fails; the broken pipe says nothing more.
+    child.stdin.on("error", () => {});
+    input.on("error", () => {});
+    input.pipe(child.stdin);
+  }
   let stderr = "";
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
     if (stderr.length > 400000) stderr = stderr.slice(-200000);
   });
   let ended = false;
+  let stopped = false;
   const done = new Promise((resolve, reject) => {
     child.on("error", (error) => {
       ended = true;
@@ -172,7 +184,7 @@ function ffmpegStream(args) {
     child.on("close", (code) => {
       ended = true;
       if (code === 0) resolve({ stderr });
-      else reject(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
+      else reject(Object.assign(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }), stopped ? { stopped } : {}));
     });
   });
   // Whoever reads the stream waits for it; one stopped early is not.
@@ -181,7 +193,95 @@ function ffmpegStream(args) {
     stdout: child.stdout,
     done,
     stop() {
-      if (!ended) child.kill("SIGKILL");
+      if (ended) return;
+      stopped = true;
+      child.kill("SIGKILL");
+    },
+  };
+}
+
+// Where a read of a file's first sound stream takes it from, as the
+// arguments of the ffmpeg that reads it (`input`, up to the filters) and the
+// filter its chain starts with (`head`). Any file but a video is read as it
+// is. A video's sound (`timeline`, the start of its clock as probe gives it)
+// is read on the video's timeline by two ffmpegs, the first of which
+// (`first`) feeds the second. The first reads the sound on the file's own
+// clock (-copyts): ffmpeg starts a read of an MPEG-TS or MPEG-PS file's
+// sound alone at that sound's first packet, so a sound that starts after
+// the picture would lose its place. It takes the clock's start, and any
+// seek, off the sound's times, and hands the sound on as floats in NUT,
+// times and all. The second lays it on the timeline (TIMELINE) in a filter
+// graph that never sees the sound change its sample rate or channels part
+// way: where it does, ffmpeg builds the graph anew, and the padding would
+// start again from 0 and put the time before the change in once more.
+// `until` (seconds) stops the first there too, so it reads no further than
+// the second asks for. With `steady`, a file that is not a video goes
+// through the two ffmpegs too, without the timeline, for a filter that has
+// to see the sound whole.
+function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
+  const at = [...(seek !== null ? ["-ss", String(seek)] : []), ...(length !== null ? ["-t", String(length)] : [])];
+  // true is a clock that starts at 0.
+  const clock = timeline === true ? 0 : timeline;
+  const onTimeline = typeof clock === "number" && Number.isFinite(clock);
+  if (!onTimeline && !steady) return { input: [...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: "", first: null };
+  const zero = onTimeline ? clock + (seek !== null ? Number(seek) : 0) : 0;
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(onTimeline ? ["-af", `asetpts=PTS-${zero.toFixed(6)}/TB`] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", "nut", "pipe:1"]);
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", "nut", "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first };
+}
+
+// What the first of two ffmpegs hands on, for exec(), and how it ended: a
+// failure of its own (a file it cannot read) says more than the second's,
+// which only saw its stream end.
+async function* fed(first) {
+  for await (const chunk of first.stdout) yield chunk;
+  await first.done;
+}
+
+// ffmpeg on the first sound stream of `file`, read as soundFrom says, with
+// `level` (how much it says) and `rest`, which gives the arguments after
+// the input from the filter its chain starts with.
+async function readSound(file, { timeline = false, seek = null, length = null, until = null, steady = false, level = ["-v", "error"] }, rest, options = {}) {
+  const from = soundFrom(file, { timeline, seek, length, until, steady });
+  try {
+    return await ffmpeg([...level, ...from.input, ...rest(from.head)], { ...options, input: from.first ? fed(from.first) : null });
+  } finally {
+    if (from.first) from.first.stop();
+  }
+}
+
+// The same as a stream (see ffmpegStream): what the first ffmpeg failed on
+// is what `done` fails with, unless the second was refused something.
+function soundStream(file, { timeline = false, seek = null, length = null } = {}, rest) {
+  const from = soundFrom(file, { timeline, seek, length });
+  const args = ["-v", "error", ...from.input, ...rest(from.head)];
+  if (!from.first) return ffmpegStream(args);
+  const { first } = from;
+  const second = ffmpegStream(args, { input: first.stdout });
+  const done = (async () => {
+    let failed = null;
+    let said;
+    try {
+      said = await second.done;
+    } catch (err) {
+      failed = err;
+    }
+    first.stop();
+    if (failed && failed.refused) throw failed;
+    try {
+      await first.done;
+    } catch (err) {
+      if (!err.stopped) throw err;
+    }
+    if (failed) throw failed;
+    return said;
+  })();
+  done.catch(() => {});
+  return {
+    stdout: second.stdout,
+    done,
+    stop() {
+      second.stop();
+      first.stop();
     },
   };
 }
@@ -251,7 +351,7 @@ async function probe(file) {
   // ffmpeg is asked, with no % in any argument, which the hosted worker's
   // guard refuses (ffprobe's -read_intervals %+#1 has one).
   let soundAt = offset(audio);
-  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(file, soundAt);
+  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(file, soundAt, zero);
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
   // taken for as long as the sound.
@@ -312,12 +412,13 @@ async function probe(file) {
 
 // Where the first decoded frame of a file's first sound stream starts on
 // the file's timeline, in seconds, else `fallback`: ffmpeg decodes that one
-// frame, and ashowinfo says its time.
-async function firstSound(file, fallback) {
+// frame on the file's own clock, whose start is `zero` (see soundFrom), and
+// ashowinfo says its time.
+async function firstSound(file, fallback, zero = 0) {
   try {
-    const { stderr } = await ffmpeg(["-v", "info", "-nostats", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-af", "ashowinfo", "-f", "null", "-"]);
+    const { stderr } = await ffmpeg(["-v", "info", "-nostats", "-copyts", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-af", "ashowinfo", "-f", "null", "-"]);
     const m = /\bpts_time:\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)/i.exec(stderr);
-    const t = m ? Number(m[1]) : NaN;
+    const t = m ? Number(m[1]) - zero : NaN;
     return Number.isFinite(t) ? Math.max(0, t) : fallback;
   } catch {
     // The stream's start time stands.
@@ -382,20 +483,17 @@ function floatReader(channels, onFrames) {
 // Decodes the first sound stream of any file ffmpeg reads into interleaved
 // floats at `rate`, chunk by chunk. `filter` is an audio filter chain run on
 // the way; `seek` and `length` (seconds) read a stretch of it. With
-// `timeline` (for a video) the sound is read on the file's timeline, so its
-// times and the seeks agree with the picture's. `until` (seconds) stops the
-// sound there, as it comes out: ffmpeg reads no further.
+// `timeline` (for a video, the start of its clock as probe gives it) the
+// sound is read on the video's timeline (see soundFrom), so its times and
+// the seeks agree with the picture's. `until` (seconds) stops the sound
+// there, as it comes out: ffmpeg reads no further.
 async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, onChunk }) {
-  const args = ["-v", "error"];
-  if (seek !== null) args.push("-ss", String(seek));
-  if (length !== null) args.push("-t", String(length));
-  args.push("-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn");
-  const chain = [timeline ? TIMELINE : "", filter].filter(Boolean).join(",");
-  if (chain) args.push("-af", chain);
-  if (until !== null) args.push("-t", Number(until).toFixed(6));
-  args.push("-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
+  const rest = (head) => {
+    const chain = [head, filter].filter(Boolean).join(",");
+    return [...(chain ? ["-af", chain] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
+  };
   try {
-    await ffmpeg(args, { onData: floatReader(channels, onChunk) });
+    await readSound(file, { timeline, seek, length, until }, rest, { onData: floatReader(channels, onChunk) });
   } catch (err) {
     throw readError(file, err.stderr || err.message) || err;
   }
@@ -442,15 +540,22 @@ async function decodeAll(file, options = {}) {
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
 // raw interleaved floats (in memory or a raw file) or a media file. Mono is
 // measured as it sounds from two speakers when `dualMono` is set.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false } = {}) {
+// A media file's sound is read as soundFrom says, on the timeline with
+// `timeline` (a video's, the start of its clock). The meter is one filter
+// in one graph, which ffmpeg builds anew where a file's sound changes its
+// sample rate or channels part way: each graph's meter then sums up only
+// its own part, so such a file is measured again through two ffmpegs, the
+// second of which sees one steady sound.
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, steady = false } = {}) {
   const raw = typeof source !== "string" || source.endsWith(".f32");
-  const input = raw ? ["-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0"] : ["-i", source];
-  const head = [!raw && timeline ? TIMELINE : "", before].filter(Boolean).join(",");
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
   // verbose.
-  const filter = `${head ? `${head},` : ""}ebur128=peak=true+sample:framelog=verbose${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
-  const { stderr } = await ffmpeg(["-v", "info", "-nostats", ...input, "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { input: raw && typeof source !== "string" ? source : null });
+  const meter = (head) => `${[head, before].filter(Boolean).join(",")}${head || before ? "," : ""}ebur128=peak=true+sample:framelog=verbose${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
+  let stderr;
+  if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
+  else ({ stderr } = await readSound(source, { timeline, until, steady, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+  if (!raw && !steady && (stderr.match(/\bSummary:/g) || []).length > 1) return loudness(source, { channels, rate, dualMono, filter: before, timeline, until, steady: true });
   const summary = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
   const read = (re) => {
     const m = re.exec(summary);
@@ -479,4 +584,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

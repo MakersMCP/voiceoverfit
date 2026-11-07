@@ -8,6 +8,10 @@
 // tone, and the quiet stretches the hum and noise are measured in.
 
 const { RATE, decode, decodeAll, soundGaps } = require("./ffmpeg");
+
+// What a read of a file takes as `timeline` (see soundFrom): for a video,
+// the start of its clock, else false.
+const clockOf = (info) => (info.video ? Number(info.start) || 0 : false);
 const { biquad, powerSpectrum, db, percentile, median } = require("./dsp");
 const { ArgumentError } = require("./errors");
 
@@ -162,7 +166,7 @@ function absentFrames(gaps, frames) {
 // those frames, which are not the room. Any other file is read from its
 // first sample.
 async function scan(file, info) {
-  const timeline = Boolean(info.video);
+  const timeline = clockOf(info);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
   const rate = info.audio.sampleRate;
   const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
@@ -231,7 +235,7 @@ async function scan(file, info) {
   // spreads one such sample over many.
   const broken = atOwn && (atOwn.bad.count || !bad.bad.count) ? atOwn.bad : bad.bad;
   if (broken.count) throw new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite), the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.`);
-  const gaps = timeline ? await soundGaps(file, info) : [];
+  const gaps = timeline !== false ? await soundGaps(file, info) : [];
   return {
     channels,
     samples,
@@ -380,8 +384,8 @@ function quietRuns(levels, room, { min = 0.25, absent = null } = {}) {
 // peaks at whole multiples of 50 or 60 Hz that stand out from the bins
 // around them. Also gives the broadband noise floor without the hum. The
 // sound is a file, or one channel of raw floats at 48 kHz (a Raw), such as
-// a take once it is cleaned. With `timeline` (a video's sound) a file is
-// read on the video's timeline, where the times are.
+// a take once it is cleaned. With `timeline` (a video's sound, the start of
+// its clock) a file is read on the video's timeline, where the times are.
 async function hum(file, map, runs, duration, { timeline = false } = {}) {
   const picked = [];
   let total = 0;
@@ -505,4 +509,4 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
-module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, hum, sibilance };
+module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, hum, sibilance, clockOf };

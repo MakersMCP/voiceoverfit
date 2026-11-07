@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, hum } = require("./scan");
+const { speech, hum, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
@@ -207,7 +207,7 @@ async function fitVoice(inputs, options) {
     // for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match } = require("./same");
-      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video), seconds: infos[0].duration }), await envelope(videoFile, { timeline: true, until: picture + 10 }), { within: picture });
+      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10 }), { within: picture });
       if (m.covers >= 0.7) {
         fromVideo = true;
         fromVideoBy = "sound";
@@ -389,11 +389,11 @@ async function fitVoice(inputs, options) {
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });
       const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
-        const ownLevel = await videoLoudness(videoFile, seconds);
+        const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo));
         // Never louder than the voice's target; a quiet one stays quiet.
         const cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
-        await addVideoSound(bed, videoFile, { seconds, gain: 10 ** (cut / 20), spans, depth: options.duck });
+        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck });
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
       const mixed = await normalize(bed, { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("mix.f32") : null });
