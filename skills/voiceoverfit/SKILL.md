@@ -44,7 +44,7 @@ It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it
 
 - `--max-pause 0.6` shortens pauses to 0.6 s; `--max-pause 0` keeps them all.
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then up to 10 % faster (`--max-speed` up to 1.25), then silence added to the end. A take that still does not fit is cut at 30 seconds; the summary and VOICE.md warn how much was lost.
-- `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out, in an English take only (um and er are words in German and Portuguese).
+- `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out, in an English take only (um and er are words in German and Portuguese). It has to be JSON with a start and an end for each word; an SRT or VTT times only its captions, so no filler is cut from one.
 - `--skip denoise,deess` leaves steps out.
 - Given a video, its sound is cleaned without cutting anything, on the video's timeline, so it stays in step also where it starts late or has a gap, and `clean.mp4` is the video with the clean sound.
 

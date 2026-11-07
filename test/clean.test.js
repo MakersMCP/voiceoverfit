@@ -281,3 +281,24 @@ test("a video whose sound starts late gives voice.wav's length with the silence 
   // Its room is the room, not the silence before the sound.
   assert.ok(c.room.recorded > -80, `room ${c.room.recorded}`);
 });
+
+test("an SRT or VTT gives no filler times to cut at, and a JSON words file does", () => {
+  const file = take("srt-fillers.wav", { seconds: 6, spans: [[0.8, 3.1], [4, 5.5]] });
+  const srtFile = path.join(dir, "srt-fillers.srt");
+  fs.writeFileSync(srtFile, "1\n00:00:00,800 --> 00:00:03,100\nSo um this is the board with every card in it\n\n2\n00:00:04,000 --> 00:00:05,500\nand that is all\n");
+  const out = path.join(dir, "clean-srt-fillers");
+  const r = run(["clean", file, "--words", srtFile, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.cuts.filter((x) => x.kind === "filler").length, 0, JSON.stringify(c.cuts));
+  assert.equal(c.fillers.found, 1);
+  assert.equal(c.fillers.timed, "per caption");
+  assert.match(c.notes.join(" "), /srt-fillers\.srt is an SRT file, which gives a time for each caption and not for each word, so where its 1 filler \(um\) fall is not known and none was cut/);
+  assert.doesNotMatch(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Cut 1 filler/);
+  // One filler cut from word times reads "its edges".
+  const json = path.join(dir, "one-filler.json");
+  fs.writeFileSync(json, JSON.stringify({ words: [{ word: "So", start: 0.8, end: 1.0 }, { word: "um", start: 1.1, end: 1.4 }, { word: "this", start: 1.5, end: 1.8 }, { word: "is", start: 1.8, end: 2 }, { word: "the", start: 2, end: 2.2 }, { word: "board", start: 2.2, end: 3.1 }] }));
+  const j = run(["clean", file, "--words", json, "--out", path.join(dir, "clean-one-filler")]);
+  assert.equal(j.status, 0, j.stderr);
+  assert.match(fs.readFileSync(path.join(dir, "clean-one-filler", "VOICE.md"), "utf8"), /Cut 1 filler out \(um\) at its edges/);
+});

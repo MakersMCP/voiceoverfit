@@ -356,3 +356,18 @@ test("a last line cut at the end of the timeline ends there in phrases.json too,
   assert.ok(last.cut > 0, JSON.stringify(last));
   assert.ok(last.words.length < 5, "a word that is not heard is left out");
 });
+
+test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
+  const file = take("srt-split.wav", { seconds: 6, spans: [[0.5, 4.5]], seed: 5 });
+  const one = path.join(dir, "srt-one.srt");
+  fs.writeFileSync(one, "1\n00:00:00,500 --> 00:00:04,500\none two three four five six\n");
+  const r = run([file, "--cues", "0,5", "--script", "One two three.\nFour five six.", "--words", one, "--out", path.join(dir, "fit-srt-one")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(read(path.join(dir, "fit-srt-one", "cues.json")).notes.join(" "), /Lines 1 and 2 start or end inside a caption of srt-one\.srt, which times its captions and not its words/);
+  // Captions that end where the lines do: real times, no note.
+  const two = path.join(dir, "srt-two.srt");
+  fs.writeFileSync(two, "1\n00:00:00,500 --> 00:00:02,450\none two three\n\n2\n00:00:02,450 --> 00:00:04,500\nfour five six\n");
+  const t = run([file, "--cues", "0,5", "--script", "One two three.\nFour five six.", "--words", two, "--out", path.join(dir, "fit-srt-two")]);
+  assert.equal(t.status, 0, t.stderr);
+  assert.doesNotMatch(read(path.join(dir, "fit-srt-two", "cues.json")).notes.join(" "), /inside a caption/);
+});

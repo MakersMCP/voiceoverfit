@@ -26,7 +26,7 @@ const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3 } = require("./report");
+const { r1, r2, r3, list } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -164,6 +164,10 @@ async function fitVoice(inputs, options) {
       parts = matched.ranges.map((r) => ({ from: words[r.first].start, to: words[r.last].end }));
       splitBy = "words";
       splitNotes.push(`Split by the word times in ${path.basename(options.words)} (${matched.matched} of ${matched.of} script words found).`);
+      // An SRT or VTT times its captions, not its words: a line that starts
+      // or ends inside a caption does so at a time estimated by length.
+      const inside = matched.ranges.map((r, i) => ({ n: i + 1, r })).filter(({ n, r }) => (n > 1 && words[r.first].estimated && !words[r.first].opens) || (n < matched.ranges.length && words[r.last].estimated && !words[r.last].closes)).map(({ n }) => n);
+      if (inside.length) splitNotes.push(`${inside.length === 1 ? "Line" : "Lines"} ${list(inside.map(String))} ${inside.length === 1 ? "starts or ends" : "start or end"} inside a caption of ${path.basename(options.words)}, which times its captions and not its words, so ${inside.length === 1 ? "that edge is" : "those edges are"} estimated from the words' lengths: listen there in wave.png, or give a JSON words file with a time for each word.`);
     } else {
       const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent });
       if (!s) {

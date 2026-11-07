@@ -62,7 +62,7 @@ npx voiceoverfit@latest clean take.wav
 `clean` takes one recording or text-to-speech take, cleans it as above, cuts pauses longer than a second down to a second (`--max-pause`), cuts the silence before the first word and after the last to a moment, and sets the loudness. It writes `voice.wav`, `clean.json`, `wave.png` (the take before and after) and `VOICE.md`, which shows the loudness, true peak, room tone, hum, longest pause and length before and after, into `voiceoverfit-clean-<name>/`.
 
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end. A take that still does not fit is cut at 30 seconds, and the summary and VOICE.md warn how much of it is lost.
-- `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges, in an English take.
+- `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges, in an English take. It needs a JSON file with a start and an end for each word: an SRT or VTT gives a time for each caption only, so no filler is cut from one.
 - Given a video, its sound is cleaned without cutting anything and read on the video's timeline, so it stays in step with the picture also where it starts late or has a gap (as a screen recording that dropped a stretch can have), and `voice.wav` has silence there. `clean.mp4` is the video with the clean sound, as long as its picture.
 - It reads a long recording in chunks: 58 minutes of speech took 70 to 90 seconds here, in about 200 MB of memory.
 
@@ -124,7 +124,8 @@ npx voiceoverfit@latest check <voice> [options]
   --max-speed <n>     how much faster a line (or with clean --length, the take) may play, 1 to 1.25 (default: 1.1)
   --duck <dB>         how far the video's own sound dips under the voice (default: 10)
   --video-sound <how> duck or drop the video's own sound (default: duck; drop with --music, or when the voice is that sound)
-  --words <file>      word times from speech-to-text (JSON, SRT or VTT)
+  --words <file>      fit: word times from speech-to-text to split the take by (JSON, SRT or VTT);
+                      clean: a JSON file with a time for each word that keeps the fillers
   --fps <n>           frame rate for frame numbers and times in frames (default: the video's, else the steps', else 30)
   --lufs <n>          fit and clean: loudness target, -40 to -5 (default: -16; -14 for social video);
                       check: the loudness the track should have (default: none, only reported)

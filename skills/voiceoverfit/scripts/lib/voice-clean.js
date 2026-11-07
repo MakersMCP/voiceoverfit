@@ -17,7 +17,7 @@ const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, r1, r2, r3 } = require("./report");
+const { cleanMarkdown, r1, r2, r3, plural, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const version = require("./version");
 
@@ -150,7 +150,11 @@ async function cleanVoice(input, options) {
       notes.push(`${path.basename(options.words)} ${words.language ? `says the take is in ${words.language}` : "does not read as English"}, so no filler was cut: um and er are words in German and Portuguese, and er in Danish and Norwegian. Only an English take has its fillers cut.`);
     } else if (words) {
       const found = words.words.filter(isFiller);
-      fillers = found.map((w) => ({ from: snap(cleaned.levels, w.start, -1), to: snap(cleaned.levels, w.end, 1), kind: "filler", text: w.text }));
+      // An SRT or VTT has a time for each caption, not each word: where a
+      // filler is inside one is a guess, and cutting there cuts speech.
+      const guessed = found.length && found.some((w) => w.estimated);
+      if (guessed) notes.push(`${path.basename(options.words)} is ${words.source === "vtt" ? "a VTT" : "an SRT"} file, which gives a time for each caption and not for each word, so where its ${plural(found.length, "filler", "fillers")} (${list([...new Set(found.map((w) => w.text.toLowerCase()))])}) fall is not known and none was cut. A JSON words file with a start and an end for each word, from a speech-to-text model that keeps fillers, is needed for that.`);
+      else fillers = found.map((w) => ({ from: snap(cleaned.levels, w.start, -1), to: snap(cleaned.levels, w.end, 1), kind: "filler", text: w.text }));
       if (!found.length) notes.push(`${path.basename(options.words)} has no um or uh in it, so no filler was cut. Many speech-to-text models leave them out; one that keeps them is needed.`);
     }
     if (!isVideo) {
@@ -271,7 +275,7 @@ async function cleanVoice(input, options) {
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
-      fillers: words ? { file: path.basename(options.words), language: words.language, english, found: fillers.length, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
+      fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
       warnings,

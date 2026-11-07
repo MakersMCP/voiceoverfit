@@ -4,7 +4,8 @@
 // OpenAI's verbose_json, whisper.cpp, WhisperX, ElevenLabs, Deepgram,
 // AssemblyAI (milliseconds), NeMo and Parakeet, or any JSON that holds a
 // list of words with a start and an end. An SRT or VTT file gives lines,
-// whose times are spread over their words by length.
+// whose times are spread over their words by length: those word times are
+// estimates, real only at a caption's edges.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -81,7 +82,9 @@ const clock = (text) => {
   return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, "0")) / 1000;
 };
 
-// SRT and VTT: each cue's time spread over its words by their length.
+// SRT and VTT: each cue's time spread over its words by their length. The
+// first word of a cue starts at the cue's start and the last ends at its
+// end (edge), which are real times; the rest are estimated.
 function subtitles(text) {
   const words = [];
   const blocks = text.replace(/\r/g, "").split(/\n{2,}/);
@@ -101,11 +104,11 @@ function subtitles(text) {
       .filter(Boolean);
     const total = said.reduce((s, w) => s + w.length + 1, 0);
     let at = start;
-    for (const w of said) {
+    said.forEach((w, i) => {
       const d = ((end - start) * (w.length + 1)) / total;
-      words.push({ text: w, start: at, end: at + d, estimated: true });
+      words.push({ text: w, start: at, end: at + d, estimated: true, ...(i === 0 ? { opens: true } : {}), ...(i === said.length - 1 ? { closes: true } : {}) });
       at += d;
-    }
+    });
   }
   return words;
 }
@@ -173,7 +176,7 @@ function readWords(file, { duration = null } = {}) {
   }
   words = words
     .filter((w) => w.text && !w.event && w.end >= w.start)
-    .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}) }))
+    .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}), ...(w.opens ? { opens: true } : {}), ...(w.closes ? { closes: true } : {}) }))
     .sort((a, b) => a.start - b.start);
   if (!words.length) throw new Error(`${name} holds no words with times`);
   return { words, source, language };
