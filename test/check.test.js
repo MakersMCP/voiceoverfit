@@ -367,3 +367,22 @@ test("what clean made of a still picture over a recording is checked and cleaned
   const { spawnSync } = require("node:child_process");
   assert.equal(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0", path.join(dir, "still-kept", "voice.wav")], { encoding: "utf8" }).stdout.trim(), "");
 });
+
+test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that changes only its level, as its voice.wav does, and not a clean that compresses the voice again", () => {
+  const voice = take("bare-mix-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const film = path.join(dir, "bare-mix-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const fit = path.join(dir, "bare-mix-fit");
+  assert.equal(run([voice, "--cues", "0,3,6", "--video", film, "--out", fit]).status, 0);
+  run(["check", path.join(fit, "mix.mp4"), "--lufs", "-12", "--out", path.join(dir, "check-bare-mix")]);
+  const md = fs.readFileSync(path.join(dir, "check-bare-mix", "CHECK.md"), "utf8");
+  const fix = /or `(voiceoverfit clean [^`]+)`, which changes only its level and keeps its timing/.exec(md);
+  assert.ok(fix, md);
+  // clean cuts nothing from a video's sound, so no --max-pause is needed.
+  assert.equal(fix[1], `voiceoverfit clean ${shellArg(path.join(fit, "mix.mp4"))} --skip highpass,hum,denoise,deess,compress --lufs -12`);
+  const typed = fix[1].match(/"[^"]*"|'[^']*'|\S+/g).slice(1).map((w) => w.replace(/^["']|["']$/g, ""));
+  const leveled = run([...typed, "--out", path.join(dir, "bare-mix-leveled")]);
+  assert.equal(leveled.status, 0, leveled.stderr);
+  assert.doesNotMatch(leveled.stderr, /compression|high-pass/);
+  assert.deepEqual(read(path.join(dir, "bare-mix-leveled", "clean.json")).steps.filter((x) => !/^Set the loudness/.test(x)), []);
+});

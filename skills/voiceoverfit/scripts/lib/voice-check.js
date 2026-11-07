@@ -283,10 +283,12 @@ function checkMarkdown(r) {
   const given = shellArg(r.path || r.file);
   const take = r.cleanedFrom && !t ? shellArg(r.cleanedFrom) : given;
   const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${take}${level}`;
-  // A fit's voice.wav was cleaned and compressed by the fit (unless it was
-  // given --no-clean): its loudness and peaks are set again with every
-  // filter left out, so only its level changes, and nothing in time.
-  const levelOnly = t && t.by === "fit" && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0 --skip highpass,hum,denoise,deess,compress${level}` : clean;
+  // A fit's voice.wav, or its mix.mp4 with nothing under the voice, was
+  // cleaned and compressed by the fit (unless it was given --no-clean): its
+  // loudness and peaks are set again with every filter left out, so only
+  // its level changes, and nothing in time (clean cuts nothing from a
+  // video's sound, and --max-pause 0 nothing from a track's).
+  const levelOnly = t && t.by === "fit" ? `voiceoverfit clean ${given}${r.audio.video ? "" : " --max-pause 0"} --skip highpass,hum,denoise,deess,compress${level}` : clean;
   // With no voice found, cleaning has nothing to work on.
   const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
