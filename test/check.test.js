@@ -87,7 +87,7 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   const md = fs.readFileSync(path.join(fit, "check-voice", "CHECK.md"), "utf8");
   // A fit without a video: on the timeline of its cues.
   assert.match(md, /It is on the timeline of its cues \(the fit's cues\.json is next to it\)/);
-  assert.match(md, /Run the fit again with `--lufs -14`, or `voiceoverfit clean "?[^`"]*voice\.wav"? --max-pause 0 --lufs -14`/);
+  assert.match(md, /Run the fit again with `--lufs -14`, or `voiceoverfit clean "?[^`"]*voice\.wav"? --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14`, which changes only its level and keeps its timing/);
   assert.doesNotMatch(md, /--max-pause 2/);
   // A plain track's pause advice names the file.
   const plain = take("check-pausing.wav", { seconds: 14, spans: [[0.5, 3], [6, 9], [9.6, 12]] });
