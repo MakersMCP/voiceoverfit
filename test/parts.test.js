@@ -426,3 +426,47 @@ test("the room's noise is given to afftdn as a band profile, the same in every f
   assert.equal(denoised(st, 13.6)[1], "Took the room noise down by 14 dB, learned from the quiet stretch at 1.20 s.");
   assert.equal(denoised(st, 0.3)[1], "Ran noise reduction learned from the quiet stretch at 1.20 s, but the room tone is no quieter after it.");
 });
+
+test("captions are as few and as even as the words allow, so none is left with a word or two, and a word wider than a line gets one of its own", () => {
+  const { chunks, wordTimes } = require(path.join(lib, "captions"));
+  const words = (c) => c.split(/\s+/).length;
+  // About 80 characters that do not go on two lines of 42.
+  const near = chunks("Your team shows every change you make before the meeting starts and in one place.");
+  assert.equal(near.length, 2, JSON.stringify(near));
+  assert.ok(near.every((c) => words(c) >= 3), JSON.stringify(near));
+  // Plain sentences of that length, many of them.
+  const parts = [["Your team", "The new board", "Every card on the list", "Our support crew"], ["shows", "keeps", "brings together", "tracks"], ["every change you make", "the notes from each call", "what is due this week"], ["before the meeting starts", "while you work on other things", "as soon as someone edits it"], ["and in one place.", "with a single click.", "so nobody misses it."]];
+  const sentences = parts.reduce((all, list) => all.flatMap((a) => list.map((b) => (a ? `${a} ${b}` : b))), [""]);
+  for (const s of sentences) {
+    for (const p of phrases(s)) {
+      const c = chunks(p);
+      if (c.length > 1) assert.ok(c.every((x) => words(x) >= 3), `${s}: ${JSON.stringify(c)}`);
+      for (const x of c) for (const l of wrap(x)) assert.ok(width(l) <= 42, l);
+    }
+  }
+  // A URL longer than a line shares its caption with the word before it, on
+  // a line of its own, and the line after it is not cut up.
+  const url = "https://example.com/docs/getting-started/install-on-linux";
+  const open = chunks(`Open ${url} to read the guide.`);
+  assert.deepEqual(open.map((c) => wrap(c)), [["Open", url], ["to read the guide."]]);
+  // A package name too: never alone, and every other line within 42.
+  const pkg = "@acme/super-long-package-name-for-testing@1.0.0";
+  const run = chunks(`Run npx ${pkg} now.`);
+  assert.ok(run.length === 2 && run.every((c) => c !== pkg), JSON.stringify(run));
+  for (const c of run) for (const l of wrap(c)) assert.ok(width(l) <= 42 || l === pkg, l);
+  // The two quick words before it stay up long enough to read.
+  const timed = build([{ n: 1, text: `Run npx ${pkg} now.`, start: 5.2, end: 7.28, head: 0.08, pauses: [] }]).captions;
+  assert.equal(timed.length, 2);
+  assert.ok(timed.every((c) => c.end - c.start >= 0.79), JSON.stringify(timed));
+  assert.ok(timed[1].start >= timed[0].end + 0.039, "they do not overlap");
+  // phrases.json's words are these pieces too, marks and all: they give the
+  // phrase back, and a URL, a path or name@1.0 is one word.
+  for (const text of [`Go to the page at ${url} where the guide waits.`, "Run npx voiceoverfit@latest take.wav --cues steps.json in a terminal,", "antes, ¡esto se hace más omega al cuadrado!", "Open C:\\new\\folder now."]) {
+    const w = wordTimes(text, 0, 4);
+    assert.equal(w.map((x) => x.text).join(" "), text);
+    assert.ok(w.every((x, i) => x.end >= x.start && (i === 0 || x.start >= w[i - 1].end - 1e-9)));
+  }
+  assert.deepEqual(wordTimes("Run npx voiceoverfit@latest take.wav --cues steps.json", 0, 3).map((x) => x.text), ["Run", "npx", "voiceoverfit@latest", "take.wav", "--cues", "steps.json"]);
+  // A run without spaces is still split into its words.
+  assert.ok(wordTimes("これはペンです。", 0, 1).length > 1);
+});

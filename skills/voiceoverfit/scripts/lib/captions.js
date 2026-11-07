@@ -4,8 +4,9 @@
 // recognition. A line is broken into phrases at its punctuation; each
 // phrase gets the stretch of speech between the pauses that suit it (the
 // same choice the take's split makes), and each caption holds at most two
-// lines of 42 characters. Word times inside a phrase are estimated from
-// the length of each word, and marked so.
+// lines of 42 characters, or a word longer than that on a line of its own.
+// Word times inside a phrase are estimated from the length of each word,
+// and marked so.
 
 const { weight, choose } = require("./split");
 
@@ -16,8 +17,11 @@ const MIN_SHOW = 0.8; // and up for at least this long, room allowing
 
 const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : null;
 
-// How wide a piece of text reads: a CJK character as two.
+// How wide a piece of text reads: a CJK character as two. Text with no
+// character past U+10FF (Latin, Greek, Cyrillic, Hebrew, Arabic and the
+// like) is as wide as it is long.
 function width(text) {
+  if (!/[^\u0000-\u10ff]/.test(text)) return text.length;
   let n = 0;
   for (const ch of text) n += /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}　-〿＀-￯]/u.test(ch) ? 2 : 1;
   return n;
@@ -126,53 +130,81 @@ function phrases(text) {
   return out;
 }
 
-// Whether a caption's text goes on at most two lines of MAX_LINE.
-const fits = (text) => wrap(text).every((l) => width(l) <= MAX_LINE);
+// Lines of a caption, from its pieces: one line, or two of about the
+// same width, each within MAX_LINE when the words allow it, else with the
+// word that is too wide for a line on one of its own. A line is a list of
+// pieces; it fits when it is within MAX_LINE or one piece that cannot be
+// broken (a long URL or path). `full` and `tail` are the pieces' widths
+// with and without the space after them.
+const joinTrim = (ps) => ps.join("").trim();
+const widths = (ps) => ({ full: ps.map((p) => width(p)), tail: ps.map((p) => width(p.trimEnd())) });
 
-// Text in chunks of about the same width, each on at most two lines of
-// MAX_LINE. Only a word wider than a line can make one wider.
-function chunks(text) {
-  if (width(text) <= MAX_CAPTION && fits(text)) return [text];
-  const ps = pieces(text);
-  const n = Math.ceil(width(text) / MAX_CAPTION);
-  const target = Math.min(MAX_CAPTION, (width(text) / n) * 1.15);
-  const out = [];
-  let current = "";
-  for (const p of ps) {
-    const next = current + p;
-    if (current.trim() && (width(next.trim()) > target || !fits(next.trim()))) {
-      out.push(current);
-      current = p;
-    } else current = next;
+function wrapPieces(ps, { full, tail } = widths(ps)) {
+  const m = ps.length;
+  let total = tail[m - 1];
+  for (let i = 0; i < m - 1; i++) total += full[i];
+  if (total <= MAX_LINE || m < 2) return [ps];
+  let best = null;
+  let left = 0;
+  for (let i = 1; i < m; i++) {
+    left += full[i - 1];
+    const wa = left - full[i - 1] + tail[i - 1];
+    const wb = total - left;
+    // A break after punctuation reads better; a little width is worth it,
+    // a line past MAX_LINE that could have been broken is not.
+    const over = (i > 1 && wa > MAX_LINE ? wa - MAX_LINE : 0) + (m - i > 1 && wb > MAX_LINE ? wb - MAX_LINE : 0);
+    const score = Math.max(wa, wb) + over * 100 - (/[,.;:!?\u3001\u3002]\s*$/u.test(ps[i - 1]) ? 4 : 0);
+    if (!best || score < best.score) best = { score, at: i, over };
   }
-  if (current.trim()) out.push(current);
-  // A word too long to share a caption evenly (a URL, say) can leave more
-  // captions than the text needs, the last one a word or two: two that fit
-  // as one become one.
-  for (let i = out.length - 1; i > 0 && out.length > n; i--) {
-    const joined = (out[i - 1] + out[i]).trim();
-    if (width(joined) <= MAX_CAPTION && fits(joined)) out.splice(i - 1, 2, out[i - 1] + out[i]);
-  }
-  return out.map((c) => c.trim());
+  return [ps.slice(0, best.at), ps.slice(best.at)];
 }
 
-// One caption's text on one line, or two of about the same width, each
-// within MAX_LINE when the words allow it.
+// Whether pieces make one caption: at most two lines that fit.
+function fitsPieces(ps, w = widths(ps)) {
+  const lines = wrapPieces(ps, w);
+  if (lines.length === 1) return ps.length === 1 || width(joinTrim(ps)) <= MAX_LINE;
+  const k = lines[0].length;
+  const wa = w.full.slice(0, k - 1).reduce((a, b) => a + b, 0) + w.tail[k - 1];
+  const wb = w.full.slice(k, ps.length - 1).reduce((a, b) => a + b, 0) + w.tail[ps.length - 1];
+  return (k === 1 || wa <= MAX_LINE) && (ps.length - k === 1 || wb <= MAX_LINE);
+}
+
 function wrap(text) {
-  if (width(text) <= MAX_LINE) return [text];
-  const ps = pieces(text);
-  let best = null;
-  let left = "";
-  for (let i = 0; i < ps.length - 1; i++) {
-    left += ps[i];
-    const right = ps.slice(i + 1).join("");
-    const worst = Math.max(width(left.trim()), width(right.trim()));
-    // A break after punctuation reads better; a little width is worth it,
-    // a line past MAX_LINE is not.
-    const score = worst + Math.max(0, worst - MAX_LINE) * 100 - (/[,.;:!?\u3001\u3002]\s*$/u.test(left) ? 4 : 0);
-    if (!best || score < best.score) best = { score, lines: [left.trim(), right.trim()] };
+  return wrapPieces(pieces(text.trim())).map(joinTrim);
+}
+
+// Text in as few chunks as it fits in, each on at most two lines, and of
+// widths as even as those pieces allow (the least sum of their squares), so
+// no chunk is left with a word or two that could have gone with the rest.
+function chunks(text) {
+  const ps = pieces(text.trim());
+  if (!ps.length || fitsPieces(ps)) return [text.trim()];
+  const m = ps.length;
+  const { full, tail } = widths(ps);
+  const count = new Array(m + 1).fill(Infinity);
+  const cost = new Array(m + 1).fill(Infinity);
+  const from = new Array(m + 1).fill(-1);
+  count[0] = 0;
+  cost[0] = 0;
+  for (let j = 1; j <= m; j++) {
+    let w = tail[j - 1];
+    for (let i = j - 1; i >= 0; i--) {
+      if (i < j - 1) w += full[i];
+      // A longer stretch only gets wider; one piece always fits alone.
+      if (j - i > 1 && w > MAX_CAPTION) break;
+      if (!Number.isFinite(count[i]) || !fitsPieces(ps.slice(i, j), { full: full.slice(i, j), tail: tail.slice(i, j) })) continue;
+      const c = count[i] + 1;
+      const k = cost[i] + w * w;
+      if (c < count[j] || (c === count[j] && k < cost[j])) {
+        count[j] = c;
+        cost[j] = k;
+        from[j] = i;
+      }
+    }
   }
-  return best ? best.lines : [text];
+  const out = [];
+  for (let j = m; j > 0; j = from[j]) out.unshift(joinTrim(ps.slice(from[j], j)));
+  return out;
 }
 
 // Times for each phrase inside a placed line: the line's speech split at
@@ -226,8 +258,12 @@ function timePhrases(line, texts) {
 }
 
 // Estimated word times in a phrase: its time shared by each word's length.
+// The words are the pieces the captions break between, with their marks,
+// so a URL, a path or name@1.0 is one word and the words give the phrase
+// back; only a run without spaces (Chinese, Japanese, Thai) is split by
+// the segmenter.
 function wordTimes(text, from, to) {
-  const words = segmenter ? [...segmenter.segment(text)].filter((s) => s.isWordLike).map((s) => s.segment) : text.split(/\s+/).filter(Boolean);
+  const words = pieces(text).map((p) => p.trim()).filter(Boolean);
   if (!words.length) return [];
   const w = words.map((x) => weight(x) + 1);
   const total = w.reduce((s, x) => s + x, 0);
@@ -251,17 +287,17 @@ function build(placed, { end = Infinity } = {}) {
     texts.forEach((text, i) => phraseList.push({ line: line.n, text, start: times[i].from, end: times[i].to }));
   }
   const captions = [];
-  for (const p of phraseList) {
+  phraseList.forEach((p, k) => {
     const parts = chunks(p.text);
     const shares = parts.map(weight);
     const total = shares.reduce((s, x) => s + x, 0);
     let at = p.start;
     parts.forEach((text, i) => {
       const d = ((p.end - p.start) * shares[i]) / total;
-      captions.push({ line: p.line, text, lines: wrap(text), start: at, end: at + d });
+      captions.push({ line: p.line, phrase: k, text, lines: wrap(text), start: at, end: at + d });
       at += d;
     });
-  }
+  });
   // Each caption stays a moment after its words, and long enough to read,
   // without running into the next or past the end. One that would start
   // at the very end is not shown at all; its words were cut off there.
@@ -271,7 +307,20 @@ function build(placed, { end = Infinity } = {}) {
     c.end = Math.min(next, end, Math.max(c.end + HOLD, c.start + MIN_SHOW));
     if (c.end <= c.start) c.end = Math.min(next, end, c.start + 0.3);
   }
-  return { phrases: phraseList.filter((p) => p.start < end - 0.05), captions: captions.filter((c) => c.end > c.start + 0.05) };
+  // A caption of a few quick words before a long one of the same phrase
+  // (the words before a long URL, say) stays up long enough to read, and
+  // the long one comes that much later.
+  for (let i = 0; i + 1 < captions.length; i++) {
+    const c = captions[i];
+    const n = captions[i + 1];
+    if (c.phrase !== n.phrase) continue;
+    const take = Math.min(MIN_SHOW - (c.end - c.start), n.end - n.start - MIN_SHOW);
+    if (take > 0.01) {
+      c.end += take;
+      n.start += take;
+    }
+  }
+  return { phrases: phraseList.filter((p) => p.start < end - 0.05), captions: captions.filter((c) => c.end > c.start + 0.05).map(({ phrase, ...c }) => c) };
 }
 
 function stamp(t, comma) {
