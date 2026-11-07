@@ -75,7 +75,9 @@ function settings(a, { skip = [] } = {}) {
     if (off.has("hum")) st.skipped.push("hum");
     else {
       st.notches = a.hum.harmonics.map((h) => Math.round(h.k * a.hum.hz * 100) / 100).filter((hz) => hz <= 1000);
-      st.done.push(`Notched out the ${a.hum.base} Hz hum (${st.notches.length === 1 ? `${st.notches[0]} Hz` : `${st.notches.length} lines from ${st.notches[0]} to ${st.notches[st.notches.length - 1]} Hz`}).`);
+      // In whole hertz in the words; the notches sit on the hum's own lines.
+      const hz = (x) => Math.round(x);
+      st.done.push(`Notched out the ${a.hum.base} Hz hum (${st.notches.length === 1 ? `${hz(st.notches[0])} Hz` : `${st.notches.length} lines from ${hz(st.notches[0])} to ${hz(st.notches[st.notches.length - 1])} Hz`}).`);
     }
   }
   const snr = sp.voice - a.noise;

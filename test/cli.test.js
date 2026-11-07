@@ -58,6 +58,19 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   }
 });
 
+test("the dry run gives the settings as the flags that set them, each only where it applies", () => {
+  const voice = take("flags-take.wav");
+  const fit = run([voice, "--cues", "0,3,6,9", "--skip", "deess", "--no-clean", "--dry-run"]);
+  assert.equal(fit.status, 0, fit.stderr);
+  assert.match(fit.stdout, /  settings  --cues 0,3,6,9 --lufs -16 --lead 0\.2 --gap 0\.3 --max-speed 1\.1 --skip deess --no-clean\n/);
+  // No video and no music: nothing for --duck to dip.
+  assert.doesNotMatch(fit.stdout, /--duck|maxSpeed|videoSound/);
+  const clean = run(["clean", voice, "--dry-run"]);
+  assert.match(clean.stdout, /  settings  --lufs -16\n/);
+  const fitted = run(["clean", voice, "--length", "10", "--dry-run"]);
+  assert.match(fitted.stdout, /  settings  --lufs -16 --length 10 --max-speed 1\.1\n/);
+});
+
 test("one reading of a time for the command line and the cues files, and clean takes no frames", () => {
   const { isTimes, parseTime } = require("../skills/voiceoverfit/scripts/lib/cues");
   // What reads as a list of times is what each time in it reads as.

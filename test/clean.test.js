@@ -30,6 +30,8 @@ test("hum and room noise come out, the loudness is set and the peaks stay under 
   for (const name of ["voice.wav", "clean.json", "wave.png", "VOICE.md"]) assert.ok(fs.existsSync(path.join(out, name)), name);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(md, /Notched out the 60 Hz hum/);
+  // The lines in whole hertz in the words.
+  assert.match(md, /Notched out the 60 Hz hum \((\d+ Hz|\d+ lines from \d+ to \d+ Hz)\)/);
   assert.match(md, /What classic filters cannot remove/);
   assert.doesNotMatch(md, /\u2014|\u2013/, "no dashes in the report");
 });

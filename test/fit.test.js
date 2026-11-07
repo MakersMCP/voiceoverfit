@@ -547,7 +547,7 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
     const c = read(path.join(out, "cues.json"));
     assert.deepEqual(c.videoSound, { left: true, why: "voice" }, name);
     assert.equal(c.source.fromVideoBy, "sound", name);
-    assert.match(r.stdout, /Mix     without narrated\.mp4's own sound, since the voice comes from it/);
+    assert.match(r.stdout, /Mix      without narrated\.mp4's own sound, since the voice comes from it/);
     assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is narrated\.mp4's own sound \(their loudness over time matches\)/);
   }
   // Another take on the same video keeps the video's sound under it, unwarned.
@@ -848,7 +848,7 @@ test("a steps.json whose video is not next to it says so, in the run and the dry
   const r = run([voice, "--cues", steps]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /in voiceoverfit-demo /);
-  assert.match(r.stdout, /Warning steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
+  assert.match(r.stdout, /Warning  steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
   assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-demo", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
   assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo", "mix.mp4")));
 });
@@ -865,7 +865,7 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   assert.notEqual(c.picture, "copied");
   if (c.picture === "libx264") assert.equal(probe(path.join(out, "mix.mp4")).video.codec_name, "h264");
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is prores\\.mov with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry prores\\.mov's as it was`));
-  assert.match(r.stdout, /Video   mix\.mp4's picture encoded again with/);
+  assert.match(r.stdout, /Video    mix\.mp4's picture encoded again with/);
   // A loud mix over a hiss, where AAC lifts the peaks (by about 1 dB in
   // ffmpeg 8, half that in 4.4).
   const buzz = path.join(dir, "buzz.mp4");
@@ -891,7 +891,7 @@ test("a loudness the true-peak ceiling stops short of is said to be, in the summ
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
   assert.ok(c.loudness.integrated < -5.5, JSON.stringify(c.loudness));
-  assert.match(r.stdout, new RegExp(`Note    The loudness stopped short of -5 LUFS, voice\\.wav at ${c.loudness.integrated.toFixed(1)} LUFS.*: any louder and the peaks would pass -1 dBTP`));
+  assert.match(r.stdout, new RegExp(`Note     The loudness stopped short of -5 LUFS, voice\\.wav at ${c.loudness.integrated.toFixed(1)} LUFS.*: any louder and the peaks would pass -1 dBTP`));
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(md, /The loudness stopped short of -5 LUFS, voice\.wav at/);
   assert.match(md, new RegExp(`\\d\\. Brought the loudness to ${c.loudness.integrated.toFixed(1)} LUFS, short of the -5 LUFS asked for, with a limiter`));
@@ -904,6 +904,21 @@ test("a loudness the true-peak ceiling stops short of is said to be, in the summ
   const cleaned = run(["clean", voice, "--lufs", "-5", "--out", path.join(dir, "clean-loud-target")]);
   assert.equal(cleaned.status, 0, cleaned.stderr);
   assert.match(fs.readFileSync(path.join(dir, "clean-loud-target", "VOICE.md"), "utf8"), /\d\. Brought the loudness to -\d+\.\d LUFS, short of the -5 LUFS asked for, with a limiter/);
+});
+
+test("the summary's labels are one width, and wave.png names the lower strip by what the voice is on", () => {
+  const file = take("labels-take.wav", { seconds: 8, spans: SPANS });
+  const r = run([file, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--out", path.join(dir, "fit-labels")]);
+  assert.equal(r.status, 0, r.stderr);
+  const starts = r.stdout.split("\n").filter((l) => /^  (Voice|Mix|Captions|Note|Warning) /.test(l)).map((l) => l.search(/(?<=^  \S+ +)\S/));
+  assert.ok(starts.length >= 2, r.stdout);
+  assert.equal(new Set(starts).size, 1, r.stdout);
+  // The same picture, on a video or on the cues' timeline alone, differs
+  // only in that strip's name.
+  const { fitWave } = require("../skills/voiceoverfit/scripts/lib/draw");
+  const lines = [{ n: 1, fit: "fits", start: 0.2, end: 1.2, slot: { start: 0.2, end: 1.7 }, over: 0, source: { at: 0, from: 0, to: 1 } }];
+  const draw = (video) => fitWave({ name: "x.wav", info: "1 LINE", take: { label: "TAKE", peaks: new Float32Array(200).fill(-20), seconds: 2 }, voice: { peaks: new Float32Array(200).fill(-20), seconds: 2 }, lines, cues: [{ time: 0, n: 1 }], split: [], video });
+  assert.notDeepEqual(draw(false), draw(true));
 });
 
 test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summary reads as a sentence", () => {

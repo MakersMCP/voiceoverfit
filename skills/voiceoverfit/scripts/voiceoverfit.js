@@ -330,12 +330,24 @@ async function dryRun(o) {
     // The folder as the run would find it, refused now as it would be then.
     claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
+  // The settings the run goes by, each only where it applies: typed cues
+  // (a cues file is an input), how far the video's own sound or the music
+  // dips only when there is one to dip, clean's --max-speed only with its
+  // --length.
   const settings = {};
+  const applies = {
+    cues: () => isTimes(o.cues),
+    duck: () => Boolean(o.music || (video && o.videoSound !== "drop")),
+    maxSpeed: () => o.command !== "clean" || o.length !== undefined,
+  };
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
-  for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length)) settings[k] = o[k];
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length) && (!applies[k] || applies[k]())) settings[k] = o[k];
   if (o.noClean) settings.clean = false;
   return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, notes, missing };
 }
+
+// The settings as the flags that give them.
+const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause" };
 
 // The names a fit writes, as the dry run lists them.
 function describe(names) {
@@ -347,24 +359,28 @@ function dryRunText(d) {
   const lines = [`Would ${d.command === "fit" ? "fit the voice to the cues" : d.command === "clean" ? "clean the recording" : "check the track"} into ${d.out}`];
   for (const i of d.inputs) lines.push(`  ${i.role.padEnd(9)} ${i.path}${i.exists ? "" : "  (not found)"}`);
   lines.push(`  writes    ${d.writes.join(", ")}`);
-  const s = Object.entries(d.settings).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(",") : v}`);
-  if (s.length) lines.push(`  settings  ${s.join(", ")}`);
+  const s = Object.entries(d.settings).map(([k, v]) => (k === "clean" ? "--no-clean" : `${FLAGS[k] || k} ${Array.isArray(v) ? v.join(",") : v}`));
+  if (s.length) lines.push(`  settings  ${s.join(" ")}`);
   if (d.later.length) lines.push(`  later     ${d.later.join("; ")}, once the sound is read`);
   for (const n of d.notes || []) lines.push(`  note      ${n}`);
   lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "No sound was read; the arguments are good as far as they can be told without the sound." : "No sound was read; the arguments are good.");
   return lines.join("\n");
 }
 
+// A summary's line under a label, every label padded to one width.
+const row = (width) => (label, text) => `  ${label.padEnd(width)}${text}`;
+
 // What the run found in an output folder that was there already.
-function folderLines(dir, folder) {
+function folderLines(dir, folder, width = 8) {
   const { list } = require("./lib/report");
+  const at = row(width);
   const lines = [];
   if (folder && folder.replacedCheckOf) lines.push(`  Replaced the check of ${folder.replacedCheckOf}, which was in ${dir}`);
   if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
   if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   if (folder && folder.kept && folder.kept.length) {
     const kept = folder.kept.map((k) => path.relative(process.cwd(), k) || k);
-    lines.push(`  Left    ${list(kept)} as ${kept.length === 1 ? "it was: it holds" : "they were: they hold"} files an earlier run could not put back`);
+    lines.push(at("Left", `${list(kept)} as ${kept.length === 1 ? "it was: it holds" : "they were: they hold"} files an earlier run could not put back`));
   }
   return lines;
 }
@@ -378,17 +394,19 @@ function fitSummary({ dir, result: c, folder }) {
     const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
     lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}`);
   }
-  lines.push(`  Voice   voice.wav at ${c.loudness.integrated} LUFS, true peak ${c.loudness.truePeak} dBTP`);
-  if (c.mix) lines.push(`  Mix     ${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`);
-  if (c.video && c.picture && c.picture !== "copied") lines.push(`  Video   mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`);
-  if (c.video && c.mp4Lowered > 0) lines.push(`  Mix     mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`);
-  if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(`  Mix     without ${c.source.videoFile}'s own sound, since the voice comes from it`);
-  if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
+  // Labels as wide as the widest, Captions, and a space.
+  const at = row(9);
+  lines.push(at("Voice", `voice.wav at ${c.loudness.integrated} LUFS, true peak ${c.loudness.truePeak} dBTP`));
+  if (c.mix) lines.push(at("Mix", `${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`));
+  if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`));
+  if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
+  if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
+  if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));
   const short = require("./lib/report-fit").shortOf(c);
-  if (short) lines.push(`  Note    ${short}`);
-  for (const w of c.warnings) lines.push(`  Warning ${w}`);
-  for (const n of c.notes) lines.push(`  Note    ${n}`);
-  lines.push(...folderLines(dir, folder));
+  if (short) lines.push(at("Note", short));
+  for (const w of c.warnings) lines.push(at("Warning", w));
+  for (const n of c.notes) lines.push(at("Note", n));
+  lines.push(...folderLines(dir, folder, 9));
   lines.push("", `Read ${dir}/VOICE.md for where each line landed.`);
   return lines.join("\n");
 }

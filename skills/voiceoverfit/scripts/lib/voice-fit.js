@@ -504,6 +504,7 @@ async function fitVoice(inputs, options) {
         lines: placed.map((l) => ({ ...l, source: l.source })),
         cues: placed.map((l) => ({ time: l.time, n: l.cue })),
         split: take ? splitAt : lines.slice(1).map((l) => l.source.at - 0.125),
+        video: Boolean(videoInfo),
       }),
     );
     const folderChanges = out.finish();

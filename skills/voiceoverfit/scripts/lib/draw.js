@@ -304,7 +304,7 @@ function cleanWave({ name, before, after, cuts, title, info }) {
 
 // fit: the take as given, then the voice on the video's timeline with each
 // cue, each line's slot, and how each line was made to fit.
-function fitWave({ name, take, voice, lines, cues, info, split }) {
+function fitWave({ name, take, voice, lines, cues, info, split, video = true }) {
   const H = 96 + STRIP + 34 + 40 + STRIP + 34 + 50;
   const c = canvas(W, H, INK.ground);
   c.text(PAD, 24, `VOICEOVERFIT  ${name}`.slice(0, 120), INK.text, 3);
@@ -341,7 +341,7 @@ function fitWave({ name, take, voice, lines, cues, info, split }) {
     c.text(x + 5, y2 - 22, label, INK.cue, 2);
   });
   for (const l of lines) if (l.over > 0) c.rect(PAD + l.slot.end * vs, y2 + STRIP - 6, Math.max(2, (l.end - l.slot.end) * vs), 6, INK.over);
-  label(c, y2, "ON THE VIDEO");
+  label(c, y2, video ? "ON THE VIDEO" : "ON THE TIMELINE");
   ruler(c, y2 + STRIP + 4, voice.seconds, vs);
   legend(c, H - 34, [[INK.fits, "FITS"], [INK.tightened, "PAUSES TIGHTENED"], [INK.faster, "SPED UP"], [INK.over, "DOES NOT FIT"]], "WHITE LINES: CUES");
   return png(c, { Software: "voiceoverfit", Description: info });
