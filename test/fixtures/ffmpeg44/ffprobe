@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stands in for ffprobe 4.4, which knows no section stream_side_data (only
+# stream_side_data_list). Anything else goes to the ffprobe on PATH.
+for arg do
+  case $arg in
+    stream_side_data=*|*:stream_side_data=*|*:stream_side_data:*|*:stream_side_data)
+      echo "No match for section 'stream_side_data'" >&2
+      echo "Failed to set value '$arg' for option 'show_entries': Invalid argument" >&2
+      exit 1
+      ;;
+  esac
+done
+exec ffprobe "$@"

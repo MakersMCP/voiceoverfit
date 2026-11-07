@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, probe, writeWav } = require("./ffmpeg");
-const { analyse, settings, run } = require("./clean");
+const { analyse, settings, run, denoised } = require("./clean");
 const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
 const { applyCuts, collect, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -242,6 +242,11 @@ async function cleanVoice(input, options) {
       const floor = h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room;
       roomAfter = Math.max(-120, floor) + level.gain;
     } else if (a.roomKnown) roomAfter = sp.room + level.gain;
+    // The room as recorded, at the new loudness, to compare with after; the
+    // denoise step says how far it came down, as measured.
+    const roomBefore = a.roomKnown ? (Number.isFinite(a.original.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise) : null;
+    const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
+    st.done = denoised(st, roomDown);
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     const spAfter = speech(after.levels, { absent: isVideo ? absent : null });
@@ -264,14 +269,14 @@ async function cleanVoice(input, options) {
       },
       // The room tone as recorded, and as it would sound at the new loudness
       // had nothing but the level changed, to compare with after.
-      room: a.roomKnown ? { recorded: r1(a.noise), before: Number.isFinite(a.original.integrated) ? r1(a.noise + (level.after.integrated - a.original.integrated)) : r1(a.noise), after: r1(roomAfter) } : { recorded: null, before: null, after: null },
+      room: a.roomKnown ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter) } : { recorded: null, before: null, after: null },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches } : null,
       sibilance: a.sibilance,
       clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
       skipped: st.skipped,
-      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null } : null,
+      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, roomDown: r1(roomDown) } : null,
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },

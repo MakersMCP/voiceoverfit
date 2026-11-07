@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, probe, loud, decode, rms, parseSrt, read } = require("./helpers");
+const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, decode, rms, parseSrt, read } = require("./helpers");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -86,7 +86,8 @@ test("steps.json with notes gives the script, and the mix goes under a 29.97 fps
   const plain = path.join(dir, "demo-plain.mp4");
   const film = path.join(dir, "demo.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=30000/1001:duration=9", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", plain]);
-  ffmpeg(["-display_rotation", "90", "-i", plain, "-c", "copy", film]);
+  // ffmpeg 8 rotates with -display_rotation, 4.4 with a rotate tag.
+  ffmpegOneOf(["-display_rotation", "90", "-i", plain, "-c", "copy", film], ["-i", plain, "-c", "copy", "-metadata:s:v:0", "rotate=90", film]);
   const steps = {
     version: 1,
     kind: "demo",
@@ -216,7 +217,9 @@ test("lines whose steps start together share that moment, and a variable frame r
   const plain = path.join(dir, "vfr-plain.mp4");
   const vfr = path.join(dir, "vfr.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", plain]);
-  ffmpeg(["-i", plain, "-vf", "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr]);
+  // -fps_mode in ffmpeg 8, -vsync in 4.4.
+  const select = "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'";
+  ffmpegOneOf(["-i", plain, "-vf", select, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr], ["-i", plain, "-vf", select, "-vsync", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr]);
   const steps = {
     kind: "demo",
     video: { file: "vfr.mp4", fps: 30, duration: 10 },
@@ -409,7 +412,7 @@ test("line files are reported at the loudness they were given at, before cleanin
   const r = run([folder, "--cues", "0,3", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   const given = files.map((f) => {
-    const m = require("node:child_process").spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128=dualmono=true:framelog=quiet", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+    const m = require("node:child_process").spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128=dualmono=true:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" }).stderr;
     return Number(/I:\s*(-?[\d.]+)\s*LUFS/.exec(m.slice(m.lastIndexOf("Integrated loudness:")))[1]);
   });
   const c = read(path.join(out, "cues.json"));

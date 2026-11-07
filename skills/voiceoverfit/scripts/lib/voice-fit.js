@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, settings, run, STEPS } = require("./clean");
+const { analyse, settings, run, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, trim, HEAD, TAIL } = require("./place");
@@ -374,6 +374,8 @@ async function fitVoice(inputs, options) {
     }
     // The take before and voice.wav after, as clean reports them.
     const roomBefore = take && take.a.roomKnown && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
+    // How far the denoiser took the take's room down, as measured.
+    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - (roomAfter + level.gain) : null);
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {

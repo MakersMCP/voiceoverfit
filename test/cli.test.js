@@ -503,3 +503,31 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
     assert.deepEqual(left, []);
   }
 });
+
+test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses is named as its own, not as a damaged file", () => {
+  // Stand-ins that refuse what ffmpeg 4.4 and its ffprobe do not know.
+  const old = path.join(__dirname, "fixtures", "ffmpeg44", "ffmpeg");
+  const env = { ...process.env, FFMPEG_PATH: old };
+  const voice = take("old-take.wav", { noise: 0.004 });
+  const film = path.join(dir, "old-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  for (const args of [["check", voice, "--out", path.join(dir, "old-check")], ["clean", voice, "--out", path.join(dir, "old-clean")], [voice, "--cues", "0,3,6,9", "--video", film, "--out", path.join(dir, "old-fit")]]) {
+    const r = run(args, { env });
+    assert.ok(r.status === 0 || (args[0] === "check" && r.status === 1), `${args.join(" ")}: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /does not know this format|damaged/);
+  }
+  // An ffprobe that knows none of what it is asked for.
+  const refusing = path.join(dir, "refusing-ffprobe");
+  fs.writeFileSync(refusing, "#!/bin/sh\necho \"Unrecognized option 'show_entries'.\" >&2\necho 'Error splitting the argument list: Option not found' >&2\nexit 1\n");
+  fs.chmodSync(refusing, 0o755);
+  const r = run(["check", voice, "--out", path.join(dir, "refused-check")], { env: { ...process.env, FFPROBE_PATH: refusing } });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /refusing-ffprobe \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
+  assert.doesNotMatch(r.stderr, /damaged/);
+  // musicfit failing on such an ffmpeg is told why it may have.
+  const track = path.join(dir, "old-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "old-music")], { env: { ...env, FAKE_MUSICFIT_FAIL: "1" } });
+  assert.equal(music.status, 1);
+  assert.match(music.stderr, /musicfit failed: the track is too quiet to fit\. musicfit asks ffmpeg's loudness meter for framelog=quiet, which this ffmpeg does not have/);
+});

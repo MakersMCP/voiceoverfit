@@ -38,8 +38,9 @@ function take(name, { seconds = 12, spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1],
   return file;
 }
 
+// The side data is asked for whole, which ffprobe 4.4 and 8 both take.
 function probe(file) {
-  const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,sample_rate,channels,r_frame_rate,avg_frame_rate,width,height,duration:stream_side_data=rotation", "-of", "json", file], { encoding: "utf8" });
+  const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,sample_rate,channels,r_frame_rate,avg_frame_rate,width,height,duration:stream_side_data_list", "-of", "json", file], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const json = JSON.parse(r.stdout);
   const audio = json.streams.find((s) => s.codec_type === "audio");
@@ -47,9 +48,21 @@ function probe(file) {
   return { duration: Number(json.format.duration), audio, video, rotation: video && video.side_data_list ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) : 0 };
 }
 
+// The first of several ways to say one thing that this ffmpeg takes: an
+// option ffmpeg 8 has and 4.4 has not, or the other way round.
+function ffmpegOneOf(...ways) {
+  let last = null;
+  for (const args of ways) {
+    last = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    if (last.status === 0) return;
+  }
+  assert.equal(last.status, 0, last.stderr);
+}
+
 // Integrated loudness and true peak as ffmpeg's meter reads the file.
+// framelog=verbose keeps the meter's frame lines out, in 4.4 as in 8.
 function loud(file) {
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], { encoding: "utf8" });
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" });
   const s = r.stderr.slice(r.stderr.lastIndexOf("Integrated loudness:"));
   return { integrated: Number(/I:\s*(-?[\d.]+)/.exec(s)[1]), truePeak: Number(/Peak:\s*(-?[\d.]+|-inf)/.exec(s)[1]) };
 }
@@ -91,4 +104,4 @@ function read(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-module.exports = { dir, CLI, run, ffmpeg, take, probe, loud, decode, rms, parseSrt, read };
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, decode, rms, parseSrt, read };

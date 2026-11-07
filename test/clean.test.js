@@ -198,7 +198,9 @@ test("noise a little under the voice is taken down too, since the compression li
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
   assert.ok(c.denoise, "the noise is taken down");
-  assert.ok(c.room.after < c.room.before - 3, `room ${c.room.before} -> ${c.room.after}`);
+  // ffmpeg 8 takes it 4.5 dB down here, against the voice; 4.4's denoiser,
+  // which leaves more in the low bands, 2.6.
+  assert.ok(c.room.after < c.room.before - 2, `room ${c.room.before} -> ${c.room.after}`);
   const checked = run(["check", path.join(out, "voice.wav"), "--out", path.join(dir, "check-near")]);
   const room = read(path.join(dir, "check-near", "check.json")).checks.find((x) => x.key === "room");
   assert.equal(room.status, "pass", room.found);
@@ -301,4 +303,24 @@ test("an SRT or VTT gives no filler times to cut at, and a JSON words file does"
   const j = run(["clean", file, "--words", json, "--out", path.join(dir, "clean-one-filler")]);
   assert.equal(j.status, 0, j.stderr);
   assert.match(fs.readFileSync(path.join(dir, "clean-one-filler", "VOICE.md"), "utf8"), /Cut 1 filler out \(um\) at its edges/);
+});
+
+test("the noise is taken out through the hosted worker's ffmpeg guard, which opens files and pipes only, and the step says how far the room came down", () => {
+  const guard = path.join(__dirname, "fixtures", "guard", "ffmpeg");
+  const file = take("guarded.wav", { noise: 0.006 });
+  const out = path.join(dir, "clean-guarded");
+  const r = run(["clean", file, "--out", out], { env: { ...process.env, FFMPEG_PATH: guard } });
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  // About 19 dB down with ffmpeg 8 and 9 with ffmpeg 4.4.
+  assert.ok(c.denoise && c.room.after < c.room.before - 6, JSON.stringify(c.room));
+  // The measured drop, not the setting.
+  const step = c.steps.find((s) => /room noise down/.test(s));
+  const said = Number(/down by (\d+) dB/.exec(step)[1]);
+  assert.ok(Math.abs(said - (c.room.before - c.room.after)) <= 0.6, `${step} against ${c.room.before} -> ${c.room.after}`);
+  assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.after) * 10) / 10);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`Took the room noise down by ${said} dB, learned from the quiet stretch at`));
+  // A fit of a take that needs it goes through the guard too.
+  const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });
+  assert.equal(fit.status, 0, fit.stderr);
 });

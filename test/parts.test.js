@@ -342,7 +342,8 @@ test("braces and backslashes in SRT read as text in ffmpeg and libass, not as an
   assert.doesNotMatch(text, /\\(?!\u2060)/, "every backslash has a word joiner after it");
   const file = write("braces.srt", text);
   const ass = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-f", "ass", "-"], { encoding: "utf8" }).stdout;
-  const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:")).map((l) => l.split(",").slice(9).join(","));
+  // ffmpeg 4.4 ends the lines of its ASS with \r\n.
+  const dialogue = ass.split(/\r?\n/).filter((l) => l.startsWith("Dialogue:")).map((l) => l.split(",").slice(9).join(","));
   assert.equal(dialogue.length, 2, ass);
   // libass hides a {...} block and breaks a line at \N, \n or \h.
   for (const d of dialogue) {
@@ -398,4 +399,30 @@ test("the mix bed is the same built in memory or in the work folder, and the duc
   whole(x);
   duck(y, spans, 10);
   assert.deepEqual(y, x);
+});
+
+test("the room's noise is given to afftdn as a band profile, the same in every ffmpeg, and the step says what was measured", () => {
+  const { bandProfile, chain, denoised, BAND_EDGES } = require(path.join(lib, "clean"));
+  assert.equal(BAND_EDGES.length, 16);
+  assert.deepEqual(BAND_EDGES.slice(0, 4), [65, 98, 147, 220]);
+  const white = new Float32Array(48000);
+  let s = 7;
+  for (let i = 0; i < white.length; i++) white[i] = ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5) * 0.01;
+  const flat = bandProfile(white);
+  assert.equal(flat.length, 15);
+  for (const b of flat) assert.ok(Math.abs(b) <= 1, flat.join(" "));
+  // Pink noise, by summing white noise into octaves: it falls with each band.
+  const pink = new Float32Array(48000);
+  const rows = new Float64Array(12);
+  for (let i = 0; i < pink.length; i++) {
+    for (let k = 0; k < rows.length; k++) if (i % (1 << k) === 0) rows[k] = (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5;
+    pink[i] = rows.reduce((a, b) => a + b, 0) * 0.002;
+  }
+  const falling = bandProfile(pink);
+  assert.ok(falling[2] > falling[7] + 5 && falling[7] > falling[13] + 5, falling.join(" "));
+  const st = { pre: 0, highpass: true, notches: [], denoise: { nr: 18, floor: -40, offset: 6, bands: falling, sample: { from: 1.2, to: 2 }, step: 1 }, compress: null, deess: null, done: ["Cut the rumble under 80 Hz.", "Took the room noise down, learned from the quiet stretch at 1.20 s."] };
+  assert.match(chain(st), new RegExp(`afftdn=nr=18:nf=-34:nt=c:bn=${falling.join("\\|")}`));
+  assert.doesNotMatch(chain(st), /asendcmd|sn start/);
+  assert.equal(denoised(st, 13.6)[1], "Took the room noise down by 14 dB, learned from the quiet stretch at 1.20 s.");
+  assert.equal(denoised(st, 0.3)[1], "Ran noise reduction learned from the quiet stretch at 1.20 s, but the room tone is no quieter after it.");
 });

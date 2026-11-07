@@ -11,6 +11,7 @@
 const path = require("node:path");
 const { RATE, TIMELINE, ffmpeg, floatReader, probe, readError, loudness } = require("./ffmpeg");
 const { scan, channelMap, speech, quietRuns, hum, sibilance, HOP } = require("./scan");
+const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
@@ -93,8 +94,9 @@ function settings(a, { skip = [] } = {}) {
       const sample = { from: run.from + 0.05, to: Math.min(run.to - 0.05, run.from + 2.05) };
       // ffmpeg's denoiser takes out most when told the floor sits 10 dB
       // over the noise it learned; higher, it starts on the softest sounds.
-      st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))) };
-      st.done.push(`Took ${nr} dB of noise out, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
+      st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))), step: st.done.length };
+      // How far it took the room down is known once it ran (see denoised).
+      st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
     } else st.notes.push("The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. A take with a second of silence at its start can be cleaned of it.");
   }
   if (a.sibilance !== null && a.sibilance > -8) {
@@ -112,22 +114,159 @@ function settings(a, { skip = [] } = {}) {
   return st;
 }
 
-// The filter chain after the voice is one channel at 48 kHz. The hum is
-// notched out before the noise is learned, so the denoiser learns the room
-// alone.
-function chain(st, { sampled = false } = {}) {
+// The filter chain after the voice is one channel at 48 kHz, up to the
+// denoiser (`until`), or whole. The hum is notched out before the noise's
+// profile is taken, so the denoiser is told of the room alone. Its profile
+// is given as custom band noise (see noiseProfile): the floor, and how far
+// over or under it each of its 15 bands sits.
+function chain(st, { until = null, delay = false } = {}) {
   const parts = [`volume=${st.pre}dB`];
   if (st.highpass) parts.push("highpass=f=80");
   for (const hz of st.notches) parts.push(`bandreject=f=${hz}:width_type=q:w=20`);
-  if (st.denoise) {
-    if (sampled) parts.push(`afftdn@dn=nr=${st.denoise.nr}:nf=${st.denoise.floor}`);
-    else parts.push(`afftdn=nr=${st.denoise.nr}:nf=${st.denoise.floor}:tn=1`);
+  if (until === "denoise") return parts.join(",");
+  if (st.denoise && delay) parts.push(`afftdn=nr=${st.denoise.nr}:nf=${st.denoise.floor}:tn=1`);
+  else if (st.denoise) {
+    const bands = st.denoise.bands ? `:nt=c:bn=${st.denoise.bands.join("|")}` : "";
+    const floor = Math.max(-80, Math.min(-20, st.denoise.floor + (st.denoise.offset || 0)));
+    parts.push(`afftdn=nr=${st.denoise.nr}:nf=${floor}${bands}`);
   }
   // Compression lowers the vowels more than the esses, so the esses are
   // softened after it.
   if (st.compress) parts.push(`acompressor=threshold=${(10 ** (st.compress.threshold / 20)).toFixed(5)}:ratio=${st.compress.ratio}:attack=10:release=150`);
   if (st.deess) parts.push(`deesser=i=${st.deess}:m=0.7:f=0.25`);
   return parts.join(",");
+}
+
+// afftdn's 15 bands at 48 kHz, as it lays them out: centres from 80 Hz up,
+// each half again the one before, rounded as it rounds them, and an edge
+// between each two.
+const BAND_EDGES = (() => {
+  const centres = [80];
+  for (let i = 1; i < 15; i++) {
+    let x = Math.round(1.5 * centres[i - 1] + 5);
+    if (x < 1000) x = 10 * Math.floor(x / 10);
+    else if (x < 5000) x = 50 * Math.floor((x + 20) / 50);
+    else if (x < 15000) x = 100 * Math.floor((x + 45) / 100);
+    else x = 1000 * Math.floor((x + 495) / 1000);
+    centres.push(x);
+  }
+  const edges = centres.map((c) => Math.round(c / 1.224745));
+  edges.push(Math.round(centres[14] * 1.224745));
+  return edges.map((e) => Math.min(RATE / 2, e));
+})();
+
+// The room's noise over afftdn's bands, in whole dB over or under their
+// mean, from a stretch of it: each band's level, smoothed by a fit of the
+// fourth degree over the band numbers, as afftdn smooths what it samples.
+// afftdn is given this rather than told to sample the stretch itself: the
+// afftdn of ffmpeg 4.4 learns a profile pushed 24 dB under the floor there,
+// which takes nothing out, and the same numbers given as custom band noise
+// work in 4.4 as in 8.
+function bandProfile(x) {
+  const size = 4096;
+  const power = powerSpectrum([x], size);
+  if (!power) return new Array(15).fill(0);
+  const bin = (hz) => Math.min(size / 2, Math.floor((size * hz) / RATE));
+  const levels = [];
+  for (let k = 0; k < 15; k++) {
+    let sum = 0;
+    let n = 0;
+    for (let b = bin(BAND_EDGES[k]); b < bin(BAND_EDGES[k + 1]) || (k === 14 && b <= size / 2); b++) {
+      sum += power[b];
+      n++;
+      if (b === size / 2) break;
+    }
+    levels.push(10 * Math.log10(sum / Math.max(1, n) + 1e-30));
+  }
+  // Least squares: the sums of m^(j+k) and of m^j times the level.
+  const A = [];
+  const B = [];
+  for (let j = 0; j < 5; j++) {
+    A.push([]);
+    for (let k = 0; k < 5; k++) A[j].push(levels.reduce((s, _, m) => s + m ** (j + k), 0));
+    B.push(levels.reduce((s, v, m) => s + m ** j * v, 0));
+  }
+  for (let i = 0; i < 5; i++) {
+    for (let r = i + 1; r < 5; r++) {
+      const f = A[r][i] / A[i][i];
+      for (let k = i; k < 5; k++) A[r][k] -= f * A[i][k];
+      B[r] -= f * B[i];
+    }
+  }
+  const coef = new Array(5).fill(0);
+  for (let i = 4; i >= 0; i--) {
+    let s = B[i];
+    for (let k = i + 1; k < 5; k++) s -= A[i][k] * coef[k];
+    coef[i] = s / A[i][i];
+  }
+  const smooth = levels.map((_, m) => coef.reduce((s, c, j) => s + c * m ** j, 0));
+  const mean = smooth.reduce((s, v) => s + v, 0) / smooth.length;
+  return smooth.map((v) => Math.max(-24, Math.min(24, Math.round(v - mean))));
+}
+
+// The stretch the noise is learned from, as the denoiser gets it (after
+// the gain, the high-pass and the notches), and its band profile.
+async function noiseProfile(a, st) {
+  const { sample } = st.denoise;
+  const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
+  const parts = [];
+  await ffmpeg(["-v", "error", "-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from).toFixed(4), "-i", a.file, "-map", "0:a:0", "-af", `${pre},${chain(st, { until: "denoise" })}`, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+    onData: floatReader(1, (x) => parts.push(x)),
+  });
+  const x = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    x.set(p, at);
+    at += p.length;
+  }
+  return bandProfile(x);
+}
+
+// White noise, the same every time (xorshift), as raw floats.
+function whiteNoise(seconds, rms) {
+  const out = new Float32Array(Math.round(seconds * RATE));
+  let s = 2463534242;
+  const a = rms * Math.sqrt(3);
+  for (let i = 0; i < out.length; i++) {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    out[i] = a * (2 * (s / 4294967296) - 1);
+  }
+  return out;
+}
+
+// The afftdn of ffmpeg 4.4 reads the sound at twice the scale of ffmpeg
+// 8's (2^24 against 2^23), so the same noise floor sits 6 dB lower in it.
+// The two are told apart once, by how much of a second of white noise at
+// -50 dBFS afftdn takes out at a floor of -50: about 15 dB in 8, under 7
+// in 4.4.
+let scale = null;
+async function floorOffset() {
+  if (scale !== null) return scale;
+  const noise = whiteNoise(1, 10 ** (-50 / 20));
+  let e = 0;
+  let n = 0;
+  await ffmpeg(["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "pipe:0", "-af", "afftdn=nr=24:nf=-50", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+    input: noise,
+    onData: floatReader(1, (x) => {
+      for (let i = 0; i < x.length; i++, n++) if (n >= 0.3 * RATE) e += x[i] * x[i];
+    }),
+  });
+  const out = 10 * Math.log10(e / Math.max(1, n - 0.3 * RATE) + 1e-30);
+  scale = -50 - out > 10 ? 0 : 6;
+  return scale;
+}
+
+// What the denoise step says once the room after it is measured: how far
+// the room tone came down against the voice, both at the new loudness.
+function denoised(st, drop) {
+  if (!st.denoise || st.denoise.step === undefined) return st.done;
+  const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
+  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
+  return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
 
 // The front of the chain for a file: its channels to one, at 48 kHz.
@@ -143,16 +282,29 @@ function front(st) {
 }
 
 // How many samples the chain delays the sound by (ffmpeg's FFT denoiser
-// does), found once per chain by sending a click through it.
+// does), found once per chain by sending a click through it. The click is
+// made here and piped in as raw floats, as every other sound a run makes
+// is: an ffmpeg that only opens files and pipes (the hosted worker's
+// guard) refuses lavfi's sources.
 const delays = new Map();
+function click() {
+  const x = new Float32Array(RATE);
+  const a = Math.round(0.3 * RATE);
+  for (let i = 0; i <= Math.round(0.002 * RATE); i++) x[a + i] = 0.5 * Math.cos((2 * Math.PI * 1500 * i) / RATE);
+  return x;
+}
 async function delayOf(st) {
-  const filters = chain(st);
   if (!st.denoise) return 0;
+  // The delay is the denoiser's window, whatever profile it is given: 1200
+  // samples in ffmpeg 8, none in 4.4. It is read where the click comes out
+  // over 0.05, with the denoiser tracking the noise, which puts that sample
+  // on the click's own first one.
+  const filters = chain(st, { delay: true }).replace(/^volume=[^,]+,?/, "");
   if (delays.has(filters)) return delays.get(filters);
-  const click = "aevalsrc='if(between(t\\,0.3\\,0.302)\\,0.5*cos(2*PI*1500*(t-0.3))\\,0)':s=48000:d=1";
   let first = -1;
   let at = 0;
-  await ffmpeg(["-v", "error", "-f", "lavfi", "-i", click, "-af", `${filters.replace(/^volume=[^,]+,?/, "")}`, "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"], {
+  await ffmpeg(["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "pipe:0", "-af", filters, "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"], {
+    input: click(),
     onData: floatReader(1, (x) => {
       for (let i = 0; i < x.length && first < 0; i++) if (Math.abs(x[i]) > 0.05) first = at + i;
       at += x.length;
@@ -168,14 +320,19 @@ async function delayOf(st) {
 // for finding the pauses again in the clean sound.
 //
 // A quiet stretch of the take goes through the chain first and is cut off
-// after it: the denoiser learns the room from it, and when there is hum it
-// ends a whole number of hum cycles from the take's start, so the narrow
-// notches, which ring when a hum starts or a voice stops suddenly, have
-// settled and meet the take's first sample in the same phase. A video's
-// sound is read on its timeline in every input, so a seek lands at that
-// time in the picture, past a late start or a gap alike.
+// after it: the denoiser has run on the room before the take starts, and
+// when there is hum the stretch ends a whole number of hum cycles from the
+// take's start, so the narrow notches, which ring when a hum starts or a
+// voice stops suddenly, have settled and meet the take's first sample in
+// the same phase. A video's sound is read on its timeline in every input,
+// so a seek lands at that time in the picture, past a late start or a gap
+// alike.
 async function run(a, st, { file = null } = {}) {
   const at = (t) => t.toFixed(4);
+  if (st.denoise && st.denoise.sample && !st.denoise.bands) {
+    st.denoise.bands = await noiseProfile(a, st);
+    st.denoise.offset = await floorOffset();
+  }
   const delay = await delayOf(st);
   const total = a.scan.samples;
   const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
@@ -183,7 +340,6 @@ async function run(a, st, { file = null } = {}) {
   const parts = [];
   let lead = 0;
   let input = 0;
-  let learn = null;
   const hz = st.notches.length ? a.hum.hz : 0;
   const sample = st.denoise && st.denoise.sample ? st.denoise.sample : null;
   // The pre-roll for the notches: the first quiet stretch, ending a whole
@@ -196,29 +352,24 @@ async function run(a, st, { file = null } = {}) {
     const n = Math.round((sample.to - sample.from) * RATE);
     args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
     parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
-    learn = { from: Math.min(0.1, (n - HOP) / RATE / 2), to: (n - HOP) / RATE };
     lead += n;
   }
   if (preroll && preroll.to - preroll.from >= 0.2) {
     const n = Math.round((preroll.to - preroll.from) * RATE);
     args.push("-ss", at(preroll.from), "-t", (preroll.to - preroll.from + 0.5).toFixed(4), "-i", a.file);
     parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[p]`);
-    // The same stretch teaches the denoiser, once the notches have settled.
-    if (same) learn = { from: lead / RATE + Math.min(0.15, (n - HOP) / RATE / 2), to: (lead + n - HOP) / RATE };
     lead += n;
   } else if (same) {
     const n = Math.round((sample.to - sample.from) * RATE);
     args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
     parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
-    learn = { from: 0, to: (n - HOP) / RATE };
     lead += n;
   }
   args.push("-i", a.file);
   parts.push(`[${input++}:a:0]${pre}[m]`);
   const labels = parts.map((p) => p.slice(p.lastIndexOf("[")));
   const joined = labels.length > 1 ? `${labels.join("")}concat=n=${labels.length}:v=0:a=1,` : `${labels[0]}`;
-  const send = learn ? `asendcmd=c='${learn.from.toFixed(4)} afftdn@dn sn start\\; ${learn.to.toFixed(4)} afftdn@dn sn stop',` : "";
-  const body = `apad=pad_len=${delay},${send}${chain(st, { sampled: Boolean(learn) })},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS[o]`;
+  const body = `apad=pad_len=${delay},${chain(st)},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS[o]`;
   const graph = labels.length > 1 ? `${parts.join(";")};${joined}${body}` : `${parts[0].replace(/\[m\]$/, "")},${body}`;
   args.push("-filter_complex", graph, "-map", "[o]", "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
   const sink = new Sink({ file, channels: 1 });
@@ -252,4 +403,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, chain, run, delayOf };
+module.exports = { STEPS, analyse, settings, chain, run, delayOf, denoised, bandProfile, floorOffset, BAND_EDGES };

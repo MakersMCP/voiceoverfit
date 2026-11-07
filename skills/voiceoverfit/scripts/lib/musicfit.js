@@ -111,8 +111,29 @@ function start(cmd, args) {
   return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
 }
 
+// Whether the ffmpeg in use has framelog=quiet for its loudness meter,
+// which musicfit 0.1 asks for and ffmpeg 4.4 does not have.
+async function meterTakesQuiet() {
+  try {
+    const { ffmpeg } = require("./ffmpeg");
+    const { stdout } = await ffmpeg(["-h", "filter=ebur128"]);
+    return /^\s*quiet\s/m.test(stdout.toString("utf8"));
+  } catch {
+    return true;
+  }
+}
+
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
-async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, command, log = () => {} }) {
+async function runMusicfit(track, options) {
+  try {
+    return await fitMusic(track, options);
+  } catch (err) {
+    if (err.musicfit && !(await meterTakesQuiet())) err.message += `. musicfit asks ffmpeg's loudness meter for framelog=quiet, which this ffmpeg does not have (ffmpeg 4.4 has none), so --music needs a newer ffmpeg for now.`;
+    throw err;
+  }
+}
+
+async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, command, log = () => {} }) {
   const [cmd] = commands(command);
   const args = [path.resolve(track), "--length", length.toFixed(3), "--voice", voice, "--lufs", String(lufs), "--fps", String(fps), "--duck", String(duck), "--out", dir];
   if (hit !== undefined && hit !== null) args.push("--hit", hit.toFixed(3));
@@ -151,7 +172,7 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, co
       const npm = /^npm (?:error|ERR!) .+/m.exec(said);
       if (npm) return reject(new Error(`musicfit could not be fetched (${npm[0].trim()}). ${HOW}`));
       const why = said.trim().split("\n").filter(Boolean).filter((l) => /musicfit:/.test(l)).pop() || said.trim().split("\n").filter(Boolean).pop() || `exit ${code}`;
-      reject(new Error(`musicfit failed: ${why.replace(/^musicfit:\s*/, "")}`));
+      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/^musicfit:\s*/, "").replace(/[.!\s]+$/, "")}`), { musicfit: true }));
     });
   });
   let cues = null;

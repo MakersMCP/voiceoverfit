@@ -156,7 +156,7 @@ npx voiceoverfit@latest clean interview.mp4
 
 Installed globally (`npm install -g voiceoverfit`), the command is `voiceoverfit`. npx keeps the copy an earlier run fetched, so `npx voiceoverfit@latest` is how you get a newer version.
 
-It needs Node 22 or newer and ffmpeg with ffprobe (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`). Set `FFMPEG_PATH` to pick the ffmpeg. There are no npm dependencies, no speech model and nothing leaves your machine. With `--music` it runs musicfit, from your PATH or through npx, or the one `--musicfit` or `VOICEOVERFIT_MUSICFIT` names.
+It needs Node 22 or newer and ffmpeg 4.4 or newer with ffprobe (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`); the tests run on ffmpeg 4.4 and 8. Set `FFMPEG_PATH` to pick the ffmpeg. The noise reduction of ffmpeg 4.4 takes about half as much out as that of ffmpeg 8; VOICE.md says how far the room came down. There are no npm dependencies, no speech model and nothing leaves your machine. With `--music` it runs musicfit, from your PATH or through npx, or the one `--musicfit` or `VOICEOVERFIT_MUSICFIT` names. musicfit 0.1.2 asks the loudness meter for an option ffmpeg 4.4 does not have, so `--music` needs a newer ffmpeg than that for now.
 
 ## How it works
 

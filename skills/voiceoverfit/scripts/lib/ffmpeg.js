@@ -41,6 +41,34 @@ function lastLine(stderr, fallback) {
   return lines.pop() || fallback;
 }
 
+// What ffmpeg and ffprobe say when they do not know an option, a section,
+// a filter or a value voiceoverfit passes. They end such a line with
+// "Invalid argument" too, which is no fault of the file being read.
+const REFUSED = /No match for section|for option '|Unrecognized option|Option not found|Option '?[\w-]+'? not found|Error setting option|Error initializing filter|Error reinitializing filters|No such filter|Failed to inject frame into filter network/i;
+
+// The version a program gives for itself, like 4.4.2-0ubuntu0.22.04.1.
+function versionOf(program) {
+  try {
+    const r = require("node:child_process").spawnSync(program, ["-version"], { encoding: "utf8", timeout: 10000 });
+    const m = /version\s+(\S+)/.exec(r.stdout || "");
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+// An ffmpeg that refused something voiceoverfit passes is older than it
+// needs, or built without it: said so, with its own words.
+function refusal(program, stderr) {
+  const said = String(stderr || "");
+  if (!REFUSED.test(said)) return null;
+  const line = said.split("\n").map((l) => l.trim()).find((l) => REFUSED.test(l)) || lastLine(said, "");
+  const name = path.basename(program).replace(/\.exe$/i, "");
+  const version = versionOf(program);
+  const where = /[\\/]/.test(program) ? ` (${program})` : "";
+  return Object.assign(new Error(`${name}${version ? ` ${version}` : ""}${where} refused something voiceoverfit asks of it: ${line.replace(/^\[[^\]]+\]\s*/, "").replace(/[.!\s]+$/, "")}. voiceoverfit works with ffmpeg 4.4 and newer, built with its usual filters; ${HOW.replace(/^Install it/, "install a newer one")}`), { refused: true, stderr });
+}
+
 // Runs a program. stdin is a Buffer, a typed array, an async generator of
 // them, or nothing; onData gets each chunk of stdout, else stdout is kept.
 function exec(program, args, { input = null, onData = null, missing = null } = {}) {
@@ -80,7 +108,7 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
     child.on("close", (code) => {
       if (failed) return reject(failed);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr });
-      else reject(Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
+      else reject(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
     });
     if (input) {
       // ffmpeg may stop reading early when it fails; the error that follows
@@ -124,9 +152,11 @@ function ffmpeg(args, options = {}) {
   return exec(ffmpegPath(), ["-hide_banner", ...(options.input ? [] : ["-nostdin"]), ...args], { ...options, missing: `voiceoverfit needs ffmpeg. ${HOW}` });
 }
 
-// A clear reason when ffmpeg cannot read a file at all.
+// A clear reason when ffmpeg cannot read a file at all. An option the
+// ffmpeg does not know is its own error, never the file's (see refusal).
 function readError(file, said) {
   const name = path.basename(file);
+  if (REFUSED.test(said)) return null;
   if (/No such file|does not exist/i.test(said)) return new Error(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new Error(`Cannot read ${file}: permission denied`);
   if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new Error(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
@@ -145,12 +175,15 @@ async function probe(file) {
   if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
   let raw;
   try {
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
+    // The side data is asked for whole: ffprobe 4.4 knows no section
+    // stream_side_data, and a list asked for by one field (rotation) comes
+    // back empty from ffprobe 8.
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic", "-of", "json", file], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
   } catch (err) {
-    if (/needs ffprobe/.test(err.message)) throw err;
+    if (/needs ffprobe/.test(err.message) || err.refused) throw err;
     throw readError(file, err.stderr || err.message) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
   }
   const streams = raw.streams || [];
@@ -323,7 +356,10 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   const raw = typeof source !== "string" || source.endsWith(".f32");
   const input = raw ? ["-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0"] : ["-i", source];
   const head = [!raw && timeline ? TIMELINE : "", before].filter(Boolean).join(",");
-  const filter = `${head ? `${head},` : ""}ebur128=peak=true+sample:framelog=quiet${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
+  // framelog=verbose keeps the meter's line for every frame out of what
+  // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
+  // verbose.
+  const filter = `${head ? `${head},` : ""}ebur128=peak=true+sample:framelog=verbose${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
   const { stderr } = await ffmpeg(["-v", "info", "-nostats", ...input, "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { input: raw && typeof source !== "string" ? source : null });
   const summary = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
   const read = (re) => {

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for ffmpeg 4.4 (Ubuntu 22.04's) where it differs in what it takes:
+# its ebur128 meter knows no framelog=quiet, and its help lists none. Anything
+# else goes to the ffmpeg on PATH.
+for arg do
+  case $arg in
+    *framelog=quiet*)
+      echo "[Parsed_ebur128_0 @ 0x55d5c1e0a940] Failed to inject frame into filter network: Invalid argument" >&2
+      echo "Error while processing the decoded data for stream #0:0" >&2
+      exit 1
+      ;;
+    filter=ebur128)
+      ffmpeg "$@" | grep -v '^ *quiet '
+      exit 0
+      ;;
+  esac
+done
+exec ffmpeg "$@"
