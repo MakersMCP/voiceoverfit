@@ -5,14 +5,19 @@
 // moves its files in only once everything is made, so a run that fails, or
 // is stopped, leaves the folder as it was.
 //
-// In a folder that is there already, the names this run writes replace what
-// has those names. A name an earlier voiceoverfit run wrote there (its
-// cues.json, clean.json or check.json lists the files it wrote) goes when
+// In a folder that is there already, a run replaces and removes only what an
+// earlier voiceoverfit run wrote there: that run's cues.json, clean.json or
+// check.json lists the files it wrote. A name an earlier run wrote goes when
 // this run does not write it again. Nothing else is touched: music/ is only
-// ever emptied of musicfit's own files, and a folder is never deleted with
-// what is in it. Before any work, a run is refused when it would write over
-// one of its own inputs, replace another tool's report, put musicfit's files
-// into a music/ folder that holds other files, or mix a check with a fit.
+// ever emptied of musicfit's own files, a folder is never deleted with what
+// is in it, and nothing is written through a music/ that is a link. Before
+// any work, a run is refused when a file it writes is there already and no
+// such report lists it (the user's own, or another tool's), when it would
+// write over one of its own inputs, replace another tool's report, write
+// through a music/ link, put musicfit's files into a music/ folder that
+// holds other files, or mix a check with a fit. The files go in only once
+// what they replace has been moved aside, so a file another program holds
+// open stops the move before anything is changed.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -36,6 +41,7 @@ const KNOWN = new Set(Object.values(NAMES).flat());
 // Disks on macOS and Windows ignore letter case, as a rule.
 const FOLDS = process.platform === "darwin" || process.platform === "win32";
 const fold = (name) => (FOLDS ? name.toLowerCase() : name);
+const and = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
 function slug(file) {
   const base = path.basename(String(file).replace(/[\\/]+$/, "")).replace(/\.[^.]+$/, "");
@@ -76,6 +82,9 @@ function writable(dir) {
   }
   if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new Error(`Cannot write to ${dir}: a file is in the way`);
 }
+
+// What is at a path itself, a link not followed; undefined when nothing is.
+const lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false });
 
 // Which file a path is, whatever way it is reached: through a link, or in
 // other letters on a disk that ignores letter case. null when it is not there.
@@ -132,6 +141,16 @@ function listed(kind, r) {
 
 const WHO = { fit: "a fit", clean: "voiceoverfit clean", check: "voiceoverfit check" };
 
+// musicfit's own files in a music folder, by name.
+function musicfitEntries(folder) {
+  const known = new Set(MUSICFIT.map(fold));
+  return fs.readdirSync(folder).filter((e) => {
+    if (!known.has(fold(e))) return false;
+    const s = lstat(path.join(folder, e));
+    return Boolean(s) && !s.isDirectory();
+  });
+}
+
 // Why a music/ folder is not musicfit's alone, or null when it is (or is empty).
 function musicOwner(folder) {
   const entries = fs.readdirSync(folder).filter((e) => !CLUTTER.has(e.toLowerCase()));
@@ -139,7 +158,7 @@ function musicOwner(folder) {
   const known = new Set(MUSICFIT.map(fold));
   const others = entries.filter((e) => !known.has(fold(e)));
   const named = others.length <= 3 ? others : [...others.slice(0, 3), `${others.length - 3} more`];
-  if (others.length) return `it holds ${named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}` : named[0]}, which musicfit does not write`;
+  if (others.length) return `it holds ${and(named)}, which musicfit does not write`;
   const cues = entries.find((e) => fold(e) === fold("cues.json"));
   const json = cues ? readJson(path.join(folder, cues)) : null;
   if (!json || !json.musicfit) return "its files were not written by musicfit (it has no cues.json from musicfit)";
@@ -149,10 +168,10 @@ function musicOwner(folder) {
 // What a run will do to its folder, worked out before any work: it throws
 // when the run has to be refused. kind is fit, clean or check; music is
 // whether the run puts musicfit's fit in music/; inputs are the files it
-// reads.
-function claim(dir, { kind, music = false, inputs = [] }) {
+// reads; writes, the names it writes (by default every name of its kind).
+function claim(dir, { kind, music = false, inputs = [], writes = null }) {
   writable(dir);
-  const names = NAMES[kind].filter((n) => n !== MUSIC || music);
+  const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
   const plan = { kind, names, music, dir, target, earlier: new Set() };
   if (!fs.existsSync(target)) return plan;
@@ -174,6 +193,14 @@ function claim(dir, { kind, music = false, inputs = [] }) {
     }
     for (const n of listed(of, r)) plan.earlier.add(n);
   }
+  // A music/ that is a link points outside this folder: nothing is written
+  // through it, and a run without music leaves it as it is.
+  const musicAt = path.join(target, MUSIC);
+  const musicStat = lstat(musicAt);
+  if (musicStat && musicStat.isSymbolicLink()) {
+    if (music) throw new ArgumentError(`${where(MUSIC)} is a link to ${fs.readlinkSync(musicAt)}, and this run puts musicfit's fit of the track in music/. voiceoverfit does not write through a link: give the run another folder with --out.`);
+    plan.earlier.delete(MUSIC);
+  }
   // A name this run writes as a file must not be a folder there, and music
   // must be a folder.
   for (const name of names) {
@@ -182,8 +209,7 @@ function claim(dir, { kind, music = false, inputs = [] }) {
     const isDir = fs.statSync(at).isDirectory();
     if (name === MUSIC ? !isDir : isDir) throw new ArgumentError(`${where(name)} is a ${isDir ? "folder" : "file"}, and this run writes its ${name === MUSIC ? "music folder" : name} there. Move it, or give the run another folder with --out.`);
   }
-  const musicAt = path.join(target, MUSIC);
-  const musicThere = fs.existsSync(musicAt) && fs.statSync(musicAt).isDirectory();
+  const musicThere = Boolean(musicStat) && !musicStat.isSymbolicLink() && musicStat.isDirectory();
   if (music && musicThere) {
     const why = musicOwner(musicAt);
     if (why) throw new ArgumentError(`${where(MUSIC)} is not musicfit's: ${why}. voiceoverfit puts musicfit's fit of the track there. Move those files, or give the run another folder with --out.`);
@@ -199,16 +225,13 @@ function claim(dir, { kind, music = false, inputs = [] }) {
     }
     if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Copy it elsewhere first, or pick another folder with --out.`);
   }
+  // A file under a name this run writes that no earlier voiceoverfit run
+  // wrote is the user's, or another tool's: it is not replaced.
+  const theirs = names.filter((n) => n !== MUSIC && !plan.earlier.has(n) && lstat(path.join(target, n)));
+  if (music && musicThere && !plan.earlier.has(MUSIC) && musicfitEntries(musicAt).length) theirs.push("musicfit's files in music/");
+  const one = theirs.length === 1 && !theirs[0].startsWith("musicfit's");
+  if (theirs.length) throw new ArgumentError(`${dir} holds ${and(theirs)}, which this run would write over, and no voiceoverfit report there lists ${one ? "it" : "them"}. Move ${one ? "it" : "them"}, or give the run a folder of its own with --out.`);
   return plan;
-}
-
-// musicfit's own files out of a music folder; anything else stays.
-function emptyMusic(folder) {
-  const known = new Set(MUSICFIT.map(fold));
-  for (const entry of fs.readdirSync(folder)) {
-    const at = path.join(folder, entry);
-    if (known.has(fold(entry)) && fs.statSync(at).isFile()) fs.rmSync(at, { force: true });
-  }
 }
 
 function remove(dir) {
@@ -218,6 +241,15 @@ function remove(dir) {
     // A file still held open (on Windows) keeps it; the error that stopped
     // the run is the one to report.
   }
+}
+
+// Why the files could not go in, and where the folder stands.
+function moveError(err, plan, kept) {
+  const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
+  const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
+  const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
+  const after = kept ? `Some of the files it held could not be put back; they are in ${kept}.` : `${plan.dir} is as it was${held ? "; close the file and run again" : ""}.`;
+  return Object.assign(new Error(`Could not move the new files into ${plan.dir}: ${why}. ${after}`), { code: err.code });
 }
 
 const live = new Set();
@@ -243,8 +275,8 @@ function hook() {
 // stage(plan): a hidden folder to write in, then finish() to move the
 // files into the output folder, or abort() to leave no trace. finish()
 // returns what was in the folder before and was replaced or removed: the
-// files no earlier voiceoverfit run had written, and the earlier run's
-// files this run does not write again.
+// earlier run's files this run does not write again, and any file that
+// turned up under one of its names while it worked.
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
@@ -261,50 +293,100 @@ function stage(plan) {
     dir: target,
     work,
     temp,
+    keep: false,
     file: (name) => path.join(work, name),
     tempFile: (name) => path.join(temp, name),
     finish() {
       fs.rmSync(temp, { recursive: true, force: true });
+      if (!fs.existsSync(target)) {
+        fs.renameSync(work, target);
+        live.delete(state);
+        return { replaced: [], removed: [] };
+      }
+      // What the new files replace, and what an earlier run wrote that this
+      // one does not, is moved aside first; then the new files go in. Any
+      // move that fails puts back what was moved.
+      const old = path.join(work, ".old");
+      fs.mkdirSync(old);
+      const done = [];
+      const move = (from, to, file) => {
+        try {
+          fs.renameSync(from, to);
+        } catch (err) {
+          throw Object.assign(err, { file });
+        }
+        done.push([from, to]);
+      };
       const replaced = [];
       const removed = [];
-      if (!fs.existsSync(target)) fs.renameSync(work, target);
-      else {
+      let emptied = null;
+      try {
+        const coming = [];
         for (const name of [...new Set([...plan.names, ...plan.earlier])]) {
           const from = path.join(work, name);
           const to = path.join(target, name);
           const ours = plan.earlier.has(name);
-          if (fs.existsSync(from)) {
-            if (name === MUSIC && fs.existsSync(to)) {
-              emptyMusic(to);
-              for (const entry of fs.readdirSync(from)) fs.renameSync(path.join(from, entry), path.join(to, entry));
-              fs.rmdirSync(from);
-            } else {
-              if (fs.existsSync(to) && !ours) replaced.push(name);
-              fs.renameSync(from, to);
+          const fresh = fs.existsSync(from);
+          const there = lstat(to);
+          if (name === MUSIC) {
+            // Never through a link, which points outside the folder.
+            if (there && there.isSymbolicLink()) {
+              if (fresh) throw Object.assign(new Error("it is a link, and voiceoverfit does not write through one"), { file: MUSIC });
+              continue;
             }
-          } else if (ours && fs.existsSync(to)) {
-            const isDir = fs.statSync(to).isDirectory();
-            if (name === MUSIC && isDir) {
-              emptyMusic(to);
-              try {
-                fs.rmdirSync(to);
-              } catch {
-                // Files of the user's own stay in it, and so does the folder.
-              }
-              removed.push(name);
-            } else if (name !== MUSIC && !isDir) {
-              fs.rmSync(to, { force: true });
-              removed.push(name);
+            const into = Boolean(there) && there.isDirectory();
+            if (into && (fresh || ours)) {
+              const aside = path.join(old, MUSIC);
+              fs.mkdirSync(aside);
+              const entries = musicfitEntries(to);
+              for (const entry of entries) move(path.join(to, entry), path.join(aside, entry), path.join(MUSIC, entry));
+              if (!fresh) {
+                removed.push(MUSIC);
+                emptied = to;
+              } else if (!ours && entries.length) replaced.push(MUSIC);
             }
+            if (fresh) coming.push({ from, to, file: MUSIC, into });
+            continue;
+          }
+          // A folder under a file's name is not this run's to move.
+          if (there && (fresh || ours) && !(there.isDirectory() && !there.isSymbolicLink())) {
+            move(to, path.join(old, name), name);
+            if (fresh && !ours) replaced.push(name);
+            else if (!fresh) removed.push(name);
+          }
+          if (fresh) coming.push({ from, to, file: name, into: false });
+        }
+        for (const c of coming) {
+          if (c.into) for (const entry of fs.readdirSync(c.from)) move(path.join(c.from, entry), path.join(c.to, entry), path.join(MUSIC, entry));
+          else move(c.from, c.to, c.file);
+        }
+      } catch (err) {
+        const stuck = [];
+        for (const [from, to] of done.reverse()) {
+          try {
+            fs.renameSync(to, from);
+          } catch {
+            stuck.push(to);
           }
         }
-        fs.rmSync(work, { recursive: true, force: true });
+        // What could not be put back is kept, with the work folder.
+        if (stuck.length) state.keep = true;
+        throw moveError(err, plan, stuck.length ? work : null);
       }
+      if (emptied) {
+        try {
+          fs.rmdirSync(emptied);
+        } catch {
+          // Files of the user's own stay in it, and so does the folder.
+        }
+      }
+      fs.rmSync(work, { recursive: true, force: true });
       live.delete(state);
       return { replaced, removed };
     },
     abort() {
       live.delete(state);
+      if (state.keep) return;
       remove(work);
       // Folders made for this run alone go too, when nothing else is in them.
       for (const folder of [...made].reverse()) {

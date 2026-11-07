@@ -21,7 +21,7 @@ node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme
 - `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there, and voice.wav is then as long as it (`--length` is refused).
 - `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`. musicfit runs from PATH, else through `npx musicfit@latest`, which downloads it; `--musicfit` or VOICEOVERFIT_MUSICFIT picks a copy.
 - When the voice is the video's own sound (a screen recording with its narration), that sound is left out of the mix, so the voice is not heard twice.
-- `--out` can be a folder that is there already: a run replaces only its own files, keeps everything else, and is refused before any work when the folder's `music/` holds files that are not musicfit's (with `--music`) or when an input would be written over.
+- `--out` can be a folder that is there already. A run replaces only what an earlier voiceoverfit run wrote there and keeps everything else. It is refused before any work when a file it writes (voice.wav, captions.srt, wave.png and the rest) is there already and no voiceoverfit report there lists it, when the folder's `music/` holds files that are not musicfit's or is a link (with `--music`), or when an input would be written over. Give each run a folder of its own, like `audio/vo`, rather than a project folder such as Remotion's `public/`, and copy what you need from it.
 - `--lufs -14` for social video; the default -16 suits podcasts and most video.
 
 ## Use the result
@@ -61,7 +61,7 @@ It measures loudness, true peak, clipping, the room tone, hum, the longest pause
 - "too few pauses to split it" means the take runs its lines together. Give one file per line, a take with a clear pause between lines, or word times from a speech-to-text model with `--words`.
 - A note that a line starts at a gap of only a few hundredths of a second means the split fell between two words. Listen at that line's start, and pass `--words` if it is off.
 - "N lines in the script, and steps.json has ..." means the counts differ. Start lines with `[n]` to say which step each goes on.
-- "music is not musicfit's", "is a file this run writes" or "is not a voiceoverfit report" means the `--out` folder holds the user's files where the run writes. Pick another folder; never move or delete the user's files to make room.
+- "which this run would write over", "music is not musicfit's", "is a link to", "is a file this run writes" or "is not a voiceoverfit report" means the `--out` folder holds the user's files, or another tool's, where the run writes. Pick another folder; never move or delete the user's files to make room.
 - Lines on steps that start together (a visit and the wait after it) share that moment and play one after the other.
 - Classic filters take out steady noise only. Reverb, other voices and music under the voice stay; a clipped recording stays clipped. Say so rather than promise a clean result.
 - The voice can come from any text-to-speech model or the user's own recording. Never say a voice is cleared for use; voiceoverfit does not check whose voice it is.

@@ -118,7 +118,7 @@ async function cleanVoice(input, options) {
   if (isVideo && options.length !== undefined) throw new Error(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new Error(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
-  const plan = claim(dir, { kind: "clean", inputs: [file, options.words] });
+  const plan = claim(dir, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])], inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];

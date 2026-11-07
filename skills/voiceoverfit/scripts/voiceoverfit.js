@@ -247,13 +247,16 @@ function dryRun(o) {
   const add = (role, p) => p && inputs.push({ role, path: p, exists: exists(p) });
   o.inputs.forEach((p) => add(o.command === "fit" ? "voice" : o.command === "clean" ? "recording" : "track", p));
   let named = null;
+  let noted = false;
   if (o.command === "fit") {
     const { isTimes, readCues } = require("./lib/cues");
     if (!isTimes(o.cues)) {
       add("cues", o.cues);
-      if (exists(o.cues) && !o.video) {
+      if (exists(o.cues)) {
         try {
-          named = readCues(o.cues, { fps: o.fps, ordered: false }).video;
+          const read = readCues(o.cues, { fps: o.fps, ordered: false });
+          if (!o.video) named = read.video;
+          noted = read.cues.some((c) => c.note || c.text);
         } catch {
           // The run says what is wrong with it.
         }
@@ -272,23 +275,31 @@ function dryRun(o) {
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
   let out;
   let writes;
+  // The names the run would write, as far as they can be told without the
+  // sound: a recording given to clean may turn out to be a video.
+  let names;
   if (o.command === "check") {
     out = o.out || path.join(path.dirname(path.resolve(o.inputs[0])), `check-${slug(o.inputs[0])}`);
     writes = ["CHECK.md", "check.json", "wave.png"];
+    names = writes;
   } else if (o.command === "clean") {
     out = o.out || `voiceoverfit-clean-${slug(o.inputs[0])}`;
     writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
+    names = ["voice.wav", "clean.json", "wave.png", "VOICE.md"];
   } else {
     out = o.out || `voiceoverfit-${slug(video || o.inputs[0])}`;
-    writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", "phrases.json, captions.srt and captions.vtt (with a script or step notes)"];
+    const captions = Boolean(o.script) || noted;
+    writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json, captions.srt and captions.vtt"] : [])];
     if (video) writes.push("mix.wav and mix.mp4");
     else if (o.music) writes.push("mix.wav");
     if (o.music) writes.push("music/ (musicfit's fit of the track)");
+    names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
   }
   // The folder as the run would find it: one that cannot be written,
-  // another tool's report there, or music/ with other files in it, is
-  // refused now as it would be then.
-  claim(out, { kind: o.command, music: Boolean(o.music), inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+  // another tool's report there, a file of the user's under a name the run
+  // writes, or music/ with other files in it, is refused now as it would be
+  // then.
+  claim(out, { kind: o.command, music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   const settings = {};
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
   for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length)) settings[k] = o[k];
@@ -351,9 +362,10 @@ function cleanSummary({ dir, result: c, folder }) {
   return lines.join("\n");
 }
 
-function checkSummary({ dir, result: r }) {
+function checkSummary({ dir, result: r, folder }) {
   const lines = [`${r.pass ? "PASS" : "FAIL"} ${r.file}${r.warnings.length ? `, ${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}` : ""}`];
   for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.found}${c.expected && c.status !== "info" ? ` (asked for ${c.expected})` : ""}`);
+  lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/CHECK.md for every check.`);
   return lines.join("\n");
 }
@@ -382,7 +394,7 @@ async function main() {
       const { checkVoice } = require("./lib/voice-check");
       const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : checkSummary({ dir: rel, result: r.result }) + "\n");
+      process.stdout.write(options.json ? asJson(r) : checkSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
       if (!r.pass) process.exitCode = 1;
       return;
     }

@@ -137,7 +137,8 @@ async function fitVoice(inputs, options) {
   const name = videoInfo ? slug(videoFile) : slug(folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
-  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words] });
+  const writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(videoInfo || options.music ? ["mix.wav"] : []), ...(videoInfo ? ["mix.mp4"] : []), ...(plan.lines.some((l) => l.text) ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(options.music ? ["music"] : [])];
+  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words] });
   const clean = options.clean !== false;
   const skip = options.skip || [];
 

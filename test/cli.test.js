@@ -207,12 +207,144 @@ test("a run removes only what an earlier run wrote and it does not write again, 
   assert.match(plain.stdout, /Removed mix\.wav, phrases\.json, captions\.srt, captions\.vtt and musicfit's files in music\/, which an earlier run wrote and this one does not/);
   assert.deepEqual(fs.readdirSync(path.join(out, "music")), ["notes.txt"]);
   assert.deepEqual(fs.readdirSync(out).sort(), ["VOICE.md", "cues.json", "music", "voice.wav", "wave.png"]);
-  // A file of the user's under a name this run writes is replaced, and said.
+  // Files no voiceoverfit report lists any more are not this run's to
+  // replace: it is refused before any work, and they stay.
   fs.unlinkSync(path.join(out, "cues.json"));
   fs.writeFileSync(path.join(out, "VOICE.md"), "my notes\n");
-  const listed = run([voice, "--cues", "0,3,6,9", "--out", out]);
-  assert.equal(listed.status, 0, listed.stderr);
-  assert.match(listed.stdout, /Replaced voice\.wav, wave\.png and VOICE\.md, which were in .*rerun already/);
+  const unlisted = run([voice, "--cues", "0,3,6,9", "--out", out]);
+  assert.equal(unlisted.status, 2, unlisted.stderr);
+  assert.match(unlisted.stderr, /rerun holds voice\.wav, wave\.png and VOICE\.md, which this run would write over, and no voiceoverfit report there lists them/);
+  assert.doesNotMatch(unlisted.stderr, /Reading/);
+  assert.equal(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), "my notes\n");
+});
+
+test("files of the user's or another tool's under the names a run writes are kept, and the run is refused before any work", () => {
+  const voice = take("theirs-take.wav");
+  // A project folder with the user's own captions and voice.
+  const pub = path.join(dir, "pub");
+  fs.mkdirSync(pub, { recursive: true });
+  fs.writeFileSync(path.join(pub, "captions.srt"), "1\n00:00:00,000 --> 00:00:01,000\nMy hand-timed caption\n");
+  fs.writeFileSync(path.join(pub, "voice.wav"), "my own voice\n");
+  fs.writeFileSync(path.join(pub, "logo.png"), "a picture\n");
+  const fit = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--out", pub]);
+  assert.equal(fit.status, 2, fit.stderr);
+  assert.match(fit.stderr, /pub holds voice\.wav and captions\.srt, which this run would write over, and no voiceoverfit report there lists them\. Move them, or give the run a folder of its own with --out/);
+  assert.doesNotMatch(fit.stderr, /Reading/);
+  assert.match(fs.readFileSync(path.join(pub, "captions.srt"), "utf8"), /My hand-timed caption/);
+  assert.equal(fs.readFileSync(path.join(pub, "voice.wav"), "utf8"), "my own voice\n");
+  // The same in a dry run.
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--out", pub, "--dry-run"]).status, 2);
+  // Without a script the run writes no captions, so only the voice is in the way.
+  assert.match(run([voice, "--cues", "0,3,6,9", "--out", pub]).stderr, /pub holds voice\.wav, which this run would write over/);
+  // launch-film check's folder: clean would write its own wave.png there.
+  const film = path.join(dir, "film vo", "check");
+  fs.mkdirSync(film, { recursive: true });
+  for (const [name, body] of [["CHECK.md", "# film.mp4: PASS\n"], ["check.json", JSON.stringify({ launchFilm: "0.2.0", pass: true })], ["sheet.png", "sheet"], ["wave.png", "launch-film's wave"]]) fs.writeFileSync(path.join(film, name), body);
+  const clean = run(["clean", voice, "--out", film]);
+  assert.equal(clean.status, 2, clean.stderr);
+  assert.match(clean.stderr, /holds wave\.png, which this run would write over/);
+  assert.equal(fs.readFileSync(path.join(film, "wave.png"), "utf8"), "launch-film's wave");
+  // A folder with the user's own checklist and picture.
+  const notes = path.join(dir, "notes");
+  fs.mkdirSync(notes, { recursive: true });
+  fs.writeFileSync(path.join(notes, "CHECK.md"), "my checklist\n");
+  fs.writeFileSync(path.join(notes, "wave.png"), "my picture\n");
+  const check = run(["check", voice, "--out", notes]);
+  assert.equal(check.status, 2, check.stderr);
+  assert.match(check.stderr, /notes holds CHECK\.md and wave\.png, which this run would write over/);
+  assert.equal(fs.readFileSync(path.join(notes, "CHECK.md"), "utf8"), "my checklist\n");
+  // music/ holding a musicfit run of the user's own, which no fit wrote.
+  const own = path.join(dir, "own-music");
+  fs.mkdirSync(path.join(own, "music"), { recursive: true });
+  const track = path.join(dir, "own-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", track]);
+  const direct = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, track, "--length", "30", "--voice", voice, "--fps", "30", "--out", path.join(own, "music")], { encoding: "utf8" });
+  assert.equal(direct.status, 0, direct.stderr);
+  const before = fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8");
+  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", own]);
+  assert.equal(music.status, 2, music.stderr);
+  assert.match(music.stderr, /own-music holds musicfit's files in music\/, which this run would write over, and no voiceoverfit report there lists them/);
+  assert.equal(fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8"), before);
+});
+
+test("a music/ that is a link is never written through, with the music or without it", () => {
+  const voice = take("link-take.wav");
+  const track = path.join(dir, "link-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", track]);
+  // Another musicfit result, outside the output folder.
+  const shared = path.join(dir, "shared-music");
+  const made = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, track, "--length", "12", "--voice", voice, "--fps", "30", "--out", shared], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const snapshot = () => Object.fromEntries(fs.readdirSync(shared).sort().map((n) => [n, fs.readFileSync(path.join(shared, n)).toString("base64")]));
+  const before = snapshot();
+  // A fit with the music into a folder whose music/ is that link.
+  const p3 = path.join(dir, "p3");
+  fs.mkdirSync(p3, { recursive: true });
+  fs.symlinkSync(shared, path.join(p3, "music"));
+  const linked = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", p3]);
+  assert.equal(linked.status, 2, linked.stderr);
+  assert.match(linked.stderr, /p3\/music is a link to .*shared-music, and this run puts musicfit's fit of the track in music\/\. voiceoverfit does not write through a link/);
+  assert.deepEqual(snapshot(), before);
+  // An earlier fit's music/, put back as a link: a fit without the music
+  // removes the earlier run's other files and leaves the link and what it
+  // points to as they are.
+  const p4 = path.join(dir, "p4");
+  const first = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", p4]);
+  assert.equal(first.status, 0, first.stderr);
+  fs.rmSync(path.join(p4, "music"), { recursive: true });
+  fs.symlinkSync(shared, path.join(p4, "music"));
+  const plain = run([voice, "--cues", "0,3,6,9", "--out", p4]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Removed mix\.wav, which an earlier run wrote/);
+  assert.doesNotMatch(plain.stdout, /music/);
+  assert.ok(fs.lstatSync(path.join(p4, "music")).isSymbolicLink());
+  assert.deepEqual(snapshot(), before);
+});
+
+test("a file held open while the new files go in leaves the folder as it was", () => {
+  const out = require("../skills/voiceoverfit/scripts/lib/out");
+  const folder = path.join(dir, "held");
+  fs.mkdirSync(folder, { recursive: true });
+  const earlier = { "voice.wav": "old voice", "mix.wav": "old mix", "mix.mp4": "old video", "captions.srt": "old captions", "VOICE.md": "old notes", "wave.png": "old wave" };
+  for (const [name, body] of Object.entries(earlier)) fs.writeFileSync(path.join(folder, name), body);
+  fs.writeFileSync(path.join(folder, "cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "captions.srt", "wave.png", "VOICE.md"] }));
+  const listing = () => Object.fromEntries(fs.readdirSync(folder).sort().map((n) => [n, fs.readFileSync(path.join(folder, n), "utf8")]));
+  const before = listing();
+  const plan = out.claim(folder, { kind: "fit", writes: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "wave.png", "VOICE.md"] });
+  const work = out.stage(plan);
+  for (const name of ["voice.wav", "mix.wav", "mix.mp4", "wave.png", "VOICE.md"]) fs.writeFileSync(work.file(name), `new ${name}`);
+  fs.writeFileSync(work.file("cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav"] }));
+  // A player holds mix.mp4 open, as Windows refuses to rename such a file.
+  const held = path.join(folder, "mix.mp4");
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (path.resolve(String(from)) === held || path.resolve(String(to)) === held) throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}'`), { code: "EBUSY" });
+    return rename(from, to);
+  };
+  try {
+    assert.throws(() => work.finish(), /Could not move the new files into .*held: .*mix\.mp4 is held open by another program, or may not be changed \(EBUSY\)\. .*held is as it was; close the file and run again/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  work.abort();
+  assert.deepEqual(listing(), before);
+  assert.deepEqual(fs.readdirSync(folder).filter((n) => n.startsWith(".voiceoverfit-")), []);
+  // A new file that cannot go in once the old ones are aside: all of them go back.
+  const again = out.stage(out.claim(folder, { kind: "fit", writes: ["voice.wav", "cues.json", "wave.png", "VOICE.md"] }));
+  for (const name of ["voice.wav", "wave.png", "VOICE.md"]) fs.writeFileSync(again.file(name), `new ${name}`);
+  fs.writeFileSync(again.file("cues.json"), "{}");
+  const wave = path.join(folder, "wave.png");
+  fs.renameSync = (from, to) => {
+    if (path.resolve(String(to)) === wave && path.dirname(path.resolve(String(from))) === again.work) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return rename(from, to);
+  };
+  try {
+    assert.throws(() => again.finish(), /wave\.png is held open by another program, or may not be changed \(EPERM\)/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  again.abort();
+  assert.deepEqual(listing(), before);
 });
 
 test("clean, fit and check each keep to a folder of their own, and another tool's report is never replaced", () => {
