@@ -211,7 +211,7 @@ async function fitVoice(inputs, options) {
     // Captions from the script.
     let caps = null;
     if (placed.some((l) => l.text)) {
-      caps = build(placed);
+      caps = build(placed, { end: seconds });
       fs.writeFileSync(out.file("captions.srt"), srt(caps.captions));
       fs.writeFileSync(out.file("captions.vtt"), vtt(caps.captions));
       const frame = (t) => Math.round(r3(t) * fps);

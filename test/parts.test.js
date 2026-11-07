@@ -152,6 +152,85 @@ test("cuts join with a crossfade and shorten the sound by what they remove; paus
   assert.deepEqual(m.ranges, [{ first: 0, last: 2 }, { first: 3, last: 3 }]);
 });
 
+test("a line breaks into phrases only where a sentence ends, so numbers, times, names and URLs stay whole", () => {
+  assert.deepEqual(phrases("Version 2.5 costs 9.99 a month. Doors open at 10:30, so be early."), ["Version 2.5 costs 9.99 a month.", "Doors open at 10:30, so be early."]);
+  assert.deepEqual(phrases("Visit makersmcp.com at 10:30 with Node.js 22.5 installed."), ["Visit makersmcp.com at 10:30 with Node.js 22.5 installed."]);
+  assert.deepEqual(phrases('Mr. Smith said "Stop." Then he left! Really?! J. R. Tolkien wrote it.'), ['Mr. Smith said "Stop."', "Then he left!", "Really?!", "J. R. Tolkien wrote it."]);
+  assert.deepEqual(phrases("これはペンです。「はい。」そうですか？はい"), ["これはペンです。", "「はい。」", "そうですか？", "はい"]);
+});
+
+test("a script line loses its markup and directions, and keeps identifiers, arithmetic and bracketed names", () => {
+  const { plainText } = require(path.join(lib, "cues"));
+  const cases = {
+    "Set my_var_name to 2 * 3 * 4.": "Set my_var_name to 2 * 3 * 4.",
+    "Open file_one and file_two.": "Open file_one and file_two.",
+    "Click [Save] to keep it.": "Click [Save] to keep it.",
+    "Try the [beta] menu now.": "Try the [beta] menu now.",
+    'Welcome <break time="1.0s" /> to the board.': "Welcome to the board.",
+    '<speak>Hello <emphasis level="strong">there</emphasis>!</speak>': "Hello there!",
+    'Say <sub alias="World Wide Web">WWW</sub>.': "Say WWW.",
+    "Press <Enter> to save it": "Press <Enter> to save it",
+    "_really_ good and *very* **fine**, in `code`": "really good and very fine, in code",
+    "[laughs] Okay [2s] then [pause]": "Okay then",
+  };
+  for (const [line, said] of Object.entries(cases)) assert.equal(plainText(line), said, line);
+});
+
+test("captions keep < > & and an arrow as text in SRT and WebVTT, and read back so in ffmpeg", () => {
+  const { spawnSync } = require("node:child_process");
+  const caps = [
+    { start: 0, end: 2, lines: ["Press <Enter> to save it"] },
+    { start: 2.5, end: 4, lines: ["Then open Settings --> Privacy"] },
+    { start: 5, end: 6, lines: ["The last line & more"] },
+  ];
+  const vttFile = write("escape.vtt", vtt(caps));
+  const srtFile = write("escape.srt", srt(caps));
+  assert.doesNotMatch(fs.readFileSync(vttFile, "utf8").split("\n").filter((l) => !/-->.*\d$/.test(l)).join("\n"), /-->|<Enter>/);
+  const back = (file) => spawnSync("ffmpeg", ["-v", "error", "-i", file, "-f", "srt", "-"], { encoding: "utf8" }).stdout;
+  const fromVtt = back(vttFile);
+  for (const text of ["Press <Enter> to save it", "Then open Settings --> Privacy", "The last line & more"]) assert.ok(fromVtt.includes(text), `${text} in ${fromVtt}`);
+  const fromSrt = back(srtFile);
+  assert.equal((fromSrt.match(/ --> /g) || []).length, 3, "three cues and no more");
+  assert.ok(fromSrt.includes("Press \u2039Enter\u203a to save it") && fromSrt.includes("Settings \u2192 Privacy"), fromSrt);
+});
+
+test("no caption line passes 42 characters, however long the phrase", () => {
+  const { chunks } = require(path.join(lib, "captions"));
+  const long = "This sentence keeps going without any punctuation at all so that the captions have to be split somewhere in the middle of it and then again later on as well";
+  for (const c of chunks(long)) for (const l of wrap(c)) assert.ok(width(l) <= 42, l);
+  const words = "the a card board team owner ready now place it in configuration responsibilities teams to of and with".split(" ");
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let k = 0; k < 3000; k++) {
+    const text = Array.from({ length: 3 + Math.floor(rnd() * 40) }, () => words[Math.floor(rnd() * words.length)]).join(" ");
+    for (const p of phrases(text)) for (const c of chunks(p)) for (const l of wrap(c)) assert.ok(width(l) <= 42, `${l} (${width(l)})`);
+  }
+});
+
+test("one long line is timed quickly, and a long take with few lines splits", () => {
+  const { byPauses } = require(path.join(lib, "split"));
+  // Twenty minutes of one line, a pause every 1.8 s and a sentence every 6 s.
+  const pauses = [];
+  for (let t = 1.8; t < 1200 - 1; t += 1.8) pauses.push({ from: t, to: t + 0.3 });
+  const text = Array.from({ length: 200 }, (_, i) => `Sentence number ${i} goes here.`).join(" ");
+  const begun = Date.now();
+  const { phrases: ph } = build([{ n: 1, text, start: 0, end: 1200, head: 0, pauses }]);
+  assert.ok(Date.now() - begun < 5000, `took ${Date.now() - begun} ms`);
+  assert.equal(ph.length, 200);
+  for (let i = 1; i < ph.length; i++) assert.ok(ph[i].start >= ph[i - 1].end - 1e-9);
+  // 343 pauses in a six minute take, cut into two lines.
+  const levels = new Float32Array(36000).fill(-30);
+  for (let k = 0; k < 343; k++) {
+    // Pause 200 is the longest, so a split with no script cuts there.
+    const at = 100 + k * 104;
+    for (let i = at; i < at + (k === 200 ? 90 : 20); i++) levels[i] = -90;
+  }
+  const s = byPauses(levels, 2, null);
+  assert.ok(s, "the take splits");
+  assert.equal(s.cuts.length, 1);
+  assert.ok(Math.abs(s.cuts[0].from - (100 + 200 * 104) * 0.01) < 0.1, JSON.stringify(s.cuts[0]));
+});
+
 test("the walk up to a folder that is there stops at a drive or share that is not", () => {
   const { nearest } = require(path.join(lib, "out"));
   assert.throws(() => nearest("Z:\\vo\\take", { p: path.win32, exists: () => false }), /Z:\\ is not there/);

@@ -30,6 +30,52 @@ function candidates(levels) {
   return { sp, pauses: sp.pauses };
 }
 
+// Picks K of P pauses, in order, to cut at, by dynamic programming. first(j)
+// is the cost of the part that ends at pause j, between(k, i, j) that of
+// part k from pause i to pause j, and last(j) that of the part after pause
+// j. A part holds at most `window` pauses, which keeps a long take with many
+// lines quick; when no choice fits in that, the window doubles until one
+// does, so a long line is never what stops a split. Returns the pauses
+// chosen, or null when there are fewer than K.
+function choose(P, K, { first, between, last }) {
+  if (K < 1 || P < K) return null;
+  // Every choice is tried when that is quick.
+  let window = K * P * P <= 4e7 ? P : Math.min(P, Math.max(80, Math.ceil((4 * P) / (K + 1))));
+  for (;;) {
+    const best = Array.from({ length: K }, () => new Float64Array(P).fill(Infinity));
+    const from = Array.from({ length: K }, () => new Int32Array(P).fill(-1));
+    for (let j = 0; j < Math.min(P, window); j++) best[0][j] = first(j);
+    for (let k = 1; k < K; k++) {
+      for (let j = k; j < P; j++) {
+        for (let i = Math.max(k - 1, j - window); i < j; i++) {
+          if (!Number.isFinite(best[k - 1][i])) continue;
+          const cost = best[k - 1][i] + between(k, i, j);
+          if (cost < best[k][j]) {
+            best[k][j] = cost;
+            from[k][j] = i;
+          }
+        }
+      }
+    }
+    let lastCut = -1;
+    let lowest = Infinity;
+    for (let j = Math.max(K - 1, P - window); j < P; j++) {
+      const cost = best[K - 1][j] + last(j);
+      if (cost < lowest) {
+        lowest = cost;
+        lastCut = j;
+      }
+    }
+    if (lastCut >= 0) {
+      const chosen = [lastCut];
+      for (let k = K - 1; k > 0; k--) chosen.unshift(from[k][chosen[0]]);
+      return chosen;
+    }
+    if (window >= P) return null;
+    window = Math.min(P, window * 2);
+  }
+}
+
 // Picks count - 1 pauses. Returns { cuts: [pause], parts: [{ from, to }] }
 // where parts are the stretches of speech each line gets.
 function byPauses(levels, count, texts = null) {
@@ -56,37 +102,13 @@ function byPauses(levels, count, texts = null) {
     const e = shares[i] / totalShare;
     return 6 * Math.log(d / e) ** 2;
   };
-  // best[k][j]: lowest cost with the k-th cut at pause j. A line holds at
-  // most WINDOW pauses, which keeps a long take quick.
-  const WINDOW = 80;
   const K = count - 1;
-  const best = Array.from({ length: K }, () => new Float64Array(P).fill(Infinity));
-  const from = Array.from({ length: K }, () => new Int32Array(P).fill(-1));
-  for (let j = 0; j < Math.min(P, WINDOW); j++) best[0][j] = partCost(0, before[j]) - bonus[j];
-  for (let k = 1; k < K; k++) {
-    for (let j = k; j < P; j++) {
-      for (let i = Math.max(k - 1, j - WINDOW); i < j; i++) {
-        if (!Number.isFinite(best[k - 1][i])) continue;
-        const cost = best[k - 1][i] + partCost(k, before[j] - before[i]) - bonus[j];
-        if (cost < best[k][j]) {
-          best[k][j] = cost;
-          from[k][j] = i;
-        }
-      }
-    }
-  }
-  let last = -1;
-  let lowest = Infinity;
-  for (let j = Math.max(K - 1, P - WINDOW); j < P; j++) {
-    const cost = best[K - 1][j] + partCost(K, speechTotal - before[j]);
-    if (cost < lowest) {
-      lowest = cost;
-      last = j;
-    }
-  }
-  if (last < 0) return null;
-  const chosen = [last];
-  for (let k = K - 1; k > 0; k--) chosen.unshift(from[k][chosen[0]]);
+  const chosen = choose(P, K, {
+    first: (j) => partCost(0, before[j]) - bonus[j],
+    between: (k, i, j) => partCost(k, before[j] - before[i]) - bonus[j],
+    last: (j) => partCost(K, speechTotal - before[j]),
+  });
+  if (!chosen) return null;
   const cuts = chosen.map((j) => pauses[j]);
   const parts = [];
   let a = start;
@@ -170,4 +192,4 @@ function byWords(words, texts) {
   return { ranges, matched, of: n };
 }
 
-module.exports = { byPauses, byWords, weight };
+module.exports = { byPauses, byWords, weight, choose };

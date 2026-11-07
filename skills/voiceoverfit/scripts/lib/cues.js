@@ -139,13 +139,25 @@ function joined(cues) {
 
 const TAG = /^\[\s*(?:#|step\s+|scene\s+|clip\s+|cue\s+)?(\d{1,4})\s*\]\s*/i;
 
-// Markdown down to the words that are said and shown.
+// SSML a text-to-speech script may carry: the tags go, the words inside stay.
+const SSML = /<\/?(?:speak|break|prosody|emphasis|say-as|phoneme|sub|voice|audio|mark|p|s|lang|w|par|seq|media|desc|amazon:[\w-]+|mstts:[\w-]+)(?:\s[^<>]*)?\/?>/gi;
+// A direction in square brackets, for the reader or a text-to-speech model,
+// is not said: [pause], [laughs], [whispers], [2s], [SFX: door].
+const DIRECTION = /^(?:(?:long |short )?pause|beat|breath|breathes|inhales|exhales|laughs?|laughing|chuckles?|giggles?|sighs?|whispers?|whispering|shouts?|shouting|clears throat|coughs?|gasps?|sniffs?|cries|crying|sobs?|sarcastic(?:ally)?|excited(?:ly)?|happy|sad|angry|curious|nervous|calm|serious|cheerful|silence|applause|(?:music|sfx|sound)\b.*|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?|ms))$/i;
+
+// Markdown and markup down to the words that are said and shown: links keep
+// their text, images and directions go, and * and _ mark emphasis only at
+// the edges of words, so my_var_name and 2 * 3 stay as they are.
 function plainText(line) {
   return line
+    .replace(SSML, "\u0000")
+    .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
+    .replace(/\s*\u0000\s*/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[[^\]]*\]/g, " ")
-    .replace(/(\*\*|__|\*|_|`)(.+?)\1/g, "$2")
+    .replace(/\[([^\]]*)\]/g, (all, inside) => (DIRECTION.test(inside.trim()) || !inside.trim() ? " " : all))
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?![\p{L}\p{N}])/gu, "$2")
     .replace(/\s+/g, " ")
     .trim();
 }

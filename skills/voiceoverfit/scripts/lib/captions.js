@@ -7,7 +7,7 @@
 // lines of 42 characters. Word times inside a phrase are estimated from
 // the length of each word, and marked so.
 
-const { weight } = require("./split");
+const { weight, choose } = require("./split");
 
 const MAX_LINE = 42;
 const MAX_CAPTION = 2 * MAX_LINE;
@@ -36,48 +36,76 @@ function pieces(text) {
   return out.filter((p) => p.length);
 }
 
-// Phrases of a line: split after . ! ? ; : and their CJK forms, and after
-// commas when the text would not fit one caption.
-function phrases(text) {
-  const parts = text.split(/(?<=[.!?;:。！？；：…])\s*/u).map((s) => s.trim()).filter(Boolean);
+// Words a period follows without ending the sentence.
+const ABBREVIATIONS = new Set(["mr", "mrs", "ms", "dr", "prof", "st", "vs", "e.g", "i.e", "cf"]);
+// After . ! ? ; : and an ellipsis a sentence ends only where a space comes
+// next (so 2.5, 10:30, acme.example and Node.js stay whole); after the CJK
+// marks, which take no space, it ends right there. Closing quotes and
+// brackets stay with the sentence they close.
+const ENDS = /(?<=[.!?;:\u2026]["'\u201d\u2019\u00bb)\]]*)\s+|(?<=[\u3002\uff01\uff1f\uff1b\uff1a][\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"]*)(?![\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"\u3002\uff01\uff1f\uff1b\uff1a])\s*/gu;
+
+function sentences(text) {
   const out = [];
-  for (const part of parts) {
+  let from = 0;
+  for (const m of text.matchAll(ENDS)) {
+    const piece = text.slice(from, m.index);
+    // Mr. Smith, e.g. this, J. R. Tolkien: not the end of a sentence.
+    const word = /([\p{L}.]+)\.["'\u201d\u2019\u00bb)\]]*$/u.exec(piece);
+    if (word && (ABBREVIATIONS.has(word[1].toLowerCase()) || /^\p{Lu}$/u.test(word[1]))) continue;
+    out.push(piece);
+    from = m.index + m[0].length;
+  }
+  out.push(text.slice(from));
+  return out.map((p) => p.trim()).filter(Boolean);
+}
+
+// Phrases of a line: its sentences, each split again after commas when it
+// would not fit one caption.
+function phrases(text) {
+  const out = [];
+  for (const part of sentences(text)) {
     if (width(part) <= MAX_CAPTION) {
       out.push(part);
       continue;
     }
-    const clauses = part.split(/(?<=[,、，])\s*/u).map((s) => s.trim()).filter(Boolean);
+    const clauses = part.split(/(?<=[,\u3001\uff0c])\s*/u).map((s) => s.trim()).filter(Boolean);
     let current = "";
     for (const c of clauses) {
       if (current && width(current) + 1 + width(c) > MAX_CAPTION) {
         out.push(current);
         current = c;
-      } else current = current ? `${current}${/[、，]$/u.test(current) ? "" : " "}${c}` : c;
+      } else current = current ? `${current}${/[\u3001\uff0c]$/u.test(current) ? "" : " "}${c}` : c;
     }
     if (current) out.push(current);
   }
   return out;
 }
 
-// Text no wider than MAX_CAPTION in chunks of about the same width.
+// Whether a caption's text goes on at most two lines of MAX_LINE.
+const fits = (text) => wrap(text).every((l) => width(l) <= MAX_LINE);
+
+// Text in chunks of about the same width, each on at most two lines of
+// MAX_LINE. Only a word wider than a line can make one wider.
 function chunks(text) {
-  if (width(text) <= MAX_CAPTION) return [text];
+  if (width(text) <= MAX_CAPTION && fits(text)) return [text];
   const ps = pieces(text);
   const n = Math.ceil(width(text) / MAX_CAPTION);
-  const target = width(text) / n;
+  const target = Math.min(MAX_CAPTION, (width(text) / n) * 1.15);
   const out = [];
   let current = "";
   for (const p of ps) {
-    if (current && width(current + p) > target * 1.15 && out.length < n - 1) {
+    const next = current + p;
+    if (current.trim() && (width(next.trim()) > target || !fits(next.trim()))) {
       out.push(current.trim());
       current = p;
-    } else current += p;
+    } else current = next;
   }
   if (current.trim()) out.push(current.trim());
   return out;
 }
 
-// One caption's text on one line, or two of about the same width.
+// One caption's text on one line, or two of about the same width, each
+// within MAX_LINE when the words allow it.
 function wrap(text) {
   if (width(text) <= MAX_LINE) return [text];
   const ps = pieces(text);
@@ -87,8 +115,9 @@ function wrap(text) {
     left += ps[i];
     const right = ps.slice(i + 1).join("");
     const worst = Math.max(width(left.trim()), width(right.trim()));
-    // A break after punctuation reads better; a little width is worth it.
-    const score = worst - (/[,.;:!?、。]\s*$/u.test(left) ? 4 : 0);
+    // A break after punctuation reads better; a little width is worth it,
+    // a line past MAX_LINE is not.
+    const score = worst + Math.max(0, worst - MAX_LINE) * 100 - (/[,.;:!?\u3001\u3002]\s*$/u.test(left) ? 4 : 0);
     if (!best || score < best.score) best = { score, lines: [left.trim(), right.trim()] };
   }
   return best ? best.lines : [text];
@@ -104,39 +133,25 @@ function timePhrases(line, texts) {
   const shares = texts.map(weight);
   const total = shares.reduce((s, x) => s + x, 0);
   if (pauses.length >= texts.length - 1) {
-    // Dynamic programming over the pauses, as in split.js.
-    const spoken = (a, b) => Math.max(0.01, b - a - pauses.filter((p) => p.from >= a && p.to <= b).reduce((s, p) => s + p.to - p.from, 0));
-    const speechTotal = spoken(start, end);
-    const K = texts.length - 1;
+    // The speech before each pause (pauses left out), so the speech between
+    // two pauses is a difference, as in split.js.
     const P = pauses.length;
+    const before = new Float64Array(P);
+    let paused = 0;
+    for (let j = 0; j < P; j++) {
+      before[j] = pauses[j].from - start - paused;
+      paused += pauses[j].to - pauses[j].from;
+    }
+    const speechTotal = Math.max(0.01, end - start - paused);
     const bonus = pauses.map((p) => Math.log(1 + (p.to - p.from) / 0.12));
-    const cost = (i, a, b) => 6 * Math.log(spoken(a, b) / speechTotal / (shares[i] / total)) ** 2;
-    const best = Array.from({ length: K }, () => new Float64Array(P).fill(Infinity));
-    const from = Array.from({ length: K }, () => new Int32Array(P).fill(-1));
-    for (let j = 0; j < P; j++) best[0][j] = cost(0, start, pauses[j].from) - bonus[j];
-    for (let k = 1; k < K; k++) {
-      for (let j = k; j < P; j++) {
-        for (let i = k - 1; i < j; i++) {
-          const c = best[k - 1][i] + cost(k, pauses[i].to, pauses[j].from) - bonus[j];
-          if (c < best[k][j]) {
-            best[k][j] = c;
-            from[k][j] = i;
-          }
-        }
-      }
-    }
-    let last = -1;
-    let lowest = Infinity;
-    for (let j = K - 1; j < P; j++) {
-      const c = best[K - 1][j] + cost(K, pauses[j].to, end);
-      if (c < lowest) {
-        lowest = c;
-        last = j;
-      }
-    }
-    if (last >= 0) {
-      const chosen = [last];
-      for (let k = K - 1; k > 0; k--) chosen.unshift(from[k][chosen[0]]);
+    const cost = (i, spoken) => 6 * Math.log(Math.max(0.01, spoken) / speechTotal / (shares[i] / total)) ** 2;
+    const K = texts.length - 1;
+    const chosen = choose(P, K, {
+      first: (j) => cost(0, before[j]) - bonus[j],
+      between: (k, i, j) => cost(k, before[j] - before[i]) - bonus[j],
+      last: (j) => cost(K, speechTotal - before[j]),
+    });
+    if (chosen) {
       const out = [];
       let a = start;
       for (const j of chosen) {
@@ -173,8 +188,9 @@ function wordTimes(text, from, to) {
   });
 }
 
-// Every phrase of every placed line, and the captions made from them.
-function build(placed) {
+// Every phrase of every placed line, and the captions made from them. No
+// caption runs past `end`, the end of the timeline.
+function build(placed, { end = Infinity } = {}) {
   const phraseList = [];
   for (const line of placed) {
     if (!line.text) continue;
@@ -195,14 +211,15 @@ function build(placed) {
     });
   }
   // Each caption stays a moment after its words, and long enough to read,
-  // without running into the next.
+  // without running into the next or past the end. One that would start
+  // at the very end is not shown at all; its words were cut off there.
   for (let i = 0; i < captions.length; i++) {
     const c = captions[i];
     const next = i + 1 < captions.length ? captions[i + 1].start - 0.04 : Infinity;
-    c.end = Math.min(next, Math.max(c.end + HOLD, c.start + MIN_SHOW));
-    if (c.end <= c.start) c.end = Math.min(next, c.start + 0.3);
+    c.end = Math.min(next, end, Math.max(c.end + HOLD, c.start + MIN_SHOW));
+    if (c.end <= c.start) c.end = Math.min(next, end, c.start + 0.3);
   }
-  return { phrases: phraseList, captions };
+  return { phrases: phraseList.filter((p) => p.start < end - 0.05), captions: captions.filter((c) => c.end > c.start + 0.05) };
 }
 
 function stamp(t, comma) {
@@ -214,12 +231,24 @@ function stamp(t, comma) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}${comma ? "," : "."}${String(r).padStart(3, "0")}`;
 }
 
+// SRT has no escapes and its players read <i> and the like as tags, so a
+// tag-like run keeps its text in angle quotes, and an arrow in the text
+// cannot pass for a timing line.
+function srtText(text) {
+  return text.replace(/<([^<>]*)>/g, "\u2039$1\u203a").replace(/-->/g, "\u2192");
+}
+
+// WebVTT reads & and < as markup; escaped, --> is safe too.
+function vttText(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 function srt(captions) {
-  return captions.map((c, i) => `${i + 1}\n${stamp(c.start, true)} --> ${stamp(c.end, true)}\n${c.lines.join("\n")}\n`).join("\n");
+  return captions.map((c, i) => `${i + 1}\n${stamp(c.start, true)} --> ${stamp(c.end, true)}\n${c.lines.map(srtText).join("\n")}\n`).join("\n");
 }
 
 function vtt(captions) {
-  return `WEBVTT\n\n${captions.map((c) => `${stamp(c.start, false)} --> ${stamp(c.end, false)}\n${c.lines.join("\n")}\n`).join("\n")}`;
+  return `WEBVTT\n\n${captions.map((c) => `${stamp(c.start, false)} --> ${stamp(c.end, false)}\n${c.lines.map(vttText).join("\n")}\n`).join("\n")}`;
 }
 
-module.exports = { build, srt, vtt, phrases, chunks, wrap, width, wordTimes, timePhrases, stamp, MAX_LINE };
+module.exports = { build, srt, vtt, phrases, sentences, chunks, wrap, width, wordTimes, timePhrases, stamp, MAX_LINE };
