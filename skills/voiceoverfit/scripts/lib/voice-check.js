@@ -91,10 +91,15 @@ function checkDir(file) {
 }
 
 // A name as it can be typed in a shell: as it is when it holds nothing a
-// shell reads, else in quotes.
-function shellArg(name) {
+// shell reads, else in quotes. On Windows in double quotes, which cmd.exe
+// and PowerShell both take (cmd.exe passes single quotes on as part of the
+// name), and a Windows name holds no double quote. Elsewhere in double
+// quotes too while no character in it means something there, a backslash
+// included unless it comes before one that does, else in single quotes.
+function shellArg(name, { platform = process.platform } = {}) {
   if (/^[\p{L}\p{N}_@%+=:,./-]+$/u.test(name)) return name;
-  if (!/["$`\\!]/.test(name)) return `"${name}"`;
+  if (platform === "win32") return `"${name}"`;
+  if (!/["$`!]/.test(name) && !/\\(?=[\\$`"\n]|$)/.test(name)) return `"${name}"`;
   return `'${name.replace(/'/g, "'\\''")}'`;
 }
 

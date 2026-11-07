@@ -219,6 +219,24 @@ test("CHECK.md's commands work as typed: a name with a space is quoted, the file
   assert.match(cm, /`voiceoverfit clean "es take\.wav" --lufs -20`/);
 });
 
+test("CHECK.md quotes a name for the shell it is typed in: in double quotes on Windows, where cmd.exe passes single quotes on, and elsewhere as a POSIX shell reads it back", () => {
+  const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  // Windows: double quotes, which cmd.exe and PowerShell both take.
+  assert.equal(shellArg("audio\\take.wav", { platform: "win32" }), '"audio\\take.wav"');
+  assert.equal(shellArg("C:\\Users\\me\\take.wav", { platform: "win32" }), '"C:\\Users\\me\\take.wav"');
+  assert.equal(shellArg("my take.wav", { platform: "win32" }), '"my take.wav"');
+  assert.equal(shellArg("take.wav", { platform: "win32" }), "take.wav");
+  // Elsewhere each comes back from the shell as it was.
+  const { spawnSync } = require("node:child_process");
+  for (const name of ["audio\\take.wav", "a\\\\b.wav", "end\\", "my take $(touch NOPE).wav", "it's.wav", "say \"hi\".wav", "wow!.wav", "plain.wav"]) {
+    const quoted = shellArg(name, { platform: "linux" });
+    const r = spawnSync("sh", ["-c", `printf %s ${quoted}`], { encoding: "utf8", cwd: dir });
+    assert.equal(r.stdout, name, `${name} as ${quoted}`);
+  }
+  assert.equal(shellArg("audio\\take.wav", { platform: "linux" }), '"audio\\take.wav"');
+  assert.ok(!fs.existsSync(path.join(dir, "NOPE")));
+});
+
 test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next check still holds its gaps as the timeline's, and a clean that cuts it says it moved", () => {
   const voice = take("marked-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
   const fit = path.join(dir, "marked-fit");
