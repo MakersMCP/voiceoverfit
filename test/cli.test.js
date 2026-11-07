@@ -162,9 +162,16 @@ test("without ffmpeg it says how to get it", () => {
 test("a file that is not sound, a video with no sound and a missing file get a clear error", () => {
   const text = path.join(dir, "notes.txt");
   fs.writeFileSync(text, "not a recording\n");
-  const a = run(["clean", text]);
-  assert.equal(a.status, 1);
-  assert.match(a.stderr, /Cannot read notes\.txt|has no sound/);
+  // A file ffmpeg cannot read at all, given as the voice, the recording, the
+  // track or the video, is a wrong argument, in the run and the dry run.
+  const voice = take("not-sound-voice.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  for (const args of [["clean", text], ["check", text], [text, "--cues", "0,3"], [voice, "--cues", "0,3", "--video", text]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const a = run([...args, ...dry]);
+      assert.equal(a.status, 2, `${[...args, ...dry].join(" ")}: ${a.stderr}`);
+      assert.match(a.stderr, /Cannot read notes\.txt: ffmpeg does not know this format, or the file is damaged/);
+    }
+  }
   const film = path.join(dir, "silent-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-c:v", "mpeg4", film]);
   const b = run(["check", film]);

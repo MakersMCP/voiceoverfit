@@ -188,12 +188,17 @@ function ffmpegStream(args) {
 
 // A clear reason when ffmpeg cannot read a file at all. An option the
 // ffmpeg does not know is its own error, never the file's (see refusal).
-function readError(file, said) {
+// With `given`, the file is one the command line names, read for the first
+// time (probe): one that cannot be read at all is a wrong argument, as one
+// that is not there is. A file that turns out to be damaged only once its
+// sound is decoded is a failed run.
+function readError(file, said, { given = false } = {}) {
   const name = path.basename(file);
+  const As = given ? ArgumentError : Error;
   if (REFUSED.test(said)) return null;
-  if (/No such file|does not exist/i.test(said)) return new Error(`Cannot read ${file}: no such file`);
-  if (/Permission denied/i.test(said)) return new Error(`Cannot read ${file}: permission denied`);
-  if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new Error(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
+  if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
+  if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
+  if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new As(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
   if (/matches no streams|does not contain any stream|Output file .*does not contain/i.test(said)) return new ArgumentError(`${name} has no sound`);
   return null;
 }
@@ -218,7 +223,7 @@ async function probe(file) {
     raw = JSON.parse(stdout.toString("utf8") || "{}");
   } catch (err) {
     if (/needs ffprobe/.test(err.message) || err.refused) throw err;
-    throw readError(file, err.stderr || err.message) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
+    throw readError(file, err.stderr || err.message, { given: true }) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
   }
   const streams = raw.streams || [];
   const format = raw.format || {};

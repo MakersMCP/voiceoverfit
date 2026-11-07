@@ -111,8 +111,8 @@ are written as minutes like 1:05. Any file ffmpeg reads works, a video's
 sound included. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or
 newer with --music); set FFMPEG_PATH to pick it. Exits with 1 when the
 run fails or a check fails, and with 2 when an argument is wrong: a file
-that is not there, an --out it cannot write to, or one that does not suit
-the run, like --length next to a video.`;
+that is not there or that ffmpeg cannot read, an --out it cannot write to,
+or one that does not suit the run, like --length next to a video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
