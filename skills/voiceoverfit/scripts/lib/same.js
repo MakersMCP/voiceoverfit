@@ -1,26 +1,39 @@
 "use strict";
 
 // Whether a take is a video's own sound: taken out of the video, or cleaned
-// from it, its pauses cut or not. Each is read as its level every 20 ms.
-// The take is cut into its stretches of speech, at every pause of a tenth
-// of a second or more, which is where clean cuts a pause; each stretch is
-// looked for in the video's sound, at any shift from ten seconds before it
-// to ten seconds past what the video's sound has over the take. The same
-// sound matches stretch after stretch, at shifts that only grow as pauses
-// were cut; other speech or music does not.
+// from it, its pauses cut or not. Each is read at 8 kHz, as its level every
+// 20 ms and as the sound itself above 200 Hz. The take is cut into its
+// stretches of speech, at every pause of a tenth of a second or more, which
+// is where clean cuts a pause; each stretch is looked for in the video's
+// sound by its loudness over time, at any shift from ten seconds before it
+// to ten seconds past what the video's sound has over the take. Among that
+// many shifts other speech can rise and fall alike by chance, so a stretch
+// found there is held against the video's sound sample by sample around the
+// shift found: the same recording, cleaned or encoded again, still matches
+// there, and other speech never does. The same sound matches stretch after
+// stretch, at shifts that only grow as pauses were cut.
 
 const { decode } = require("./ffmpeg");
-const { percentile } = require("./dsp");
+const { biquad, percentile } = require("./dsp");
 
 const RATE = 8000;
 const FRAME = 160; // 20 ms at 8 kHz
 const STEP = FRAME / RATE;
+// How far from the shift found by loudness the samples are held against
+// each other, and how much of a stretch: its middle second at most.
+const NEAR = Math.round(0.03 * RATE);
+const HELD = RATE;
 
 // The level every 20 ms in dB, floored at the quietest tenth, so a room
-// cleaned of its noise and the same room as recorded compare alike. `until`
-// (seconds) stops reading there.
-async function envelope(file, { timeline = false, until = null } = {}) {
+// cleaned of its noise and the same room as recorded compare alike, and the
+// sound above 200 Hz (out of the hum and the rumble) as 16-bit samples.
+// `until` (seconds) stops reading there; `seconds`, how long the sound is
+// about, sizes the samples' array.
+async function envelope(file, { timeline = false, until = null, seconds = null } = {}) {
   const levels = [];
+  let wave = new Int16Array(Math.max(RATE, Math.ceil((until || seconds || 60) * RATE) + RATE));
+  let n = 0;
+  const hp = [biquad("highpass", 200, Math.SQRT1_2, RATE), biquad("highpass", 200, Math.SQRT1_2, RATE)];
   let e = 0;
   let k = 0;
   await decode(file, {
@@ -29,20 +42,29 @@ async function envelope(file, { timeline = false, until = null } = {}) {
     timeline,
     until,
     onChunk: (x) => {
+      if (n + x.length > wave.length) {
+        const more = new Int16Array(Math.max(2 * wave.length, n + x.length));
+        more.set(wave.subarray(0, n));
+        wave = more;
+      }
       for (let i = 0; i < x.length; i++) {
-        e += x[i] * x[i];
+        const v = x[i];
+        e += v * v;
         if (++k === FRAME) {
           levels.push(10 * Math.log10(e / FRAME + 1e-12));
           e = k = 0;
         }
+        const h = Math.round(hp[1](hp[0](v)) * 32767);
+        wave[n++] = h > 32767 ? 32767 : h < -32768 ? -32768 : h;
       }
     },
   });
   const out = Float64Array.from(levels);
-  if (!out.length) return out;
-  const floor = percentile(out, 0.1);
-  for (let i = 0; i < out.length; i++) if (out[i] < floor) out[i] = floor;
-  return out;
+  if (out.length) {
+    const floor = percentile(out, 0.1);
+    for (let i = 0; i < out.length; i++) if (out[i] < floor) out[i] = floor;
+  }
+  return { levels: out, wave: wave.subarray(0, n) };
 }
 
 // The stretches of speech in an envelope, as [from, to) frames, split at
@@ -103,33 +125,104 @@ function best(a, from, to, b, lo, hi, s, q) {
   return found;
 }
 
-// How much of the take's speech is found in the video's sound, in order:
-// the share of the stretches' length (0 to 1) in the longest run of
-// stretches that each match at 0.8 or more, at shifts that never go back
-// by more than 0.1 s. Up to `most` stretches, spread over the take, are
-// looked for, so a long take is quick.
-function match(a, b, { least = 0.8, most = 240, before = 10, after = 10 } = {}) {
-  const all = stretches(a);
-  const every = Math.max(1, Math.ceil(all.length / most));
-  const picked = all.filter((_, i) => i % every === 0);
-  if (!picked.length || !b.length) return { share: 0, stretches: 0, matched: 0 };
-  const s = new Float64Array(b.length + 1);
-  const q = new Float64Array(b.length + 1);
-  for (let i = 0; i < b.length; i++) {
-    s[i + 1] = s[i] + b[i];
-    q[i + 1] = q[i] + b[i] * b[i];
+// How alike a stretch of the take (frames [from, to)) and the video's sound
+// are sample by sample, near the shift `lag` (frames) found by loudness:
+// the best correlation of the stretch's middle second at most with the
+// video's sound, at any offset within 30 ms of that shift, either way up.
+// The same recording gives 0.7 or more, also cleaned and encoded again;
+// other speech stays near 0.1, and under 0.3 over minutes of it.
+function alike(a, b, from, to, lag) {
+  const length = Math.min((to - from) * FRAME, HELD);
+  const s0 = Math.max(0, Math.round(((from + to) / 2) * FRAME - length / 2));
+  const n = Math.min(length, a.length - s0);
+  if (n < FRAME) return 0;
+  let aa = 0;
+  for (let i = 0; i < n; i++) aa += a[s0 + i] * a[s0 + i];
+  if (!(aa > 0)) return 0;
+  const first = Math.max(0, s0 + lag * FRAME - NEAR);
+  const last = Math.min(b.length - n, s0 + lag * FRAME + NEAR);
+  if (last < first) return 0;
+  // The video's energy under the stretch, slid along one sample at a time.
+  let bb = 0;
+  for (let i = 0; i < n; i++) bb += b[first + i] * b[first + i];
+  let top = 0;
+  for (let j = first; j <= last; j++) {
+    if (j > first) bb += b[j + n - 1] * b[j + n - 1] - b[j - 1] * b[j - 1];
+    if (!(bb > 0)) continue;
+    let ab = 0;
+    for (let i = 0; i < n; i++) ab += a[s0 + i] * b[j + i];
+    const r = Math.abs(ab) / Math.sqrt(aa * bb);
+    if (r > top) top = r;
   }
-  const lo = -Math.round(before / STEP);
-  const hi = Math.max(0, b.length - a.length) + Math.round(after / STEP);
-  const found = picked.map((w) => ({ ...w, ...best(a, w.from, w.to, b, lo, hi, s, q) }));
-  const hits = found.filter((w) => w.r >= least);
-  const back = Math.round(0.1 / STEP);
-  const chain = hits.map((w) => w.to - w.from);
-  for (let i = 0; i < hits.length; i++) {
-    for (let j = 0; j < i; j++) if (hits[i].lag >= hits[j].lag - back) chain[i] = Math.max(chain[i], chain[j] + hits[i].to - hits[i].from);
-  }
-  const total = found.reduce((sum, w) => sum + w.to - w.from, 0);
-  return { share: chain.length ? Math.max(...chain) / total : 0, stretches: found.length, matched: hits.length };
+  return top;
 }
 
-module.exports = { envelope, match, stretches, STEP };
+// How much of the take's speech is found in the video's sound, in order,
+// and how much of what is heard in the video's sound that is. `share` is
+// the part of the stretches' length (0 to 1) in the longest run of
+// stretches that each match by loudness at 0.5 or more and then sample by
+// sample at 0.5 or more, at shifts that never go back by more than 0.1 s;
+// `covers`, the part of the video's own stretches of sound, up to `within`
+// seconds (the picture's end), that those found stretches fall on. Up to
+// `most` stretches, spread over the take, are looked for, so a long take is
+// quick; then the video's sound between two found stretches that follow
+// each other in that spread counts as found too.
+function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after = 10, within = Infinity } = {}) {
+  const la = a.levels;
+  const lb = b.levels;
+  const all = stretches(la);
+  const every = Math.max(1, Math.ceil(all.length / most));
+  const picked = all.filter((_, i) => i % every === 0).map((w, k) => ({ ...w, k }));
+  if (!picked.length || !lb.length) return { share: 0, covers: 0, stretches: 0, matched: 0, found: 0 };
+  const s = new Float64Array(lb.length + 1);
+  const q = new Float64Array(lb.length + 1);
+  for (let i = 0; i < lb.length; i++) {
+    s[i + 1] = s[i] + lb[i];
+    q[i + 1] = q[i] + lb[i] * lb[i];
+  }
+  const lo = -Math.round(before / STEP);
+  const hi = Math.max(0, lb.length - la.length) + Math.round(after / STEP);
+  const found = picked.map((w) => ({ ...w, ...best(la, w.from, w.to, lb, lo, hi, s, q) }));
+  const loudAlike = found.filter((w) => w.r >= least);
+  const hits = loudAlike.filter((w) => alike(a.wave, b.wave, w.from, w.to, w.lag) >= sure);
+  const back = Math.round(0.1 / STEP);
+  const chain = hits.map((w) => w.to - w.from);
+  const prev = hits.map(() => -1);
+  for (let i = 0; i < hits.length; i++) {
+    for (let j = 0; j < i; j++) {
+      if (hits[i].lag >= hits[j].lag - back && chain[j] + hits[i].to - hits[i].from > chain[i]) {
+        chain[i] = chain[j] + hits[i].to - hits[i].from;
+        prev[i] = j;
+      }
+    }
+  }
+  const total = found.reduce((sum, w) => sum + w.to - w.from, 0);
+  let end = -1;
+  for (let i = 0; i < hits.length; i++) if (end < 0 || chain[i] > chain[end]) end = i;
+  const run = [];
+  for (let i = end; i >= 0; i = prev[i]) run.unshift(hits[i]);
+  // Where the run falls in the video's sound, in frames.
+  const spans = run.map((w) => [w.from + w.lag, w.to + w.lag]);
+  if (every > 1) for (let i = 1; i < run.length; i++) if (run[i].k === run[i - 1].k + 1) spans.push([run[i - 1].to + run[i - 1].lag, run[i].from + run[i].lag]);
+  const upto = Math.min(lb.length, Math.round(within / STEP));
+  const own = stretches(lb)
+    .filter((w) => w.from < upto)
+    .map((w) => ({ from: w.from, to: Math.min(w.to, upto) }));
+  const spoken = own.reduce((sum, w) => sum + w.to - w.from, 0);
+  let fell = 0;
+  for (const w of own) {
+    const on = new Uint8Array(w.to - w.from);
+    for (const [x, y] of spans) for (let i = Math.max(w.from, x); i < Math.min(w.to, y); i++) on[i - w.from] = 1;
+    for (const v of on) fell += v;
+  }
+  return {
+    share: end >= 0 ? chain[end] / total : 0,
+    covers: spoken ? fell / spoken : 0,
+    stretches: found.length,
+    // Found by loudness, and of those, sample by sample too.
+    matched: loudAlike.length,
+    found: hits.length,
+  };
+}
+
+module.exports = { envelope, match, stretches, alike, STEP };

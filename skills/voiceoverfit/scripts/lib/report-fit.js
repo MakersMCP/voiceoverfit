@@ -43,7 +43,7 @@ function fitMarkdown(c) {
     if (c.videoSound && c.videoSound.left) {
       const why = {
         music: "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it).",
-        voice: `The video's own sound was left out, since the voice is ${c.source.videoFile}'s own sound${c.source.fromVideoBy === "sound" ? " (their loudness over time matches)" : ""}, placed again line by line (--video-sound duck keeps it under the lines as well).`,
+        voice: `The video's own sound was left out, since the voice is ${c.source.videoFile}'s own sound${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}, placed again line by line (--video-sound duck keeps it under the lines as well).`,
       }[c.videoSound.why];
       intro.push(why || "The video's own sound was left out (--video-sound drop).");
     }

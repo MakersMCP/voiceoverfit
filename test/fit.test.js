@@ -682,7 +682,65 @@ test("narration taken out of a screen recording with long waits and cleaned with
   assert.equal(w.status, 0, w.stderr);
   const wf = read(path.join(dir, "fit-waits-half", "cues.json"));
   assert.equal(wf.videoSound.duck, 10);
-  assert.match(wf.warnings.join(" "), /The voice may be waits\.mp4's own sound: \d+ % of its speech matches that sound's loudness over time/);
+  assert.match(wf.warnings.join(" "), /\d+ % of the voice's speech comes from waits\.mp4's own sound, which holds more than the voice: \d+ % of what is heard in it is not in the voice\. That sound stays in the mix, ducked 10 dB under each line, so what the two share is heard twice; --video-sound drop leaves it out\./);
+  // Other speech, then the narration's last three lines: most of the voice
+  // is the video's sound, but the video's first three lines are not in it,
+  // so that sound stays, with a warning, and those lines are still heard.
+  const later = path.join(dir, "waits-later.wav");
+  const tail = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", other, "-i", extracted, "-filter_complex", "[0:a]atrim=0:3.2,aformat=channel_layouts=mono,aresample=48000[a];[1:a]atrim=14:26,aformat=channel_layouts=mono,aresample=48000[b];[a][b]concat=n=2:v=0:a=1", later], { encoding: "utf8" });
+  assert.equal(tail.status, 0, tail.stderr);
+  const lr = run([later, "--cues", "0,4,8,12", "--video", film, "--out", path.join(dir, "fit-waits-later")]);
+  assert.equal(lr.status, 0, lr.stderr);
+  const lf = read(path.join(dir, "fit-waits-later", "cues.json"));
+  assert.equal(lf.videoSound.duck, 10, JSON.stringify(lf.videoSound));
+  assert.equal(lf.source.fromVideo, false);
+  assert.match(lf.warnings.join(" "), /\d+ % of the voice's speech comes from waits\.mp4's own sound, which holds more than the voice/);
+  // Its fifth line, where no line of the take is placed, is in the mix.
+  const heard = decode(path.join(dir, "fit-waits-later", "mix.wav"));
+  assert.ok(rms(heard, 19.1, 20.3) > -45, `the video's fifth line is in the mix at ${rms(heard, 19.1, 20.3)} dB`);
+});
+
+test("a short take of another voice over a video of speech keeps that video's sound, however alike their loudness rises and falls", async () => {
+  const synth = require("./synth");
+  const { envelope, match } = require("../skills/voiceoverfit/scripts/lib/same");
+  // 40 s of speech in a room, as a screen recording's narration.
+  const rnd = synth.random(101);
+  const spans = [];
+  for (let t = 0.4; t < 39; ) {
+    const to = Math.min(39.7, t + 0.8 + rnd() * 2.6);
+    spans.push([t, to]);
+    t = to + 0.25 + rnd() * 0.9;
+  }
+  const narration = synth.voice(40, spans, { seed: 101, pitch: 110 });
+  synth.addNoise(narration, { level: 0.002 });
+  const sound = path.join(dir, "talk-40.wav");
+  synth.wav(sound, [narration]);
+  const film = path.join(dir, "talk-40.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=10:duration=40", "-i", sound, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  // A line of 1.1 s by another voice, which rises and falls much as a
+  // stretch of the narration does.
+  const line = path.join(dir, "other-line.wav");
+  synth.wav(line, [synth.voice(1.5, [[0.2, 1.3]], { seed: 507, pitch: 150 })]);
+  const out = path.join(dir, "fit-other-line");
+  const r = run([line, "--cues", "10", "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /without talk-40\.mp4's own sound/);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.source.fromVideo, false);
+  assert.equal(c.videoSound.duck, 10, JSON.stringify(c.videoSound));
+  assert.deepEqual(c.warnings, []);
+  // The narration is in the mix where no line speaks.
+  assert.ok(rms(decode(path.join(out, "mix.mp4")), 20, 30) > -40);
+  // Forty short lines of other voices: none is taken for that sound, and
+  // none is warned of.
+  const video = await envelope(film, { timeline: true, until: 50 });
+  for (let k = 0; k < 40; k++) {
+    const seconds = 1.5 + (k % 7) * 0.4;
+    const file = path.join(dir, `other-${k}.wav`);
+    synth.wav(file, [synth.voice(seconds, [[0.2, seconds - 0.2]], { seed: 500 + k, pitch: 100 + (k % 5) * 25 })]);
+    const m = match(await envelope(file), video, { within: 40 });
+    assert.ok(m.covers < 0.25 && m.share < 0.25, `line ${k}: ${JSON.stringify(m)}`);
+  }
 });
 
 test("a steps.json whose video is not next to it says so, in the run and the dry run, and the folder is named after that video", () => {

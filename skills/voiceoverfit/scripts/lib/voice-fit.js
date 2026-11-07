@@ -198,15 +198,22 @@ async function fitVoice(inputs, options) {
     // from it, its pauses cut or not, is the same narration: its stretches
     // of speech are found in the video's sound one after another. Left in
     // the mix it would be heard twice, out of step with the lines placed
-    // again. The video's sound is read only as far as the picture goes, and
-    // the ten seconds a stretch may be looked for past it.
+    // again. It is left out when most of what is heard in the video's sound
+    // is found in the voice, so nothing of it is lost: a sound that holds
+    // more (other lines, music) stays, with a warning, as it does when only
+    // part of the voice comes from it. The video's sound is read only as
+    // far as the picture goes, and the ten seconds a stretch may be looked
+    // for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match } = require("./same");
-      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video) }), await envelope(videoFile, { timeline: true, until: picture + 10 }));
-      if (m.share >= 0.6) {
+      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video), seconds: infos[0].duration }), await envelope(videoFile, { timeline: true, until: picture + 10 }), { within: picture });
+      if (m.covers >= 0.7) {
         fromVideo = true;
         fromVideoBy = "sound";
-      } else if (m.share >= 0.25) warnings.push(`The voice may be ${path.basename(videoFile)}'s own sound: ${Math.round(m.share * 100)} % of its speech matches that sound's loudness over time. That sound stays in the mix, ducked ${options.duck} dB under each line; if it is the same narration, --video-sound drop leaves it out.`);
+      } else if (m.share >= 0.25 || m.covers >= 0.25) {
+        const part = m.share >= 0.95 ? "The voice comes" : `${Math.max(1, Math.round(m.share * 100))} % of the voice's speech comes`;
+        warnings.push(`${part} from ${path.basename(videoFile)}'s own sound, which holds more than the voice: ${Math.round((1 - m.covers) * 100)} % of what is heard in it is not in the voice. That sound stays in the mix, ducked ${options.duck} dB under each line, so what the two share is heard twice; --video-sound drop leaves it out.`);
+      }
     }
     let parts = null;
     if (lines.length === 1) {
