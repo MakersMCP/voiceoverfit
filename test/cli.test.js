@@ -602,3 +602,57 @@ test("a time just past the 30 minute bound is told rounded up, so it never reads
   assert.equal(cues.status, 2);
   assert.match(cues.stderr, /--cues reach 1800\.1 s; voiceoverfit places voice on up to 1800 s/);
 });
+
+test("the work folder of a run killed outright is removed by a later run, once its run is gone and it has sat for 15 minutes", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("stale-take.wav");
+  const parent = path.join(dir, "stale");
+  const target = path.join(parent, "out");
+  fs.mkdirSync(target, { recursive: true });
+  // A process number no run has any more.
+  const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const old = Date.now() / 1000 - 3600;
+  const leave = (folder, name, age) => {
+    const at = path.join(folder, name);
+    fs.mkdirSync(path.join(at, ".work"), { recursive: true });
+    fs.writeFileSync(path.join(at, ".work", "voice.f32"), "raw");
+    if (age) for (const p of [path.join(at, ".work", "voice.f32"), path.join(at, ".work"), at]) fs.utimesSync(p, age, age);
+    return at;
+  };
+  const dead = leave(parent, `.voiceoverfit-${gone}-abcdef`, old);
+  const deadInside = leave(target, `.voiceoverfit-${gone}-abc123`, old);
+  const fresh = leave(parent, `.voiceoverfit-${gone}-123456`, null);
+  const alive = leave(parent, `.voiceoverfit-${process.pid}-fedcba`, old);
+  const r = run(["clean", voice, "--out", target]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(dead) && !fs.existsSync(deadInside), "the killed run's folders are gone");
+  assert.ok(fs.existsSync(fresh), "one changed lately may be a run this machine cannot see");
+  assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
+});
+
+test("a run stopped while it reads, before its work folder is made, stops its ffmpeg too", async () => {
+  const { spawn, spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("early-stop.wav", { seconds: 120, spans: Array.from({ length: 30 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
+  const child = spawn(process.execPath, [CLI, "check", voice, "--out", path.join(dir, "early-stop")], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  const ended = await new Promise((resolve) => {
+    child.stderr.on("data", (d) => {
+      said += d;
+      if (/Reading/.test(said) && !child.signalled) {
+        child.signalled = true;
+        child.kill("SIGTERM");
+      }
+    });
+    child.on("exit", (code, signal) => resolve({ code, signal }));
+  });
+  // Stopped by its own handler, which stops what it started, not by the signal's default.
+  assert.deepEqual(ended, { code: 143, signal: null }, said);
+  let left = [];
+  for (let i = 0; i < 20; i++) {
+    left = spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /ffmpeg|ffprobe/.test(l) && l.includes(voice));
+    if (!left.length) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.deepEqual(left, []);
+});

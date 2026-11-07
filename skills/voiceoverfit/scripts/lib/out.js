@@ -255,6 +255,9 @@ function moveError(err, plan, kept) {
 
 const live = new Set();
 let hooked = false;
+// The run's stop on a signal: its programs and its work folder go with it.
+// Put in place as a run starts, before any program is, so a run stopped
+// while it reads stops its ffmpeg too.
 function hook() {
   if (hooked) return;
   hooked = true;
@@ -273,6 +276,64 @@ function hook() {
   });
 }
 
+// Whether a process of that number runs on this machine.
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+
+// The newest time anything in a folder was changed, two levels down.
+function touched(folder) {
+  let newest = 0;
+  const look = (at, depth) => {
+    let s;
+    try {
+      s = fs.lstatSync(at);
+    } catch {
+      return;
+    }
+    newest = Math.max(newest, s.mtimeMs);
+    if (depth > 0 && s.isDirectory()) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(at);
+      } catch {
+        return;
+      }
+      for (const e of entries) look(path.join(at, e), depth - 1);
+    }
+  };
+  look(folder, 2);
+  return newest;
+}
+
+// A run killed outright (SIGKILL, or a machine out of memory) cannot take
+// its hidden work folder with it. The next run in that place removes those
+// whose run is no longer there and that nothing has changed for 15
+// minutes, so a run of another machine or container on a shared folder,
+// whose process this one cannot see, keeps its folder while it works.
+const STALE = 15 * 60 * 1000;
+function sweep(folder) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    const m = /^\.voiceoverfit-(\d+)-[0-9a-f]{6}$/.exec(e.name);
+    if (!m || !e.isDirectory()) continue;
+    const pid = Number(m[1]);
+    const at = path.join(folder, e.name);
+    if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
+    remove(at);
+  }
+}
+
 // stage(plan): a hidden folder to write in, then finish() to move the
 // files into the output folder, or abort() to leave no trace. finish()
 // returns what was in the folder before and was replaced or removed: the
@@ -285,6 +346,8 @@ function stage(plan) {
   const made = [];
   for (let at = parent; at !== top; at = path.dirname(at)) made.unshift(at);
   fs.mkdirSync(parent, { recursive: true });
+  sweep(parent);
+  if (fs.existsSync(target)) sweep(target);
   const home = fs.existsSync(target) ? target : parent;
   const work = path.join(home, `.voiceoverfit-${process.pid}-${crypto.randomBytes(3).toString("hex")}`);
   fs.mkdirSync(work);
@@ -404,4 +467,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, stage, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, NAMES, MUSIC, MUSICFIT };

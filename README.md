@@ -165,7 +165,7 @@ It needs Node 22 or newer and ffmpeg 4.4 or newer with ffprobe (`brew install ff
 3. Runs the cleaning in one ffmpeg pass. A quiet stretch goes through it first and is cut off after: the noise reduction learns the room from it, and it ends a whole number of hum cycles in, so the narrow notches have settled and meet the take in phase.
 4. Splits the take into lines by dynamic programming over its pauses, scoring each choice by how long the pauses are and how well each line's time matches its share of the script's letters.
 5. Places the lines and fits the long ones, cutting pause middles with 15 ms crossfades and raising the tempo with ffmpeg's atempo.
-6. Sets the loudness, mixes, and writes the files into a hidden folder, moving them into the output folder only once all of them are made, so a failed run leaves nothing half written.
+6. Sets the loudness, mixes, and writes the files into a hidden folder, moving them into the output folder only once all of them are made, so a failed or stopped run leaves nothing half written. A run killed outright (SIGKILL, or a machine out of memory) cannot remove its hidden folder; a later run in the same place removes it once that run is gone and nothing in the folder has changed for 15 minutes.
 
 ## Limits
 
