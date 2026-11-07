@@ -502,3 +502,14 @@ test("a --musicfit command that runs musicfit's script with node is taken as a c
   assert.deepEqual(commands(script), [[process.execPath, script]]);
   assert.throws(() => commands("/nope/musicfit.js"), /no such file/);
 });
+
+test("the hum's step gives its notches in whole hertz, and does not name a single notch on the hum's own frequency twice", () => {
+  const { settings } = require(path.join(lib, "clean"));
+  // A take with a quiet room, so only the high-pass, the notches and the
+  // compression are set.
+  const a = { map: { pan: null }, info: { audio: { channels: 1 } }, speech: { voice: -20, room: -90 }, noise: -90, runs: [], roomKnown: true, sibilance: null };
+  const step = (hz, ks) => settings({ ...a, hum: { found: true, base: 50, hz, harmonics: ks.map((k) => ({ k })) } }).done.find((s) => /hum/.test(s));
+  assert.equal(step(50.02, [1]), "Notched out the 50 Hz hum.");
+  assert.equal(step(50.02, [2]), "Notched out the 50 Hz hum (one line, at 100 Hz).");
+  assert.equal(step(50.004, [1, 2, 3, 4, 5]), "Notched out the 50 Hz hum (5 lines from 50 to 250 Hz).");
+});
