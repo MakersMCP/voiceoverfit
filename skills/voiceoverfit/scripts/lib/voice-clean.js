@@ -17,7 +17,7 @@ const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, r1, r2, r3, list } = require("./report");
+const { cleanMarkdown, r1, r2, r3, sec, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { timelineOf } = require("./voice-check");
 const version = require("./version");
@@ -111,19 +111,23 @@ async function planClean(input, options) {
   const name = path.basename(file);
   const info = await probe(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
-  const isVideo = Boolean(info.video);
+  // A still picture over a recording (a podcast's cover) is no timeline to
+  // keep in step with: its sound is cleaned as any recording is, and
+  // clean.mp4 has that picture over the clean sound.
+  const still = Boolean(info.video && info.video.still);
+  const isVideo = Boolean(info.video) && !still;
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
-  const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])];
+  const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
   const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
-  return { file, name, info, isVideo, dir, writes, plan, words };
+  return { file, name, info, isVideo, still, dir, writes, plan, words };
 }
 
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, isVideo, plan, words } = await planClean(input, options);
+  const { file, name, info, isVideo, still, plan, words } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   const a = await analyse(file, { log, info });
@@ -155,6 +159,7 @@ async function cleanVoice(input, options) {
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
+    if (still) notes.push(`${name}'s picture is a still (${info.video.frames === 1 ? "one frame" : "a single image"}), so its sound was cleaned as a recording, its pauses cut as for any take, and clean.mp4 has that picture over the clean sound, as long as voice.wav.`);
     // A start a few milliseconds late is a codec's priming (Opus in WebM or
     // MKV skips 7 ms), not worth a note: one frame of the picture is, or 20 ms.
     const frame = info.video && info.video.fps > 0 ? 1 / info.video.fps : 0.04;
@@ -252,10 +257,15 @@ async function cleanVoice(input, options) {
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     let picture = null;
-    if (isVideo) {
+    // Where clean.mp4 ends: with the picture, whatever the length of its
+    // sound, or for a still, with the clean sound. A sound that runs on past
+    // the picture is in voice.wav whole, and said so.
+    const pictureEnd = isVideo ? info.video.end || info.duration : null;
+    const beyond = isVideo && a.duration > pictureEnd + Math.max(0.1, frame) ? pictureEnd : null;
+    if (beyond !== null) notes.push(`The picture ends at ${sec(beyond)} and the sound runs on to ${sec(a.duration)}: clean.mp4 ends with the picture, and voice.wav has all of the sound.`);
+    if (info.video) {
       log("Putting the clean sound back under the picture");
-      // As long as the picture, whatever the length of its sound.
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration, comment: mark, ceiling: -1 });
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1 });
     }
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, at the level it was
@@ -281,8 +291,8 @@ async function cleanVoice(input, options) {
       kind: "clean",
       input: name,
       file: "voice.wav",
-      files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])],
-      video: isVideo ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered } : null,
+      files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])],
+      video: info.video ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered, ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
       length: { before: r3(a.duration), after: r3(raw.frames / RATE) },
       channels: { input: a.info.audio.channels, sampleRate: a.info.audio.sampleRate, used: a.map.kind },
       loudness: {

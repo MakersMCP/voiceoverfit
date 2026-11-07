@@ -118,11 +118,9 @@ async function planFit(inputs, options) {
   const cueSet = readCues(options.cues, { fps });
   // The picture's length on the video's timeline, whatever its sound's.
   const picture = videoInfo ? videoInfo.video.end || videoInfo.duration : null;
-  // A PNG or JPEG, or a picture of one frame, is a still and not a video:
-  // easyscreenshotkit leaves poster.png next to demo.mp4. A video is told by
-  // its frames, not its length, which a file written as it records states
-  // nowhere.
-  if (videoInfo && (/(^|,)(image2|\w+_pipe)(,|$)/.test(video.format || "") || videoInfo.video.frames === 1)) {
+  // A still is not a video: easyscreenshotkit leaves poster.png next to
+  // demo.mp4.
+  if (videoInfo && videoInfo.video.still) {
     const name = path.basename(videoFile);
     throw new ArgumentError(options.video ? `${name} is a still picture, not a video; give the video with --video` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
   }

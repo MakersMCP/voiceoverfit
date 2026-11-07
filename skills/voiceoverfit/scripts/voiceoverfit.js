@@ -393,7 +393,11 @@ function cleanSummary({ dir, result: c, folder }) {
   if (c.room.before !== null) lines.push(c.room.before <= -100 && c.room.after <= -100 ? "  Room    digital silence, before and after" : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
-  if (c.video) lines.push(`  Video   clean.mp4, its picture ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}${c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : ""}`);
+  if (c.video) {
+    const how = c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`;
+    const what = c.video.still ? `the still picture of ${c.input} over the clean sound, ${how}` : `its picture ${how}${c.video.ends !== undefined ? `, ending with the picture at ${sec(c.video.ends)}` : ""}`;
+    lines.push(`  Video   clean.mp4, ${what}${c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : ""}`);
+  }
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);

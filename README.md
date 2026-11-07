@@ -63,7 +63,7 @@ npx voiceoverfit@latest clean take.wav
 
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end. A take that still does not fit is cut at 30 seconds, and the summary and VOICE.md warn how much of it is lost.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges, in an English take. It needs a JSON file with a start and an end for each word: an SRT or VTT gives a time for each caption only, so no filler is cut from one.
-- Given a video, its sound is cleaned without cutting anything and read on the video's timeline, so it stays in step with the picture also where it starts late or has a gap (as a screen recording that dropped a stretch can have), and `voice.wav` has silence there. `clean.mp4` is the video with the clean sound, as long as its picture.
+- Given a video, its sound is cleaned without cutting anything and read on the video's timeline, so it stays in step with the picture also where it starts late or has a gap (as a screen recording that dropped a stretch can have), and `voice.wav` has silence there. `clean.mp4` is the video with the clean sound, as long as its picture; where the picture ends before the sound, the summary and VOICE.md say so, and `voice.wav` has all of the sound. A still picture over a recording, like an MP4 made of a podcast's cover and its sound, is no timeline to keep: it is cleaned as a recording, and `clean.mp4` has that picture over the clean sound.
 - It reads a long recording in chunks: 58 minutes of speech took 70 to 90 seconds here, in about 200 MB of memory.
 
 ## Check a voice track

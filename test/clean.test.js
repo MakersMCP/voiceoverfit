@@ -397,3 +397,38 @@ test("a take whose sample rate changes part way, as two MP3s joined into one fil
   assert.equal(fit.status, 0, `${fit.signal || ""} ${fit.stderr}`);
   assert.equal(read(path.join(dir, "fit-joined", "cues.json")).lines.length, 4);
 });
+
+test("a video whose picture is one still frame is cleaned as a recording, with that picture over the clean sound in clean.mp4, and one whose picture ends before its sound says where clean.mp4 ends", () => {
+  const file = take("podcast-sound.wav", { noise: 0.004 });
+  const cover = path.join(dir, "cover.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
+  // An MP4 made from a cover and a recording, without -loop: one frame.
+  const podcast = path.join(dir, "podcast.mp4");
+  ffmpeg(["-i", cover, "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", podcast]);
+  const out = path.join(dir, "clean-podcast");
+  const r = run(["clean", podcast, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.video.still, true);
+  assert.ok(c.cuts.length > 0, "its pauses were cut, as any take's are");
+  const voice = probe(path.join(out, "voice.wav")).duration;
+  const mp4 = probe(path.join(out, "clean.mp4"));
+  assert.ok(mp4.video, "clean.mp4 has the picture");
+  assert.ok(Math.abs(Number(mp4.audio.duration) - voice) < 0.05 && Math.abs(mp4.duration - voice) < 0.05, `clean.mp4 is ${mp4.duration} s, voice.wav ${voice} s`);
+  assert.match(r.stdout, /Video   clean\.mp4, the still picture of podcast\.mp4 over the clean sound, copied as it was/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /`clean\.mp4` is the still picture of podcast\.mp4 with this sound under it, as long as voice\.wav/);
+  // A length to fit is a recording's, so it is taken too.
+  assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
+  // A picture of 6 s over 12 s of sound.
+  const short = path.join(dir, "short-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", short]);
+  const s = run(["clean", short, "--out", path.join(dir, "clean-short-picture")]);
+  assert.equal(s.status, 0, s.stderr);
+  const sc = read(path.join(dir, "clean-short-picture", "clean.json"));
+  assert.equal(sc.video.ends, 6);
+  assert.ok(Math.abs(probe(path.join(dir, "clean-short-picture", "clean.mp4")).duration - 6) < 0.05);
+  assert.ok(sc.length.after > 11.9, JSON.stringify(sc.length));
+  assert.match(s.stdout, /Video   clean\.mp4, its picture copied as it was, ending with the picture at 6\.00 s/);
+  assert.match(s.stdout, /Note    The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
+  assert.match(fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8"), /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s, while voice\.wav has all of the sound/);
+});

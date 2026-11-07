@@ -58,7 +58,8 @@ function timelineOf(file, info = null) {
     const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
     return { by: m[1], report: null, bed: bed ? bed[1] : null, video: !/ on the timeline of its cues$/.test(info.comment) };
   }
-  if (info && info.video) return { by: "video", report: null };
+  // A still picture over a recording keeps no timeline.
+  if (info && info.video && !info.video.still) return { by: "video", report: null };
   return null;
 }
 

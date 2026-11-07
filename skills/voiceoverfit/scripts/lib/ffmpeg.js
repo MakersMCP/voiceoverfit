@@ -281,6 +281,11 @@ async function probe(file) {
           fps: ratio(video.avg_frame_rate) || ratio(video.r_frame_rate),
           baseFps: ratio(video.r_frame_rate),
           frames: Number(video.nb_frames) || (ends.video ? ends.video.count : 0),
+          // A PNG or JPEG, or a picture of one frame (an MP4 made of a cover
+          // and a recording), is a still and not a video. A video is told
+          // by its frames, not its length, which a file written as it
+          // records states nowhere.
+          still: /(^|,)(image2|\w+_pipe)(,|$)/.test(format.format_name || "") || (Number(video.nb_frames) || (ends.video ? ends.video.count : 0)) === 1,
           rotation,
           duration: videoSeconds || duration,
           offset: offset(video),
