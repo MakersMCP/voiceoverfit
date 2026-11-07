@@ -8,6 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { ArgumentError } = require("./errors");
 
 const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
@@ -142,7 +143,8 @@ function readWords(file, { duration = null } = {}) {
   try {
     text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
   } catch (err) {
-    throw new Error(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.message}`);
+    const missing = err.code === "ENOENT" || err.code === "EISDIR";
+    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   const name = path.basename(file);
   let words;

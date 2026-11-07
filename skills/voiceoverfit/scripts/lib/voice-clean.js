@@ -18,6 +18,7 @@ const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, r1, r2, r3 } = require("./report");
+const { ArgumentError } = require("./errors");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -115,8 +116,8 @@ async function cleanVoice(input, options) {
   const info = await probe(file);
   if (!info.audio) throw new Error(`${name} has no sound`);
   const isVideo = Boolean(info.video);
-  if (isVideo && options.length !== undefined) throw new Error(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
-  if (isVideo && options.words) throw new Error(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
+  if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
+  if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
   const plan = claim(dir, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])], inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;

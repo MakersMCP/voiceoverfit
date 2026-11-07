@@ -46,12 +46,12 @@ function voiceFiles(inputs) {
       .filter((f) => AUDIO.test(f) && !f.startsWith("."))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
       .map((f) => path.join(dir, f));
-    if (!files.length) throw new Error(`${inputs[0]} holds no sound files`);
+    if (!files.length) throw new ArgumentError(`${inputs[0]} holds no sound files`);
     return { files, folder: dir };
   }
   for (const f of inputs) {
-    if (!fs.existsSync(f)) throw new Error(`Cannot read ${f}: no such file`);
-    if (fs.statSync(f).isDirectory()) throw new Error(`${f} is a folder; give one folder of line files, or files`);
+    if (!fs.existsSync(f)) throw new ArgumentError(`Cannot read ${f}: no such file`);
+    if (fs.statSync(f).isDirectory()) throw new ArgumentError(`${f} is a folder; give one folder of line files, or files`);
   }
   return { files: inputs.map((f) => path.resolve(f)), folder: null };
 }
@@ -82,8 +82,8 @@ async function fitVoice(inputs, options) {
   const log = options.log || (() => {});
   const { files, folder } = voiceFiles(inputs);
   // What can be told wrong before any sound is read.
-  if (options.words && !fs.existsSync(options.words)) throw new Error(`Cannot read ${options.words}: no such file`);
-  if (options.music && !fs.existsSync(options.music)) throw new Error(`Cannot read ${options.music}: no such file`);
+  if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
+  if (options.music && !fs.existsSync(options.music)) throw new ArgumentError(`Cannot read ${options.music}: no such file`);
   if (options.music) commands(options.musicfit);
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
@@ -93,7 +93,7 @@ async function fitVoice(inputs, options) {
   const videoFound = !options.video && Boolean(videoFile);
   const video = videoFile ? await probe(videoFile) : null;
   if (video && !video.video) {
-    if (options.video) throw new Error(`${path.basename(videoFile)} has no picture; give the video with --video`);
+    if (options.video) throw new ArgumentError(`${path.basename(videoFile)} has no picture; give the video with --video`);
     videoFile = null;
   }
   const videoInfo = video && video.video ? video : null;

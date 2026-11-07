@@ -8,11 +8,16 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { ArgumentError } = require("./errors");
 
-// One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5).
-const TIME = "(?:\\d+:)?\\d+(?:\\.\\d+)?[sSfF]?";
+// One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5, 1:05s),
+// the same that parseTime takes, so a list of them is never taken for a
+// file's name nor refused once read.
+const TIME = "(?:\\d+:\\d{1,2}(?:\\.\\d+)?[sS]?|\\d+(?:\\.\\d+)?[sSfF]?)";
 const TIMES = new RegExp(`^\\s*${TIME}(?:\\s*,\\s*${TIME})*\\s*$`);
 
+// Seconds from "12", "12.5s", "375f" (frames at fps) or "1:05.5". The one
+// reading of a time, for the command line and the cues files alike.
 function parseTime(name, value, fps) {
   const text = String(value).trim();
   let t = NaN;
@@ -31,7 +36,8 @@ function readJson(file, what) {
   try {
     text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
   } catch (err) {
-    throw new Error(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+    const missing = err.code === "ENOENT" || err.code === "EISDIR";
+    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   try {
     return JSON.parse(text);
@@ -177,7 +183,8 @@ function readScript(value) {
     try {
       text = fs.readFileSync(file, "utf8");
     } catch (err) {
-      throw new Error(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file (a script given as text needs a line break in it)" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+      const missing = err.code === "ENOENT" || err.code === "EISDIR";
+      throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file (a script given as text needs a line break in it)" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");

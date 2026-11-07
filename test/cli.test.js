@@ -58,6 +58,34 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   }
 });
 
+test("one reading of a time for the command line and the cues files, and clean takes no frames", () => {
+  const { isTimes, parseTime } = require("../skills/voiceoverfit/scripts/lib/cues");
+  // What reads as a list of times is what each time in it reads as.
+  for (const item of ["0", "4.5", "12.5s", "375f", "1:05", "1:05.5", "0:04s", "0:04f", "1:123", "4.5.6", "f", "1:5"]) {
+    let read = true;
+    try {
+      parseTime("--cues", item, 30);
+    } catch {
+      read = false;
+    }
+    assert.equal(isTimes(item), read, item);
+  }
+  assert.deepEqual(parse(["a.wav", "--cues", "0,0:04s,0:08"]).cues, "0,0:04s,0:08");
+  const list = path.join(dir, "minutes.json");
+  fs.writeFileSync(list, JSON.stringify(["0", "0:04s", "0:08"]));
+  const typed = run(["no.wav", "--cues", "0,0:04s,0:08", "--dry-run"]);
+  assert.equal(typed.status, 0, typed.stderr);
+  for (const wrong of ["0,0:04f", "0,1:123"]) {
+    const r = run(["no.wav", "--cues", wrong, "--dry-run"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f or 1:05, not ${wrong.split(",")[1]}`));
+  }
+  const frames = run(["clean", "no.wav", "--length", "300f", "--dry-run"]);
+  assert.equal(frames.status, 2);
+  assert.match(frames.stderr, /clean's --length takes seconds, like 30, or minutes, like 1:05, not frames \(300f\)/);
+  assert.equal(parse(["clean", "a.wav", "--length", "1:05"]).length, 65);
+});
+
 test("times in seconds, frames and minutes, and options in both spellings", () => {
   const o = parse(["a.wav", "b.wav", "--cues=0,90f,1:05", "--fps", "30000/1001", "--lead", "0", "--gap=2", "--duck", "-12", "--music", "m.mp3", "--hit", "20", "--length", "1:10"]);
   assert.deepEqual(o.inputs, ["a.wav", "b.wav"]);
@@ -115,17 +143,29 @@ test("a file that is not sound, a video with no sound and a missing file get a c
   const b = run(["check", film]);
   assert.equal(b.status, 1);
   assert.match(b.stderr, /silent-film\.mp4 has no sound/);
+  // A file that is not there is a wrong argument.
   const c = run(["nobody.wav", "--cues", "0,2"]);
-  assert.equal(c.status, 1);
+  assert.equal(c.status, 2);
   assert.match(c.stderr, /Cannot read nobody\.wav: no such file/);
+  for (const args of [["clean", "nobody.wav"], ["check", "nobody.wav"], [film, "--cues", "0", "--script", "nobody.md"], [film, "--cues", "nobody.json"]]) {
+    const r = run(args);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+    assert.match(r.stderr, /Cannot read .*nobody\.(wav|md|json): no such file/, args.join(" "));
+  }
 });
 
 test("a folder that cannot be written is told before any work, and a failed run leaves no folder behind", () => {
   const file = take("plain2.wav");
   const blocked = run(["clean", file, "--out", path.join(file, "out")]);
-  assert.equal(blocked.status, 1);
+  assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /Cannot write to .*: a file is in the way/);
   assert.doesNotMatch(blocked.stderr, /Reading/);
+  // An --out that is a file, in the run and in the dry run.
+  for (const extra of [[], ["--dry-run"]]) {
+    const onto = run(["clean", file, "--out", file, ...extra]);
+    assert.equal(onto.status, 2, onto.stderr);
+    assert.match(onto.stderr, /Cannot write to .*plain2\.wav: a file is in the way/);
+  }
   // Three lines for two cues fails after the take is read; nothing is left.
   const out = path.join(dir, "never", "made");
   const failed = run([file, "--cues", "0,4", "--script", "One.\nTwo.\nThree.", "--out", out]);
@@ -410,14 +450,26 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   assert.match(farJson.stderr, /Cue 4 is at 7200 s/);
   assert.doesNotMatch(farJson.stderr, /Reading/);
   const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js")]);
-  assert.equal(noMusicfit.status, 1);
+  assert.equal(noMusicfit.status, 2);
   assert.match(noMusicfit.stderr, /--musicfit .*musicfit\.js: no such file/);
   assert.doesNotMatch(noMusicfit.stderr, /Reading/);
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 1);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 2);
   const noWords = run([voice, "--cues", "0,3,6,9", "--script", "A.\nB.\nC.\nD.", "--words", path.join(dir, "nope.json")]);
-  assert.equal(noWords.status, 1);
+  assert.equal(noWords.status, 2);
   assert.match(noWords.stderr, /Cannot read .*nope\.json: no such file/);
   assert.doesNotMatch(noWords.stderr, /Reading/);
+  const noMusic = run([voice, "--cues", "0,3,6,9", "--music", path.join(dir, "nope.mp3"), "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js")]);
+  assert.equal(noMusic.status, 2);
+  assert.match(noMusic.stderr, /Cannot read .*nope\.mp3: no such file/);
+  // clean refuses to cut a video's sound, as a fit refuses --length next to one.
+  const talk = path.join(dir, "early-talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  fs.writeFileSync(path.join(dir, "early-words.json"), JSON.stringify({ words: [{ word: "um", start: 1, end: 1.2 }] }));
+  for (const extra of [["--length", "20"], ["--words", path.join(dir, "early-words.json")]]) {
+    const r = run(["clean", talk, ...extra, "--out", path.join(dir, "early-clean")]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /early-talk\.mp4 is a video: cutting/);
+  }
 });
 
 test("a run stopped by a signal leaves no work folder and no ffmpeg behind", async () => {

@@ -63,14 +63,15 @@ function nearest(dir, { p = path, exists = fs.existsSync } = {}) {
   let at = p.resolve(dir);
   while (!exists(at)) {
     const up = p.dirname(at);
-    if (up === at) throw new Error(`Cannot write to ${dir}: ${at} is not there`);
+    if (up === at) throw new ArgumentError(`Cannot write to ${dir}: ${at} is not there`);
     at = up;
   }
   return at;
 }
 
 // Whether the folder can be made and written, checked before any work: the
-// nearest folder that is there has to be one, and writable.
+// nearest folder that is there has to be one, and writable. A wrong --out
+// is a wrong argument.
 function writable(dir) {
   const at = nearest(dir);
   try {
@@ -78,9 +79,9 @@ function writable(dir) {
     fs.accessSync(at, fs.constants.W_OK);
   } catch (err) {
     const why = { EACCES: "permission denied", EPERM: "permission denied", EROFS: "the disk is read-only", ENOTDIR: "a file is in the way" }[err.code] || err.message;
-    throw new Error(`Cannot write to ${dir}: ${why}`);
+    throw new ArgumentError(`Cannot write to ${dir}: ${why}`);
   }
-  if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new Error(`Cannot write to ${dir}: a file is in the way`);
+  if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new ArgumentError(`Cannot write to ${dir}: a file is in the way`);
 }
 
 // What is at a path itself, a link not followed; undefined when nothing is.

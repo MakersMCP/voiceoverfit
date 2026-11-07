@@ -154,7 +154,7 @@ test("a video's sound is cleaned in place: nothing is cut, it stays in step, and
   // And the room between the words is quieter than before, at the same loudness.
   assert.ok(rms(b, 2.9, 3.6) < rms(a, 2.9, 3.6), "the pause is quieter");
   const refused = run(["clean", film, "--length", "4", "--out", path.join(dir, "clean-video-length")]);
-  assert.equal(refused.status, 1);
+  assert.equal(refused.status, 2);
   assert.match(refused.stderr, /is a video: cutting its sound/);
 });
 

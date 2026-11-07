@@ -72,10 +72,11 @@ which is put back under the picture as clean.mp4:
                       keeps every pause and the silence at either end,
                       unless --length needs them shorter (default: 1).
                       A video's sound is never cut
-  --length <time>     make it this long: shorter pauses first, then a
-                      faster tempo (up to --max-speed), then silence added.
-                      A take that still does not fit is cut at the length,
-                      and the summary and VOICE.md warn how much is lost
+  --length <time>     make it this long, like 30 or 1:05: shorter pauses
+                      first, then a faster tempo (up to --max-speed), then
+                      silence added. A take that still does not fit is cut
+                      at the length, and the summary and VOICE.md warn how
+                      much is lost
   --max-speed <n>     with --length: how much faster it may play, 1 to
                       1.25 (default: 1.1)
   --words <file>      word times that keep the fillers: um, uh, er and the
@@ -101,10 +102,13 @@ exits with 1 when a check fails:
   -h, --help          show this help
   -v, --version       show the version
 
-Times are seconds unless they end in f (frames at --fps) or are written
-as minutes like 1:05. Any file ffmpeg reads works, a video's sound
-included. Needs Node 22 or newer and ffmpeg; set FFMPEG_PATH to pick it.
-Exits with 2 when an argument is wrong.`;
+Times are seconds unless they end in f (frames at --fps, in a fit) or
+are written as minutes like 1:05. Any file ffmpeg reads works, a video's
+sound included. Needs Node 22 or newer and ffmpeg; set FFMPEG_PATH to
+pick it. Exits with 1 when the run fails or a check fails, and with 2
+when an argument is wrong: a file that is not there, an --out it cannot
+write to, or one that does not suit the run, like --length next to a
+video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
@@ -123,17 +127,7 @@ function parseFps(value) {
   return fps;
 }
 
-// Seconds from "32", "32.5s", "960f" (frames at fps) or "1:05.5".
-function parseTime(name, value, fps) {
-  const text = String(value).trim();
-  let t = NaN;
-  let m;
-  if ((m = /^(\d+(?:\.\d+)?)f$/i.exec(text))) t = Number(m[1]) / fps;
-  else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
-  else if ((m = /^(\d+):(\d{1,2}(?:\.\d+)?)$/.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
-  if (!Number.isFinite(t)) throw new Error(`${name} takes a time such as 32, 32.5s, 960f or 1:05, not ${value}`);
-  return t;
-}
+const { parseTime, isTimes } = require("./lib/cues");
 
 const inFrames = (value) => /^\s*\d+(?:\.\d+)?f\s*$/i.test(String(value));
 
@@ -178,6 +172,8 @@ function parse(argv) {
   }
   const options = { command, ...flags, inputs: rest };
   options.fps = raw.fps !== undefined ? parseFps(raw.fps) : null;
+  // clean has no frame rate to count frames at.
+  if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, or minutes, like 1:05, not frames (${raw.length})`);
   // Frames count at --fps. Without it, a fit counts them at the video's
   // rate (else the steps', else 30), known once the cues and the video are
   // read, so a time in frames is kept as written until then.
@@ -203,7 +199,11 @@ function parse(argv) {
     if (!rest.length) throw new Error("Give the voice: one take, one file per line, or a folder of line files, for example: voiceoverfit take.wav --cues steps.json");
     if (raw.cues === undefined) throw new Error("Give --cues: easyscreenshotkit's steps.json, launch-film's film.timeline.json, or seconds like 0,4.5,9");
     options.cues = raw.cues;
-    const { isTimes } = require("./lib/cues");
+    // Times that are not all good, and no file of that name: the time that
+    // is wrong is named, rather than a file that is not there.
+    if (!isTimes(raw.cues) && /^[\d\s,:.sSfF]+$/.test(raw.cues) && /\d/.test(raw.cues) && !fs.existsSync(raw.cues)) {
+      for (const item of String(raw.cues).split(",")) parseTime("--cues", item, options.fps || 30);
+    }
     if (isTimes(raw.cues)) {
       const items = String(raw.cues).split(",").map((s) => s.trim());
       // Seconds can be told now; frames without --fps once the rate is known.
@@ -249,7 +249,7 @@ function dryRun(o) {
   let named = null;
   let noted = false;
   if (o.command === "fit") {
-    const { isTimes, readCues } = require("./lib/cues");
+    const { readCues } = require("./lib/cues");
     if (!isTimes(o.cues)) {
       add("cues", o.cues);
       if (exists(o.cues)) {

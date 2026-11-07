@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
+const { ArgumentError } = require("./errors");
 
 const WINDOWS = process.platform === "win32";
 const SCRIPT = /\.(c?js|mjs)$/i;
@@ -53,14 +54,14 @@ function commands(given = "") {
   if (raw) {
     const asFile = fs.existsSync(raw) && fs.statSync(raw).isFile();
     if (SCRIPT.test(raw)) {
-      if (!asFile) throw new Error(`--musicfit ${raw}: no such file`);
+      if (!asFile) throw new ArgumentError(`--musicfit ${raw}: no such file`);
       return [[process.execPath, path.resolve(raw)]];
     }
     if (asFile) {
       const script = WINDOWS && BATCH.test(raw) ? scriptBehind(path.resolve(raw)) : null;
       return [script ? [process.execPath, script] : [path.resolve(raw)]];
     }
-    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new Error(`--musicfit ${raw}: no such file`);
+    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new ArgumentError(`--musicfit ${raw}: no such file`);
     return [raw.split(/\s+/).filter(Boolean)];
   }
   const installed = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");

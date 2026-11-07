@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track } = require("./children");
+const { ArgumentError } = require("./errors");
 
 const RATE = 48000;
 // A video's sound read on the video's own timeline: silence where the sound
@@ -134,8 +135,10 @@ function readError(file, said) {
 // the file's own timeline, where 0 is the earliest start of any stream: a
 // video's sound can start after its picture, and stop before it ends.
 async function probe(file) {
-  if (!fs.existsSync(file)) throw new Error(`Cannot read ${file}: no such file`);
-  if (fs.statSync(file).isDirectory()) throw new Error(`${file} is a folder, not a file`);
+  // Every file probed is one the command line named: one that is not
+  // there is a wrong argument.
+  if (!fs.existsSync(file)) throw new ArgumentError(`Cannot read ${file}: no such file`);
+  if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
   let raw;
   try {
     const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
