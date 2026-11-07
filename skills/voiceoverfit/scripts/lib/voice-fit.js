@@ -26,7 +26,7 @@ const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list } = require("./report");
+const { r1, r2, r3, list, streamsLine } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -412,6 +412,10 @@ async function fitVoice(inputs, options) {
     }
 
     const frame = (t) => Math.round(r3(t) * fps);
+    // A take or a video with more than one sound stream: only the first is
+    // read, and mix.mp4 holds the picture and the mix.
+    const isVideo = (f) => Boolean(videoInfo) && identity(f) === identity(videoFile);
+    const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(path.basename(f), infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);
     const over = placed.filter((l) => l.fit === "over");
     const unitName = cueSet.kind === "steps" ? "step" : cueSet.kind === "timeline" ? "clip" : "cue";
     for (const l of over) {
@@ -483,7 +487,7 @@ async function fitVoice(inputs, options) {
       videoSound: videoSoundUsed,
       music,
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
-      notes: [...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : [])],
+      notes: [...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : []), ...streamNotes],
       warnings,
     };
     fs.writeFileSync(out.file("cues.json"), JSON.stringify(result, null, 2) + "\n");

@@ -517,3 +517,21 @@ test("a float take with samples that are not numbers is refused with where the f
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /not-numbers-44k\.wav holds 1 sample that is not a number \(NaN or infinite\), the first at 1\.50 s/);
 });
+
+test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
+  const file = take("two-streams-voice.wav");
+  const system = path.join(dir, "two-streams-system.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", system]);
+  const film = path.join(dir, "two-streams.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", file, "-i", system, "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", film]);
+  const said = /two-streams\.mp4 has 2 sound streams, and only the first was read: clean\.mp4 holds the picture and one track of sound\./;
+  const r = run(["clean", film, "--out", path.join(dir, "clean-two-streams")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, said);
+  assert.match(fs.readFileSync(path.join(dir, "clean-two-streams", "VOICE.md"), "utf8"), said);
+  const fit = run([file, "--cues", "0,3,6,9", "--video", film, "--out", path.join(dir, "fit-two-streams")]);
+  assert.equal(fit.status, 0, fit.stderr);
+  assert.match(fit.stdout, /two-streams\.mp4 has 2 sound streams, and only the first was read: mix\.mp4 holds the picture and one track of sound\./);
+  // One stream, nothing to say.
+  assert.doesNotMatch(run(["clean", file, "--out", path.join(dir, "clean-one-stream")]).stdout, /sound streams/);
+});

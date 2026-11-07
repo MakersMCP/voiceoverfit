@@ -27,6 +27,19 @@ function times(values, most = 3) {
 const LIMITS =
   "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
 
+// What a run leaves out of a file with more than one sound stream, or with
+// subtitles: only the first sound stream is read, and an MP4 the run writes
+// (`mp4`) holds the picture and one track of sound. Null when nothing is.
+function streamsLine(name, info, mp4 = null) {
+  const sounds = info.audio ? info.audio.streams || 1 : 0;
+  const subs = info.subtitles || 0;
+  if (sounds <= 1 && !(mp4 && subs)) return null;
+  const parts = [];
+  if (sounds > 1) parts.push(`${name} has ${sounds} sound streams, and only the first was read`);
+  if (mp4) parts.push(`${mp4} holds the picture and one track of sound${subs ? `, without ${name}'s ${subs === 1 ? "subtitles" : `${subs} subtitle streams`}` : ""}`);
+  return `${parts.join(": ")}.`;
+}
+
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
   return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
@@ -99,4 +112,4 @@ function cleanMarkdown(c) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, times, LIMITS, clippingLine, cleanMarkdown };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, times, LIMITS, clippingLine, streamsLine, cleanMarkdown };

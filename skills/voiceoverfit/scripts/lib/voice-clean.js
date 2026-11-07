@@ -17,7 +17,7 @@ const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, r1, r2, r3, sec, dbfs, list } = require("./report");
+const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { timelineOf } = require("./voice-check");
 const version = require("./version");
@@ -176,6 +176,8 @@ async function cleanVoice(input, options) {
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
+    const streams = streamsLine(name, info, info.video ? "clean.mp4" : null);
+    if (streams) notes.push(streams);
     if (still) notes.push(`${name}'s picture is a still (${info.video.frames === 1 ? "one frame" : "a single image"}), so its sound was cleaned as a recording, its pauses cut as for any take, and clean.mp4 has that picture over the clean sound, as long as voice.wav.`);
     // A start a few milliseconds late is a codec's priming (Opus in WebM or
     // MKV skips 7 ms), not worth a note: one frame of the picture is, or 20 ms.

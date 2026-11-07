@@ -223,6 +223,10 @@ async function probe(file) {
   const streams = raw.streams || [];
   const format = raw.format || {};
   const audio = streams.find((s) => s.codec_type === "audio");
+  // Every read takes the first sound stream; how many there are, and how
+  // many subtitle streams, is said where a run leaves the others out.
+  const sounds = streams.filter((s) => s.codec_type === "audio").length;
+  const subtitles = streams.filter((s) => s.codec_type === "subtitle").length;
   // A cover picture in an MP3 or M4A is not a video.
   const video = streams.find((s) => s.codec_type === "video" && !(s.disposition && s.disposition.attached_pic));
   const ratio = (r) => {
@@ -271,8 +275,9 @@ async function probe(file) {
     // What a voiceoverfit run wrote on the file: where it sits (see MARK).
     comment: typeof (tags.comment || tags.COMMENT) === "string" ? tags.comment || tags.COMMENT : "",
     audio: audio
-      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: audioSeconds || duration, offset: soundAt }
+      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: audioSeconds || duration, offset: soundAt, streams: sounds }
       : null,
+    subtitles,
     video: video
       ? {
           codec: video.codec_name || "",
