@@ -1,0 +1,77 @@
+"use strict";
+
+// VOICE.md and CHECK.md: what was done and what was found, in words, for
+// people and coding agents.
+
+const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
+const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
+const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
+const sec = (t) => `${Number(t).toFixed(2)} s`;
+const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "silent" : `${x.toFixed(1)} LUFS`);
+const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
+const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -110 ? "digital silence" : `${Math.round(x)} dBFS`);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+const LIMITS =
+  "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
+
+function clippingLine(clipping) {
+  if (!clipping || !clipping.places) return null;
+  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(clipping.first.map(sec))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
+}
+
+function cleanMarkdown(c) {
+  const lines = [];
+  lines.push(`# ${c.input} cleaned`, "");
+  const shorter = c.length.after < c.length.before - 0.01 ? ` (it was ${sec(c.length.before)})` : "";
+  const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
+  lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${c.video ? ` \`clean.mp4\` is the video with this sound under it; its picture was ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}.` : ""}`, "");
+  if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
+
+  lines.push("## Before and after", "", "| | Before | After |", "| --- | --- | --- |");
+  lines.push(`| Loudness | ${lufs(c.loudness.before.integrated)} | ${lufs(c.loudness.after.integrated)} |`);
+  lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
+  lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
+  if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
+  lines.push(`| Longest pause | ${sec(c.pauses.longestBefore)} | ${sec(c.pauses.longestAfter)} |`);
+  lines.push(`| Length | ${sec(c.length.before)} | ${sec(c.length.after)} |`, "");
+  lines.push(`The room tone is the level of the quietest moments, between the words. As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare. Loudness is measured on the voice as it comes out of two speakers.`, "");
+
+  lines.push("## What was done", "");
+  const steps = [...c.steps];
+  if (c.channels.used !== "mono" && c.channels.used !== "both") steps.unshift(`Used ${c.channels.used === "difference" ? "the two channels with one turned over" : `the ${c.channels.used} channel alone`}.`);
+  const pauses = c.cuts.filter((x) => x.kind === "pause");
+  const ends = c.cuts.filter((x) => x.kind === "head" || x.kind === "tail");
+  if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.tempo ? "fit" : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
+  if (ends.length) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
+  if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => f.text.toLowerCase()))])}) at their edges, from the word times in ${c.fillers.file}.`);
+  if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);
+  if (c.fit) {
+    if (c.fit.tempo > 1.0005) steps.push(`Raised the tempo by ${((c.fit.tempo - 1) * 100).toFixed(1)} % (the pitch stays) to fit ${sec(c.fit.asked)}.`);
+    if (c.fit.padded > 0.005) steps.push(`Added ${sec(c.fit.padded)} of silence at the end, so it is exactly ${sec(c.fit.asked)}.`);
+  }
+  steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
+  steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+  if (c.skipped.length) lines.push("", `Left out on request: ${list(c.skipped)}.`);
+  lines.push("");
+
+  const notes = [...c.notes];
+  const clip = clippingLine(c.clipping);
+  if (clip) notes.push(clip);
+  if (notes.length) {
+    lines.push("## Notes", "");
+    for (const n of notes) lines.push(`- ${n}`);
+    lines.push("");
+  }
+  if (c.cuts.length) {
+    lines.push("## Cuts", "", "Times in the take as it was given.", "", "| From | To | Length | What |", "| --- | --- | --- | --- |");
+    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${{ pause: "pause", head: "silence before the first word", tail: "silence after the last word", filler: "filler" }[x.kind] || x.kind} |`);
+    lines.push("");
+  }
+  lines.push("## What classic filters cannot remove", "", LIMITS, "");
+  lines.push("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed. `clean.json` has every number here.");
+  return lines.join("\n") + "\n";
+}
+
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, LIMITS, clippingLine, cleanMarkdown };

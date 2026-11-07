@@ -1,0 +1,372 @@
+"use strict";
+
+// Reading a recording without changing it. One pass over the sound, chunk
+// by chunk, keeps a few numbers for every 10 ms: the level of each channel
+// above 80 Hz, of their sum and their difference, of the sibilant band above
+// 4.5 kHz, the peaks, and where the sound sits flat on full scale. From those
+// come which channel holds the voice, where it speaks and pauses, the room
+// tone, and the quiet stretches the hum and noise are measured in.
+
+const { RATE, decode, decodeAll } = require("./ffmpeg");
+const { biquad, powerSpectrum, db, percentile, median } = require("./dsp");
+
+const HOP = 480; // 10 ms at 48 kHz
+const STEP = HOP / RATE;
+const FLOOR = -120;
+const CLIP = 0.999;
+
+// A growing array of 32-bit floats.
+function series(expected) {
+  let data = new Float32Array(Math.max(1024, expected));
+  let n = 0;
+  return {
+    push(v) {
+      if (n === data.length) {
+        const more = new Float32Array(data.length * 2);
+        more.set(data);
+        data = more;
+      }
+      data[n++] = v;
+    },
+    done: () => data.subarray(0, n),
+  };
+}
+
+const level = (sumSquares, count) => Math.max(FLOOR, 10 * Math.log10(sumSquares / Math.max(1, count) + 1e-30));
+
+async function scan(file, info) {
+  const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
+  const expected = Math.ceil(((info.audio.duration || info.duration || 60) / STEP) * 1.05) + 16;
+  const out = { L: series(expected), R: series(expected), sum: series(expected), diff: series(expected), high: series(expected), peak: series(expected) };
+  const hp = [biquad("highpass", 80, Math.SQRT1_2, RATE), biquad("highpass", 80, Math.SQRT1_2, RATE)];
+  const hf = [biquad("highpass", 4500, Math.SQRT1_2, RATE), biquad("highpass", 4500, Math.SQRT1_2, RATE)];
+  const acc = { l: 0, r: 0, s: 0, d: 0, h: 0, p: 0, n: 0 };
+  const corr = { lr: 0, ll: 0, rr: 0 };
+  const peaks = [0, 0];
+  const dc = [0, 0];
+  const runs = [0, 0];
+  const clips = [];
+  // Runs of the same value repeated, at any level: a recording clipped and
+  // then turned down sits flat a little under full scale.
+  const flats = [];
+  const last = [NaN, NaN];
+  const same = [0, 0];
+  let samples = 0;
+  const flush = () => {
+    out.L.push(level(acc.l, acc.n));
+    out.R.push(level(channels === 2 ? acc.r : acc.l, acc.n));
+    out.sum.push(level(acc.s, acc.n));
+    out.diff.push(level(acc.d, acc.n));
+    out.high.push(level(acc.h, acc.n));
+    out.peak.push(acc.p > 0 ? 20 * Math.log10(acc.p) : FLOOR);
+    acc.l = acc.r = acc.s = acc.d = acc.h = acc.p = acc.n = 0;
+  };
+  const endRun = (c, at) => {
+    if (runs[c] >= 3) clips.push({ time: (at - runs[c]) / RATE, samples: runs[c], channel: c });
+    runs[c] = 0;
+  };
+  const flat = (c, v, at) => {
+    if (v === last[c] && Math.abs(v) > 0.05) same[c]++;
+    else {
+      if (same[c] >= 3 && flats.length < 200000) flats.push({ time: (at - same[c] - 1) / RATE, samples: same[c] + 1, value: Math.abs(last[c]), channel: c });
+      same[c] = 0;
+      last[c] = v;
+    }
+  };
+  await decode(file, {
+    channels,
+    onChunk: (x) => {
+      const n = x.length / channels;
+      for (let i = 0; i < n; i++) {
+        const l = x[i * channels];
+        const r = channels === 2 ? x[i * channels + 1] : l;
+        const hl = hp[0](l);
+        const hr = channels === 2 ? hp[1](r) : hl;
+        const s = (hl + hr) / 2;
+        const d = (hl - hr) / 2;
+        const h = hf[1](hf[0]((l + r) / 2));
+        acc.l += hl * hl;
+        acc.r += hr * hr;
+        acc.s += s * s;
+        acc.d += d * d;
+        acc.h += h * h;
+        const al = Math.abs(l);
+        const ar = Math.abs(r);
+        if (al > acc.p) acc.p = al;
+        if (ar > acc.p) acc.p = ar;
+        if (al > peaks[0]) peaks[0] = al;
+        if (ar > peaks[1]) peaks[1] = ar;
+        dc[0] += l;
+        dc[1] += r;
+        corr.lr += hl * hr;
+        corr.ll += hl * hl;
+        corr.rr += hr * hr;
+        if (al >= CLIP) runs[0]++;
+        else if (runs[0]) endRun(0, samples);
+        flat(0, l, samples);
+        if (channels === 2) {
+          if (ar >= CLIP) runs[1]++;
+          else if (runs[1]) endRun(1, samples);
+          flat(1, r, samples);
+        }
+        samples++;
+        if (++acc.n === HOP) flush();
+      }
+    },
+  });
+  if (acc.n) flush();
+  endRun(0, samples);
+  endRun(1, samples);
+  flat(0, NaN, samples);
+  flat(1, NaN, samples);
+  if (!samples) throw new Error(`${info.file} has no sound`);
+  // Flat runs at the very top of the file count; four equal samples are
+  // rare in sound that was never clipped, and never at its peak.
+  const top = Math.max(...peaks.slice(0, channels));
+  for (const f of flats) if (f.samples >= 4 && f.value >= 0.97 * top) clips.push(f);
+  // A clip on both channels at once is one place.
+  clips.sort((a, b) => a.time - b.time);
+  const places = clips.filter((c, i) => i === 0 || c.time - clips[i - 1].time > 0.005);
+  return {
+    channels,
+    samples,
+    duration: samples / RATE,
+    levels: { L: out.L.done(), R: out.R.done(), sum: out.sum.done(), diff: out.diff.done() },
+    high: out.high.done(),
+    peak: out.peak.done(),
+    samplePeak: peaks.slice(0, channels).map((p) => (p > 0 ? 20 * Math.log10(p) : -Infinity)),
+    dc: dc.slice(0, channels).map((v) => v / samples),
+    correlation: corr.ll > 0 && corr.rr > 0 ? corr.lr / Math.sqrt(corr.ll * corr.rr) : 1,
+    clips: places,
+  };
+}
+
+// Which channel carries the voice. A channel more than 20 dB quieter than
+// the other while the voice speaks is left out; two channels that cancel
+// when added (one wired backwards) are taken as their difference.
+function channelMap(s) {
+  if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, note: null };
+  const loud = (v) => percentile(v, 0.95);
+  const l = loud(s.levels.L);
+  const r = loud(s.levels.R);
+  if (r < l - 20) return { kind: "left", pan: "pan=mono|c0=c0", levels: s.levels.L, note: `Only the left channel carries the voice (the right one is ${Math.round(l - r)} dB quieter), so the left one was used alone.` };
+  if (l < r - 20) return { kind: "right", pan: "pan=mono|c0=c1", levels: s.levels.R, note: `Only the right channel carries the voice (the left one is ${Math.round(r - l)} dB quieter), so the right one was used alone.` };
+  if (s.correlation < -0.5) return { kind: "difference", pan: "pan=mono|c0=0.5*c0-0.5*c1", levels: s.levels.diff, note: "The two channels cancel each other when mixed (one is wired backwards), so they were mixed with one turned over." };
+  return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", levels: s.levels.sum, note: null };
+}
+
+// Where a voice speaks, from its levels every 10 ms. The room tone is the
+// quietest 5 % of 50 ms stretches; the voice's level is the loud end of the
+// frames well above it. A frame is quiet below the louder of: 8 dB over the
+// room tone, or 30 dB under the voice. Quiet runs shorter than 0.15 s (gaps between words,
+// the hold of a p or a t) count as speech; louder runs shorter than 40 ms
+// in a pause (a click) do not.
+function speech(levels, { minPause = 0.15 } = {}) {
+  const n = levels.length;
+  const smooth = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    smooth[i] = 10 * Math.log10(p / c + 1e-30);
+  }
+  const room = Math.max(FLOOR, percentile(smooth, 0.05));
+  // The voice's level from the frames well above the room only, so a few
+  // words in a long silence still give it.
+  const active = [];
+  for (let i = 0; i < n; i++) if (levels[i] > room + 10) active.push(levels[i]);
+  const voice = active.length >= 5 ? percentile(active, 0.9) : room;
+  const threshold = Math.max(room + 8, voice - 30, -90);
+  const on = new Uint8Array(n);
+  for (let i = 0; i < n; i++) on[i] = levels[i] > threshold ? 1 : 0;
+  // Clicks out, gaps between words in.
+  const runsOf = (value) => {
+    const out = [];
+    let start = -1;
+    for (let i = 0; i <= n; i++) {
+      const v = i < n ? on[i] : 1 - value;
+      if (v === value && start < 0) start = i;
+      if (v !== value && start >= 0) {
+        out.push([start, i]);
+        start = -1;
+      }
+    }
+    return out;
+  };
+  for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
+  const gap = Math.round(minPause / STEP);
+  for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
+  return { room, voice, threshold, ...spansOf(on) };
+}
+
+// Spans of speech and the pauses between them, from a frame-by-frame
+// on/off list.
+function spansOf(on) {
+  const n = on.length;
+  const spans = [];
+  let start = -1;
+  for (let i = 0; i <= n; i++) {
+    const v = i < n ? on[i] : 0;
+    if (v && start < 0) start = i;
+    if (!v && start >= 0) {
+      spans.push({ from: start * STEP, to: i * STEP });
+      start = -1;
+    }
+  }
+  const pauses = [];
+  for (let i = 1; i < spans.length; i++) pauses.push({ from: spans[i - 1].to, to: spans[i].from });
+  let spoken = 0;
+  for (let i = 0; i < n; i++) spoken += on[i] ? 1 : 0;
+  return {
+    on,
+    spans,
+    pauses,
+    share: n ? spoken / n : 0,
+    head: spans.length ? spans[0].from : n * STEP,
+    tail: spans.length ? n * STEP - spans[spans.length - 1].to : 0,
+  };
+}
+
+// The quiet stretches (frames within 4 dB of the room tone), longest first,
+// as [from, to] seconds, each at least `min` long.
+function quietRuns(levels, room, { min = 0.25 } = {}) {
+  const runs = [];
+  let start = -1;
+  for (let i = 0; i <= levels.length; i++) {
+    const quiet = i < levels.length && levels[i] <= room + 4;
+    if (quiet && start < 0) start = i;
+    if (!quiet && start >= 0) {
+      if ((i - start) * STEP >= min) runs.push({ from: start * STEP, to: i * STEP });
+      start = -1;
+    }
+  }
+  return runs.sort((a, b) => b.to - b.from - (a.to - a.from));
+}
+
+// Mains hum: the averaged spectrum of the quiet stretches, searched for
+// peaks at whole multiples of 50 or 60 Hz that stand out from the bins
+// around them. Also gives the broadband noise floor without the hum.
+async function hum(file, map, runs, duration) {
+  const picked = [];
+  let total = 0;
+  for (const r of runs) {
+    if (total >= 6) break;
+    // 50 ms off each end, away from the speech around it.
+    const from = r.from + 0.05;
+    const to = Math.min(r.to - 0.05, from + 6 - total);
+    if (to - from < 0.2) continue;
+    picked.push({ from, to });
+    total += to - from;
+  }
+  // No pause to listen in: the middle of the file, where hum still shows as
+  // sharp lines under the speech.
+  const fromPauses = picked.length > 0 && total >= 0.6;
+  if (!fromPauses) {
+    const mid = Math.max(0, duration / 2 - 4);
+    picked.length = 0;
+    picked.push({ from: mid, to: Math.min(duration, mid + 8) });
+  }
+  const pieces = [];
+  for (const p of picked) {
+    pieces.push(await decodeAll(file, { channels: 1, seek: p.from, length: p.to - p.from, filter: map.pan || "" }));
+  }
+  const seconds = pieces.reduce((s, p) => s + p.length, 0) / RATE;
+  const size = seconds >= 1.4 ? 32768 : seconds >= 0.7 ? 16384 : 8192;
+  const usable = pieces.filter((p) => p.length >= size);
+  const power = powerSpectrum(usable.length ? usable : [padTo(pieces, size)], size);
+  if (!power) return { found: false, seconds, noise: null };
+  const binHz = RATE / size;
+  const at = (hz) => Math.round(hz / binHz);
+  const prominence = (hz) => {
+    const center = at(hz);
+    const reach = Math.max(1, Math.round(Math.max(1, hz * 0.006) / binHz));
+    let best = center;
+    for (let k = center - reach; k <= center + reach; k++) if (power[k] > power[best]) best = k;
+    const ring = [];
+    const inner = Math.round(4 / binHz) + reach;
+    const outer = Math.round(20 / binHz) + reach;
+    for (let k = best - outer; k <= best + outer; k++) if (k > 0 && k < power.length && Math.abs(k - best) > inner) ring.push(power[k]);
+    // The peak's own power, its neighbours in the window's main lobe added.
+    const peak = power[best - 1] + power[best] + power[best + 1];
+    const floor = median(ring) * 3;
+    // Where the peak really is, between bins.
+    const a = db(power[best - 1]);
+    const b = db(power[best]);
+    const c = db(power[best + 1]);
+    const shift = a - 2 * b + c !== 0 ? (0.5 * (a - c)) / (a - 2 * b + c) : 0;
+    return { hz: (best + Math.max(-0.5, Math.min(0.5, shift))) * binHz, rise: db(peak) - db(floor), power: peak };
+  };
+  const tries = [50, 60].map((base) => {
+    const harmonics = [];
+    for (let k = 1; k * base <= 1000; k++) {
+      const p = prominence(k * base);
+      if (p.rise >= 8) harmonics.push({ k, ...p });
+    }
+    const strong = harmonics.filter((h) => h.rise >= 12);
+    return { base, harmonics, score: harmonics.reduce((s, h) => s + h.rise, 0), strong: strong.length };
+  });
+  tries.sort((a, b) => b.score - a.score);
+  const best = tries[0];
+  const first = best.harmonics.find((h) => h.k === 1);
+  // Heard in pauses, two clear lines or a clear fundamental are hum; under
+  // speech only two clear lines are, since a voice has lines of its own.
+  const clear = fromPauses ? best.strong >= 2 || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2;
+  const humPowerAll = best.harmonics.reduce((s, h) => s + h.power, 0);
+  const found = Boolean(clear) && db(humPowerAll / 3) > -80;
+  // The broadband floor: everything from 100 Hz up, without the hum's lines.
+  let broadband = 0;
+  const skip = new Set();
+  if (found) for (const h of best.harmonics) for (let k = at(h.hz) - 2; k <= at(h.hz) + 2; k++) skip.add(k);
+  for (let k = at(100); k < power.length; k++) if (!skip.has(k)) broadband += power[k];
+  const humPower = found ? humPowerAll : 0;
+  const strongest = found ? best.harmonics.reduce((m, h) => (h.rise > m.rise ? h : m), best.harmonics[0]) : null;
+  return {
+    found: Boolean(found),
+    base: found ? best.base : null,
+    // The fundamental as this recording has it: each clear line divided by
+    // its number, the higher lines (whose error divides most) counting more.
+    hz: found ? Math.round(fundamental(best.harmonics.filter((h) => h.rise >= 12).length ? best.harmonics.filter((h) => h.rise >= 12) : [strongest]) * 1000) / 1000 : null,
+    harmonics: found ? best.harmonics.map((h) => ({ k: h.k, hz: Math.round(h.hz * 10) / 10, rise: Math.round(h.rise) })) : [],
+    level: found ? Math.round(db(humPower / 3) * 10) / 10 : null,
+    noise: Math.round(db(broadband / 3) * 10) / 10,
+    seconds: Math.round(seconds * 100) / 100,
+    fromPauses,
+  };
+}
+
+function fundamental(lines) {
+  let sum = 0;
+  let weight = 0;
+  for (const h of lines) {
+    sum += (h.hz / h.k) * h.k;
+    weight += h.k;
+  }
+  return sum / weight;
+}
+
+function padTo(pieces, size) {
+  const out = new Float32Array(size);
+  let at = 0;
+  for (const p of pieces) {
+    const take = Math.min(p.length, size - at);
+    out.set(p.subarray(0, take), at);
+    at += take;
+    if (at >= size) break;
+  }
+  return out;
+}
+
+// How sharp the esses are: the loud end of the band above 4.5 kHz while the
+// voice speaks, against the voice's own level, in dB. Around -12 is a plain
+// voice; -6 and up is hissing.
+function sibilance(high, sp) {
+  const values = [];
+  for (let i = 0; i < high.length; i++) if (sp.on[i]) values.push(high[i]);
+  if (values.length < 20) return null;
+  return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
+}
+
+module.exports = { HOP, STEP, scan, channelMap, speech, spansOf, quietRuns, hum, sibilance };

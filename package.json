@@ -1,0 +1,47 @@
+{
+  "name": "voiceoverfit",
+  "version": "0.1.0",
+  "description": "Fit a voice to a video: clean and level a recording or a text-to-speech take, place each line on its step or scene so it ends before the next one, and write captions from the script.",
+  "license": "MIT",
+  "author": "Emin Budak",
+  "homepage": "https://github.com/EminBudak/voiceoverfit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EminBudak/voiceoverfit.git"
+  },
+  "bugs": "https://github.com/EminBudak/voiceoverfit/issues",
+  "bin": {
+    "voiceoverfit": "skills/voiceoverfit/scripts/voiceoverfit.js"
+  },
+  "main": "skills/voiceoverfit/scripts/lib/voice-fit.js",
+  "files": [
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [
+    "voiceover",
+    "voice",
+    "narration",
+    "audio",
+    "video",
+    "captions",
+    "subtitles",
+    "srt",
+    "vtt",
+    "loudness",
+    "noise-reduction",
+    "text-to-speech",
+    "ffmpeg",
+    "agent-skills",
+    "claude-code",
+    "codex",
+    "cursor"
+  ]
+}

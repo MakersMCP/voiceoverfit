@@ -1,0 +1,86 @@
+"use strict";
+
+// VOICE.md for a fit: where each line landed and what was done to make it
+// fit, for people and coding agents.
+
+const { sec, lufs, dbtp, plural, list, LIMITS } = require("./report");
+
+const STATUS = {
+  fits: "fits",
+  tightened: "pauses tightened",
+  faster: "sped up",
+  over: "does not fit",
+};
+
+function what(l) {
+  const parts = [];
+  if (l.tightened > 0.005) parts.push(`pauses ${sec(l.tightened)} shorter`);
+  if (l.speed > 1.0005) parts.push(`${((l.speed - 1) * 100).toFixed(1)} % faster`);
+  if (l.fit === "over") parts.push(`runs ${sec(l.over)} over`);
+  if (l.pushed > 0.005) parts.push(`starts ${sec(l.pushed)} late, after the line before`);
+  else if (l.start < l.slot.start - 0.005) parts.push("starts on its cue");
+  return parts.length ? parts.join(", ") : "fits as it is";
+}
+
+const cell = (text) => String(text || "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
+
+function fitMarkdown(c) {
+  const lines = [];
+  const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
+  const voiceName = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
+  lines.push(`# ${c.source.videoFile ? `Voice on ${c.source.videoFile}` : `${voiceName} on ${c.source.cues === "--cues" ? "its cues" : c.source.cues}`}`, "");
+  const intro = [`\`voice.wav\` is the voice on the ${c.source.videoFile ? "video's" : "cues'"} timeline: ${sec(c.length)} (${c.frames} frames at ${c.fps} fps), 48 kHz, the voice on both channels, at ${lufs(c.loudness.integrated)} with true peaks at ${dbtp(c.loudness.truePeak)}. It starts at frame 0 of the video, so it goes under it as it is.`];
+  if (c.mix) {
+    const beds = [];
+    if (c.music) beds.push(`the music musicfit fitted to ${sec(c.length)} and ducked under the voice (in \`music/\`)`);
+    if (c.videoSound && !c.videoSound.left) beds.push(`the video's own sound, ducked ${c.videoSound.duck} dB under the voice`);
+    intro.push(`\`mix.wav\` has the voice over ${beds.length ? list(beds) : "nothing else"}, at ${lufs(c.loudness.mix.integrated)}.`);
+    if (c.video) intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}.`);
+    if (c.videoSound && c.videoSound.left) intro.push(c.videoSound.why === "music" ? "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it)." : "The video's own sound was left out (--video-sound drop).");
+  }
+  if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
+  lines.push(intro.join(" "), "");
+
+  lines.push("## Where each line landed", "", `| # | ${unit[0].toUpperCase() + unit.slice(1)} | Starts | Ends | Text | What was done |`, "| --- | --- | --- | --- | --- | --- |");
+  for (const l of c.lines) {
+    lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${sec(l.start)} (frame ${l.startFrame}) | ${sec(l.end)} (frame ${l.endFrame}) | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
+  }
+  lines.push("", "Starts and ends are where the first word starts and the last one ends.", "");
+
+  lines.push("## What was done", "");
+  const steps = [];
+  const voice = Array.isArray(c.source.voice) ? c.source.voice : [c.source.voice];
+  if (c.source.split === "one file per line") steps.push(`Took one file per line (${voice.length === 1 ? voice[0] : `${voice.length} files`}), each brought to the same loudness first so takes made apart sound as one.`);
+  else if (c.source.split === "one line") steps.push(`Took ${voice[0]} as one line.`);
+  else steps.push(`Split ${voice[0]} into ${plural(c.lines.length, "line", "lines")} ${c.source.split === "words" ? "by its word times" : c.source.split === "pauses" ? "at its longest pauses" : "at the pauses that best match the script's lines"}.`);
+  const by = { tags: "the [n] each line starts with", "the steps with notes": "the steps that have notes", "the steps": "the steps (a step that starts with the one before it counts as one)", "the pages": "the pages the demo shows", moments: "the steps (a step that starts with the one before it counts as one)", cues: `the ${unit}s` }[c.source.lines] || c.source.lines;
+  steps.push(`Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
+  if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
+  else steps.push("Left the voice as it was recorded (--no-clean).");
+  steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then its pauses are tightened (to 0.15 s at the least), then it is played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %.`);
+  steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
+  if (c.music) steps.push(`Ran ${c.music.command} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
+  steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+  lines.push("");
+
+  if (c.warnings.length) {
+    lines.push("## Warnings", "");
+    for (const w of c.warnings) lines.push(`- ${w}`);
+    lines.push("");
+  }
+  if (c.notes.length) {
+    lines.push("## Notes", "");
+    for (const n of c.notes) lines.push(`- ${n}`);
+    lines.push("");
+  }
+  lines.push("## Using it", "");
+  lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
+  lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted.`);
+  if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
+  if (c.video) lines.push(`- \`launch-film check mix.mp4 --lufs ${c.loudness.target}\` measures the finished video's sound and picture.`);
+  lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
+  lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
+  return lines.join("\n") + "\n";
+}
+
+module.exports = { fitMarkdown };

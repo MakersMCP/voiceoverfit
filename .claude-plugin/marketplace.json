@@ -1,0 +1,23 @@
+{
+  "name": "voiceoverfit",
+  "description": "voiceoverfit: fit a voice to a video, cleaned and leveled, each line on its step or scene, with captions from the script.",
+  "owner": {
+    "name": "Emin Budak"
+  },
+  "plugins": [
+    {
+      "name": "voiceoverfit",
+      "description": "Cleans a voice recording or a text-to-speech take, places each line of the script on its step or scene so it ends before the next one, and writes voice.wav on the video's timeline with captions, cues.json (every line in seconds and frames) and the mix under the video.",
+      "version": "0.1.0",
+      "source": "./",
+      "skills": ["./skills/voiceoverfit"],
+      "author": {
+        "name": "Emin Budak"
+      },
+      "homepage": "https://github.com/EminBudak/voiceoverfit",
+      "repository": "https://github.com/EminBudak/voiceoverfit",
+      "license": "MIT",
+      "keywords": ["skills", "voiceover", "voice", "captions", "audio", "video", "loudness"]
+    }
+  ]
+}

@@ -1,0 +1,252 @@
+"use strict";
+
+// ffmpeg and ffprobe. Sound travels through pipes as raw 32-bit floats, in
+// chunks, so a long recording is never held whole in memory. FFMPEG_PATH
+// picks the ffmpeg; FFPROBE_PATH picks the ffprobe, which is otherwise the
+// one next to FFMPEG_PATH, else ffprobe on PATH.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+
+const RATE = 48000;
+const HOW = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
+
+function ffmpegPath() {
+  return process.env.FFMPEG_PATH || "ffmpeg";
+}
+
+function ffprobePath() {
+  if (process.env.FFPROBE_PATH) return process.env.FFPROBE_PATH;
+  if (process.env.FFMPEG_PATH) {
+    const next = path.join(path.dirname(process.env.FFMPEG_PATH), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+    if (fs.existsSync(next)) return next;
+  }
+  return "ffprobe";
+}
+
+// The last line ffmpeg wrote that says something, for an error message.
+function lastLine(stderr, fallback) {
+  const lines = String(stderr || "").trim().split("\n").map((l) => l.trim()).filter((l) => l && !/^\[(out|in)#/.test(l) && !/^Conversion failed/.test(l));
+  return lines.pop() || fallback;
+}
+
+// Runs a program. stdin is a Buffer, a typed array, an async generator of
+// them, or nothing; onData gets each chunk of stdout, else stdout is kept.
+function exec(program, args, { input = null, onData = null, missing = null } = {}) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(program, args, { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const out = [];
+    let stderr = "";
+    let failed = null;
+    child.stdout.on("data", (chunk) => {
+      if (failed) return;
+      if (!onData) {
+        out.push(chunk);
+        return;
+      }
+      try {
+        onData(chunk);
+      } catch (err) {
+        failed = err;
+        child.kill("SIGKILL");
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      // ffmpeg's summaries come last; the start of a long log is not needed.
+      if (stderr.length > 400000) stderr = stderr.slice(-200000);
+    });
+    child.on("error", (error) => {
+      if (error.code === "ENOENT") reject(new Error(missing || `${program} was not found`));
+      else reject(error);
+    });
+    child.on("close", (code) => {
+      if (failed) return reject(failed);
+      if (code === 0) resolve({ stdout: Buffer.concat(out), stderr });
+      else reject(Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
+    });
+    if (input) {
+      // ffmpeg may stop reading early when it fails; the error that follows
+      // tells why, the broken pipe does not.
+      child.stdin.on("error", () => {});
+      if (typeof input[Symbol.asyncIterator] === "function") {
+        (async () => {
+          try {
+            for await (const piece of input) {
+              const buf = Buffer.isBuffer(piece) ? piece : Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength);
+              if (!child.stdin.write(buf)) await new Promise((r) => child.stdin.once("drain", r).once("close", r));
+              if (child.stdin.destroyed) break;
+            }
+          } catch (err) {
+            failed = err;
+            child.kill("SIGKILL");
+          }
+          child.stdin.end();
+        })();
+      } else {
+        const buf = Buffer.isBuffer(input) ? input : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+        child.stdin.end(buf);
+      }
+    }
+  });
+}
+
+function ffmpeg(args, options = {}) {
+  return exec(ffmpegPath(), ["-hide_banner", ...(options.input ? [] : ["-nostdin"]), ...args], { ...options, missing: `voiceoverfit needs ffmpeg. ${HOW}` });
+}
+
+// A clear reason when ffmpeg cannot read a file at all.
+function readError(file, said) {
+  const name = path.basename(file);
+  if (/No such file|does not exist/i.test(said)) return new Error(`Cannot read ${file}: no such file`);
+  if (/Permission denied/i.test(said)) return new Error(`Cannot read ${file}: permission denied`);
+  if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new Error(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
+  if (/matches no streams|does not contain any stream|Output file .*does not contain/i.test(said)) return new Error(`${name} has no sound`);
+  return null;
+}
+
+// What a file holds: its length, its first sound stream and its first
+// picture stream (with the frame rate and any rotation).
+async function probe(file) {
+  if (!fs.existsSync(file)) throw new Error(`Cannot read ${file}: no such file`);
+  if (fs.statSync(file).isDirectory()) throw new Error(`${file} is a folder, not a file`);
+  let raw;
+  try {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
+      missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
+    });
+    raw = JSON.parse(stdout.toString("utf8") || "{}");
+  } catch (err) {
+    if (/needs ffprobe/.test(err.message)) throw err;
+    throw readError(file, err.stderr || err.message) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
+  }
+  const streams = raw.streams || [];
+  const format = raw.format || {};
+  const audio = streams.find((s) => s.codec_type === "audio");
+  // A cover picture in an MP3 or M4A is not a video.
+  const video = streams.find((s) => s.codec_type === "video" && !(s.disposition && s.disposition.attached_pic));
+  const ratio = (r) => {
+    const [a, b] = String(r || "").split("/").map(Number);
+    return a > 0 && b > 0 ? a / b : 0;
+  };
+  const rotation = video && Array.isArray(video.side_data_list) ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) || 0 : 0;
+  const duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
+  return {
+    file,
+    duration,
+    format: format.format_name || "",
+    audio: audio
+      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: Number(audio.duration) || duration }
+      : null,
+    video: video
+      ? {
+          codec: video.codec_name || "",
+          width: Number(video.width) || 0,
+          height: Number(video.height) || 0,
+          fps: ratio(video.avg_frame_rate) || ratio(video.r_frame_rate),
+          baseFps: ratio(video.r_frame_rate),
+          frames: Number(video.nb_frames) || 0,
+          rotation,
+          duration: Number(video.duration) || duration,
+        }
+      : null,
+  };
+}
+
+// Raw floats from a pipe, handed on in whole frames of `channels` samples:
+// a chunk can end part way into a sample.
+function floatReader(channels, onFrames) {
+  let carry = Buffer.alloc(0);
+  const unit = 4 * channels;
+  return (chunk) => {
+    const data = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+    const usable = data.length - (data.length % unit);
+    carry = Buffer.from(data.subarray(usable));
+    if (!usable) return;
+    // Copied, so the floats are aligned whatever the chunk's offset.
+    const floats = new Float32Array(usable / 4);
+    new Uint8Array(floats.buffer).set(data.subarray(0, usable));
+    onFrames(floats);
+  };
+}
+
+// Decodes the first sound stream of any file ffmpeg reads into interleaved
+// floats at `rate`, chunk by chunk. `filter` is an audio filter chain run on
+// the way; `seek` and `length` (seconds) read a stretch of it.
+async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, onChunk }) {
+  const args = ["-v", "error"];
+  if (seek !== null) args.push("-ss", String(seek));
+  if (length !== null) args.push("-t", String(length));
+  args.push("-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn");
+  if (filter) args.push("-af", filter);
+  args.push("-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
+  try {
+    await ffmpeg(args, { onData: floatReader(channels, onChunk) });
+  } catch (err) {
+    throw readError(file, err.stderr || err.message) || err;
+  }
+}
+
+// The whole decoded sound in one array, for short files.
+async function decodeAll(file, options = {}) {
+  const parts = [];
+  let n = 0;
+  await decode(file, {
+    ...options,
+    onChunk: (floats) => {
+      parts.push(floats);
+      n += floats.length;
+    },
+  });
+  const out = new Float32Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+// EBU R128 as ffmpeg's ebur128 meter reads it: integrated loudness (LUFS),
+// loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
+// raw interleaved floats (in memory or a raw file) or a media file. Mono is
+// measured as it sounds from two speakers when `dualMono` is set.
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "" } = {}) {
+  const raw = typeof source !== "string" || source.endsWith(".f32");
+  const input = raw ? ["-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0"] : ["-i", source];
+  const filter = `${before ? `${before},` : ""}ebur128=peak=true+sample:framelog=quiet${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
+  const { stderr } = await ffmpeg(["-v", "info", "-nostats", ...input, "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { input: raw && typeof source !== "string" ? source : null });
+  const summary = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
+  const read = (re) => {
+    const m = re.exec(summary);
+    if (!m) throw new Error("ffmpeg's ebur128 meter printed no measurement");
+    return /inf/.test(m[1]) ? -Infinity : Number(m[1]);
+  };
+  const integrated = read(/I:\s*(-?inf|-?[\d.]+)\s*LUFS/);
+  return {
+    integrated: integrated <= -70 ? -Infinity : integrated,
+    range: read(/LRA:\s*(-?inf|-?[\d.]+)\s*LU/),
+    samplePeak: read(/Sample peak:\s*\n\s*Peak:\s*(-?inf|-?[\d.]+)/),
+    truePeak: read(/True peak:\s*\n\s*Peak:\s*(-?inf|-?[\d.]+)/),
+  };
+}
+
+// Writes raw interleaved floats (in memory, from a raw file, or from an
+// async generator) as a WAV: 24-bit, at `rate`. Mono goes out as the same
+// sound on two channels when `stereo` is set.
+async function writeWav(source, file, { channels = 1, rate = RATE, stereo = false } = {}) {
+  const fromFile = typeof source === "string";
+  const args = ["-v", "error", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", fromFile ? source : "pipe:0"];
+  if (stereo && channels === 1) args.push("-af", "pan=stereo|c0=c0|c1=c0");
+  args.push("-c:a", "pcm_s24le", "-rf64", "auto", "-y", file);
+  await ffmpeg(args, { input: fromFile ? null : source });
+}
+
+module.exports = { RATE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

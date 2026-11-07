@@ -1,0 +1,357 @@
+#!/usr/bin/env node
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const version = require("./lib/version");
+
+const USAGE = `Usage: voiceoverfit <voice> --cues <cues> [options]
+       voiceoverfit clean <voice> [options]
+       voiceoverfit check <voice> [options]
+
+Fits a voice to a video. The voice is one take, split at its pauses into
+the script's lines, or one file per line (several files, or a folder of
+them in name order). Each line is cleaned, placed on its step or scene so
+it ends before the next one, tightened at its pauses or sped up a little
+when it is too long, and the voice is written on the video's timeline as
+voice.wav, with captions.srt and captions.vtt from the script, cues.json
+(where each line landed, in seconds and frames), wave.png and VOICE.md.
+With a video it also writes mix.wav and mix.mp4.
+
+  --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
+                      launch-film's film.timeline.json, a JSON list of
+                      seconds, or seconds like 0,4.5,9 (frames like 120f)
+  --script <file>     the words, one line per cue; a line that starts with
+                      [n] goes with cue n (default: the notes in steps.json).
+                      Text with a line break in it is read as the script
+  --video <file>      the video the voice goes on (default: the video the
+                      cues file names); writes mix.wav and mix.mp4
+  --music <file>      a music track: musicfit fits it to the video and
+                      ducks it under the voice, into music/ and the mix
+  --musicfit <cmd>    the musicfit to run: a command, or the path of its
+                      scripts/musicfit.js (default: VOICEOVERFIT_MUSICFIT,
+                      musicfit on PATH, else npx musicfit@latest)
+  --hit <time>        with --music: where the music's drop lands
+  --length <time>     how long voice.wav is (default: the video's length,
+                      else the end of the last line), e.g. 30, 900f, 1:05
+  --lead <s>          how long after its cue a line starts (default: 0.2)
+  --gap <s>           the least time between a line's end and the next cue
+                      (default: 0.3)
+  --max-speed <n>     how much faster a line may play to fit, 1 to 1.25
+                      (default: 1.1)
+  --duck <dB>         how far the video's own sound dips under the voice
+                      (default: 10); passed to musicfit too
+  --video-sound <how> duck (the video's own sound stays, under the voice)
+                      or drop (left out); default: duck, or drop with
+                      --music
+  --words <file>      word times for the take from a speech-to-text model
+                      (JSON, SRT or VTT), to split it by its words
+  --fps <n>           frame rate for frame numbers (default: the video's,
+                      else the steps', else 30)
+  --no-clean          place the lines as they are, without cleaning them
+
+Clean one recording (voiceoverfit clean <voice>), or a video's sound,
+which is put back under the picture as clean.mp4:
+
+  --max-pause <s>     pauses longer than this are cut to it; 0 keeps them
+                      all (default: 1). A video's sound is never cut
+  --length <time>     make it this long: shorter pauses first, then a
+                      faster tempo (up to --max-speed), then silence added
+  --words <file>      word times that keep the fillers: um and uh are cut
+                      out at their edges
+
+Check a voice track and change nothing (voiceoverfit check <voice>); it
+exits with 1 when a check fails:
+
+  --lufs <n>          the loudness it should have, give or take 1 LU
+  --max-pause <s>     the longest pause before a warning (default: 2)
+  --out <dir>         where CHECK.md, check.json and wave.png go
+                      (default: check/ next to the file)
+
+For fit and clean:
+  --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16;
+                      -14 for social video)
+  --skip <steps>      leave out any of highpass, hum, denoise, deess,
+                      compress, pauses
+  --out <dir>         where to save (default: ./voiceoverfit-<name>)
+
+  --json              print the report as JSON instead of a summary
+  --dry-run           check the arguments and say what would be done,
+                      without reading any sound
+  -h, --help          show this help
+  -v, --version       show the version
+
+Times are seconds unless they end in f (frames at --fps) or are written
+as minutes like 1:05. Any file ffmpeg reads works, a video's sound
+included. Needs Node 22 or newer and ffmpeg; set FFMPEG_PATH to pick it.
+Exits with 2 when an argument is wrong.`;
+
+const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
+const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
+const SWITCHES = { "--json": "json", "--dry-run": "dryRun", "--no-clean": "noClean" };
+const ONLY = {
+  fit: new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
+  clean: new Set(["--lufs", "--max-pause", "--length", "--max-speed", "--words", "--skip", "--out"]),
+  check: new Set(["--lufs", "--max-pause", "--out"]),
+};
+
+function parseFps(value) {
+  const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
+  const fps = m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : NaN;
+  if (!(fps >= 1 && fps <= 240)) throw new Error(`--fps takes a frame rate from 1 to 240, such as 30, 29.97 or 30000/1001, not ${value}`);
+  return fps;
+}
+
+// Seconds from "32", "32.5s", "960f" (frames at fps) or "1:05.5".
+function parseTime(name, value, fps) {
+  const text = String(value).trim();
+  let t = NaN;
+  let m;
+  if ((m = /^(\d+(?:\.\d+)?)f$/i.exec(text))) t = Number(m[1]) / fps;
+  else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
+  else if ((m = /^(\d+):(\d{1,2}(?:\.\d+)?)$/.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
+  if (!Number.isFinite(t)) throw new Error(`${name} takes a time such as 32, 32.5s, 960f or 1:05, not ${value}`);
+  return t;
+}
+
+function number(name, value, min, max, unit = "") {
+  const n = Number(String(value).trim());
+  if (!/^-?\d+(\.\d+)?$/.test(String(value).trim()) || !(n >= min && n <= max)) throw new Error(`${name} takes ${min} to ${max}${unit}, not ${value}`);
+  return n;
+}
+
+function parse(argv) {
+  let command = "fit";
+  let args = argv;
+  if (["fit", "clean", "check"].includes(argv[0])) {
+    command = argv[0];
+    args = argv.slice(1);
+  }
+  const raw = {};
+  const flags = { help: false, version: false, json: false, dryRun: false, noClean: false };
+  const rest = [];
+  const given = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const eq = arg.indexOf("=");
+    const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
+    if (arg === "-h" || arg === "--help") flags.help = true;
+    else if (arg === "-v" || arg === "--version") flags.version = true;
+    else if (SWITCHES[arg]) {
+      flags[SWITCHES[arg]] = true;
+      given.push(arg);
+    } else if (VALUED.has(name)) {
+      const value = name !== arg ? arg.slice(eq + 1) : args[++i];
+      if (value === undefined || value === "" || (name === arg && /^--[a-z]/.test(value))) throw new Error(`${name} needs a value`);
+      raw[name.slice(2)] = value;
+      given.push(name);
+    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${arg}`);
+    else rest.push(arg);
+  }
+  if (flags.help || flags.version) return { command, ...flags };
+  for (const g of given) {
+    if (g === "--json" || g === "--dry-run") continue;
+    if (!ONLY[command].has(g)) throw new Error(`${g} is not an option of ${command === "fit" ? "fitting lines to a video" : `voiceoverfit ${command}`}; see voiceoverfit --help`);
+  }
+  const options = { command, ...flags, inputs: rest };
+  options.fps = raw.fps !== undefined ? parseFps(raw.fps) : null;
+  const fps = options.fps || 30;
+  options.lufs = raw.lufs !== undefined ? number("--lufs", raw.lufs, -40, -5) : command === "check" ? undefined : -16;
+  if (raw.skip !== undefined) {
+    options.skip = String(raw.skip).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const bad = options.skip.filter((s) => !STEPS.includes(s));
+    if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${bad.join(", ")}`);
+  } else options.skip = [];
+  if (raw.out !== undefined) options.out = raw.out;
+  if (raw["max-pause"] !== undefined) options.maxPause = number("--max-pause", raw["max-pause"], 0, 10, " seconds");
+  options.maxSpeed = raw["max-speed"] !== undefined ? number("--max-speed", raw["max-speed"], 1, 1.25) : 1.1;
+  if (raw.length !== undefined) {
+    options.length = parseTime("--length", raw.length, fps);
+    const most = command === "clean" ? 4 * 3600 : 1800;
+    if (!(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}`);
+  }
+  if (raw.words !== undefined) options.words = raw.words;
+
+  if (command === "fit") {
+    if (!rest.length) throw new Error("Give the voice: one take, one file per line, or a folder of line files, for example: voiceoverfit take.wav --cues steps.json");
+    if (raw.cues === undefined) throw new Error("Give --cues: easyscreenshotkit's steps.json, launch-film's film.timeline.json, or seconds like 0,4.5,9");
+    options.cues = raw.cues;
+    const { isTimes } = require("./lib/cues");
+    if (isTimes(raw.cues)) {
+      const { parseTime: cueTime } = require("./lib/cues");
+      const times = String(raw.cues).split(",").map((s) => cueTime("--cues", s.trim(), fps));
+      for (let i = 1; i < times.length; i++) if (times[i] < times[i - 1]) throw new Error(`--cues go back in time at ${raw.cues.split(",")[i].trim()}`);
+    }
+    for (const key of ["script", "video", "music", "musicfit"]) if (raw[key] !== undefined) options[key] = raw[key];
+    if (raw.hit !== undefined) {
+      if (raw.music === undefined) throw new Error("--hit places the music's drop; give the music with --music");
+      options.hit = parseTime("--hit", raw.hit, fps);
+    }
+    if (raw.musicfit !== undefined && raw.music === undefined) throw new Error("--musicfit runs musicfit for the music; give the music with --music");
+    if (options.length !== undefined && options.hit !== undefined && options.hit > options.length - 0.5) throw new Error("--hit has to leave at least half a second before --length");
+    options.lead = raw.lead !== undefined ? number("--lead", raw.lead, 0, 2, " seconds") : 0.2;
+    options.gap = raw.gap !== undefined ? number("--gap", raw.gap, 0, 2, " seconds") : 0.3;
+    options.duck = raw.duck !== undefined ? Math.abs(number("--duck", String(raw.duck).replace(/^-/, ""), 0, 40, " dB")) : 10;
+    if (raw["video-sound"] !== undefined) {
+      options.videoSound = String(raw["video-sound"]).toLowerCase();
+      if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck or drop");
+    } else options.videoSound = raw.music !== undefined ? "drop" : "duck";
+    if (options.words && rest.length > 1) throw new Error("--words splits one take; with one file per line there is nothing to split");
+  } else {
+    if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);
+    if (command === "check" && options.maxPause === 0) options.maxPause = undefined;
+  }
+  return options;
+}
+
+const sec = (t) => `${Number(t).toFixed(2)} s`;
+
+// What a run would read and write, without reading any sound.
+function dryRun(o) {
+  const path = require("node:path");
+  const { slug } = require("./lib/out");
+  const exists = (p) => (p ? fs.existsSync(p) : false);
+  const inputs = [];
+  const add = (role, p) => p && inputs.push({ role, path: p, exists: exists(p) });
+  o.inputs.forEach((p) => add(o.command === "fit" ? "voice" : o.command === "clean" ? "recording" : "track", p));
+  if (o.command === "fit") {
+    const { isTimes } = require("./lib/cues");
+    if (!isTimes(o.cues)) add("cues", o.cues);
+    if (o.script && !/\n/.test(o.script)) add("script", o.script);
+    add("video", o.video);
+    add("music", o.music);
+    add("words", o.words);
+  } else add("words", o.words);
+  let out;
+  let writes;
+  if (o.command === "check") {
+    out = o.out || path.join(path.dirname(path.resolve(o.inputs[0])), "check");
+    writes = ["CHECK.md", "check.json", "wave.png"];
+  } else if (o.command === "clean") {
+    out = o.out || `voiceoverfit-${slug(o.inputs[0])}`;
+    writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
+  } else {
+    out = o.out || `voiceoverfit-${slug(o.video || o.inputs[0])}`;
+    writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", "phrases.json, captions.srt and captions.vtt (with a script or step notes)", "mix.wav and mix.mp4 (with a video)"];
+    if (o.music) writes.push("music/ (musicfit's fit of the track)");
+  }
+  const settings = {};
+  const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length)) settings[k] = o[k];
+  if (o.noClean) settings.clean = false;
+  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, missing: inputs.filter((i) => !i.exists).map((i) => i.path) };
+}
+
+function dryRunText(d) {
+  const lines = [`Would ${d.command === "fit" ? "fit the voice to the cues" : d.command === "clean" ? "clean the recording" : "check the track"} into ${d.out}`];
+  for (const i of d.inputs) lines.push(`  ${i.role.padEnd(9)} ${i.path}${i.exists ? "" : "  (not found)"}`);
+  lines.push(`  writes    ${d.writes.join(", ")}`);
+  const s = Object.entries(d.settings).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(",") : v}`);
+  if (s.length) lines.push(`  settings  ${s.join(", ")}`);
+  lines.push("", d.missing.length ? `Nothing was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : "Nothing was read; the arguments are good.");
+  return lines.join("\n");
+}
+
+function fitSummary({ dir, result: c }) {
+  const voice = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
+  const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} of ${voice} on ${c.source.cues} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
+  for (const l of c.lines) {
+    const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
+    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}`);
+  }
+  lines.push(`  Voice   voice.wav at ${c.loudness.integrated} LUFS, true peak ${c.loudness.truePeak} dBTP`);
+  if (c.mix) lines.push(`  Mix     ${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`);
+  if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
+  for (const w of c.warnings) lines.push(`  Warning ${w}`);
+  for (const n of c.notes) lines.push(`  Note    ${n}`);
+  lines.push("", `Read ${dir}/VOICE.md for where each line landed.`);
+  return lines.join("\n");
+}
+
+function cleanSummary({ dir, result: c }) {
+  const lines = [`Cleaned ${c.input} into ${dir}`];
+  lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${c.cuts.length ? ` (${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"})` : ""}`);
+  lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
+  lines.push(`  Room    ${c.room.before} to ${c.room.after} dBFS at the new loudness`);
+  if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
+  for (const s of c.steps) lines.push(`  Done    ${s}`);
+  if (c.video) lines.push(`  Video   clean.mp4`);
+  for (const n of c.notes) lines.push(`  Note    ${n}`);
+  if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);
+  lines.push("", `Read ${dir}/VOICE.md for the numbers before and after.`);
+  return lines.join("\n");
+}
+
+function checkSummary({ dir, result: r }) {
+  const lines = [`${r.pass ? "PASS" : "FAIL"} ${r.file}${r.warnings.length ? `, ${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}` : ""}`];
+  for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.found}${c.expected && c.status !== "info" ? ` (asked for ${c.expected})` : ""}`);
+  lines.push("", `Read ${dir}/CHECK.md for every check.`);
+  return lines.join("\n");
+}
+
+async function main() {
+  let options;
+  try {
+    options = parse(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`voiceoverfit: ${err.message}\n\n${USAGE}\n`);
+    process.exit(2);
+  }
+  if (options.help) return void process.stdout.write(`${USAGE}\n`);
+  if (options.version) return void process.stdout.write(`${version}\n`);
+  if (options.dryRun) {
+    const d = dryRun(options);
+    process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : dryRunText(d) + "\n");
+    return;
+  }
+  const log = options.json ? () => {} : (line) => process.stderr.write(`${line}\n`);
+  try {
+    if (options.command === "check") {
+      const { checkVoice } = require("./lib/voice-check");
+      const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
+      const rel = path.relative(process.cwd(), r.dir) || ".";
+      process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : checkSummary({ dir: rel, result: r.result }) + "\n");
+      if (!r.pass) process.exitCode = 1;
+      return;
+    }
+    if (options.command === "clean") {
+      const { cleanVoice } = require("./lib/voice-clean");
+      const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
+      const rel = path.relative(process.cwd(), r.dir) || ".";
+      process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : cleanSummary({ dir: rel, result: r.result }) + "\n");
+      return;
+    }
+    const { fitVoice } = require("./lib/voice-fit");
+    const r = await fitVoice(options.inputs, {
+      cues: options.cues,
+      script: options.script,
+      video: options.video,
+      music: options.music,
+      musicfit: options.musicfit,
+      hit: options.hit,
+      length: options.length,
+      lead: options.lead,
+      gap: options.gap,
+      maxSpeed: options.maxSpeed,
+      lufs: options.lufs,
+      duck: options.duck,
+      videoSound: options.videoSound,
+      words: options.words,
+      fps: options.fps,
+      clean: !options.noClean,
+      skip: options.skip,
+      out: options.out,
+      log,
+    });
+    const rel = path.relative(process.cwd(), r.dir) || ".";
+    process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : fitSummary({ dir: rel, result: r.result }) + "\n");
+  } catch (err) {
+    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
+    process.stderr.write(`voiceoverfit: ${err.message}\n`);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = { parse, parseTime, parseFps, dryRun, USAGE };

@@ -1,0 +1,166 @@
+"use strict";
+
+// voiceoverfit check: a voice track measured, nothing changed. Loudness,
+// true peak, clipping, the room tone, hum, the longest pause, how much of it
+// is speech, and whether one channel holds it all. It fails on what a
+// listener or a platform would hold against it, and writes CHECK.md,
+// check.json and wave.png. A finished video's sound is launch-film check's.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { probe, loudness } = require("./ffmpeg");
+const { analyse } = require("./clean");
+const { writable, guardInputs, stage } = require("./out");
+const { checkWave } = require("./draw");
+const { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, clippingLine } = require("./report");
+const version = require("./version");
+
+const NAMES = ["CHECK.md", "check.json", "wave.png"];
+
+const RULES = {
+  lufs: 1, // LU either side of the loudness asked for
+  truePeak: -1, // dBTP
+  gapPass: 45, // dB between the voice and the room tone
+  gapFail: 30,
+  pause: 2, // s, the longest pause before a warning
+  sibilance: -3, // dB, the esses against the voice
+};
+
+async function checkVoice(input, options = {}) {
+  const log = options.log || (() => {});
+  const file = path.resolve(input);
+  const name = path.basename(file);
+  const info = await probe(file);
+  if (!info.audio) throw new Error(`${name} has no sound`);
+  const dir = options.out || path.join(path.dirname(file), "check");
+  writable(dir);
+  guardInputs(dir, NAMES, [file]);
+  const a = await analyse(file, { log, info });
+  const mono = info.audio.channels === 1;
+  // As it sounds: a mono file from two speakers, anything else as it is.
+  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
+  const target = options.lufs !== undefined ? options.lufs : null;
+  const maxPause = options.maxPause !== undefined && options.maxPause > 0 ? options.maxPause : RULES.pause;
+  const sp = a.speech;
+  const checks = [];
+  const add = (key, label, status, expected, found, extra = {}) => checks.push({ key, name: label, status, expected, found, ...extra });
+
+  if (a.silent) add("speech", "voice", "fail", "a voice", "none: the track is silent, or nothing in it rises above its own background");
+  else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
+
+  const I = level.integrated;
+  if (target !== null) add("loudness", "loudness", Number.isFinite(I) && Math.abs(I - target) <= RULES.lufs ? "pass" : "fail", `${target} LUFS, give or take ${RULES.lufs}`, lufs(I), { range: r1(level.range) });
+  else add("loudness", "loudness", "info", "", `${lufs(I)}${Number.isFinite(I) ? " (podcasts ask for -16, social video for -14)" : ""}`, { range: r1(level.range) });
+  const tp = level.truePeak;
+  add("truePeak", "true peak", !Number.isFinite(tp) || tp <= RULES.truePeak ? "pass" : tp <= 0 ? "warn" : "fail", `${RULES.truePeak} dBTP or lower`, dbtp(tp));
+  const clips = a.scan.clips;
+  add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(clips.slice(0, 3).map((c) => sec(c.time)))}` : "none");
+
+  if (!a.silent) {
+    const gap = sp.voice - a.noise;
+    const digital = a.noise <= -110;
+    add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${Math.round(gap)} dB under the voice`);
+    if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
+    else add("hum", "hum", "pass", "no mains hum", "none");
+    const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
+    const lp = longest ? longest.to - longest.from : 0;
+    add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
+  }
+  if (a.map.kind !== "mono" && a.map.kind !== "both") add("channels", "channels", "warn", "the voice on both channels", a.map.note);
+  else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
+
+  const failed = checks.filter((c) => c.status === "fail");
+  const warned = checks.filter((c) => c.status === "warn");
+  const pass = !failed.length;
+  const longestPause = checks.find((c) => c.key === "pause");
+  const result = {
+    voiceoverfit: version,
+    kind: "check",
+    file: name,
+    pass,
+    failed: failed.map((c) => c.name),
+    warnings: warned.map((c) => c.name),
+    checks,
+    audio: {
+      seconds: r3(a.duration),
+      sampleRate: info.audio.sampleRate,
+      channels: info.audio.channels,
+      codec: info.audio.codec,
+      video: Boolean(info.video),
+      integrated: r1(I),
+      range: r1(level.range),
+      truePeak: r1(tp),
+      samplePeak: r1(level.samplePeak),
+      room: a.silent ? null : r1(a.noise),
+      voice: a.silent ? null : r1(sp.voice),
+      speechShare: a.silent ? 0 : r2(sp.share),
+      longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(Math.max(...sp.pauses.map((p) => p.to - p.from))) } : null,
+      hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
+      clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
+    },
+    rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
+    files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
+  };
+  const out = stage(dir, NAMES);
+  try {
+    fs.writeFileSync(out.file("check.json"), JSON.stringify(result, null, 2) + "\n");
+    fs.writeFileSync(out.file("CHECK.md"), checkMarkdown(result));
+    const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
+    fs.writeFileSync(
+      out.file("wave.png"),
+      checkWave({
+        name,
+        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ROOM ${a.silent ? "-" : dbfs(a.noise).toUpperCase()}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        peaks: a.scan.peak,
+        seconds: a.duration,
+        spans: sp.spans,
+        longest,
+        clips,
+        room: a.silent ? null : a.noise,
+      }),
+    );
+    out.finish();
+  } catch (err) {
+    out.abort();
+    throw err;
+  }
+  return { dir: path.resolve(dir), result, pass };
+}
+
+function checkMarkdown(r) {
+  const lines = [];
+  const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
+  lines.push(`# ${r.file}: ${verdict}`, "");
+  lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
+  lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
+  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${String(c.found).replace(/\|/g, "\\|")} |`);
+  lines.push("");
+  const fixes = [];
+  const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
+  if (by.loudness && by.loudness.status === "fail") fixes.push(`Set the loudness with \`voiceoverfit clean ${r.file} --lufs ${r.rules.lufs !== null ? (r.checks.find((c) => c.key === "loudness").expected.split(" ")[0]) : "-16"}\`.`);
+  if (by.truePeak && by.truePeak.status !== "pass") fixes.push("The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; `voiceoverfit clean` holds them under it.");
+  const clip = clippingLine(r.audio.clipping);
+  if (clip) fixes.push(clip);
+  if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`voiceoverfit clean\` takes steady noise down; a quieter room does more.`);
+  if (by.hum && by.hum.status === "warn") fixes.push("Mains hum is in the track; `voiceoverfit clean` notches it out.");
+  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean --max-pause ${r.rules.pause}\` shortens every pause to that.`);
+  if (by.sibilance && by.sibilance.status === "warn") fixes.push("The esses are sharp; `voiceoverfit clean` softens them.");
+  if (by.channels && by.channels.status === "warn") fixes.push(`${by.channels.found} \`voiceoverfit clean\` uses the channel that holds it.`);
+  if (by.speech && by.speech.status === "fail") fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
+  if (fixes.length) {
+    lines.push("## What to fix", "");
+    for (const f of fixes) lines.push(`- ${f}`);
+    lines.push("");
+  }
+  lines.push("## How it was measured", "");
+  lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.`);
+  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails.`);
+  lines.push("- Hum is looked for in the pauses, as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
+  lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
+  lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later).");
+  lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");
+  return lines.join("\n") + "\n";
+}
+
+module.exports = { checkVoice, checkMarkdown, RULES, NAMES };

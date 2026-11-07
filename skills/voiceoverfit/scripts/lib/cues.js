@@ -1,0 +1,257 @@
+"use strict";
+
+// Where the lines go. The cues come from easyscreenshotkit's steps.json
+// (each step's start, and the notes written for the narration), from
+// launch-film's timeline (each clip's start), from a JSON list of seconds,
+// or from seconds typed in. The script has one line per cue; a line can
+// start with [n] to go with cue n.
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+// One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5).
+const TIME = "(?:\\d+:)?\\d+(?:\\.\\d+)?[sSfF]?";
+const TIMES = new RegExp(`^\\s*${TIME}(?:\\s*,\\s*${TIME})*\\s*$`);
+
+function parseTime(name, value, fps) {
+  const text = String(value).trim();
+  let t = NaN;
+  let m;
+  if ((m = /^(\d+(?:\.\d+)?)f$/i.exec(text))) t = Number(m[1]) / fps;
+  else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
+  else if ((m = /^(\d+):(\d{1,2}(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
+  if (!Number.isFinite(t)) throw new Error(`${name} takes a time such as 12, 12.5s, 375f or 1:05, not ${value}`);
+  return t;
+}
+
+const isTimes = (value) => TIMES.test(String(value));
+
+function readJson(file, what) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
+  } catch (err) {
+    throw new Error(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${path.basename(file)} is not JSON (${err.message}); ${what}`);
+  }
+}
+
+const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, a JSON list of seconds, or seconds like 0,4.5,9";
+
+// The cues as [{ n, time, end, label, note, text }], in time order, with
+// what else the source says: the video's length, frame rate and file.
+function readCues(value, { fps = null } = {}) {
+  if (isTimes(value)) {
+    const items = String(value).split(",").map((s) => s.trim());
+    const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: `${item}` }));
+    return check({ kind: "seconds", file: null, cues, framesNeedFps: items.some((i) => /f$/i.test(i)) });
+  }
+  const file = path.resolve(String(value));
+  const json = readJson(file, WHAT);
+  const dir = path.dirname(file);
+  if (json && json.kind === "demo" && Array.isArray(json.steps)) {
+    const video = json.video && json.video.file ? path.join(dir, json.video.file) : null;
+    const cues = json.steps.map((s, i) => ({
+      n: Number.isInteger(s.n) ? s.n : i + 1,
+      time: Number(s.start),
+      end: Number(s.end),
+      label: String(s.label || s.action || `step ${i + 1}`),
+      note: typeof s.note === "string" && s.note.trim() ? s.note.trim() : null,
+    }));
+    const pages = Array.isArray(json.pages) ? json.pages.map((p, i) => ({ n: i + 1, time: Number(p.start), end: Number(p.end), label: String(p.title || p.url || `page ${i + 1}`) })) : [];
+    return check({
+      kind: "steps",
+      file,
+      cues,
+      pages,
+      length: Number(json.video && json.video.duration) || null,
+      fps: Number(json.video && json.video.fps) || null,
+      video: video && fs.existsSync(video) ? video : null,
+      tool: json.tool || "easyscreenshotkit",
+    });
+  }
+  if (json && Array.isArray(json.clips) && json.clips.every((c) => c && Number.isFinite(Number(c.start)))) {
+    const cues = json.clips.map((c, i) => ({
+      n: Number.isInteger(c.index) ? c.index : i + 1,
+      time: Number(c.start),
+      end: Number(c.start) + (Number(c.seconds) || 0),
+      label: [c.kind, c.type].filter(Boolean).join(" ") || `clip ${i + 1}`,
+    }));
+    // launch-film writes film.timeline.json next to film.mp4.
+    const guess = path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4"));
+    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, video: /\.timeline\.json$/i.test(file) && fs.existsSync(guess) ? guess : null, tool: "launch-film" });
+  }
+  if (json && json.musicfit) throw new Error(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
+  let list = null;
+  let framed = null;
+  if (Array.isArray(json)) list = json;
+  else if (json && Array.isArray(json.cuts) && Number(json.fps) > 0) framed = json;
+  else if (json && Array.isArray(json.cues)) list = json.cues;
+  if (framed) {
+    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: Number(f) / Number(framed.fps), label: `${f}f` }));
+    return check({ kind: "seconds", file, cues, fps: Number(framed.fps) });
+  }
+  if (list) {
+    const cues = list.map((item, i) => {
+      if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };
+      if (item && typeof item === "object") {
+        const at = item.start !== undefined ? item.start : item.time !== undefined ? item.time : item.at;
+        return { n: i + 1, time: parseTime("--cues", at, fps || 30), end: item.end !== undefined ? Number(item.end) : undefined, label: String(item.label || item.text || at), text: typeof item.text === "string" ? item.text : null };
+      }
+      return { n: i + 1, time: NaN };
+    });
+    return check({ kind: "seconds", file, cues });
+  }
+  throw new Error(`${path.basename(file)} holds no cues; ${WHAT}`);
+}
+
+function check(c) {
+  const where = c.file ? path.basename(c.file) : "--cues";
+  if (!c.cues.length) throw new Error(`${where} has no cues`);
+  for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new Error(`${where}: cue ${cue.n} has no start time`);
+  for (let i = 1; i < c.cues.length; i++) {
+    if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new Error(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
+  }
+  return { pages: [], length: null, fps: null, video: null, ...c };
+}
+
+// Steps that start within a tenth of a second of the one before are one
+// cue: a visit and the wait after it are one moment of the video.
+function joined(cues) {
+  const out = [];
+  for (const cue of cues) {
+    const last = out[out.length - 1];
+    if (last && cue.time - last.time < 0.1) {
+      last.members.push(cue.n);
+      if (cue.note && !last.note) last.note = cue.note;
+      continue;
+    }
+    out.push({ ...cue, members: [cue.n] });
+  }
+  return out;
+}
+
+// ─── the script ────────────────────────────────────────────────────────────
+
+const TAG = /^\[\s*(?:#|step\s+|scene\s+|clip\s+|cue\s+)?(\d{1,4})\s*\]\s*/i;
+
+// Markdown down to the words that are said and shown.
+function plainText(line) {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/(\*\*|__|\*|_|`)(.+?)\1/g, "$2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// The script: a file, or the text itself when it holds a line break. One
+// line per cue; headings, comments, blank lines and front matter are not
+// lines. Returns [{ text, cue }] where cue is the [n] a line starts with.
+function readScript(value) {
+  const inline = /\n/.test(String(value));
+  let text = String(value);
+  let file = null;
+  if (!inline) {
+    file = path.resolve(text);
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      throw new Error(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+    }
+  }
+  text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  text = text.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<!--[\s\S]*?-->/g, "");
+  const lines = [];
+  let fence = false;
+  for (const rawLine of text.split("\n")) {
+    let line = rawLine.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || !line || /^#{1,6}(\s|$)/.test(line) || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || /^>\s*$/.test(line)) continue;
+    line = line.replace(/^>\s*/, "").replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, "");
+    let cue = null;
+    const tag = TAG.exec(line);
+    if (tag) {
+      cue = Number(tag[1]);
+      line = line.slice(tag[0].length);
+    }
+    const said = plainText(line);
+    if (!said) continue;
+    lines.push({ text: said, cue });
+  }
+  if (!lines.length) throw new Error(`${file ? path.basename(file) : "--script"} has no lines to say`);
+  return { file, lines };
+}
+
+// Which cue each line goes with. Tagged lines go with their cue and the
+// lines after one follow on; otherwise the count decides: the steps with
+// notes, the steps as moments (a visit and its wait together), the pages,
+// or every cue.
+function assign(script, cues, { voices = null } = {}) {
+  const where = cues.file ? path.basename(cues.file) : "--cues";
+  const unit = cues.kind === "steps" ? "step" : cues.kind === "timeline" ? "clip" : "cue";
+  let lines = script ? script.lines.map((l) => ({ ...l })) : null;
+  let from = script ? "script" : null;
+  if (!lines) {
+    const noted = cues.cues.filter((c) => c.note);
+    const texted = cues.cues.filter((c) => c.text);
+    if (noted.length) {
+      lines = noted.map((c) => ({ text: plainText(c.note), cue: c.n }));
+      from = "notes";
+    } else if (texted.length) {
+      lines = texted.map((c) => ({ text: plainText(c.text), cue: c.n }));
+      from = "cues";
+    }
+  }
+  const byN = new Map(cues.cues.map((c) => [c.n, c]));
+  const pick = (cueList) => cueList.map((c) => ({ cue: c.n, time: c.time, label: c.label, members: c.members || [c.n] }));
+  if (lines && lines.some((l) => l.cue !== null)) {
+    let next = cues.cues[0].n;
+    const out = [];
+    lines.forEach((l, i) => {
+      const n = l.cue !== null ? l.cue : next;
+      const c = byN.get(n);
+      if (!c) throw new Error(`Line ${i + 1} of the script goes with ${unit} ${n}, and ${where} has no ${unit} ${n}`);
+      out.push({ text: l.text, cue: c.n, time: c.time, label: c.label, members: [c.n] });
+      const k = cues.cues.indexOf(c);
+      next = k + 1 < cues.cues.length ? cues.cues[k + 1].n : n + 1;
+    });
+    for (let i = 1; i < out.length; i++) {
+      if (out[i].cue === out[i - 1].cue) throw new Error(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
+      if (out[i].time < out[i - 1].time) throw new Error(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
+    }
+    if (voices !== null && voices !== out.length) throw new Error(`${voices} voice files for ${out.length} lines; give one file per line, or one take to split`);
+    return { lines: out, from, by: "tags" };
+  }
+  const count = lines ? lines.length : voices;
+  if (count === null) {
+    // One take, nothing to say how many lines: one line per moment.
+    const moments = joined(cues.cues);
+    return { lines: pick(moments).map((p) => ({ ...p, text: null })), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
+  }
+  if (lines && voices !== null && voices !== lines.length) throw new Error(`${voices} voice files for ${lines.length} lines in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
+  const options = [];
+  const noted = cues.cues.filter((c) => c.note);
+  if (noted.length) options.push(["the steps with notes", noted]);
+  if (cues.kind === "steps") options.push(["the steps", joined(cues.cues)]);
+  if (cues.pages.length > 1) options.push(["the pages", cues.pages]);
+  options.push([`the ${unit}s`, cues.cues]);
+  const fits = options.find(([, list]) => list.length === count);
+  if (!fits) {
+    const counts = [...new Set(options.map(([what, list]) => `${list.length} ${what.replace(/^the /, "")}`))].join(", ");
+    const what = lines ? `${count} lines in the ${from === "notes" ? "step notes" : "script"}` : `${count} voice files`;
+    throw new Error(`${what}, and ${where} has ${counts}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
+  }
+  const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));
+  return { lines: placed, from, by: fits[0] };
+}
+
+module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, TIMES };

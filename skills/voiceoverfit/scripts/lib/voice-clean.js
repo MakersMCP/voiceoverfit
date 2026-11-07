@@ -1,0 +1,270 @@
+"use strict";
+
+// voiceoverfit clean: one recording or text-to-speech take, cleaned with
+// classic filters, its long pauses cut to a maximum (and its fillers, given
+// word times that keep them), fitted to a length when asked, and set to a
+// loudness. A video's sound is cleaned in place and put back under it.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { RATE, probe, writeWav } = require("./ffmpeg");
+const { analyse, settings, run } = require("./clean");
+const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
+const { applyCuts, collect, tempo, tighten } = require("./edit");
+const { normalize } = require("./level");
+const { Sink } = require("./raw");
+const { readWords, isFiller } = require("./words");
+const { mux } = require("./mux");
+const { slug, writable, guardInputs, stage } = require("./out");
+const { cleanWave } = require("./draw");
+const { cleanMarkdown, r1, r2, r3 } = require("./report");
+const version = require("./version");
+
+const NAMES = ["voice.wav", "clean.mp4", "clean.json", "wave.png", "VOICE.md"];
+
+// Peaks (dBFS) and levels (dB) every 10 ms of a sound, read in chunks.
+async function measureRaw(raw) {
+  const peaks = [];
+  const levels = [];
+  const c = raw.channels;
+  let p = 0;
+  let e = 0;
+  let k = 0;
+  for await (const chunk of raw.chunks()) {
+    for (let i = 0; i < chunk.length; i += c) {
+      let v = 0;
+      for (let j = 0; j < c; j++) {
+        const a = Math.abs(chunk[i + j]);
+        if (a > p) p = a;
+        v += chunk[i + j];
+      }
+      v /= c;
+      e += v * v;
+      if (++k === HOP) {
+        peaks.push(p > 0 ? 20 * Math.log10(p) : -120);
+        levels.push(Math.max(-120, 10 * Math.log10(e / HOP + 1e-30)));
+        p = e = k = 0;
+      }
+    }
+  }
+  if (k) {
+    peaks.push(p > 0 ? 20 * Math.log10(p) : -120);
+    levels.push(Math.max(-120, 10 * Math.log10(e / k + 1e-30)));
+  }
+  return { peaks: Float32Array.from(peaks), levels: Float32Array.from(levels) };
+}
+
+// The cuts that shorten every pause (and the silence at either end) to at
+// most `keep` seconds, keeping half of it at each side. Head and tail keep
+// their own amounts.
+function pauseCutsTo(sp, duration, { max, level = Infinity, head = 0.3, tail = 0.5 }) {
+  const cuts = [];
+  if (sp.spans.length && sp.head > head + 0.05) cuts.push({ from: 0, to: sp.head - head, kind: "head" });
+  const keepAt = Math.min(max > 0 ? max : Infinity, level);
+  for (const p of sp.pauses) {
+    if (p.to - p.from > keepAt + 0.02) cuts.push({ from: p.from + keepAt / 2, to: p.to - keepAt / 2, kind: "pause" });
+  }
+  if (sp.spans.length && sp.tail > tail + 0.05) cuts.push({ from: duration - sp.tail + tail, to: duration, kind: "tail" });
+  return cuts;
+}
+
+// Overlapping cuts become one.
+function merge(cuts) {
+  const sorted = cuts.filter((c) => c.to - c.from > 0.001).sort((a, b) => a.from - b.from);
+  const out = [];
+  for (const c of sorted) {
+    const last = out[out.length - 1];
+    if (last && c.from <= last.to + 0.03) {
+      last.to = Math.max(last.to, c.to);
+      if (c.kind !== last.kind) last.kind = last.kind === "filler" || c.kind === "filler" ? "filler" : last.kind;
+    } else out.push({ ...c });
+  }
+  return out;
+}
+
+// A filler's edges moved to the quietest 10 ms within 60 ms, so the cut
+// falls between sounds.
+function snap(levels, t, dir) {
+  const i0 = Math.round(t / STEP);
+  let best = i0;
+  for (let i = i0 - 6; i <= i0 + 6; i++) if (i >= 0 && i < levels.length && levels[i] < (levels[best] ?? Infinity)) best = i;
+  return Math.max(0, (best + (dir > 0 ? 1 : 0)) * STEP);
+}
+
+async function cleanVoice(input, options) {
+  const log = options.log || (() => {});
+  const file = path.resolve(input);
+  const name = path.basename(file);
+  const info = await probe(file);
+  if (!info.audio) throw new Error(`${name} has no sound`);
+  const isVideo = Boolean(info.video);
+  if (isVideo && options.length !== undefined) throw new Error(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
+  if (isVideo && options.words) throw new Error(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
+  const dir = options.out || `voiceoverfit-${slug(file)}`;
+  writable(dir);
+  guardInputs(dir, NAMES, [file, options.words]);
+  const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
+  const skip = options.skip || [];
+  const a = await analyse(file, { log, info });
+  if (a.silent) throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
+  const st = settings(a, { skip });
+  const out = stage(dir, NAMES);
+  try {
+    const long = a.duration > 600;
+    log(`Cleaning: ${st.done.length ? st.done.map((d) => d.split(/[ (:,.]/)[0].toLowerCase()).join(", ") : "nothing needed"}`);
+    const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
+    const sp = speech(cleaned.levels);
+    const notes = [];
+    if (a.map.note) notes.push(a.map.note);
+
+    // Cuts in time, never in a video's sound.
+    let cuts = [];
+    let fillers = [];
+    let tempoFactor = 1;
+    let padded = 0;
+    const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
+    const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
+    if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
+    if (words) {
+      const found = words.words.filter(isFiller);
+      fillers = found.map((w) => ({ from: snap(cleaned.levels, w.start, -1), to: snap(cleaned.levels, w.end, 1), kind: "filler", text: w.text }));
+      if (!found.length) notes.push(`${path.basename(options.words)} has no um or uh in it, so no filler was cut. Many speech-to-text models leave them out; one that keeps them is needed.`);
+    }
+    if (!isVideo) {
+      // Fillers out first, so the pauses on either side of one join up.
+      let on = sp.on;
+      if (fillers.length) {
+        on = Uint8Array.from(sp.on);
+        for (const f of fillers) for (let i = Math.floor(f.from / STEP); i < Math.ceil(f.to / STEP) && i < on.length; i++) on[i] = 0;
+      }
+      const joined = fillers.length ? { ...sp, ...spansOf(on) } : sp;
+      cuts = merge([...(cutPauses ? pauseCutsTo(joined, a.duration, { max: maxPause }) : []), ...fillers]);
+      let length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
+      if (options.length !== undefined && length > options.length) {
+        // Shorter pauses first, down to a quarter of a second each.
+        const kept = joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
+        const t = tighten(kept, length - options.length, { floor: 0.25 });
+        if (t.removed > 0) {
+          cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.level, head: 0.15, tail: 0.25 }), ...fillers]);
+          length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
+        }
+        if (length > options.length + 0.005) {
+          const want = length / options.length;
+          tempoFactor = Math.min(options.maxSpeed || 1.1, want);
+          if (want > tempoFactor + 0.001) notes.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script, or allow more with --max-speed (up to 1.25).`);
+        }
+      }
+    }
+    let raw = cleaned.raw;
+    if (cuts.length) {
+      log(`Cutting ${cuts.length} ${cuts.length === 1 ? "stretch" : "stretches"} (${r2(cuts.reduce((s, c) => s + c.to - c.from, 0))} s)`);
+      raw = await collect(applyCuts(raw, cuts), new Sink({ file: long ? out.tempFile("cut.f32") : null }));
+    }
+    if (tempoFactor > 1.0005) {
+      log(`Tempo up ${((tempoFactor - 1) * 100).toFixed(1)} %`);
+      raw = await tempo(raw, tempoFactor, { file: long ? out.tempFile("tempo.f32") : null });
+    }
+    if (options.length !== undefined) {
+      const want = Math.round(options.length * RATE);
+      const have = raw.frames;
+      if (have < want) {
+        padded = (want - have) / RATE;
+        const sink = new Sink({ file: long ? out.tempFile("padded.f32") : null });
+        for await (const chunk of raw.chunks()) sink.write(chunk);
+        sink.write(new Float32Array(want - have));
+        raw = sink.close();
+      } else if (have > want + RATE * 0.005) {
+        // Over by what could not be fitted: the end is cut with a short fade.
+        const sink = new Sink({ file: long ? out.tempFile("trimmed.f32") : null });
+        const fade = Math.min(want, Math.round(0.05 * RATE));
+        let at = 0;
+        for await (const chunk of raw.chunks()) {
+          const piece = chunk.subarray(0, Math.max(0, Math.min(chunk.length, want - at)));
+          const copy = Float32Array.from(piece);
+          for (let i = 0; i < copy.length; i++) {
+            const left = want - (at + i);
+            if (left < fade) copy[i] *= left / fade;
+          }
+          sink.write(copy);
+          at += chunk.length;
+          if (at >= want) break;
+        }
+        raw = sink.close();
+        notes.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2((have - want) / RATE)} s are missing.`);
+      }
+    }
+    log(`Loudness to ${options.lufs} LUFS`);
+    const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
+    raw = level.raw;
+    await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true });
+    let picture = null;
+    if (isVideo) {
+      log("Putting the clean sound back under the picture");
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: raw.frames / RATE });
+    }
+    // The numbers after, read from what was written.
+    const after = await measureRaw(raw);
+    const spAfter = speech(after.levels);
+    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room), raw.frames / RATE) : null;
+    const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
+    const result = {
+      voiceoverfit: version,
+      kind: "clean",
+      input: name,
+      file: "voice.wav",
+      video: isVideo ? { file: "clean.mp4", picture } : null,
+      length: { before: r3(a.duration), after: r3(raw.frames / RATE) },
+      channels: { input: a.info.audio.channels, sampleRate: a.info.audio.sampleRate, used: a.map.kind },
+      loudness: {
+        target: options.lufs,
+        before: { integrated: r1(a.original.integrated), truePeak: r1(a.original.truePeak), range: r1(a.original.range) },
+        after: { integrated: r1(level.after.integrated), truePeak: r1(level.after.truePeak), range: r1(level.after.range) },
+        limited: level.limited,
+      },
+      // The room tone as recorded, and as it would sound at the new loudness
+      // had nothing but the level changed, to compare with after.
+      room: { recorded: r1(a.noise), before: Number.isFinite(a.original.integrated) ? r1(a.noise + (level.after.integrated - a.original.integrated)) : r1(a.noise), after: r1(spAfter.room) },
+      voiceLevel: r1(a.speech.voice),
+      hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches } : null,
+      sibilance: a.sibilance,
+      clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
+      steps: st.done,
+      skipped: st.skipped,
+      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null } : null,
+      deess: st.deess,
+      cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
+      pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
+      fillers: words ? { file: path.basename(options.words), found: fillers.length, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
+      fit: options.length !== undefined ? { asked: options.length, tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
+      speech: { share: Math.round(spAfter.share * 100) / 100 },
+      notes,
+    };
+    fs.writeFileSync(out.file("clean.json"), JSON.stringify(result, null, 2) + "\n");
+    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result));
+    const joints = [];
+    let shift = 0;
+    for (const c of cuts) {
+      joints.push((c.from - shift) / tempoFactor);
+      shift += c.to - c.from;
+    }
+    const info1 = `${r1(a.original.integrated)} -> ${r1(level.after.integrated)} LUFS   ROOM ${Math.round(result.room.before)} -> ${Math.round(spAfter.room)} DBFS AT THE NEW LOUDNESS${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
+    fs.writeFileSync(
+      out.file("wave.png"),
+      cleanWave({
+        name,
+        title: isVideo ? "SOUND CLEANED" : "CLEANED",
+        info: info1,
+        before: { peaks: a.scan.peak, seconds: a.duration, room: result.room.recorded },
+        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: spAfter.room, joints },
+        cuts,
+      }),
+    );
+    out.finish();
+    return { dir: out.dir, result };
+  } catch (err) {
+    out.abort();
+    throw err;
+  }
+}
+
+module.exports = { cleanVoice, measureRaw, merge, pauseCutsTo, NAMES };

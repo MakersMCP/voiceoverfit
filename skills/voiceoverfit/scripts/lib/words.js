@@ -1,0 +1,155 @@
+"use strict";
+
+// Word times from a speech-to-text model, in whatever shape it wrote them:
+// OpenAI's verbose_json, whisper.cpp, WhisperX, ElevenLabs, Deepgram,
+// AssemblyAI (milliseconds), NeMo and Parakeet, or any JSON that holds a
+// list of words with a start and an end. An SRT or VTT file gives lines,
+// whose times are spread over their words by length.
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
+const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
+const END_KEYS = ["end", "end_time", "endTime", "end_ms", "to", "stop"];
+
+// Fillers a model that keeps them writes, in English.
+const FILLERS = new Set(["um", "umm", "uhm", "uh", "uhh", "erm", "er", "hmm", "hm", "mm", "mmm"]);
+
+const pick = (o, keys) => {
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return [k, o[k]];
+  return [null, undefined];
+};
+
+function asWord(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  let [tk, text] = pick(o, TEXT_KEYS);
+  let [sk, start] = pick(o, START_KEYS);
+  let [, end] = pick(o, END_KEYS);
+  // whisper.cpp: { offsets: { from, to } } in ms.
+  if ((start === undefined || end === undefined) && o.offsets && typeof o.offsets === "object") {
+    start = o.offsets.from;
+    end = o.offsets.to;
+    sk = "offsets";
+  }
+  if (typeof text !== "string" || start === undefined || end === undefined) return null;
+  start = Number(start);
+  end = Number(end);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (o.type === "spacing") return null;
+  return { text: text.trim(), start, end, key: tk, startKey: sk, event: o.type === "audio_event" };
+}
+
+// Every list of word-like objects in the JSON, grouped by where it sits
+// (segments[*].words is one place), with the most words winning.
+function collect(json) {
+  const groups = new Map();
+  const walk = (node, at) => {
+    if (Array.isArray(node)) {
+      const words = node.map(asWord).filter(Boolean);
+      if (words.length && words.length >= node.length / 2) {
+        const g = groups.get(at) || [];
+        g.push(...words);
+        groups.set(at, g);
+      }
+      node.forEach((item) => walk(item, `${at}[*]`));
+    } else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) walk(v, `${at}.${k}`);
+    }
+  };
+  walk(json, "$");
+  let best = null;
+  for (const [at, words] of groups) {
+    // A list of sentences has spaces in nearly every entry; a list of words
+    // does not. Words win over sentences of the same file.
+    const spaced = words.filter((w) => /\s/.test(w.text)).length / words.length;
+    const score = words.length * (spaced > 0.5 ? 0.2 : 1);
+    if (!best || score > best.score) best = { at, words, score };
+  }
+  return best;
+}
+
+const clock = (text) => {
+  const m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/.exec(text.trim());
+  if (!m) return NaN;
+  return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, "0")) / 1000;
+};
+
+// SRT and VTT: each cue's time spread over its words by their length.
+function subtitles(text) {
+  const words = [];
+  const blocks = text.replace(/\r/g, "").split(/\n{2,}/);
+  for (const block of blocks) {
+    const lines = block.split("\n").filter((l) => l.trim());
+    const timing = lines.findIndex((l) => l.includes("-->"));
+    if (timing < 0) continue;
+    const [a, b] = lines[timing].split("-->").map((s) => s.trim().split(/\s+/)[0]);
+    const start = clock(a);
+    const end = clock(b);
+    if (!(end > start)) continue;
+    const said = lines
+      .slice(timing + 1)
+      .join(" ")
+      .replace(/<[^>]+>/g, "")
+      .split(/\s+/)
+      .filter(Boolean);
+    const total = said.reduce((s, w) => s + w.length + 1, 0);
+    let at = start;
+    for (const w of said) {
+      const d = ((end - start) * (w.length + 1)) / total;
+      words.push({ text: w, start: at, end: at + d, estimated: true });
+      at += d;
+    }
+  }
+  return words;
+}
+
+// Reads a words file into [{ text, start, end }] in seconds, in order.
+// `duration` (seconds) tells milliseconds from seconds when the keys do not.
+function readWords(file, { duration = null } = {}) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
+  } catch (err) {
+    throw new Error(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.message}`);
+  }
+  const name = path.basename(file);
+  let words;
+  let source;
+  if (/^\s*WEBVTT/.test(text) || /-->/.test(text.slice(0, 2000))) {
+    words = subtitles(text);
+    source = /^\s*WEBVTT/.test(text) ? "vtt" : "srt";
+  } else {
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${name} is not JSON, SRT or VTT: ${err.message}`);
+    }
+    const found = collect(json);
+    if (!found) throw new Error(`${name} holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed`);
+    words = found.words;
+    source = found.at;
+    const ends = words.map((w) => w.end);
+    const max = Math.max(...ends);
+    const keyed = words[0].startKey;
+    const ms = keyed === "start_ms" || keyed === "offsets" || (duration ? max > duration * 3 && max / 1000 <= duration * 1.5 + 1 : words.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end)) && max > 1000);
+    if (ms) for (const w of words) Object.assign(w, { start: w.start / 1000, end: w.end / 1000 });
+  }
+  words = words
+    .filter((w) => w.text && !w.event && w.end >= w.start)
+    .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}) }))
+    .sort((a, b) => a.start - b.start);
+  if (!words.length) throw new Error(`${name} holds no words with times`);
+  return { words, source };
+}
+
+const bare = (text) =>
+  String(text)
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}']+/gu, "");
+
+const isFiller = (w) => FILLERS.has(bare(w.text).replace(/'/g, ""));
+
+module.exports = { readWords, isFiller, bare, FILLERS };
