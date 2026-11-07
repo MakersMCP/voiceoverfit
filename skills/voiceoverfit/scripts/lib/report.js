@@ -9,7 +9,7 @@ const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
 const sec = (t) => `${Number(t).toFixed(2)} s`;
 const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "silent" : `${x.toFixed(1)} LUFS`);
 const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
-const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -110 ? "digital silence" : `${Math.round(x)} dBFS`);
+const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 

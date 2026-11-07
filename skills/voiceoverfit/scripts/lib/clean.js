@@ -31,7 +31,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   // The room tone without the hum: measured in the pauses when there are
   // any, else the quietest moments.
-  const noise = h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room;
+  const noise = Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
   // Without a quiet stretch the quietest moments are soft words, not the room.
   const roomKnown = runs.length > 0 || sp.room <= -100;
   return {

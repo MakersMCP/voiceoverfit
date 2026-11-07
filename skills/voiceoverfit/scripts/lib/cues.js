@@ -162,7 +162,7 @@ function readScript(value) {
     try {
       text = fs.readFileSync(file, "utf8");
     } catch (err) {
-      throw new Error(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+      throw new Error(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file (a script given as text needs a line break in it)" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");

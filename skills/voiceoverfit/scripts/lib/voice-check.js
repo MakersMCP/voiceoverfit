@@ -58,7 +58,7 @@ async function checkVoice(input, options = {}) {
 
   if (!a.silent) {
     const gap = sp.voice - a.noise;
-    const digital = a.noise <= -110;
+    const digital = a.noise <= -100;
     if (!a.roomKnown) add("room", "room tone", "info", "", "not measured: no pause is long enough to hear the room in");
     else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${Math.round(gap)} dB under the voice`);
     if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
