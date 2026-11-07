@@ -338,14 +338,19 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   const r = run(["clean", file, "--out", out], { env: { ...process.env, FFMPEG_PATH: guard } });
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
-  // About 19 dB down with ffmpeg 8 and 9 with ffmpeg 4.4.
-  assert.ok(c.denoise && c.room.after < c.room.before - 6, JSON.stringify(c.room));
+  // About 19 dB down with ffmpeg 8 in one run of the denoiser; ffmpeg 4.4's
+  // takes 9 dB in one, and runs again over its own output to near that.
+  assert.ok(c.denoise && c.room.after < c.room.before - 12, JSON.stringify(c.room));
+  assert.ok(c.denoise.passes >= 1 && c.denoise.passes <= 3, JSON.stringify(c.denoise));
   // The measured drop, not the setting.
   const step = c.steps.find((s) => /room noise down/.test(s));
   const said = Number(/down by (\d+) dB/.exec(step)[1]);
   assert.ok(Math.abs(said - (c.room.before - c.room.after)) <= 0.6, `${step} against ${c.room.before} -> ${c.room.after}`);
   assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.after) * 10) / 10);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`Took the room noise down by ${said} dB, learned from the quiet stretch at`));
+  // More than one run is said, and why.
+  if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run\)/);
+  else assert.doesNotMatch(step, /running/);
   // A fit of a take that needs it goes through the guard too.
   const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });
   assert.equal(fit.status, 0, fit.stderr);

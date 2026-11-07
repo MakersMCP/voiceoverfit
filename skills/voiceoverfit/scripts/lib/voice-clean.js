@@ -331,7 +331,7 @@ async function cleanVoice(input, options) {
       clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
       skipped: st.skipped,
-      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, roomDown: r1(roomDown) } : null,
+      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : null,
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },

@@ -128,17 +128,22 @@ function chain(st, { until = null, delay = false } = {}) {
   if (st.highpass) parts.push("highpass=f=80");
   for (const hz of st.notches) parts.push(`bandreject=f=${hz}:width_type=q:w=20`);
   if (until === "denoise") return parts.join(",");
-  if (st.denoise && delay) parts.push(`afftdn=nr=${st.denoise.nr}:nf=${st.denoise.floor}:tn=1`);
-  else if (st.denoise) {
-    const bands = st.denoise.bands ? `:nt=c:bn=${st.denoise.bands.join("|")}` : "";
-    const floor = Math.max(-80, Math.min(-20, st.denoise.floor + (st.denoise.offset || 0)));
-    parts.push(`afftdn=nr=${st.denoise.nr}:nf=${floor}${bands}`);
-  }
+  if (st.denoise) parts.push(...denoiser(st, st.denoise.passes || 1, { delay }));
   // Compression lowers the vowels more than the esses, so the esses are
   // softened after it.
   if (st.compress) parts.push(`acompressor=threshold=${(10 ** (st.compress.threshold / 20)).toFixed(5)}:ratio=${st.compress.ratio}:attack=10:release=150`);
   if (st.deess) parts.push(`deesser=i=${st.deess}:m=0.7:f=0.25`);
   return parts.join(",");
+}
+
+// The denoiser, run `passes` times over its own output (ffmpeg 4.4's takes
+// out a few dB a pass; see passesFor), with the room's profile, or set to
+// track the noise when only its delay is wanted.
+function denoiser(st, passes, { delay = false } = {}) {
+  const bands = st.denoise.bands ? `:nt=c:bn=${st.denoise.bands.join("|")}` : "";
+  const floor = Math.max(-80, Math.min(-20, st.denoise.floor + (st.denoise.offset || 0)));
+  const one = delay ? `afftdn=nr=${st.denoise.nr}:nf=${st.denoise.floor}:tn=1` : `afftdn=nr=${st.denoise.nr}:nf=${floor}${bands}`;
+  return new Array(passes).fill(one);
 }
 
 // afftdn's 15 bands at 48 kHz, as it lays them out: centres from 80 Hz up,
@@ -264,12 +269,86 @@ async function floorOffset() {
   return scale;
 }
 
+// How many times the denoiser runs over its own output. ffmpeg 4.4's
+// afftdn takes out a few dB however it is set (7 where ffmpeg 8's takes out
+// 23, on one noisy take), so with 4.4 it may run again, up to three times
+// in all: as many times as bring the room down nearest the reduction asked
+// for (nr, which ffmpeg 8 comes near in one run), counting only runs that
+// each take it down 3 dB more and leave the speech well over the room
+// within 1 dB of what one run leaves. That is tried on the quiet stretch
+// the noise was learned from and on the take's longest stretch of speech,
+// three seconds of it at most, read apart.
+const MOST_PASSES = 3;
+async function passesFor(a, st) {
+  if (!st.denoise || !st.denoise.sample || (await floorOffset()) === 0) return 1;
+  const spans = a.speech.spans;
+  if (!spans.length) return 1;
+  const pre = `${a.timeline ? `${TIMELINE},` : ""}${front(st)},${chain(st, { until: "denoise" })}`;
+  const { sample } = st.denoise;
+  const room = await stretchOf(a, pre, sample.from, sample.to);
+  const longest = spans.reduce((m, x) => (x.to - x.from > m.to - m.from ? x : m), spans[0]);
+  const voice = await stretchOf(a, pre, longest.from, Math.min(longest.to, longest.from + 3));
+  const frames = (x) => {
+    const out = [];
+    for (let i = 0; i + HOP <= x.length; i += HOP) {
+      let e = 0;
+      for (let j = i; j < i + HOP; j++) e += x[j] * x[j];
+      out.push(10 * Math.log10(e / HOP + 1e-30));
+    }
+    return out;
+  };
+  // The room past its first 0.1 s, in dB.
+  const roomLevel = (x) => {
+    const r = x.subarray(Math.min(x.length, Math.round(0.1 * RATE)));
+    let e = 0;
+    for (const v of r) e += v * v;
+    return 10 * Math.log10(e / Math.max(1, r.length) + 1e-30);
+  };
+  // The speech well over the room: its 10 ms frames 15 dB or more over the
+  // room as recorded, at the gain the chain gives it.
+  const clear = frames(voice).map((v) => v > a.noise + st.pre + 15);
+  const measure = async (passes) => {
+    const parts = [];
+    await ffmpeg(["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "pipe:0", "-af", denoiser(st, passes).join(","), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+      input: Buffer.concat([Buffer.from(room.buffer, room.byteOffset, room.byteLength), Buffer.from(voice.buffer, voice.byteOffset, voice.byteLength)]),
+      onData: floatReader(1, (x) => parts.push(x)),
+    });
+    const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    // The quieter quarter of that speech.
+    const levels = frames(all.subarray(room.length, room.length + voice.length)).filter((_, i) => clear[i]).sort((x, y) => x - y);
+    return { room: roomLevel(all.subarray(0, room.length)), speech: levels.length >= 20 ? levels[Math.floor(levels.length / 4)] : null };
+  };
+  const before = roomLevel(room);
+  const first = await measure(1);
+  if (first.speech === null) return 1;
+  const off = (m) => Math.abs(before - m.room - st.denoise.nr);
+  let passes = 1;
+  let best = off(first);
+  let last = first;
+  for (let k = 2; k <= MOST_PASSES && before - last.room < st.denoise.nr; k++) {
+    const m = await measure(k);
+    if (!(m.room <= last.room - 3) || !(m.speech >= first.speech - 1)) break;
+    if (off(m) < best) {
+      passes = k;
+      best = off(m);
+    }
+    last = m;
+  }
+  return passes;
+}
+
 // What the denoise step says once the room after it is measured: how far
 // the room tone came down against the voice, both at the new loudness.
 function denoised(st, drop) {
   if (!st.denoise || st.denoise.step === undefined) return st.done;
   const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
-  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
+  const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run)` : "";
+  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
 
@@ -359,6 +438,7 @@ async function run(a, st, { file = null } = {}) {
   if (st.denoise && st.denoise.sample && !st.denoise.bands) {
     st.denoise.bands = await noiseProfile(a, st);
     st.denoise.offset = await floorOffset();
+    st.denoise.passes = await passesFor(a, st);
   }
   const delay = await delayOf(st);
   const total = a.scan.samples;
@@ -419,4 +499,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, chain, run, delayOf, denoised, bandProfile, floorOffset, BAND_EDGES };
+module.exports = { STEPS, analyse, settings, chain, run, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
