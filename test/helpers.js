@@ -104,4 +104,22 @@ function read(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, decode, rms, parseSrt, read };
+// A PNG's text chunks, such as the Description a wave.png carries: the
+// line its header shows.
+function pngText(file) {
+  const buf = fs.readFileSync(file);
+  const out = {};
+  for (let at = 8; at + 8 <= buf.length; ) {
+    const length = buf.readUInt32BE(at);
+    const type = buf.toString("latin1", at + 4, at + 8);
+    if (type === "tEXt") {
+      const data = buf.toString("latin1", at + 8, at + 8 + length);
+      const nul = data.indexOf("\0");
+      out[data.slice(0, nul)] = data.slice(nul + 1);
+    }
+    at += 12 + length;
+  }
+  return out;
+}
+
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, decode, rms, parseSrt, read, pngText };

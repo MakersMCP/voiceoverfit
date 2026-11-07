@@ -493,7 +493,7 @@ async function fitVoice(inputs, options) {
     const voicePeaks = peaksOf(voiceOut);
     const counts = { fits: 0, tightened: 0, faster: 0, over: 0 };
     for (const l of placed) counts[l.fit]++;
-    const info = `${placed.length} LINES ON ${cueSet.cues.length} ${cueSet.kind === "steps" ? "STEPS" : cueSet.kind === "timeline" ? "CLIPS" : "CUES"}   ${counts.fits} FIT${counts.tightened ? `   ${counts.tightened} TIGHTENED` : ""}${counts.faster ? `   ${counts.faster} SPED UP` : ""}${counts.over ? `   ${counts.over} OVER` : ""}   ${r1(level.after.integrated)} LUFS`;
+    const info = `${placed.length} LINES ON ${cueSet.cues.length} ${cueSet.kind === "steps" ? "STEPS" : cueSet.kind === "timeline" ? "CLIPS" : "CUES"}   ${counts.fits} FIT${counts.tightened ? `   ${counts.tightened} TIGHTENED` : ""}${counts.faster ? `   ${counts.faster} SPED UP` : ""}${counts.over ? `   ${counts.over} OVER` : ""}   ${result.loudness.estimated ? "ABOUT " : ""}${result.loudness.integrated} LUFS`;
     fs.writeFileSync(
       out.file("wave.png"),
       fitWave({

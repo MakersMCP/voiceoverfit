@@ -299,7 +299,7 @@ function cleanWave({ name, before, after, cuts, title, info }) {
   for (const t of after.joints || []) c.vline(PAD + t * scale, y2 + STRIP - 12, y2 + STRIP, INK.cut);
   ruler(c, y2 + STRIP + 4, seconds, scale);
   legend(c, H - 34, [[INK.cut, "CUT OUT"], [INK.room, "ROOM TONE"]], "WAVES IN DB FROM -70 TO 0 DBFS, SECONDS UNDER EACH");
-  return png(c, { Software: "voiceoverfit" });
+  return png(c, { Software: "voiceoverfit", Description: info });
 }
 
 // fit: the take as given, then the voice on the video's timeline with each
@@ -344,7 +344,7 @@ function fitWave({ name, take, voice, lines, cues, info, split }) {
   label(c, y2, "ON THE VIDEO");
   ruler(c, y2 + STRIP + 4, voice.seconds, vs);
   legend(c, H - 34, [[INK.fits, "FITS"], [INK.tightened, "PAUSES TIGHTENED"], [INK.faster, "SPED UP"], [INK.over, "DOES NOT FIT"]], "WHITE LINES: CUES");
-  return png(c, { Software: "voiceoverfit" });
+  return png(c, { Software: "voiceoverfit", Description: info });
 }
 
 // check: the track with where it speaks, its longest pause and any clips.
@@ -364,7 +364,7 @@ function checkWave({ name, peaks, seconds, spans, longest, clips, room, info }) 
   label(c, y, "TRACK");
   ruler(c, y + STRIP + 4, seconds, scale);
   legend(c, H - 34, [[INK.speech, "SPEECH"], [INK.faster, "LONGEST PAUSE"], [INK.clip, "CLIPPED"], [INK.room, "ROOM TONE"]]);
-  return png(c, { Software: "voiceoverfit" });
+  return png(c, { Software: "voiceoverfit", Description: info });
 }
 
 module.exports = { cleanWave, fitWave, checkWave, plain };

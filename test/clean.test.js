@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, probe, loud, decode, rms, read } = require("./helpers");
+const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText } = require("./helpers");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
   const file = take("hum.wav", { noise: 0.004, hum: 0.012, base: 60 });
@@ -369,6 +369,10 @@ test("a take shorter than 0.4 s, too short for an integrated loudness, is levele
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(md, /\| Loudness \| too short to measure \| about -16 LUFS by its power \|/);
   assert.doesNotMatch(md, /\| Loudness \| silent/);
+  // The picture's header says it in the same words.
+  const header = pngText(path.join(out, "wave.png")).Description;
+  assert.match(header, /^TOO SHORT TO MEASURE -> ABOUT -16 LUFS BY ITS POWER/);
+  assert.doesNotMatch(header, /NULL/);
   // It was turned up: a quiet take comes out louder, not left as it was.
   const before = decode(file);
   const after = decode(path.join(out, "voice.wav"));
@@ -423,6 +427,9 @@ test("clean's words: the room in dBFS or as digital silence, \"to fit\" only whe
   assert.match(fs.readFileSync(path.join(dir, "clean-words-shorter", "VOICE.md"), "utf8"), /Shortened \d pauses? to 0\.\d+ s, to fit 7\.00 s/);
   const quiet = take("words-silent-room.wav");
   assert.match(run(["clean", quiet, "--out", path.join(dir, "clean-words-silent")]).stdout, /Room    digital silence, before and after/);
+  // So do the headers of the pictures.
+  assert.match(pngText(path.join(dir, "clean-words-silent", "wave.png")).Description, /ROOM DIGITAL SILENCE, BEFORE AND AFTER/);
+  assert.match(pngText(path.join(dir, "clean-words-longer", "wave.png")).Description, /^-\d+(\.\d)? -> -16 LUFS   ROOM -\d+ DBFS -> -\d+ DBFS AT THE NEW LOUDNESS/);
   // Opus in Matroska starts 7 ms before the picture, by its priming.
   const mkv = path.join(dir, "opus.mkv");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", file, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-shortest", mkv]);

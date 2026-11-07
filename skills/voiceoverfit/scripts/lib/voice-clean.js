@@ -17,7 +17,7 @@ const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, r1, r2, r3, sec, list } = require("./report");
+const { cleanMarkdown, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { timelineOf } = require("./voice-check");
 const version = require("./version");
@@ -349,7 +349,11 @@ async function cleanVoice(input, options) {
       joints.push((c.from - shift) / tempoFactor);
       shift += c.to - c.from;
     }
-    const info1 = `${r1(a.original.integrated)} -> ${r1(level.after.integrated)} LUFS${a.roomKnown && roomAfter !== null ? `   ROOM ${Math.round(result.room.before)} -> ${Math.round(roomAfter)} DBFS AT THE NEW LOUDNESS` : ""}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
+    // The picture's header in the words the summary and VOICE.md use.
+    const est = result.loudness.estimated && result.loudness.after.integrated === null ? result.loudness.estimated : null;
+    const loudness = `${Number.isFinite(a.original.integrated) ? `${r1(a.original.integrated)}` : est ? "TOO SHORT TO MEASURE" : "SILENT"} -> ${est ? `ABOUT ${Math.round(est.after)} LUFS BY ITS POWER` : `${r1(level.after.integrated)} LUFS`}`;
+    const room = !(a.roomKnown && roomAfter !== null) ? "" : result.room.before <= -100 && roomAfter <= -100 ? "   ROOM DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
+    const info1 = `${loudness}${room}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),
       cleanWave({
