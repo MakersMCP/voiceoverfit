@@ -293,7 +293,7 @@ test("an SRT or VTT gives no filler times to cut at, and a JSON words file does"
   assert.equal(c.cuts.filter((x) => x.kind === "filler").length, 0, JSON.stringify(c.cuts));
   assert.equal(c.fillers.found, 1);
   assert.equal(c.fillers.timed, "per caption");
-  assert.match(c.notes.join(" "), /srt-fillers\.srt is an SRT file, which gives a time for each caption and not for each word, so where its 1 filler \(um\) fall is not known and none was cut/);
+  assert.match(c.notes.join(" "), /srt-fillers\.srt is an SRT file, which gives a time for each caption and not for each word, so where its filler \(um\) falls is not known and none was cut/);
   assert.doesNotMatch(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Cut 1 filler/);
   // One filler cut from word times reads "its edges".
   const json = path.join(dir, "one-filler.json");

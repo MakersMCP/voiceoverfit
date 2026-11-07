@@ -230,7 +230,7 @@ async function soundGaps(file, info) {
   const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
-    const [at, length] = line.split(",").map((v) => Number(v) - 0);
+    const [at, length] = line.split(",").map(Number);
     if (!Number.isFinite(at)) continue;
     const t = at - (info.start || 0);
     if (end !== null && t - end > 0.1) gaps.push({ from: end, to: t });

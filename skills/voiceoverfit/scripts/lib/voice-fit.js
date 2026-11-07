@@ -272,7 +272,7 @@ async function fitVoice(inputs, options) {
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);
     // Without a video or a length, the timeline ends where the lines do:
     // only now is the drop's place known to be inside it, or not.
-    if (hit !== undefined && hit > seconds - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end of the timeline, which the lines end at ${r2(seconds)} s. Give an earlier --hit, or --length.`);
+    if (hit !== undefined && hit > seconds - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end of the timeline, which is at ${r2(seconds)} s, just after the last line. Give an earlier --hit, or --length.`);
     let voice = lay(placed, seconds);
     const want = voice.length;
     // A line's decay may run a moment past the end: it fades out there. The

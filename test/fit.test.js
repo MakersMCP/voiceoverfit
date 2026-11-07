@@ -424,7 +424,7 @@ test("--hit past the end of the lines is refused once they are placed, before mu
   const out = path.join(dir, "fit-hit");
   const r = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--music", track, "--hit", "100", "--musicfit", FAKE_MUSICFIT, "--out", out]);
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /--hit lands at 100 s and has to leave at least half a second before the end of the timeline, which the lines end at \d+(\.\d+)? s/);
+  assert.match(r.stderr, /--hit lands at 100 s and has to leave at least half a second before the end of the timeline, which is at \d+(\.\d+)? s, just after the last line/);
   assert.doesNotMatch(r.stderr, /Fitting the music/);
   assert.ok(!fs.existsSync(out));
   const dry = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--music", track, "--hit", "100", "--musicfit", FAKE_MUSICFIT, "--dry-run"]);
