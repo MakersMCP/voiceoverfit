@@ -152,6 +152,40 @@ function ffmpeg(args, options = {}) {
   return exec(ffmpegPath(), ["-hide_banner", ...(options.input ? [] : ["-nostdin"]), ...args], { ...options, missing: `voiceoverfit needs ffmpeg. ${HOW}` });
 }
 
+// ffmpeg's output as a stream, for another ffmpeg to read in turn: `stdout`
+// is read with for await, so it waits while the reader is busy; `done`
+// settles once ffmpeg ends, as ffmpeg() would; `stop` ends it early.
+function ffmpegStream(args) {
+  const program = ffmpegPath();
+  const child = track(spawn(program, ["-hide_banner", "-nostdin", ...args], { stdio: ["ignore", "pipe", "pipe"] }));
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+    if (stderr.length > 400000) stderr = stderr.slice(-200000);
+  });
+  let ended = false;
+  const done = new Promise((resolve, reject) => {
+    child.on("error", (error) => {
+      ended = true;
+      reject(error.code === "ENOENT" ? new Error(`voiceoverfit needs ffmpeg. ${HOW}`) : error);
+    });
+    child.on("close", (code) => {
+      ended = true;
+      if (code === 0) resolve({ stderr });
+      else reject(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
+    });
+  });
+  // Whoever reads the stream waits for it; one stopped early is not.
+  done.catch(() => {});
+  return {
+    stdout: child.stdout,
+    done,
+    stop() {
+      if (!ended) child.kill("SIGKILL");
+    },
+  };
+}
+
 // A clear reason when ffmpeg cannot read a file at all. An option the
 // ffmpeg does not know is its own error, never the file's (see refusal).
 function readError(file, said) {
@@ -417,4 +451,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

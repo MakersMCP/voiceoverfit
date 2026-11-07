@@ -378,3 +378,22 @@ test("clean's words: the room in dBFS or as digital silence, \"to fit\" only whe
   assert.equal(opus.status, 0, opus.stderr);
   assert.doesNotMatch(opus.stdout + fs.readFileSync(path.join(dir, "clean-opus", "VOICE.md"), "utf8"), /starts 0\.0\d s after the picture/);
 });
+
+test("a take whose sample rate changes part way, as two MP3s joined into one file, is cleaned and fitted in one pass, without ffmpeg stalling on it", () => {
+  const file = take("joined-source.wav", { noise: 0.006, hum: 0.008 });
+  const first = path.join(dir, "joined-24k.mp3");
+  const second = path.join(dir, "joined-44k.mp3");
+  ffmpeg(["-i", file, "-t", "6", "-ar", "24000", "-ac", "1", first]);
+  ffmpeg(["-ss", "6", "-i", file, "-ar", "44100", "-ac", "1", second]);
+  const joined = path.join(dir, "joined.mp3");
+  fs.writeFileSync(joined, Buffer.concat([fs.readFileSync(first), fs.readFileSync(second)]));
+  // ffmpeg 8 stalled for good on such a file opened twice in one graph.
+  const r = run(["clean", joined, "--out", path.join(dir, "clean-joined")], { timeout: 60000 });
+  assert.equal(r.status, 0, `${r.signal || ""} ${r.stderr}`);
+  const c = read(path.join(dir, "clean-joined", "clean.json"));
+  assert.ok(c.denoise, "the noise was taken down");
+  assert.ok(Math.abs(c.length.before - 12) < 0.1, JSON.stringify(c.length));
+  const fit = run([joined, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-joined")], { timeout: 60000 });
+  assert.equal(fit.status, 0, `${fit.signal || ""} ${fit.stderr}`);
+  assert.equal(read(path.join(dir, "fit-joined", "cues.json")).lines.length, 4);
+});

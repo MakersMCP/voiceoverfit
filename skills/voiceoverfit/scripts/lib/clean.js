@@ -9,7 +9,7 @@
 // video's timeline throughout, so every time is a time in the picture.
 
 const path = require("node:path");
-const { RATE, TIMELINE, ffmpeg, floatReader, probe, readError, loudness } = require("./ffmpeg");
+const { RATE, TIMELINE, ffmpeg, ffmpegStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
 const { scan, channelMap, speech, quietRuns, hum, sibilance, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
@@ -316,6 +316,22 @@ async function delayOf(st) {
   return delay;
 }
 
+// A stretch of the take through the front of the chain, exactly as many
+// samples long as it lasts, padded with silence where the file has less.
+async function stretchOf(a, pre, from, to) {
+  const n = Math.round((to - from) * RATE);
+  const out = new Float32Array(n);
+  let at = 0;
+  await ffmpeg(["-v", "error", "-ss", from.toFixed(4), "-t", (to - from + 0.5).toFixed(4), "-i", a.file, "-map", "0:a:0", "-af", pre, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], {
+    onData: floatReader(1, (x) => {
+      const k = Math.min(x.length, n - at);
+      if (k > 0) out.set(k < x.length ? x.subarray(0, k) : x, at);
+      at += Math.max(0, k);
+    }),
+  });
+  return out;
+}
+
 // Runs the chain over the whole take. The result, exactly as long as the
 // take, goes to `file` (raw floats) or memory, with the level of every 10 ms
 // for finding the pauses again in the clean sound.
@@ -325,11 +341,18 @@ async function delayOf(st) {
 // when there is hum the stretch ends a whole number of hum cycles from the
 // take's start, so the narrow notches, which ring when a hum starts or a
 // voice stops suddenly, have settled and meet the take's first sample in
-// the same phase. A video's sound is read on its timeline in every input,
+// the same phase. A video's sound is read on its timeline in every read,
 // so a seek lands at that time in the picture, past a late start or a gap
 // alike.
+//
+// The take is opened once for the chain, by an ffmpeg that brings it to one
+// channel at 48 kHz and hands it on as raw floats, the quiet stretches read
+// apart before it: a take whose sample rate or channels change part way
+// (MP3s at 24 and 44.1 kHz joined into one file, a chained Ogg, a capture
+// that goes from stereo to mono) is followed by such a plain chain, where
+// ffmpeg 8 stalls when it has to do so for one file opened several times in
+// one graph. The chain itself then reads one steady stream.
 async function run(a, st, { file = null } = {}) {
-  const at = (t) => t.toFixed(4);
   if (st.denoise && st.denoise.sample && !st.denoise.bands) {
     st.denoise.bands = await noiseProfile(a, st);
     st.denoise.offset = await floorOffset();
@@ -337,10 +360,6 @@ async function run(a, st, { file = null } = {}) {
   const delay = await delayOf(st);
   const total = a.scan.samples;
   const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
-  const args = ["-v", "error"];
-  const parts = [];
-  let lead = 0;
-  let input = 0;
   const hz = st.notches.length ? a.hum.hz : 0;
   const sample = st.denoise && st.denoise.sample ? st.denoise.sample : null;
   // The pre-roll for the notches: the first quiet stretch, ending a whole
@@ -349,30 +368,19 @@ async function run(a, st, { file = null } = {}) {
   const first = hz ? [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.3) : null;
   const preroll = first ? { from: first.from + (first.from > 0 ? 0.05 : 0), to: Math.floor((first.to - 0.05) * hz) / hz } : null;
   const same = sample && preroll && sample.from < preroll.to && sample.to > preroll.from;
-  if (sample && !same) {
-    const n = Math.round((sample.to - sample.from) * RATE);
-    args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
-    lead += n;
+  const leads = [];
+  if (sample && !same) leads.push(await stretchOf(a, pre, sample.from, sample.to));
+  if (preroll && preroll.to - preroll.from >= 0.2) leads.push(await stretchOf(a, pre, preroll.from, preroll.to));
+  else if (same) leads.push(await stretchOf(a, pre, sample.from, sample.to));
+  const lead = leads.reduce((sum, x) => sum + x.length, 0);
+  const body = `apad=pad_len=${delay},${chain(st)},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS`;
+  const args = ["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "pipe:0", "-af", body, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
+  const source = ffmpegStream(["-v", "error", "-i", a.file, "-map", "0:a:0", "-af", pre, "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
+  async function* feed() {
+    for (const x of leads) yield x;
+    for await (const chunk of source.stdout) yield chunk;
+    await source.done;
   }
-  if (preroll && preroll.to - preroll.from >= 0.2) {
-    const n = Math.round((preroll.to - preroll.from) * RATE);
-    args.push("-ss", at(preroll.from), "-t", (preroll.to - preroll.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[p]`);
-    lead += n;
-  } else if (same) {
-    const n = Math.round((sample.to - sample.from) * RATE);
-    args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
-    lead += n;
-  }
-  args.push("-i", a.file);
-  parts.push(`[${input++}:a:0]${pre}[m]`);
-  const labels = parts.map((p) => p.slice(p.lastIndexOf("[")));
-  const joined = labels.length > 1 ? `${labels.join("")}concat=n=${labels.length}:v=0:a=1,` : `${labels[0]}`;
-  const body = `apad=pad_len=${delay},${chain(st)},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS[o]`;
-  const graph = labels.length > 1 ? `${parts.join(";")};${joined}${body}` : `${parts[0].replace(/\[m\]$/, "")},${body}`;
-  args.push("-filter_complex", graph, "-map", "[o]", "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
   // As long as the take, known now: filled in one array, not joined from pieces.
   const sink = new Sink({ file, channels: 1, expected: file ? 0 : total });
   const levels = [];
@@ -394,10 +402,13 @@ async function run(a, st, { file = null } = {}) {
     written += y.length;
   };
   try {
-    await ffmpeg(args, { onData: floatReader(1, take) });
+    await ffmpeg(args, { input: feed(), onData: floatReader(1, take) });
   } catch (err) {
     sink.close();
     throw readError(a.file, err.stderr || err.message) || err;
+  } finally {
+    // The chain stops reading once it has the take; the reader stops too.
+    source.stop();
   }
   // A sample or two short after resampling: filled with silence.
   if (written < total) take(new Float32Array(total - written));
