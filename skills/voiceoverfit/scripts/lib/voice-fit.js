@@ -489,7 +489,17 @@ async function fitVoice(inputs, options) {
       const before = nextDistinct ? `${unitName} ${nextDistinct.cue}` : "the end";
       const shared = placed.filter((m) => Math.abs(m.time - l.time) < 0.1 && m.n !== l.n).map((m) => m.n);
       const share = shared.length ? `, its share of the time before ${before} that it shares with line ${shared.join(" and ")}` : ` before ${before}`;
-      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : ""}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
+      const faster = l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : "";
+      // A line the one before pushed past its cue: how late it starts, and
+      // how far it runs over by itself, from its own cue, apart from that.
+      const prev = placed[placed.indexOf(l) - 1];
+      if (l.pushed > 0.005 && prev) {
+        const room = Math.max(0, l.room + (l.start - l.time));
+        const own = l.over - (l.start - l.time);
+        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${prev.n} and ${l.n}, or give their ${unitName}s more time.` : `Started on its ${unitName}, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
+        continue;
+      }
+      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
     // The take before and voice.wav after, as clean reports them.
     const roomBefore = take && take.a.roomKnown && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;

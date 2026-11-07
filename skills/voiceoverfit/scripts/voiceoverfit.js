@@ -402,7 +402,9 @@ function fitSummary({ dir, result: c, folder }) {
   const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} ${of} on ${on} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
   for (const l of c.lines) {
     const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
-    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}`);
+    // A line the one before pushed past its cue starts late, fitting or not.
+    const late = l.pushed > 0.005 ? `, starts ${sec(l.pushed)} late` : "";
+    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}${late}`);
   }
   // Labels as wide as the widest, Captions, and a space.
   const at = row(9);

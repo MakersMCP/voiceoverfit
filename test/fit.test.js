@@ -79,6 +79,20 @@ test("a line too long for its room has its pauses tightened, then plays faster, 
   assert.ok(co.lines[1].start >= co.lines[0].end + 0.14);
   assert.match(co.warnings.join(" "), /Line 1 needs .* runs .* over/);
   assert.match(o.stdout, /runs .* over/);
+  // The line it pushes past its cue starts late, and the summary says so.
+  assert.match(o.stdout, new RegExp(`\\n {3}2 .* cue 2 {2}[^\\n]*, starts ${co.lines[1].pushed.toFixed(2)} s late\\n`));
+  // Four lines on cues a second apart: each pushes the next, and a line
+  // pushed past its room is told apart from one too long for it.
+  const pushed = path.join(dir, "fit-pushed");
+  const p = run([file, "--cues", "0,1,2,3", "--script", "One two.\nThree four five six.\nSeven eight.\nNine.", "--length", "10", "--out", pushed]);
+  assert.equal(p.status, 0, p.stderr);
+  const cp = read(path.join(pushed, "cues.json"));
+  const late = cp.lines.filter((l) => l.pushed > 0.005 && l.fit === "over");
+  assert.ok(late.length >= 1, JSON.stringify(cp.lines));
+  for (const l of late) {
+    const w = cp.warnings.find((x) => x.startsWith(`Line ${l.n} `));
+    assert.match(w, new RegExp(`^Line ${l.n} starts ${l.pushed} s late, after line ${l.n - 1}, which runs over, and runs ${l.over} s over\\. Started on its cue, it (would need [\\d.]+ s and have [\\d.]+ s before (cue \\d|the end)(, even \\d+ % faster)?: [\\d.]+ s too little\\. Shorten lines ${l.n - 1} and ${l.n}|would fit\\. Shorten line ${l.n - 1})`), w);
+  }
 });
 
 test("steps.json with notes gives the script, and the mix goes under a 29.97 fps rotated video", () => {
