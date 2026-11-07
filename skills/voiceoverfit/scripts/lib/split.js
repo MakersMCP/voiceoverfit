@@ -136,39 +136,44 @@ function byWords(words, texts) {
   const n = said.length;
   const m = heard.length;
   if (!n || !m) return null;
-  // Edit distance, keeping where each script word lands.
-  const cost = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
-  const move = Array.from({ length: n + 1 }, () => new Uint8Array(m + 1));
-  for (let i = 1; i <= n; i++) {
-    cost[i][0] = i;
-    move[i][0] = 1;
-  }
+  // Edit distance, keeping where each script word lands. Each row of costs
+  // needs only the row before, so two are kept; the moves, a byte each, are
+  // kept whole to walk back along: 20 MB for a 30 minute script of 4,500
+  // words against as many heard.
+  const width = m + 1;
+  const move = new Uint8Array((n + 1) * width);
+  let last = new Float64Array(width);
+  let row = new Float64Array(width);
   for (let j = 1; j <= m; j++) {
-    cost[0][j] = j * 0.5;
-    move[0][j] = 2;
+    last[j] = j * 0.5;
+    move[j] = 2;
   }
   for (let i = 1; i <= n; i++) {
+    row[0] = i;
+    move[i * width] = 1;
+    const word = said[i - 1].t;
     for (let j = 1; j <= m; j++) {
-      const same = said[i - 1].t === heard[j - 1].t ? 0 : said[i - 1].t.startsWith(heard[j - 1].t) || heard[j - 1].t.startsWith(said[i - 1].t) ? 0.4 : 1;
-      let c = cost[i - 1][j - 1] + same;
+      const same = word === heard[j - 1].t ? 0 : word.startsWith(heard[j - 1].t) || heard[j - 1].t.startsWith(word) ? 0.4 : 1;
+      let c = last[j - 1] + same;
       let mv = 0;
-      if (cost[i - 1][j] + 1 < c) {
-        c = cost[i - 1][j] + 1;
+      if (last[j] + 1 < c) {
+        c = last[j] + 1;
         mv = 1;
       }
       // A heard word the script does not have (a filler, a repeat) costs less.
-      if (cost[i][j - 1] + 0.5 < c) {
-        c = cost[i][j - 1] + 0.5;
+      if (row[j - 1] + 0.5 < c) {
+        c = row[j - 1] + 0.5;
         mv = 2;
       }
-      cost[i][j] = c;
-      move[i][j] = mv;
+      row[j] = c;
+      move[i * width + j] = mv;
     }
+    [last, row] = [row, last];
   }
   const lineOf = new Int32Array(m).fill(-1);
   let matched = 0;
   for (let i = n, j = m; i > 0 || j > 0; ) {
-    const mv = move[i][j];
+    const mv = move[i * width + j];
     if (i > 0 && j > 0 && mv === 0) {
       lineOf[j - 1] = said[i - 1].line;
       if (said[i - 1].t === heard[j - 1].t) matched++;

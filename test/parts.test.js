@@ -534,3 +534,34 @@ test("the loudness of a file whose sample rate changes part way is measured over
   assert.ok(Math.abs(read.integrated - whole.integrated) < 0.3, `${read.integrated} LUFS against ${whole.integrated} for the whole file`);
   assert.ok(after.integrated - read.integrated > 1.5, `the part after the change alone is ${after.integrated} LUFS`);
 });
+
+test("splitting by the words of a 30 minute script, 4,500 of them against as many heard, holds a byte for each pair of words, not the table of costs", () => {
+  const { spawnSync } = require("node:child_process");
+  // Run apart, so the most memory the process held is its own.
+  const script = `
+    const { byWords } = require(${JSON.stringify(path.join(lib, "split"))});
+    const vocab = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "then"];
+    const texts = [];
+    const words = [];
+    let t = 0;
+    for (let l = 0; l < 40; l++) {
+      const said = [];
+      for (let k = 0; k < 113; k++) {
+        const w = vocab[(l * 7 + k * 3) % vocab.length] + (k % 13);
+        said.push(w);
+        words.push({ text: w, start: t, end: t + 0.3 });
+        t += 0.4;
+      }
+      texts.push(said.join(" "));
+    }
+    const before = process.resourceUsage().maxRSS;
+    const r = byWords(words, texts);
+    process.stdout.write(JSON.stringify({ lines: r.ranges.length, matched: r.matched, of: r.of, grew: process.resourceUsage().maxRSS - before }));`;
+  const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.equal(got.lines, 40);
+  assert.equal(got.matched, got.of);
+  // The table of costs and moves took 190 MB here; a byte for each pair, 20.
+  assert.ok(got.grew < 80 * 1024, `${Math.round(got.grew / 1024)} MB`);
+});
