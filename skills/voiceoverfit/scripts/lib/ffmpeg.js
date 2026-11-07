@@ -160,7 +160,7 @@ function readError(file, said) {
   if (/No such file|does not exist/i.test(said)) return new Error(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new Error(`Cannot read ${file}: permission denied`);
   if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new Error(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
-  if (/matches no streams|does not contain any stream|Output file .*does not contain/i.test(said)) return new Error(`${name} has no sound`);
+  if (/matches no streams|does not contain any stream|Output file .*does not contain/i.test(said)) return new ArgumentError(`${name} has no sound`);
   return null;
 }
 

@@ -9,6 +9,7 @@
 
 const { RATE, decode, decodeAll, soundGaps } = require("./ffmpeg");
 const { biquad, powerSpectrum, db, percentile, median } = require("./dsp");
+const { ArgumentError } = require("./errors");
 
 const HOP = 480; // 10 ms at 48 kHz
 const STEP = HOP / RATE;
@@ -178,7 +179,7 @@ async function scan(file, info) {
     },
   });
   if (acc.n) flush();
-  if (!samples) throw new Error(`${info.file} has no sound`);
+  if (!samples) throw new ArgumentError(`${require("node:path").basename(info.file)} has no sound`);
   const places = finder ? finder.done() : await clipsAtOwnRate(file, channels, rate, timeline);
   const gaps = timeline ? await soundGaps(file, info) : [];
   return {

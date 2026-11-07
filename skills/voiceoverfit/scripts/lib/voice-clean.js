@@ -104,18 +104,26 @@ function snap(levels, t, dir) {
   return Math.max(0, (best + (dir > 0 ? 1 : 0)) * STEP);
 }
 
-async function cleanVoice(input, options) {
-  const log = options.log || (() => {});
+// What clean can tell before any sound is read: the recording, whether it
+// is a video, the words file, and the folder. The dry run makes the same.
+async function planClean(input, options) {
   const file = path.resolve(input);
   const name = path.basename(file);
   const info = await probe(file);
-  if (!info.audio) throw new Error(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   const isVideo = Boolean(info.video);
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
-  const plan = claim(dir, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])], inputs: [file, options.words] });
+  const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])];
+  const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
+  return { file, name, info, isVideo, dir, writes, plan, words };
+}
+
+async function cleanVoice(input, options) {
+  const log = options.log || (() => {});
+  const { file, name, info, isVideo, plan, words } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   const a = await analyse(file, { log, info });
@@ -322,4 +330,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, measureRaw, merge, pauseCutsTo, stepNames, NAMES };
+module.exports = { cleanVoice, planClean, measureRaw, merge, pauseCutsTo, stepNames, NAMES };

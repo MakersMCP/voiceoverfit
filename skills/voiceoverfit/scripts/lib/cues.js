@@ -25,7 +25,7 @@ function parseTime(name, value, fps) {
   if ((m = /^(\d+(?:\.\d+)?)f$/i.exec(text))) t = Number(m[1]) / fps;
   else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
   else if ((m = /^(\d+):(\d{1,2}(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
-  if (!Number.isFinite(t)) throw new Error(`${name} takes a time such as 12, 12.5s, 375f or 1:05, not ${value}`);
+  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as 12, 12.5s, 375f or 1:05, not ${value}`);
   return t;
 }
 
@@ -42,14 +42,16 @@ function readJson(file, what) {
   try {
     return JSON.parse(text);
   } catch (err) {
-    throw new Error(`${path.basename(file)} is not JSON (${err.message}); ${what}`);
+    throw new ArgumentError(`${path.basename(file)} is not JSON (${err.message}); ${what}`);
   }
 }
 
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, a JSON list of seconds, or seconds like 0,4.5,9";
 
 // The cues as [{ n, time, end, label, note, text }], in time order, with
-// what else the source says: the video's length, frame rate and file.
+// what else the source says: the video's length, frame rate and file
+// (`video` when it is there, `named` as the file names it either way). Every
+// error here is in what was given, so it is an argument error.
 // Frames count at `fps`, else 30; with `ordered` off the order is not held
 // against them, for a first reading made before the frame rate is known.
 function readCues(value, { fps = null, ordered = true } = {}) {
@@ -80,6 +82,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       length: Number(json.video && json.video.duration) || null,
       fps: Number(json.video && json.video.fps) || null,
       video: video && fs.existsSync(video) ? video : null,
+      named: video,
       tool: json.tool || "easyscreenshotkit",
     });
   }
@@ -94,7 +97,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     const guess = path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4"));
     return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, video: /\.timeline\.json$/i.test(file) && fs.existsSync(guess) ? guess : null, tool: "launch-film" });
   }
-  if (json && json.musicfit) throw new Error(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
+  if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
   let framed = null;
   if (Array.isArray(json)) list = json;
@@ -115,17 +118,17 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     });
     return check({ kind: "seconds", file, cues });
   }
-  throw new Error(`${path.basename(file)} holds no cues; ${WHAT}`);
+  throw new ArgumentError(`${path.basename(file)} holds no cues; ${WHAT}`);
 }
 
 function checked(c, ordered = true) {
   const where = c.file ? path.basename(c.file) : "--cues";
-  if (!c.cues.length) throw new Error(`${where} has no cues`);
-  for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new Error(`${where}: cue ${cue.n} has no start time`);
+  if (!c.cues.length) throw new ArgumentError(`${where} has no cues`);
+  for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new ArgumentError(`${where}: cue ${cue.n} has no start time`);
   for (let i = 1; ordered && i < c.cues.length; i++) {
-    if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new Error(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
+    if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new ArgumentError(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
   }
-  return { pages: [], length: null, fps: null, video: null, ...c };
+  return { pages: [], length: null, fps: null, video: null, named: null, ...c };
 }
 
 // Steps that start within a tenth of a second of the one before are one
@@ -209,7 +212,7 @@ function readScript(value) {
     if (!said) continue;
     lines.push({ text: said, cue });
   }
-  if (!lines.length) throw new Error(`${file ? path.basename(file) : "--script"} has no lines to say`);
+  if (!lines.length) throw new ArgumentError(`${file ? path.basename(file) : "--script"} has no lines to say`);
   return { file, lines };
 }
 
@@ -241,16 +244,16 @@ function assign(script, cues, { voices = null } = {}) {
     lines.forEach((l, i) => {
       const n = l.cue !== null ? l.cue : next;
       const c = byN.get(n);
-      if (!c) throw new Error(`Line ${i + 1} of the script goes with ${unit} ${n}, and ${where} has no ${unit} ${n}`);
+      if (!c) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${n}, and ${where} has no ${unit} ${n}`);
       out.push({ text: l.text, cue: c.n, time: c.time, label: c.label, members: [c.n] });
       const k = cues.cues.indexOf(c);
       next = k + 1 < cues.cues.length ? cues.cues[k + 1].n : n + 1;
     });
     for (let i = 1; i < out.length; i++) {
-      if (out[i].cue === out[i - 1].cue) throw new Error(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
-      if (out[i].time < out[i - 1].time) throw new Error(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
+      if (out[i].cue === out[i - 1].cue) throw new ArgumentError(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
+      if (out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
-    if (voices !== null && voices !== out.length) throw new Error(`${voices} voice files for ${out.length} lines; give one file per line, or one take to split`);
+    if (voices !== null && voices !== out.length) throw new ArgumentError(`${voices} voice files for ${out.length} lines; give one file per line, or one take to split`);
     return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
   }
   const count = lines ? lines.length : voices;
@@ -259,7 +262,7 @@ function assign(script, cues, { voices = null } = {}) {
     const moments = joined(cues.cues);
     return { lines: pick(moments).map((p) => ({ ...p, text: null })), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
   }
-  if (lines && voices !== null && voices !== lines.length) throw new Error(`${voices} voice files for ${lines.length} lines in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
+  if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${voices} voice files for ${lines.length} lines in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
   const options = [];
   const noted = cues.cues.filter((c) => c.note);
   if (noted.length) options.push(["the steps with notes", noted, `${noted.length} ${noted.length === 1 ? "step" : "steps"} with notes`]);
@@ -274,7 +277,7 @@ function assign(script, cues, { voices = null } = {}) {
     const counts = [...new Set(options.map(([, , said]) => said))];
     const said = counts.length > 1 ? `${counts.slice(0, -1).join(", ")} and ${counts[counts.length - 1]}` : counts[0];
     const what = lines ? `${count} lines in the ${from === "notes" ? "step notes" : "script"}` : `${count} voice files`;
-    throw new Error(`${what}, and ${where} has ${said}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
+    throw new ArgumentError(`${what}, and ${where} has ${said}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
   }
   const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));
   return { lines: placed, from, by: fits[0] };

@@ -32,10 +32,11 @@ const version = require("./version");
 const NAMES = OUT_NAMES.fit;
 const AUDIO = /\.(wav|wave|mp3|m4a|aac|flac|ogg|oga|opus|webm|aif|aiff|caf|wma|mp4|mov|mkv)$/i;
 const MAX_SECONDS = 30 * 60;
-// The bound in words, and a length to hold against it: in seconds, so a
-// length a little past it never reads as the bound itself.
+// The bound in words, and a length past it: in seconds, rounded up to a
+// tenth, so a length a little past it (a 30 minute video and one frame)
+// never reads as the bound itself.
 const BOUND = "1800 s (30 minutes)";
-const span = (t) => `${r1(t)} s`;
+const span = (t) => `${Math.ceil(r3(t) * 10) / 10} s`;
 
 // A time given as text, where frames count at `fps`, or seconds already.
 const toSeconds = (name, value, fps) => (typeof value === "string" ? parseTime(name, value, fps) : value);
@@ -63,10 +64,10 @@ function voiceFiles(inputs) {
 // A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels.
 async function cleanTake(file, { clean, skip, log, info = null }) {
   info = info || (await probe(file));
-  if (info.duration > MAX_SECONDS + 1) throw new Error(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
+  if (info.duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const a = await analyse(file, { log, info });
   if (a.silent) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
-  if (a.duration > MAX_SECONDS) throw new Error(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
+  if (a.duration > MAX_SECONDS) throw new ArgumentError(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const st = settings(a, { skip: clean ? skip : STEPS });
   const r = await run(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels };
@@ -82,8 +83,11 @@ async function roomOf(t) {
   return Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
 }
 
-async function fitVoice(inputs, options) {
-  const log = options.log || (() => {});
+// Everything a fit can tell before any sound is read: the voice files and
+// their lengths, the cues, the video and its length, the script on the
+// cues, and the folder. Every mistake found here is an argument's, and the
+// dry run makes the same plan.
+async function planFit(inputs, options) {
   const { files, folder } = voiceFiles(inputs);
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
@@ -95,6 +99,9 @@ async function fitVoice(inputs, options) {
   const first = readCues(options.cues, { fps: fps0, ordered: false });
   let videoFile = options.video ? path.resolve(options.video) : first.video;
   const videoFound = !options.video && Boolean(videoFile);
+  // A video steps.json names that is not next to it: said, and the folder
+  // is still named after it, as it will be once the video is there.
+  const missingVideo = !options.video && !first.video && first.named ? first.named : null;
   const video = videoFile ? await probe(videoFile) : null;
   if (video && !video.video) {
     if (options.video) throw new ArgumentError(`${path.basename(videoFile)} has no picture; give the video with --video`);
@@ -124,9 +131,10 @@ async function fitVoice(inputs, options) {
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
   const warnings = [];
+  if (missingVideo) warnings.push(`${path.basename(first.file)} names ${path.basename(missingVideo)} as its video, and it is not next to ${path.basename(first.file)}: without it there is ${options.music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${options.music ? "it" : "them"}.`);
   if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = asked !== undefined ? asked : videoInfo ? picture : cueSet.length;
-  if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length was used.`);
+  if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length is the one used.`);
   if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${span(length)} long; voiceoverfit places voice on up to ${BOUND} of video`);
   const late = cueSet.cues.find((c) => c.time > MAX_SECONDS);
   if (late) throw new ArgumentError(`Cue ${late.n} is at ${r2(late.time)} s; voiceoverfit places voice on up to ${BOUND} of video`);
@@ -141,17 +149,34 @@ async function fitVoice(inputs, options) {
   // minutes of voice between them.
   const infos = [];
   for (const f of files) infos.push(await probe(f));
+  infos.forEach((info, i) => {
+    if (!info.audio) throw new ArgumentError(`${path.basename(files[i])} has no sound`);
+  });
+  if (files.length === 1 && infos[0].duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(files[0])} is ${span(infos[0].duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
-  if (files.length > 1 && held > MAX_SECONDS + 1) throw new Error(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
+  if (files.length > 1 && held > MAX_SECONDS + 1) throw new ArgumentError(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
+  // The words file, read now so one that holds no words is told before any work.
+  const wordsRead = options.words && files.length === 1 ? readWords(path.resolve(options.words), { duration: infos[0].duration }) : null;
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
-  let fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
-  let fromVideoBy = fromVideo ? "file" : null;
-  const name = videoInfo ? slug(videoFile) : slug(folder || files[0]);
+  const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
+  const name = videoInfo ? slug(videoFile) : slug(missingVideo || folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
   const writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(videoInfo || options.music ? ["mix.wav"] : []), ...(videoInfo ? ["mix.mp4"] : []), ...(plan.lines.some((l) => l.text) ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(options.music ? ["music"] : [])];
   const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words] });
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, warnings };
+}
+
+async function fitVoice(inputs, options) {
+  const log = options.log || (() => {});
+  const p = await planFit(inputs, options);
+  const { files, folder, videoFile, videoFound, videoInfo, fps, cueSet, picture, length, hit, script, plan, infos, folderPlan, warnings } = p;
+  // A take that is the video itself (a screen recording with its narration)
+  // is not mixed over its own sound again; nor is one that holds the same
+  // sound, which is known once it is read.
+  let fromVideo = p.fromVideo;
+  let fromVideoBy = fromVideo ? "file" : null;
   const clean = options.clean !== false;
   const skip = options.skip || [];
 
@@ -185,7 +210,7 @@ async function fitVoice(inputs, options) {
       parts = [{ from: m.from, to: m.to }];
       splitBy = "one line";
     } else if (options.words) {
-      const { words } = readWords(path.resolve(options.words), { duration: take.a.duration });
+      const { words } = p.wordsRead;
       const matched = byWords(words, texts);
       if (!matched) throw new Error(`The words in ${path.basename(options.words)} do not follow the script closely enough to split the take by them`);
       parts = matched.ranges.map((r) => ({ from: words[r.first].start, to: words[r.last].end }));
@@ -503,4 +528,4 @@ function cleanSummary(takes) {
   return { steps: [...done], hum, room: takes.length === 1 ? r1(takes[0].a.noise) : null };
 }
 
-module.exports = { fitVoice, voiceFiles, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, NAMES };

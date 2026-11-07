@@ -211,7 +211,8 @@ function parse(argv) {
       // Seconds can be told now; frames without --fps once the rate is known.
       const known = items.map((item) => (later && inFrames(item) ? null : parseTime("--cues", item, options.fps || 30)));
       const far = known.find((t) => t !== null && t > MAX_SECONDS);
-      if (far !== undefined) throw new Error(`--cues reach ${Math.round(far * 10) / 10} s; voiceoverfit places voice on up to 1800 s (30 minutes) of video`);
+      // Rounded up, so a time just past the bound never reads as the bound.
+      if (far !== undefined) throw new Error(`--cues reach ${Math.ceil(Math.round(far * 1000) / 100) / 10} s; voiceoverfit places voice on up to 1800 s (30 minutes) of video`);
       for (let i = 1; i < items.length; i++) {
         if (known[i] === null || known[i - 1] === null) continue;
         if (known[i] < known[i - 1]) throw new Error(`--cues go back in time at ${items[i]}`);
@@ -238,10 +239,13 @@ function parse(argv) {
 
 const sec = (t) => `${Number(t).toFixed(2)} s`;
 
-// What a run would read and write, without reading any sound: the cues
-// file is read for the video it names, and the folder is checked as the
-// run checks it.
-function dryRun(o) {
+// What a run would read and write, without reading any sound. With every
+// file there, the run's own plan is made (voice-fit's planFit, clean's and
+// check's): the files are probed, the script is matched to the cues, the
+// video's length is held against the cues, --length and --hit, and the
+// folder is looked at, so what the run would refuse before any sound is
+// refused now. With a file missing, what can be told without it is.
+async function dryRun(o) {
   const path = require("node:path");
   const { slug, claim } = require("./lib/out");
   const exists = (p) => (p ? fs.existsSync(p) : false);
@@ -249,27 +253,27 @@ function dryRun(o) {
   const add = (role, p) => p && inputs.push({ role, path: p, exists: exists(p) });
   o.inputs.forEach((p) => add(o.command === "fit" ? "voice" : o.command === "clean" ? "recording" : "track", p));
   let named = null;
+  let missingNamed = null;
   let noted = false;
   let stated = null;
-  // What can only be held against the sound once it is read.
+  let cueSet = null;
+  // What can only be held against the sound once it is read, and what the
+  // run would say.
   const later = [];
+  const notes = [];
   if (o.command === "fit") {
     const { readCues } = require("./lib/cues");
-    if (!isTimes(o.cues)) {
-      add("cues", o.cues);
-      if (exists(o.cues)) {
-        try {
-          const read = readCues(o.cues, { fps: o.fps, ordered: false });
-          if (!o.video) named = read.video;
-          noted = read.cues.some((c) => c.note || c.text);
-          stated = read.length;
-        } catch {
-          // The run says what is wrong with it.
-        }
-      }
+    if (!isTimes(o.cues)) add("cues", o.cues);
+    if (isTimes(o.cues) || exists(o.cues)) {
+      // Read as the run first reads it; what is wrong with it is said now.
+      cueSet = readCues(o.cues, { fps: o.fps, ordered: false });
+      if (!o.video) named = cueSet.video;
+      if (!o.video && !cueSet.video && cueSet.named) missingNamed = cueSet.named;
+      noted = cueSet.cues.some((c) => c.note || c.text);
+      stated = cueSet.length;
     }
     if (o.script && !/\n/.test(o.script)) add("script", o.script);
-    add("video", o.video || named);
+    add("video", o.video || named || missingNamed);
     add("music", o.music);
     add("words", o.words);
     if (o.music) {
@@ -279,42 +283,59 @@ function dryRun(o) {
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
-  if (o.command === "fit" && o.hit !== undefined && o.length === undefined) {
-    if (video) later.push(`--hit against the length of ${path.basename(video)}`);
-    else if (!stated) later.push("--hit against the end of the timeline, where the lines end");
-  }
+  const missing = inputs.filter((i) => !i.exists && !(i.role === "video" && i.path === missingNamed)).map((i) => i.path);
   let out;
   let writes;
-  // The names the run would write, as far as they can be told without the
-  // sound: a recording given to clean may turn out to be a video.
-  let names;
   if (o.command === "check") {
-    out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
+    if (!missing.length) out = (await require("./lib/voice-check").planCheck(o.inputs[0], o)).dir;
+    else {
+      out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
+      claim(out, { kind: "check", inputs: [] });
+    }
     writes = ["CHECK.md", "check.json", "wave.png"];
-    names = writes;
   } else if (o.command === "clean") {
-    out = o.out || `voiceoverfit-clean-${slug(o.inputs[0])}`;
-    writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
-    names = ["voice.wav", "clean.json", "wave.png", "VOICE.md"];
+    if (!missing.length) {
+      const p = await require("./lib/voice-clean").planClean(o.inputs[0], o);
+      out = p.dir;
+      writes = p.writes;
+    } else {
+      out = o.out || `voiceoverfit-clean-${slug(o.inputs[0])}`;
+      claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+      writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
+    }
+  } else if (!missing.length) {
+    const p = await require("./lib/voice-fit").planFit(o.inputs, o);
+    out = p.dir;
+    writes = describe(p.writes);
+    notes.push(...p.warnings);
+    // Without a video or a length, the timeline ends where the lines do.
+    if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end");
   } else {
-    out = o.out || `voiceoverfit-${slug(video || o.inputs[0])}`;
+    out = o.out || `voiceoverfit-${slug(video || missingNamed || o.inputs[0])}`;
     const captions = Boolean(o.script) || noted;
-    writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json, captions.srt and captions.vtt"] : [])];
-    if (video) writes.push("mix.wav and mix.mp4");
-    else if (o.music) writes.push("mix.wav");
-    if (o.music) writes.push("music/ (musicfit's fit of the track)");
-    names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
+    const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
+    writes = describe(names);
+    if (o.hit !== undefined && o.length === undefined) {
+      if (video) later.push(`--hit against the length of ${path.basename(video)}`);
+      else if (stated) {
+        if (typeof o.hit === "number" && o.hit > stated - 0.5) throw new ArgumentError(`--hit lands at ${o.hit} s and has to leave at least half a second before the end (${stated} s)`);
+      } else later.push("--hit against the end of the timeline, where the lines end");
+    }
+    if (missingNamed) notes.push(`${path.basename(cueSet.file)} names ${path.basename(missingNamed)} as its video, and it is not next to ${path.basename(cueSet.file)}: without it there is no mix.mp4. Give the video with --video to have it.`);
+    // The folder as the run would find it, refused now as it would be then.
+    claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
-  // The folder as the run would find it: one that cannot be written,
-  // another tool's report there, a file of the user's under a name the run
-  // writes, or music/ with other files in it, is refused now as it would be
-  // then.
-  claim(out, { kind: o.command, music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   const settings = {};
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
   for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length)) settings[k] = o[k];
   if (o.noClean) settings.clean = false;
-  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, missing: inputs.filter((i) => !i.exists).map((i) => i.path) };
+  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, notes, missing };
+}
+
+// The names a fit writes, as the dry run lists them.
+function describe(names) {
+  const has = (n) => names.includes(n);
+  return ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(has("captions.srt") ? ["phrases.json, captions.srt and captions.vtt"] : []), ...(has("mix.mp4") ? ["mix.wav and mix.mp4"] : has("mix.wav") ? ["mix.wav"] : []), ...(has("music") ? ["music/ (musicfit's fit of the track)"] : [])];
 }
 
 function dryRunText(d) {
@@ -324,7 +345,8 @@ function dryRunText(d) {
   const s = Object.entries(d.settings).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(",") : v}`);
   if (s.length) lines.push(`  settings  ${s.join(", ")}`);
   if (d.later.length) lines.push(`  later     ${d.later.join("; ")}, once the sound is read`);
-  lines.push("", d.missing.length ? `Nothing was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "Nothing was read; the arguments are good as far as they can be told without the sound." : "Nothing was read; the arguments are good.");
+  for (const n of d.notes || []) lines.push(`  note      ${n}`);
+  lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "No sound was read; the arguments are good as far as they can be told without the sound." : "No sound was read; the arguments are good.");
   return lines.join("\n");
 }
 
@@ -398,7 +420,7 @@ async function main() {
   const log = options.json ? () => {} : (line) => process.stderr.write(`${line}\n`);
   try {
     if (options.dryRun) {
-      const d = dryRun(options);
+      const d = await dryRun(options);
       process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : dryRunText(d) + "\n");
       return;
     }

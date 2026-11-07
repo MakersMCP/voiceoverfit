@@ -140,7 +140,8 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip", (
   assert.equal(c.mix, null, "no video next to the timeline, so no mix");
   assert.ok(Math.abs(c.lines[1].start - 8.2) < 0.03);
   const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
-  assert.equal(bad.status, 1);
+  // A script that does not suit the cues is a wrong argument.
+  assert.equal(bad.status, 2);
   assert.match(bad.stderr, /goes with clip 7, and film\.timeline\.json has no clip 7/);
 });
 
@@ -161,7 +162,7 @@ test("a folder of line files is read in name order, each brought to the same lou
   const levels = c.lines.map((l) => rms(x, l.start, l.end));
   assert.ok(Math.max(...levels) - Math.min(...levels) < 3, `levels ${levels.map((v) => v.toFixed(1))}`);
   const wrong = run([path.join(folder, "1.wav"), path.join(folder, "2.wav"), "--cues", "0,3,6", "--out", path.join(dir, "fit-wrong")]);
-  assert.equal(wrong.status, 1);
+  assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
 });
 
@@ -338,7 +339,7 @@ test("line files that hold more than 30 minutes between them are refused before 
   fs.mkdirSync(folder, { recursive: true });
   for (const n of [1, 2]) ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "960", "-c:a", "pcm_u8", path.join(folder, `${n}.wav`)]);
   const r = run([folder, "--cues", "0,900", "--out", path.join(dir, "fit-long-lines")]);
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 2);
   assert.match(r.stderr, /The 2 line files hold 1920 s of sound; voiceoverfit places up to 1800 s \(30 minutes\) of voice/);
   assert.doesNotMatch(r.stderr, /Line 1/);
 });
@@ -682,4 +683,22 @@ test("narration taken out of a screen recording with long waits and cleaned with
   const wf = read(path.join(dir, "fit-waits-half", "cues.json"));
   assert.equal(wf.videoSound.duck, 10);
   assert.match(wf.warnings.join(" "), /The voice may be waits\.mp4's own sound: \d+ % of its speech matches that sound's loudness over time/);
+});
+
+test("a steps.json whose video is not next to it says so, in the run and the dry run, and the folder is named after that video", () => {
+  const voice = take("moved-take.wav", { seconds: 8, spans: SPANS });
+  const moved = path.join(dir, "moved");
+  fs.mkdirSync(moved, { recursive: true });
+  const steps = path.join(moved, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "demo.mp4", fps: 30, duration: 9 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 3.5, note: "Drag it to done." }, { n: 3, start: 6.5, note: "That is the whole loop." }] }));
+  const dry = run([voice, "--cues", steps, "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /voiceoverfit-demo\n/);
+  assert.match(dry.stdout, /note      steps\.json names demo\.mp4 as its video, and it is not next to steps\.json: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./);
+  const r = run([voice, "--cues", steps]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /in voiceoverfit-demo /);
+  assert.match(r.stdout, /Warning steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
+  assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-demo", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
+  assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo", "mix.mp4")));
 });

@@ -141,7 +141,8 @@ test("a file that is not sound, a video with no sound and a missing file get a c
   const film = path.join(dir, "silent-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-c:v", "mpeg4", film]);
   const b = run(["check", film]);
-  assert.equal(b.status, 1);
+  // A file with no sound does not suit the run: a wrong argument.
+  assert.equal(b.status, 2);
   assert.match(b.stderr, /silent-film\.mp4 has no sound/);
   // A file that is not there is a wrong argument.
   const c = run(["nobody.wav", "--cues", "0,2"]);
@@ -166,10 +167,12 @@ test("a folder that cannot be written is told before any work, and a failed run 
     assert.equal(onto.status, 2, onto.stderr);
     assert.match(onto.stderr, /Cannot write to .*plain2\.wav: a file is in the way/);
   }
-  // Three lines for two cues fails after the take is read; nothing is left.
+  // Three lines for two cues is a wrong argument, found before any sound is
+  // read; nothing is left.
   const out = path.join(dir, "never", "made");
   const failed = run([file, "--cues", "0,4", "--script", "One.\nTwo.\nThree.", "--out", out]);
-  assert.equal(failed.status, 1);
+  assert.equal(failed.status, 2);
+  assert.doesNotMatch(failed.stderr, /Reading/);
   assert.match(failed.stderr, /3 lines in the script, and --cues has 2 cues/);
   assert.ok(!fs.existsSync(path.join(dir, "never")));
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
@@ -530,4 +533,72 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "old-music")], { env: { ...env, FAKE_MUSICFIT_FAIL: "1" } });
   assert.equal(music.status, 1);
   assert.match(music.stderr, /musicfit failed: the track is too quiet to fit\. musicfit asks ffmpeg's loudness meter for framelog=quiet, which this ffmpeg does not have/);
+});
+
+test("mistakes that need no sound to find exit with 2, and the dry run finds them as the run does", () => {
+  const voice = take("dry-take.wav");
+  const broken = path.join(dir, "broken.json");
+  fs.writeFileSync(broken, '{"steps": [');
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = run([voice, "--cues", broken, ...extra, "--out", path.join(dir, "dry-broken")]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /broken\.json is not JSON/);
+    const three = run([voice, "--cues", "0,3", "--script", "One.\nTwo.\nThree.", ...extra, "--out", path.join(dir, "dry-three")]);
+    assert.equal(three.status, 2, three.stderr);
+    assert.match(three.stderr, /3 lines in the script, and --cues has 2 cues/);
+    assert.doesNotMatch(three.stderr, /Reading/);
+  }
+  // No sound stream: a picture, a video without sound.
+  const poster = path.join(dir, "dry-poster.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1", "-frames:v", "1", poster]);
+  const mute = path.join(dir, "dry-mute.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", mute]);
+  for (const args of [["clean", poster], ["clean", mute], ["clean", mute, "--dry-run"], ["check", mute], ["check", mute, "--dry-run"], [mute, "--cues", "0,2"]]) {
+    const r = run([...args, "--out", path.join(dir, "dry-none")]);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+    assert.match(r.stderr, /has no sound/, args.join(" "));
+  }
+  // A steps.json that states 14 s, with no video next to it, and a drop past it.
+  const steps = path.join(dir, "dry-steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "dry-none.mp4", fps: 30, duration: 14 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
+  const track = path.join(dir, "dry-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const hit = run([voice, "--cues", steps, "--music", track, "--musicfit", FAKE_MUSICFIT, "--hit", "100", "--dry-run"]);
+  assert.equal(hit.status, 2, hit.stdout);
+  assert.match(hit.stderr, /--hit lands at 100 s and has to leave at least half a second before the end \(14 s\)/);
+  // A video: its length against the cues, and clean's --length and folder.
+  const talk = path.join(dir, "dry-talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  const past = run([voice, "--cues", "0,3,6,40", "--video", talk, "--dry-run"]);
+  assert.equal(past.status, 2, past.stdout);
+  assert.match(past.stderr, /Cue 4 starts at 40 s, past the end of the video \(12 s\)/);
+  assert.equal(run(["clean", talk, "--length", "10", "--dry-run"]).status, 2);
+  const cv = path.join(dir, "dry-cv");
+  fs.mkdirSync(cv, { recursive: true });
+  fs.writeFileSync(path.join(cv, "clean.mp4"), "mine\n");
+  const held = run(["clean", talk, "--out", cv, "--dry-run"]);
+  assert.equal(held.status, 2, held.stdout);
+  assert.match(held.stderr, /holds clean\.mp4, which this run would write over/);
+  const fine = JSON.parse(run(["clean", talk, "--dry-run", "--json"]).stdout);
+  assert.ok(fine.writes.includes("clean.mp4"), JSON.stringify(fine.writes));
+  // A take past the 30 minute bound, in the dry run and the run.
+  const long = path.join(dir, "dry-long.wav");
+  ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1900", "-c:a", "pcm_u8", long]);
+  for (const extra of [["--dry-run"], []]) {
+    const r = run([long, "--cues", "0,3", ...extra, "--out", path.join(dir, "dry-long")]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /dry-long\.wav is 1900 s long; voiceoverfit places up to 1800 s \(30 minutes\) of voice/);
+  }
+});
+
+test("a time just past the 30 minute bound is told rounded up, so it never reads as the bound itself", () => {
+  const voice = take("past-bound.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const steps = path.join(dir, "past-bound.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "none.mp4", fps: 30, duration: 1800.04 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
+  const r = run([voice, "--cues", steps, "--out", path.join(dir, "past-bound")]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /The timeline is 1800\.1 s long; voiceoverfit places voice on up to 1800 s/);
+  const cues = run([voice, "--cues", "0,3,1800.04"]);
+  assert.equal(cues.status, 2);
+  assert.match(cues.stderr, /--cues reach 1800\.1 s; voiceoverfit places voice on up to 1800 s/);
 });

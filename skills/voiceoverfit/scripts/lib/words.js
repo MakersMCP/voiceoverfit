@@ -161,11 +161,11 @@ function readWords(file, { duration = null } = {}) {
     try {
       json = JSON.parse(text);
     } catch (err) {
-      throw new Error(`${name} is not JSON, SRT or VTT: ${err.message}`);
+      throw new ArgumentError(`${name} is not JSON, SRT or VTT: ${err.message}`);
     }
     language = languageOf(json);
     const found = collect(json);
-    if (!found) throw new Error(`${name} holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed`);
+    if (!found) throw new ArgumentError(`${name} holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed`);
     words = found.words;
     source = found.at;
     const ends = words.map((w) => w.end);
@@ -178,7 +178,7 @@ function readWords(file, { duration = null } = {}) {
     .filter((w) => w.text && !w.event && w.end >= w.start)
     .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}), ...(w.opens ? { opens: true } : {}), ...(w.closes ? { closes: true } : {}) }))
     .sort((a, b) => a.start - b.start);
-  if (!words.length) throw new Error(`${name} holds no words with times`);
+  if (!words.length) throw new ArgumentError(`${name} holds no words with times`);
   return { words, source, language };
 }
 

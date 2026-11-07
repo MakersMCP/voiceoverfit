@@ -9,6 +9,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { probe, loudness, MARK } = require("./ffmpeg");
+const { ArgumentError } = require("./errors");
 const { analyse } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
@@ -96,14 +97,21 @@ function shellArg(name) {
   return `'${name.replace(/'/g, "'\\''")}'`;
 }
 
-async function checkVoice(input, options = {}) {
-  const log = options.log || (() => {});
+// What check can tell before any sound is read: the track and the folder.
+// The dry run makes the same.
+async function planCheck(input, options = {}) {
   const file = path.resolve(input);
   const name = path.basename(file);
   const info = await probe(file);
-  if (!info.audio) throw new Error(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || checkDir(file);
+  return { file, name, info, dir, plan: claim(dir, { kind: "check", inputs: [file] }) };
+}
+
+async function checkVoice(input, options = {}) {
+  const log = options.log || (() => {});
+  const { file, name, info, dir, plan } = await planCheck(input, options);
   // The check of another file there, which this one replaces, is named.
   let replacesCheckOf = null;
   try {
@@ -112,7 +120,6 @@ async function checkVoice(input, options = {}) {
   } catch {
     // No earlier check there.
   }
-  const plan = claim(dir, { kind: "check", inputs: [file] });
   const timeline = timelineOf(file, info);
   // A fit's mix holds the music or the video's own sound under the voice:
   // only what a mix is held to is checked, and the voice alone is
@@ -294,4 +301,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, checkMarkdown, timelineOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

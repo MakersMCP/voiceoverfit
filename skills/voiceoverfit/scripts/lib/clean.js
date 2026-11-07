@@ -13,6 +13,7 @@ const { RATE, TIMELINE, ffmpeg, floatReader, probe, readError, loudness } = requ
 const { scan, channelMap, speech, quietRuns, hum, sibilance, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
+const { ArgumentError } = require("./errors");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 
@@ -21,7 +22,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 async function analyse(file, { log = () => {}, info = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
-  if (!info.audio) throw new Error(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   log(`Reading ${name}`);
   const s = await scan(file, info);
   const map = channelMap(s);
