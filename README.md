@@ -1,0 +1,181 @@
+# voiceoverfit
+
+Fit a voice to a video. voiceoverfit cleans a recording or a text-to-speech take, lays each line of the script on its step or scene so it ends before the next one, and writes the voice on the video's timeline with captions from the script.
+
+```bash
+npx voiceoverfit@latest take.wav --cues easyscreenshotkit-demo-acme.com/steps.json
+```
+
+![A take of four lines laid on the steps of a demo: two fit as they are, two were sped up a little to end before the next step](.github/assets/wave.png)
+
+A voiceover rarely fits the cut it was written for. Text-to-speech reads a line faster or slower than you guessed, a recorded take carries hum and room noise, and every line has to be slid by hand to the moment its step appears, then nudged when it runs into the next one. The captions get typed out again from the script and timed by ear. voiceoverfit does that edit: it splits a take at the pauses that match the script, cleans it, starts each line just after its cue, and when a line is too long for its room it starts it on the cue, tightens the pauses inside it and plays it up to 10 % faster. Lines that still do not fit are flagged with how much time they need.
+
+The voice can be your own recording or come from any text-to-speech model, and [Wiro](https://wiro.ai/explore/text-to-speech) has several.
+
+## What you get
+
+```
+voiceoverfit-demo/
+  voice.wav      the voice on the video's timeline, 48 kHz, at -16 LUFS
+  mix.wav        with a video: the voice over the video's own sound, ducked under it
+  mix.mp4        with a video: the video with that mix, its picture copied as it was
+  captions.srt   captions from the script, timed to where each line landed
+  captions.vtt   the same as WebVTT
+  phrases.json   each phrase's start and end, with estimated word times
+  cues.json      every line's start and end in seconds and frames, its cue and how it was fitted
+  wave.png       the take and the voice on the timeline, like the picture above
+  VOICE.md       what was done and where each line landed, for people and agents
+  music/         with --music: musicfit's fit of the track, ducked under the voice
+```
+
+- The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
+- One take is split at its pauses. Between the lines of a script a reader pauses, and each line takes about its share of the time by its share of the letters; the split picks the pauses that suit both. Word times from a speech-to-text model (`--words`) split it by the words instead. One file per line works too, each brought to the same loudness first.
+- Each line starts 0.2 s after its cue (`--lead`) and ends at least 0.3 s before the next one (`--gap`). A line too long for that starts on its cue and may end 0.1 s before the next; then its pauses are tightened down to 0.15 s, then it plays faster with the pitch kept, by up to 10 % (`--max-speed`). If it still does not fit, it runs on and the lines after it move along, and VOICE.md says by how much.
+- The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from the quietest stretch, de-essing when the esses are sharp, and gentle compression.
+- Loudness is measured with ffmpeg's EBU R128 meter and set with one gain; a true-peak limiter holds the peaks under -1 dBTP only when that gain would push them over.
+- The captions come from the script and where each line landed, so no speech recognition is needed. A line is broken into phrases at its punctuation, each phrase gets the stretch of speech between the pauses that suit it, and each caption holds at most two lines of 42 characters.
+- With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay.
+- With `--music`, the original track goes to [musicfit](https://github.com/EminBudak/musicfit) with `--voice voice.wav`, so the track is fitted to the video once and the ducking stays in musicfit. The video's own sound is then left out of the mix, unless `--video-sound duck`.
+
+`cues.json` has each line where it landed, in seconds and as frames at the video's frame rate:
+
+```json
+{
+  "fps": 30,
+  "length": 16,
+  "frames": 480,
+  "lines": [
+    { "n": 1, "cue": 1, "label": "Open acme.example", "text": "This is the board, every card in one place.", "cueTime": 0, "start": 0.2, "end": 2.48, "startFrame": 6, "endFrame": 74, "fit": "fits", "tightened": 0, "speed": 1, "over": 0 },
+    { "n": 2, "cue": 3, "label": "Click New card", "text": "Add a card, then give it a name and an owner.", "cueTime": 3.4, "start": 3.4, "end": 7.59, "startFrame": 102, "endFrame": 228, "fit": "faster", "tightened": 0.22, "speed": 1.007, "over": 0 }
+  ]
+}
+```
+
+The list is cut short here; the file has every line, the loudness, the captions and the source of each line in the take.
+
+## Clean a take
+
+```bash
+npx voiceoverfit@latest clean take.wav
+```
+
+`clean` takes one recording or text-to-speech take, cleans it as above, cuts pauses longer than a second down to a second (`--max-pause`), cuts the silence before the first word and after the last to a moment, and sets the loudness. It writes `voice.wav`, `clean.json`, `wave.png` (the take before and after) and `VOICE.md`, which shows the loudness, true peak, room tone, hum, longest pause and length before and after.
+
+- `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end.
+- `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges.
+- Given a video, its sound is cleaned without cutting anything, so it stays in step with the picture, and `clean.mp4` is the video with the clean sound.
+- It reads a long recording in chunks: 58 minutes of speech took 98 seconds here, in under 200 MB of memory.
+
+## Check a voice track
+
+```bash
+npx voiceoverfit@latest check voice.wav --lufs -16
+```
+
+`check` measures a voice track and changes nothing: loudness, true peak, clipping, the room tone, mains hum, the longest pause, how much of it is speech, and whether one channel holds the voice alone. It writes `CHECK.md`, `check.json` and `wave.png` to `check/` next to the file and exits with 1 when a check fails. A finished video's sound and picture are measured by [launch-film](https://github.com/EminBudak/launch-film)'s `check`.
+
+## Use it with your agent
+
+voiceoverfit ships as an [Agent Skill](https://agentskills.io). Install it once and your agent runs it by itself when a video needs a voiceover that fits:
+
+```bash
+npx skills add EminBudak/voiceoverfit
+```
+
+That covers Claude Code, Codex, Cursor and the other agents the [`skills`](https://github.com/vercel-labs/skills) CLI supports. In Claude Code you can add it as a plugin instead:
+
+```
+/plugin marketplace add EminBudak/voiceoverfit
+/plugin install voiceoverfit@voiceoverfit
+```
+
+In GitHub Copilot CLI it takes the same two steps:
+
+```bash
+copilot plugin marketplace add EminBudak/voiceoverfit
+copilot plugin install voiceoverfit@voiceoverfit
+```
+
+Then ask as usual:
+
+> Put my voiceover on the demo video, one line per step
+
+> Clean up this recording for the podcast
+
+The skill carries its own script, so it installs nothing else and needs no API key.
+
+## Use it from the command line
+
+```
+npx voiceoverfit@latest <voice> --cues <cues> [options]
+npx voiceoverfit@latest clean <voice> [options]
+npx voiceoverfit@latest check <voice> [options]
+
+  --cues <cues>       steps.json, film.timeline.json, a JSON list of seconds, or 0,4.5,9
+  --script <file>     one line per cue; [n] at a line's start puts it on cue n
+  --video <file>      the video the voice goes on; writes mix.wav and mix.mp4
+  --music <file>      a track for musicfit to fit to the video and duck under the voice
+  --musicfit <cmd>    the musicfit to run (default: musicfit on PATH, else npx musicfit@latest)
+  --hit <time>        with --music: where the music's drop lands
+  --length <time>     how long voice.wav is, or with clean, the length to fit the take to
+  --lead <s>          how long after its cue a line starts (default: 0.2)
+  --gap <s>           the least time between a line's end and the next cue (default: 0.3)
+  --max-speed <n>     how much faster a line may play to fit, 1 to 1.25 (default: 1.1)
+  --duck <dB>         how far the video's own sound dips under the voice (default: 10)
+  --video-sound <how> duck or drop the video's own sound (default: duck, drop with --music)
+  --words <file>      word times from speech-to-text (JSON, SRT or VTT)
+  --fps <n>           frame rate for frame numbers (default: the video's, else 30)
+  --lufs <n>          loudness target, -40 to -5 (default: -16; -14 for social video)
+  --max-pause <s>     clean: pauses longer than this are cut to it (default: 1, 0 keeps them)
+  --skip <steps>      leave out highpass, hum, denoise, deess, compress or pauses
+  --no-clean          place the lines as they are
+  --out <dir>         where to save (default: ./voiceoverfit-<name>)
+  --json              print the report as JSON instead of a summary
+  --dry-run           check the arguments and say what would be done, reading no sound
+```
+
+Times are seconds unless they end in `f`, which counts frames at `--fps`, or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong.
+
+Some runs:
+
+```bash
+npx voiceoverfit@latest take.wav --cues steps.json
+npx voiceoverfit@latest lines/ --cues launch-film-acme.com/film.timeline.json --lufs -14
+npx voiceoverfit@latest take.m4a --cues 0,6.5,14,21 --script script.md --video cut.mp4
+npx voiceoverfit@latest take.wav --cues steps.json --music track.mp3 --hit 24
+npx voiceoverfit@latest clean episode.wav --max-pause 0.8
+npx voiceoverfit@latest clean interview.mp4
+```
+
+Installed globally (`npm install -g voiceoverfit`), the command is `voiceoverfit`. npx keeps the copy an earlier run fetched, so `npx voiceoverfit@latest` is how you get a newer version.
+
+It needs Node 22 or newer and ffmpeg with ffprobe (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`). Set `FFMPEG_PATH` to pick the ffmpeg. There are no npm dependencies, no speech model and nothing leaves your machine. With `--music` it runs musicfit, from your PATH or through npx, or the one `--musicfit` or `VOICEOVERFIT_MUSICFIT` names.
+
+## How it works
+
+1. Reads the take in chunks with ffmpeg and keeps, for every 10 ms, the level of each channel above 80 Hz and of the band above 4.5 kHz, the peaks, and where the sound sits flat on its peak. From those come which channel holds the voice, where it speaks and pauses, the room tone, and the quiet stretches.
+2. Looks for mains hum in the quiet stretches: an averaged spectrum, searched for lines at whole multiples of 50 or 60 Hz that stand out from the bins around them.
+3. Runs the cleaning in one ffmpeg pass. A quiet stretch goes through it first and is cut off after: the noise reduction learns the room from it, and it ends a whole number of hum cycles in, so the narrow notches have settled and meet the take in phase.
+4. Splits the take into lines by dynamic programming over its pauses, scoring each choice by how long the pauses are and how well each line's time matches its share of the script's letters.
+5. Places the lines and fits the long ones, cutting pause middles with 15 ms crossfades and raising the tempo with ffmpeg's atempo.
+6. Sets the loudness, mixes, and writes the files into a hidden folder, moving them into the output folder only once all of them are made, so a failed run leaves nothing half written.
+
+## Limits
+
+- The filters are classic ones. They take out steady noise, hum, rumble and harsh esses; reverb, other voices and music under the voice stay, and a clipped recording stays clipped. VOICE.md and CHECK.md say so when it matters.
+- Splitting a take needs a pause between its lines, or word times. Where a line ends is chosen from pauses and text lengths, not from the words, so listen at each line's start; VOICE.md flags a line that starts at a gap between words.
+- The captions' timing comes from the script and the pauses, not from recognizing the words, and word times in `phrases.json` are estimates. Read them once against the sound.
+- A line never starts before its cue and plays at most 25 % faster. A line too long for its room runs over and moves the lines after it; shortening it or giving its step more time is up to you.
+- Fillers are cut only from a words file that keeps them, and only the English ones (um, uh, erm, hmm, mm).
+- `fit` places up to 30 minutes of voice on up to 30 minutes of video; `clean` and `check` take recordings of any length.
+- It does not check whose voice a take is or whether you may use it.
+
+## See also
+
+- [easyscreenshotkit](https://github.com/EminBudak/easyscreenshotkit) records a demo video of a site and writes the steps.json voiceoverfit places lines on.
+- [launch-film](https://github.com/EminBudak/launch-film) turns a site into a short launch film, and checks a finished video.
+- [musicfit](https://github.com/EminBudak/musicfit) fits a music track to a video cut and ducks it under the voice.
+
+## License
+
+MIT

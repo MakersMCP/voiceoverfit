@@ -1,0 +1,64 @@
+---
+name: voiceoverfit
+description: Fit a voiceover to a video before it goes under the video, such as a product demo from easyscreenshotkit, a launch film, an ad, a tutorial or a Remotion composition. Cleans a recording or a text-to-speech take with classic filters (rumble, mains hum, room noise, sharp esses, long pauses), places each line of the script on its step or scene so it ends before the next one, tightening pauses or speeding a line up a little when it is too long, sets the loudness and writes captions from the script. Also cleans a single recording or a video's sound, and checks a voice track. Use it whenever a voice has to line up with a video's steps or scenes, or a voice recording needs cleaning, leveling or checking.
+---
+
+# voiceoverfit
+
+A voiceover rarely lands where the video needs it. Text-to-speech reads a line faster or slower than planned, a recorded take carries hum and room noise, and every line has to be moved to the moment its step appears and then nudged when it runs into the next. voiceoverfit does that edit and says which lines still do not fit.
+
+## Fit a voice to a video
+
+```bash
+node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme.com/steps.json --out audio/vo
+```
+
+`<skill>` is this skill's folder. The script needs Node 22 or newer and ffmpeg on the machine; it installs nothing and needs no API key. A run takes a few seconds.
+
+- The voice is one take, which is split at its pauses into the script's lines, or one file per line: several files in the order given, or a folder of them in name order (2 before 10).
+- `--cues` is easyscreenshotkit's steps.json (its step notes are the script unless you give one), launch-film's film.timeline.json, a JSON list of seconds, or seconds like `0,4.5,9`.
+- `--script script.md` has one line per cue. A line that starts with `[3]` goes on step 3 (or clip 3), so steps without narration can be skipped. Headings, comments and blank lines are not lines.
+- `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there.
+- `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`.
+- `--lufs -14` for social video; the default -16 suits podcasts and most video.
+
+## Use the result
+
+1. Read `audio/vo/VOICE.md` first. It says where each line landed and which lines were tightened, sped up or do not fit.
+2. A line that does not fit needs a change only you can make: a shorter line (generated or recorded again), or more time for its step (a longer `wait:` in the demo's steps, then record the demo again). Tell the user which line and by how much.
+3. Show `wave.png` to the user: the take on top, the voice on the video's timeline below, each cue as a white line and each line colored by how it was fitted.
+4. Use `mix.mp4` in place of the video, or put `voice.wav` (or `mix.wav`) under the video from frame 0. It is exactly as long as the video; do not trim or stretch it.
+5. Time the edit with `cues.json`: each line's `start` and `end` in seconds and `startFrame` and `endFrame` at the video's frame rate.
+6. `captions.srt` and `captions.vtt` go to places that take a captions file. `phrases.json` has each phrase's time and estimated word times, for captions drawn into the picture. Their timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound.
+7. Check the finished video with launch-film: `launch-film check mix.mp4 --lufs -16`.
+
+## Clean a recording
+
+```bash
+node <skill>/scripts/voiceoverfit.js clean take.wav --out audio/clean
+```
+
+It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it learns from a quiet stretch, softens sharp esses, evens the level with gentle compression, shortens pauses longer than a second, and sets the loudness with the true peak under -1 dBTP. The hum notches, the noise reduction and the de-essing run only when the reading of the take calls for them; VOICE.md says what was done and shows the numbers before and after.
+
+- `--max-pause 0.6` shortens pauses to 0.6 s; `--max-pause 0` keeps them all.
+- `--length 30` fits the take to 30 seconds: shorter pauses first, then up to 10 % faster (`--max-speed` up to 1.25), then silence added to the end.
+- `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out.
+- `--skip denoise,deess` leaves steps out.
+- Given a video, its sound is cleaned without cutting anything, so it stays in step, and `clean.mp4` is the video with the clean sound.
+
+## Check a voice track
+
+```bash
+node <skill>/scripts/voiceoverfit.js check voice.wav --lufs -16
+```
+
+It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check/` next to the file. It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A finished video's sound and picture are launch-film check's job.
+
+## When it goes wrong
+
+- "too few pauses to split it" means the take runs its lines together. Give one file per line, a take with a clear pause between lines, or word times from a speech-to-text model with `--words`.
+- A note that a line starts at a gap of only a few hundredths of a second means the split fell between two words. Listen at that line's start, and pass `--words` if it is off.
+- "N lines in the script, and steps.json has ..." means the counts differ. Start lines with `[n]` to say which step each goes on.
+- Lines on steps that start together (a visit and the wait after it) share that moment and play one after the other.
+- Classic filters take out steady noise only. Reverb, other voices and music under the voice stay; a clipped recording stays clipped. Say so rather than promise a clean result.
+- The voice can come from any text-to-speech model or the user's own recording. Never say a voice is cleared for use; voiceoverfit does not check whose voice it is.
