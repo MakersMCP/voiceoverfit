@@ -34,7 +34,7 @@ voiceoverfit-demo/
 - The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from a quiet stretch of the take, de-essing when the esses are sharp, and gentle compression.
 - Loudness is measured with ffmpeg's EBU R128 meter and set with one gain; a true-peak limiter holds the peaks under -1 dBTP only when that gain would push them over.
 - The captions come from the script and where each line landed, so no speech recognition is needed. A line is broken into phrases at its punctuation, each phrase gets the stretch of speech between the pauses that suit it, and each caption holds at most two lines of 42 characters.
-- With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay.
+- With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay. A picture an MP4 cannot hold, like ProRes, is encoded to H.264 instead.
 - With `--music`, the original track goes to [musicfit](https://github.com/EminBudak/musicfit) with `--voice voice.wav`, so the track is fitted to the video once and the ducking stays in musicfit. The video's own sound is then left out of the mix, unless `--video-sound duck`.
 
 `cues.json` has each line where it landed, in seconds and as frames at the video's frame rate:
