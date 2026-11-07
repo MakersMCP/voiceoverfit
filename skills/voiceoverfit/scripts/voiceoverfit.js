@@ -289,7 +289,7 @@ function dryRun(o) {
   // sound: a recording given to clean may turn out to be a video.
   let names;
   if (o.command === "check") {
-    out = o.out || path.join(path.dirname(path.resolve(o.inputs[0])), `check-${slug(o.inputs[0])}`);
+    out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
     writes = ["CHECK.md", "check.json", "wave.png"];
     names = writes;
   } else if (o.command === "clean") {
@@ -332,6 +332,7 @@ function dryRunText(d) {
 function folderLines(dir, folder) {
   const { list } = require("./lib/report");
   const lines = [];
+  if (folder && folder.replacedCheckOf) lines.push(`  Replaced the check of ${folder.replacedCheckOf}, which was in ${dir}`);
   if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
   if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   return lines;
@@ -382,7 +383,7 @@ function checkSummary({ dir, result: r, folder }) {
 }
 
 // The report as JSON, with what was found in a folder that was there.
-const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
+const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length || r.folder.replacedCheckOf) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
 
 async function main() {
   let options;

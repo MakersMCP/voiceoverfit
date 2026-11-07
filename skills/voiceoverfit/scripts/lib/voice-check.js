@@ -32,6 +32,8 @@ const RULES = {
 // the mark the fit wrote on the file, says so), the sound clean took from a
 // video and clean.mp4, or any video's own sound. `bed` is what a fit's mix
 // has under the voice: the music or the video's own sound.
+// `video` says whether the fit had a video (and wrote mix.mp4), or put the
+// voice on its cues alone.
 function timelineOf(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -45,7 +47,7 @@ function timelineOf(file, info = null) {
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
     const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [`${fit.source.videoFile}'s own sound`] : [])];
-    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null };
+    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video) };
   }
   const clean = read("clean.json");
   if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return { by: "clean", report: "clean.json", video: clean.input };
@@ -53,10 +55,45 @@ function timelineOf(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m) {
     const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
-    return { by: m[1], report: null, bed: bed ? bed[1] : null };
+    return { by: m[1], report: null, bed: bed ? bed[1] : null, video: !/ on the timeline of its cues$/.test(info.comment) };
   }
   if (info && info.video) return { by: "video", report: null };
   return null;
+}
+
+// The take a voice.wav was cleaned from, when clean.json next to it says
+// so: the fixes then clean that take again, not the voice cleaned once.
+function cleanedFrom(file) {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
+    return c && c.voiceoverfit && c.kind === "clean" && !c.video && c.file === path.basename(file) && typeof c.input === "string" ? c.input : null;
+  } catch {
+    return null;
+  }
+}
+
+// The folder a check writes to without --out: check-<name>/ next to the
+// file, or check-<name>-<extension>/ when check-<name>/ holds the check of
+// another file of that name (mix.wav and mix.mp4 in a fit's folder, say).
+function checkDir(file) {
+  const base = path.join(path.dirname(file), `check-${slug(file)}`);
+  let earlier = null;
+  try {
+    earlier = JSON.parse(fs.readFileSync(path.join(base, "check.json"), "utf8"));
+  } catch {
+    return base;
+  }
+  const ext = path.extname(file).replace(/^\./, "").toLowerCase();
+  if (earlier && earlier.voiceoverfit && earlier.kind === "check" && typeof earlier.file === "string" && earlier.file !== path.basename(file) && ext) return `${base}-${ext}`;
+  return base;
+}
+
+// A name as it can be typed in a shell: as it is when it holds nothing a
+// shell reads, else in quotes.
+function shellArg(name) {
+  if (/^[\p{L}\p{N}_@%+=:,./-]+$/u.test(name)) return name;
+  if (!/["$`\\!]/.test(name)) return `"${name}"`;
+  return `'${name.replace(/'/g, "'\\''")}'`;
 }
 
 async function checkVoice(input, options = {}) {
@@ -66,7 +103,15 @@ async function checkVoice(input, options = {}) {
   const info = await probe(file);
   if (!info.audio) throw new Error(`${name} has no sound`);
   // A folder of its own, next to the file: launch-film check writes check/.
-  const dir = options.out || path.join(path.dirname(file), `check-${slug(file)}`);
+  const dir = options.out || checkDir(file);
+  // The check of another file there, which this one replaces, is named.
+  let replacesCheckOf = null;
+  try {
+    const earlier = JSON.parse(fs.readFileSync(path.join(dir, "check.json"), "utf8"));
+    if (earlier && earlier.voiceoverfit && earlier.kind === "check" && earlier.file !== name) replacesCheckOf = earlier.file;
+  } catch {
+    // No earlier check there.
+  }
   const plan = claim(dir, { kind: "check", inputs: [file] });
   const timeline = timelineOf(file, info);
   // A fit's mix holds the music or the video's own sound under the voice:
@@ -122,6 +167,9 @@ async function checkVoice(input, options = {}) {
     voiceoverfit: version,
     kind: "check",
     file: name,
+    // The file as the check was given it, which the fixes in CHECK.md name.
+    path: input,
+    ...(cleanedFrom(file) ? { cleanedFrom: cleanedFrom(file) } : {}),
     pass,
     failed: failed.map((c) => c.name),
     warnings: warned.map((c) => c.name),
@@ -143,7 +191,7 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}) } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}) } : null,
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -171,7 +219,7 @@ async function checkVoice(input, options = {}) {
     out.abort();
     throw err;
   }
-  return { dir: path.resolve(dir), result, pass, folder };
+  return { dir: path.resolve(dir), result, pass, folder: replacesCheckOf ? { ...folder, replacedCheckOf: replacesCheckOf } : folder };
 }
 
 function checkMarkdown(r) {
@@ -181,8 +229,10 @@ function checkMarkdown(r) {
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
   const known = t && t.report ? `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it` : "the mark voiceoverfit wrote on the file says so";
-  if (t && t.bed) lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on the video's timeline. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. \`voiceoverfit check voice.wav\` checks the voice alone, and \`npx launch-film@latest check mix.mp4\` the finished video's sound and picture.`, "");
-  else if (t && t.by === "fit") lines.push(`It is on a video's timeline (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
+  // A fit without a video put the voice on its cues alone and wrote no mix.mp4.
+  const cuesOnly = Boolean(t && t.by === "fit" && t.video === false);
+  if (t && t.bed) lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. \`voiceoverfit check voice.wav\` checks the voice alone${cuesOnly ? "" : ", and `npx launch-film@latest check mix.mp4` the finished video's sound and picture"}.`, "");
+  else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
@@ -192,17 +242,23 @@ function checkMarkdown(r) {
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
   // A track on a video's timeline keeps its pauses and its length: clean
   // with --max-pause 0 cuts nothing in time, and clean never cuts a video's
-  // sound. Every fix keeps the loudness the check asked for.
+  // sound. Every fix keeps the loudness the check asked for, and names the
+  // file as the check was given it, quoted when a shell needs it to be; a
+  // voice.wav that clean made is cleaned again from its own take.
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
   const level = asked ? ` --lufs ${asked}` : "";
-  const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${r.file} --max-pause 0${level}` : `voiceoverfit clean ${r.file}${level}`;
+  const given = shellArg(r.path || r.file);
+  const take = r.cleanedFrom && !t ? shellArg(r.cleanedFrom) : given;
+  const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${take}${level}`;
+  // With no voice found, cleaning has nothing to work on.
+  const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
     // A mix is made again by the fit, not cleaned: the music is not noise.
     if (by.loudness && by.loudness.status === "fail") fixes.push(`Run the fit again with \`--lufs ${asked}\`; it sets the mix's loudness with the voice's.`);
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again with a lower \`--lufs\`.`);
-  } else {
+  } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
-      if (t && t.by === "fit") fixes.push(`${r.file} is on the video's timeline, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean}\`, which cuts nothing.`);
+      if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean}\`, which cuts nothing.`);
       else if (t && t.by === "clean") fixes.push(`${r.file} is a video's sound, so its pauses and its length have to stay. Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\`.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
@@ -210,14 +266,21 @@ function checkMarkdown(r) {
   }
   const clip = clippingLine(r.audio.clipping);
   if (clip) fixes.push(clip);
-  if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`${clean}\` takes steady noise down; a quieter room does more.`);
-  if (by.hum && by.hum.status === "warn") fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
-  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${r.file} --max-pause ${r.rules.pause}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
-  if (by.sibilance && by.sibilance.status === "warn") fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
-  if (by.channels && by.channels.status === "warn") fixes.push(`\`${clean}\` ${by.channels.used === "difference" ? "mixes the two with one turned over" : `would use the ${by.channels.used} channel alone`}.`);
-  if (by.speech && by.speech.status === "fail") fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
+  if (voiced) {
+    if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`${clean}\` takes steady noise down; a quieter room does more.`);
+    if (by.hum && by.hum.status === "warn") fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
+    if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${take} --max-pause ${r.rules.pause}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
+    if (by.sibilance && by.sibilance.status === "warn") fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
+    if (by.channels && by.channels.status === "warn") fixes.push(`\`${clean}\` ${by.channels.used === "difference" ? "mixes the two with one turned over" : `would use the ${by.channels.used} channel alone`}.`);
+  }
+  if (!voiced) fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
   if (fixes.length) {
     lines.push("## What to fix", "");
+    // The file is named as the check was given it: from where it was run.
+    // A voice.wav clean made is cleaned again from its take.
+    const cleaning = /`voiceoverfit clean /.test(fixes.join(" "));
+    if (cleaning && take !== given) lines.push(`${r.file} is what \`voiceoverfit clean\` made of ${r.cleanedFrom} (the clean.json next to it says so). Clean ${r.cleanedFrom} again, from where it is, rather than ${r.file}, which would be compressed twice.`, "");
+    else if (cleaning && r.path && !path.isAbsolute(r.path)) lines.push(`Run these where the check was run: they name the file as it was given, ${r.path}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
   }
@@ -231,4 +294,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, checkMarkdown, timelineOf, RULES, NAMES };
+module.exports = { checkVoice, checkMarkdown, timelineOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

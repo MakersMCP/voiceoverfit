@@ -7,7 +7,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, probe, writeWav } = require("./ffmpeg");
+const { RATE, MARK, probe, writeWav } = require("./ffmpeg");
 const { analyse, settings, run, denoised } = require("./clean");
 const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
 const { applyCuts, collect, tempo, tighten } = require("./edit");
@@ -19,6 +19,7 @@ const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, r1, r2, r3, list } = require("./report");
 const { ArgumentError } = require("./errors");
+const { timelineOf } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -224,8 +225,15 @@ async function cleanVoice(input, options) {
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
     raw = level.raw;
     // A video's sound stays on its timeline; the mark tells check so,
-    // wherever the file is copied.
-    const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : "";
+    // wherever the file is copied. A track that sat on a timeline already
+    // (a fit's voice.wav, the sound clean took from a video) keeps its mark
+    // when nothing was cut from it in time, so check still knows its gaps
+    // are where its lines go; cut, it is off that timeline, and says so.
+    const sat = isVideo ? null : timelineOf(file, info);
+    const timed = !cuts.length && tempoFactor <= 1.0005 && options.length === undefined;
+    const kept = sat && timed ? (MARK.test(info.comment) ? info.comment : sat.by === "clean" ? `voiceoverfit clean: the sound of ${sat.video}, on its timeline` : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`) : "";
+    if (sat && !timed) warnings.push(`${name} sat on a video's timeline (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. \`--max-pause 0\` without --length or --words keeps its timing.`);
+    const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     let picture = null;
     if (isVideo) {

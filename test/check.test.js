@@ -24,7 +24,8 @@ test("a clean voice at the asked loudness passes, and a check that fails exits w
   assert.match(fail.stdout, /^FAIL check-clean\.wav/);
   const md = fs.readFileSync(path.join(dir, "check-fail", "CHECK.md"), "utf8");
   assert.match(md, /^# check-clean\.wav: FAIL \(loudness\)/);
-  assert.match(md, /voiceoverfit clean check-clean\.wav --lufs -14/);
+  // The fix names the file as the check was given it.
+  assert.match(md, /voiceoverfit clean "?[^`"]*check-clean\.wav"? --lufs -14/);
   assert.ok(fs.existsSync(path.join(dir, "check-fail", "wave.png")));
 });
 
@@ -84,13 +85,14 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   const c = read(path.join(fit, "check-voice", "check.json"));
   assert.equal(c.checks.find((x) => x.key === "pause").status, "info");
   const md = fs.readFileSync(path.join(fit, "check-voice", "CHECK.md"), "utf8");
-  assert.match(md, /on a video's timeline/);
-  assert.match(md, /Run the fit again with `--lufs -14`, or `voiceoverfit clean voice\.wav --max-pause 0 --lufs -14`/);
+  // A fit without a video: on the timeline of its cues.
+  assert.match(md, /It is on the timeline of its cues \(the fit's cues\.json is next to it\)/);
+  assert.match(md, /Run the fit again with `--lufs -14`, or `voiceoverfit clean "?[^`"]*voice\.wav"? --max-pause 0 --lufs -14`/);
   assert.doesNotMatch(md, /--max-pause 2/);
   // A plain track's pause advice names the file.
   const plain = take("check-pausing.wav", { seconds: 14, spans: [[0.5, 3], [6, 9], [9.6, 12]] });
   run(["check", plain, "--out", path.join(dir, "check-pausing")]);
-  assert.match(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8"), /`voiceoverfit clean check-pausing\.wav --max-pause 2` shortens every pause/);
+  assert.match(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8"), /`voiceoverfit clean "?[^`"]*check-pausing\.wav"? --max-pause 2` shortens every pause/);
 });
 
 test("check says what clean would do with one live channel, and what it does with two that cancel", () => {
@@ -98,10 +100,10 @@ test("check says what clean would do with one live channel, and what it does wit
   run(["check", left, "--out", path.join(dir, "check-left")]);
   const l = fs.readFileSync(path.join(dir, "check-left", "CHECK.md"), "utf8");
   assert.match(l, /Only the left channel carries the voice \(the right one is \d+ dB quieter\)\. \|/);
-  assert.match(l, /`voiceoverfit clean check-left\.wav` would use the left channel alone\./);
+  assert.match(l, /`voiceoverfit clean "?[^`"]*check-left\.wav"?` would use the left channel alone\./);
   const inverted = take("check-inverted.wav", { stereo: "inverted" });
   run(["check", inverted, "--out", path.join(dir, "check-inverted")]);
-  assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), /`voiceoverfit clean check-inverted\.wav` mixes the two with one turned over\./);
+  assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), /`voiceoverfit clean "?[^`"]*check-inverted\.wav"?` mixes the two with one turned over\./);
 });
 
 test("a video's own sound keeps its pauses, and every fix keeps the loudness the check was given", () => {
@@ -164,7 +166,7 @@ test("a fit's voice.wav copied away from its cues.json is still known by the mar
   assert.equal(c.checks.find((x) => x.key === "pause").status, "info");
   assert.equal(c.timeline.by, "fit");
   const md = fs.readFileSync(path.join(pub, "check-voice", "CHECK.md"), "utf8");
-  assert.match(md, /It is on a video's timeline \(the mark voiceoverfit wrote on the file says so\)/);
+  assert.match(md, /It is on the timeline of its cues \(the mark voiceoverfit wrote on the file says so\)/);
   assert.doesNotMatch(md, /--max-pause 2/);
 });
 
@@ -179,4 +181,89 @@ test("clipped places close together are each named once", () => {
   // Two clips in the same hundredth of a second read as one time.
   const md = checkMarkdown({ ...c, audio: { ...c.audio, clipping: { places: 3, first: [0.151, 0.154, 0.25] } } });
   assert.match(md, /clipped in 3 places \(first at 0\.15 s and 0\.25 s\)/);
+});
+
+test("CHECK.md's commands work as typed: a name with a space is quoted, the file is named as the check was given it, a track with no voice gets no clean, and a voice.wav clean made is cleaned again from its take", () => {
+  const sub = path.join(dir, "typed dir");
+  fs.mkdirSync(sub, { recursive: true });
+  const spaced = take(path.join("typed dir", "es take.wav"), { noise: 0.004 });
+  const r = run(["check", path.join("typed dir", "es take.wav"), "--lufs", "-20", "--max-pause", "0.5", "--out", path.join(dir, "check-typed")]);
+  const md = fs.readFileSync(path.join(dir, "check-typed", "CHECK.md"), "utf8");
+  const commands = md.match(/`voiceoverfit clean [^`]*`/g) || [];
+  assert.ok(commands.length >= 2, r.stdout + md);
+  for (const c of commands) assert.match(c, /^`voiceoverfit clean "typed dir\/es take\.wav" /, c);
+  assert.match(md, /Run these where the check was run: they name the file as it was given, typed dir\/es take\.wav\./);
+  // Typed as written, where the check was run, the first one works.
+  const typed = commands[0].slice(1, -1).match(/"[^"]*"|\S+/g).slice(1).map((w) => w.replace(/^"|"$/g, ""));
+  const again = run([...typed, "--out", path.join(dir, "check-typed-clean")]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(fs.existsSync(spaced));
+  // A shell character is kept out of the shell's reach.
+  const odd = take("my take $(touch NOPE).wav");
+  run(["check", odd, "--lufs", "-14", "--out", path.join(dir, "check-odd")]);
+  assert.match(fs.readFileSync(path.join(dir, "check-odd", "CHECK.md"), "utf8"), /`voiceoverfit clean '[^']*my take \$\(touch NOPE\)\.wav' --lufs -14`/);
+  // No voice: nothing for clean to do.
+  const room = path.join(dir, "roomtone.wav");
+  ffmpeg(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.003:sample_rate=48000:duration=6", room]);
+  const none = run(["check", room, "--lufs", "-16", "--out", path.join(dir, "check-roomtone")]);
+  assert.equal(none.status, 1);
+  const nm = fs.readFileSync(path.join(dir, "check-roomtone", "CHECK.md"), "utf8");
+  assert.match(nm, /No voice was found/);
+  assert.doesNotMatch(nm, /voiceoverfit clean/);
+  // clean's voice.wav: the fixes clean its take, not the cleaned voice.
+  const cleaned = path.join(dir, "typed-cleaned");
+  assert.equal(run(["clean", spaced, "--out", cleaned]).status, 0);
+  run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-typed-cleaned")]);
+  const cm = fs.readFileSync(path.join(dir, "check-typed-cleaned", "CHECK.md"), "utf8");
+  assert.match(cm, /voice\.wav is what `voiceoverfit clean` made of es take\.wav \(the clean\.json next to it says so\)\. Clean es take\.wav again, from where it is, rather than voice\.wav, which would be compressed twice\./);
+  assert.match(cm, /`voiceoverfit clean "es take\.wav" --lufs -20`/);
+});
+
+test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next check still holds its gaps as the timeline's, and a clean that cuts it says it moved", () => {
+  const voice = take("marked-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const fit = path.join(dir, "marked-fit");
+  assert.equal(run([voice, "--cues", "0,9", "--length", "14", "--out", fit]).status, 0);
+  const cleaned = path.join(dir, "marked-clean");
+  const c = run(["clean", path.join(fit, "voice.wav"), "--max-pause", "0", "--lufs", "-14", "--out", cleaned]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.deepEqual(read(path.join(cleaned, "clean.json")).cuts, []);
+  const { spawnSync } = require("node:child_process");
+  const tag = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0", path.join(cleaned, "voice.wav")], { encoding: "utf8" }).stdout.trim();
+  assert.match(tag, /voiceoverfit fit: the voice alone, on the timeline of its cues/);
+  run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-14", "--out", path.join(dir, "check-marked")]);
+  const k = read(path.join(dir, "check-marked", "check.json"));
+  assert.equal(k.checks.find((x) => x.key === "pause").status, "info");
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "check-marked", "CHECK.md"), "utf8"), /--max-pause 2/);
+  // Its pauses cut: off the timeline, and the run says so.
+  const cut = run(["clean", path.join(fit, "voice.wav"), "--out", path.join(dir, "marked-cut")]);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.match(cut.stdout, /Warning voice\.wav sat on a video's timeline \(the cues\.json next to it says so\), and this clean cut it in time/);
+});
+
+test("two files of one name in a folder each get a check of their own, and a fit's mix without a video names no mix.mp4", () => {
+  const FAKE = path.join(__dirname, "fixtures", "fake-musicfit.js");
+  const voice = take("pair-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const film = path.join(dir, "pair-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const fit = path.join(dir, "pair-fit");
+  assert.equal(run([voice, "--cues", "0,3,6", "--video", film, "--out", fit]).status, 0);
+  run(["check", path.join(fit, "mix.wav"), "--lufs", "-14"]);
+  const second = run(["check", path.join(fit, "mix.mp4"), "--lufs", "-16"]);
+  assert.equal(read(path.join(fit, "check-mix", "check.json")).file, "mix.wav");
+  assert.equal(read(path.join(fit, "check-mix-mp4", "check.json")).file, "mix.mp4");
+  assert.match(second.stdout, /check-mix-mp4\/CHECK\.md/);
+  // The dry run picks the same folder.
+  assert.match(JSON.parse(run(["check", path.join(fit, "mix.mp4"), "--dry-run", "--json"]).stdout).out, /check-mix-mp4$/);
+  // A folder given with --out that holds another file's check: replaced, and said so.
+  const into = run(["check", path.join(fit, "voice.wav"), "--out", path.join(fit, "check-mix")]);
+  assert.match(into.stdout, /Replaced the check of mix\.wav, which was in /);
+  // With the music and no video, a mix is on its cues' timeline, and no mix.mp4 is named.
+  const music = path.join(dir, "pair-music");
+  const track = path.join(dir, "pair-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  assert.equal(run([voice, "--cues", "0,3,6", "--length", "10", "--music", track, "--musicfit", FAKE, "--out", music]).status, 0);
+  run(["check", path.join(music, "mix.wav"), "--lufs", "-14"]);
+  const mm = fs.readFileSync(path.join(music, "check-mix", "CHECK.md"), "utf8");
+  assert.match(mm, /the voice over the music, on the timeline of its cues/);
+  assert.doesNotMatch(mm, /mix\.mp4|video's timeline/);
 });
