@@ -81,12 +81,24 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
       // ffmpeg may stop reading early when it fails; the error that follows
       // tells why, the broken pipe does not.
       child.stdin.on("error", () => {});
+      // Waits for the pipe to take more, or to close; both listeners go once
+      // either comes, so a long input leaves none behind.
+      const writable = () =>
+        new Promise((resolve) => {
+          const done = () => {
+            child.stdin.off("drain", done);
+            child.stdin.off("close", done);
+            resolve();
+          };
+          child.stdin.on("drain", done);
+          child.stdin.on("close", done);
+        });
       if (typeof input[Symbol.asyncIterator] === "function") {
         (async () => {
           try {
             for await (const piece of input) {
               const buf = Buffer.isBuffer(piece) ? piece : Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength);
-              if (!child.stdin.write(buf)) await new Promise((r) => child.stdin.once("drain", r).once("close", r));
+              if (!child.stdin.write(buf)) await writable();
               if (child.stdin.destroyed) break;
             }
           } catch (err) {

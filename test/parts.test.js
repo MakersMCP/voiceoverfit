@@ -262,3 +262,21 @@ test("fillers are cut only from an English take", () => {
   assert.equal(isEnglish({ words: words("Er sagt um acht Uhr komme er"), language: null }), false);
   assert.equal(readWords(write("pt.json", { language: "portuguese", words: [{ word: "Eu", start: 0, end: 0.3 }, { word: "um", start: 0.4, end: 0.6 }] })).language, "portuguese");
 });
+
+test("a long input piped into ffmpeg leaves no listeners behind, so Node warns of no leak", async () => {
+  const { ffmpeg } = require(path.join(lib, "ffmpeg"));
+  const warnings = [];
+  const note = (w) => warnings.push(w.name);
+  process.on("warning", note);
+  async function* pieces() {
+    // Each piece is larger than the pipe takes at once, so every write waits.
+    for (let i = 0; i < 30; i++) yield new Float32Array(1 << 18);
+  }
+  try {
+    await ffmpeg(["-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0", "-f", "null", "-"], { input: pieces() });
+    await new Promise((r) => setImmediate(r));
+  } finally {
+    process.off("warning", note);
+  }
+  assert.deepEqual(warnings, []);
+});
