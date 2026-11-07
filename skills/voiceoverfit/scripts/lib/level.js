@@ -178,7 +178,7 @@ async function normalize(raw, { lufs, peak = -1, file = null }) {
   if (!Number.isFinite(before.integrated)) return { raw, before, after: before, gain: 0, limited: false };
   const gain = lufs - before.integrated;
   const linear = 10 ** (gain / 20);
-  const sink = () => new Sink({ file, channels: raw.channels });
+  const sink = () => new Sink({ file, channels: raw.channels, expected: raw.data ? raw.data.length : 0 });
   if (before.truePeak + gain <= peak) {
     const out = await collect(scaled(raw, linear), sink());
     return { raw: out, before, after: await loudness(out.data || out.file, opts), gain, limited: false };

@@ -81,6 +81,7 @@ async function fitVoice(inputs, options) {
   const videoFps = videoInfo ? (vfr ? videoInfo.video.baseFps : videoInfo.video.fps) : null;
   const fps = fps0 || (videoFps ? Math.round(videoFps * 1000) / 1000 : null) || cues.fps || 30;
   const cueSet = cues.kind === "seconds" && !cues.file ? readCues(options.cues, { fps }) : cues;
+  if (videoInfo && options.length !== undefined) throw new Error(`voice.wav is as long as ${path.basename(videoFile)} (${r2(videoInfo.duration)} s) when a video is given; leave out --length`);
   const warnings = [];
   if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = options.length !== undefined ? options.length : videoInfo ? videoInfo.duration : cueSet.length;

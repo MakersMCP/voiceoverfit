@@ -203,6 +203,9 @@ test("word times split a take whose lines run together, and a cue past the video
   assert.ok(Math.abs(c.lines[1].source.from - 2.42) < 0.12, JSON.stringify(c.lines[1].source));
   const film = path.join(dir, "short.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const withLength = run([file, "--cues", "0,2", "--video", film, "--length", "5", "--out", path.join(dir, "fit-length")]);
+  assert.equal(withLength.status, 1);
+  assert.match(withLength.stderr, /as long as short\.mp4 \(3 s\) when a video is given; leave out --length/);
   const past = run([file, "--cues", "0,4", "--video", film, "--out", path.join(dir, "fit-past")]);
   assert.equal(past.status, 1);
   assert.match(past.stderr, /Cue 2 starts at 4 s, past the end of the video \(3 s\)/);

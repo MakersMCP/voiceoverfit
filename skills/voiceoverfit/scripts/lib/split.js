@@ -42,30 +42,32 @@ function byPauses(levels, count, texts = null) {
   const shares = texts ? texts.map(weight) : null;
   const totalShare = shares ? shares.reduce((s, x) => s + x, 0) : 1;
   const speechTotal = sp.spans.reduce((s, x) => s + (x.to - x.from), 0);
-  // Speech time between two points, pauses left out.
-  const spokenBetween = (a, b) => {
-    let t = 0;
-    for (const s of sp.spans) t += Math.max(0, Math.min(b, s.to) - Math.max(a, s.from));
-    return t;
-  };
+  // Speech heard before each pause: the spans before it, pauses left out.
+  // Pause j follows span j, so the speech between the end of pause i and
+  // the start of pause j is before[j] - before[i].
   const P = pauses.length;
+  const before = new Float64Array(P + 1);
+  for (let j = 0; j < P; j++) before[j] = (j ? before[j - 1] : 0) + (sp.spans[j].to - sp.spans[j].from);
+  before[P] = speechTotal;
   const bonus = pauses.map((p) => Math.log(1 + (p.to - p.from) / 0.12));
-  const partCost = (i, a, b) => {
+  const partCost = (i, spoken) => {
     if (!shares) return 0;
-    const d = Math.max(0.05, spokenBetween(a, b)) / speechTotal;
+    const d = Math.max(0.05, spoken) / speechTotal;
     const e = shares[i] / totalShare;
     return 6 * Math.log(d / e) ** 2;
   };
-  // best[k][j]: lowest cost with the k-th cut at pause j.
+  // best[k][j]: lowest cost with the k-th cut at pause j. A line holds at
+  // most WINDOW pauses, which keeps a long take quick.
+  const WINDOW = 80;
   const K = count - 1;
   const best = Array.from({ length: K }, () => new Float64Array(P).fill(Infinity));
   const from = Array.from({ length: K }, () => new Int32Array(P).fill(-1));
-  for (let j = 0; j < P; j++) best[0][j] = partCost(0, start, pauses[j].from) - bonus[j];
+  for (let j = 0; j < Math.min(P, WINDOW); j++) best[0][j] = partCost(0, before[j]) - bonus[j];
   for (let k = 1; k < K; k++) {
     for (let j = k; j < P; j++) {
-      for (let i = k - 1; i < j; i++) {
+      for (let i = Math.max(k - 1, j - WINDOW); i < j; i++) {
         if (!Number.isFinite(best[k - 1][i])) continue;
-        const cost = best[k - 1][i] + partCost(k, pauses[i].to, pauses[j].from) - bonus[j];
+        const cost = best[k - 1][i] + partCost(k, before[j] - before[i]) - bonus[j];
         if (cost < best[k][j]) {
           best[k][j] = cost;
           from[k][j] = i;
@@ -75,8 +77,8 @@ function byPauses(levels, count, texts = null) {
   }
   let last = -1;
   let lowest = Infinity;
-  for (let j = K - 1; j < P; j++) {
-    const cost = best[K - 1][j] + partCost(K, pauses[j].to, end);
+  for (let j = Math.max(K - 1, P - WINDOW); j < P; j++) {
+    const cost = best[K - 1][j] + partCost(K, speechTotal - before[j]);
     if (cost < lowest) {
       lowest = cost;
       last = j;

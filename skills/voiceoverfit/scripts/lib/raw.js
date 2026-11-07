@@ -77,21 +77,30 @@ class Raw {
   }
 }
 
-// Collects chunks into memory, or appends them to a file.
+// Collects chunks into memory, or appends them to a file. Given how many
+// floats are coming, it fills one array instead of joining copies at the end.
 class Sink {
-  constructor({ file = null, channels = 1 }) {
+  constructor({ file = null, channels = 1, expected = 0 }) {
     this.file = file;
     this.channels = channels;
     this.parts = [];
     this.count = 0;
     this.fd = file ? fs.openSync(file, "w") : null;
+    this.whole = !file && expected > 0 ? new Float32Array(expected) : null;
   }
 
   write(floats) {
     if (!floats.length) return;
-    this.count += floats.length;
     if (this.fd !== null) fs.writeSync(this.fd, Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength));
-    else this.parts.push(Float32Array.from(floats));
+    else if (this.whole && this.count + floats.length <= this.whole.length) this.whole.set(floats, this.count);
+    else {
+      if (this.whole) {
+        this.parts.push(this.whole.subarray(0, this.count));
+        this.whole = null;
+      }
+      this.parts.push(Float32Array.from(floats));
+    }
+    this.count += floats.length;
   }
 
   // The sound written, as a Raw.
@@ -100,6 +109,11 @@ class Sink {
       fs.closeSync(this.fd);
       this.fd = null;
       return new Raw({ file: this.file, channels: this.channels });
+    }
+    if (this.whole) {
+      const data = this.count === this.whole.length ? this.whole : this.whole.subarray(0, this.count);
+      this.whole = null;
+      return new Raw({ data, channels: this.channels });
     }
     const data = new Float32Array(this.count);
     let at = 0;
