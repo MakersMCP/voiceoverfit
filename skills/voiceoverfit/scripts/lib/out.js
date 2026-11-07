@@ -259,8 +259,30 @@ function moveError(err, plan, kept) {
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
-  const after = kept ? `Some of the files it held could not be put back; they are in ${kept}.` : `${plan.dir} is as it was${held ? "; close the file and run again" : ""}.`;
+  const after = kept ? `Some of the files it held could not be put back; they are in ${kept}, which no later run removes.` : `${plan.dir} is as it was${held ? "; close the file and run again" : ""}.`;
   return Object.assign(new Error(`Could not move the new files into ${plan.dir}: ${why}. ${after}`), { code: err.code });
+}
+
+// A work folder that holds what could not be put back is kept: renamed to
+// voiceoverfit-kept-<pid>-<hex>, which shows and which no sweep takes for a
+// work folder a killed run left, with a note in it that says so even when
+// the rename fails (a file held open on Windows stops it).
+const KEPT = "voiceoverfit-kept.txt";
+const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
+function keepAside(work, stuck) {
+  const to = path.join(path.dirname(work), path.basename(work).replace(/^\.voiceoverfit-/, "voiceoverfit-kept-"));
+  try {
+    const listed = stuck.map((f) => `  ${path.relative(work, f)}`).join("\n");
+    fs.writeFileSync(path.join(work, KEPT), `A voiceoverfit run could not put back what it had moved aside, and kept it here:\n${listed}\nMove these where they belong, then remove this folder. voiceoverfit leaves it alone.\n`);
+  } catch {
+    // The folder is kept all the same.
+  }
+  try {
+    fs.renameSync(work, to);
+    return to;
+  } catch {
+    return work;
+  }
 }
 
 const live = new Set();
@@ -326,22 +348,35 @@ function touched(folder) {
 // whose run is no longer there and that nothing has changed for 15
 // minutes, so a run of another machine or container on a shared folder,
 // whose process this one cannot see, keeps its folder while it works.
+// A folder a run kept on purpose, with what it could not put back, is left
+// alone and returned, for the summary to name.
 const STALE = 15 * 60 * 1000;
 function sweep(folder) {
+  const kept = [];
   let entries = [];
   try {
     entries = fs.readdirSync(folder, { withFileTypes: true });
   } catch {
-    return;
+    return kept;
   }
   for (const e of entries) {
-    const m = /^\.voiceoverfit-(\d+)-[0-9a-f]{6}$/.exec(e.name);
-    if (!m || !e.isDirectory()) continue;
-    const pid = Number(m[1]);
+    if (!e.isDirectory()) continue;
     const at = path.join(folder, e.name);
+    if (KEPT_NAME.test(e.name)) {
+      kept.push(at);
+      continue;
+    }
+    const m = /^\.voiceoverfit-(\d+)-[0-9a-f]{6}$/.exec(e.name);
+    if (!m) continue;
+    if (fs.existsSync(path.join(at, KEPT))) {
+      kept.push(at);
+      continue;
+    }
+    const pid = Number(m[1]);
     if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
     remove(at);
   }
+  return kept;
 }
 
 // stage(plan): a hidden folder to write in, then finish() to move the
@@ -356,8 +391,8 @@ function stage(plan) {
   const made = [];
   for (let at = parent; at !== top; at = path.dirname(at)) made.unshift(at);
   fs.mkdirSync(parent, { recursive: true });
-  sweep(parent);
-  if (fs.existsSync(target)) sweep(target);
+  const kept = [...sweep(parent), ...(fs.existsSync(target) ? sweep(target) : [])];
+  const also = kept.length ? { kept } : {};
   const home = fs.existsSync(target) ? target : parent;
   const work = path.join(home, `.voiceoverfit-${process.pid}-${crypto.randomBytes(3).toString("hex")}`);
   fs.mkdirSync(work);
@@ -375,7 +410,7 @@ function stage(plan) {
       if (!fs.existsSync(target)) {
         fs.renameSync(work, target);
         live.delete(state);
-        return { replaced: [], removed: [] };
+        return { replaced: [], removed: [], ...also };
       }
       // What the new files replace, and what an earlier run wrote that this
       // one does not, is moved aside first; then the new files go in. Any
@@ -444,8 +479,12 @@ function stage(plan) {
           }
         }
         // What could not be put back is kept, with the work folder.
-        if (stuck.length) state.keep = true;
-        throw moveError(err, plan, stuck.length ? work : null);
+        let keptAt = null;
+        if (stuck.length) {
+          state.keep = true;
+          keptAt = keepAside(work, stuck);
+        }
+        throw moveError(err, plan, keptAt);
       }
       if (emptied) {
         try {
@@ -456,7 +495,7 @@ function stage(plan) {
       }
       fs.rmSync(work, { recursive: true, force: true });
       live.delete(state);
-      return { replaced, removed };
+      return { replaced, removed, ...also };
     },
     abort() {
       live.delete(state);

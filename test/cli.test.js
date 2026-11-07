@@ -399,6 +399,40 @@ test("a file held open while the new files go in leaves the folder as it was", (
   assert.deepEqual(listing(), before);
 });
 
+test("a work folder kept with the files a run could not put back is never swept away by a later run, which names it", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("kept-take.wav");
+  const preload = path.join(__dirname, "fixtures", "failmove.js");
+  const back = (folder) => {
+    const then = new Date(Date.now() - 20 * 60 * 1000);
+    const walk = (at) => {
+      if (fs.lstatSync(at).isDirectory()) for (const e of fs.readdirSync(at)) walk(path.join(at, e));
+      fs.utimesSync(at, then, then);
+    };
+    walk(folder);
+  };
+  for (const [name, env] of [["kept", {}], ["kept-hidden", { FAIL_KEPT: "1" }]]) {
+    const folder = path.join(dir, name);
+    assert.equal(run([voice, "--cues", "0,3,6,9", "--out", folder]).status, 0);
+    const failed = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, ...env } });
+    assert.equal(failed.status, 1, failed.stderr);
+    const at = /they are in (.+?), which no later run removes\./.exec(failed.stderr);
+    assert.ok(at, failed.stderr);
+    const kept = at[1];
+    assert.match(path.basename(kept), env.FAIL_KEPT ? /^\.voiceoverfit-\d+-[0-9a-f]{6}$/ : /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/);
+    assert.ok(fs.existsSync(path.join(kept, ".old", "VOICE.md")) && fs.existsSync(path.join(kept, "voiceoverfit-kept.txt")));
+    // Its run is gone, and nothing in it has changed for 20 minutes.
+    back(kept);
+    for (const into of [path.join(folder, "sub"), folder]) {
+      const later = run(["clean", voice, "--out", into]);
+      assert.ok(later.status === 0 || later.status === 2, later.stderr);
+      assert.ok(fs.existsSync(path.join(kept, ".old", "VOICE.md")), `${into}: the kept folder was removed`);
+      if (later.status === 0) assert.match(later.stdout, new RegExp(`Left    .*${path.basename(kept).replace(/\./g, "\\.")} as it was: it holds files an earlier run could not put back`));
+    }
+  }
+});
+
 test("clean, fit and check each keep to a folder of their own, and another tool's report is never replaced", () => {
   const voice = take("own-take.wav");
   const cleaned = run(["clean", voice]);
