@@ -432,3 +432,27 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.match(s.stdout, /Note    The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
   assert.match(fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8"), /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s, while voice\.wav has all of the sound/);
 });
+
+test("a float take with samples that are not numbers is refused with where the first one is, before any filter runs on it", () => {
+  const synth = require("./synth");
+  const x = synth.voice(12, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], { seed: 11 });
+  for (let i = 0; i < 20; i++) x[Math.round(2.08 * 48000) + i] = NaN;
+  x[Math.round(5 * 48000)] = Infinity;
+  x[Math.round(7 * 48000)] = -Infinity;
+  const file = path.join(dir, "not-numbers.wav");
+  synth.wav(file, [x], { float: true });
+  for (const args of [["clean", file], [file, "--cues", "0,3,6,9"]]) {
+    const r = run([...args, "--out", path.join(dir, "not-numbers")]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /not-numbers\.wav holds 22 samples that are not numbers \(NaN or infinite\), the first at 2\.08 s/);
+    assert.doesNotMatch(r.stderr, /Cleaning|ebur128/);
+  }
+  // At a rate of its own, counted one for one.
+  const y = synth.voice(6, [[0.5, 5]], { seed: 12, rate: 44100 });
+  y[Math.round(1.5 * 44100)] = NaN;
+  const own = path.join(dir, "not-numbers-44k.wav");
+  synth.wav(own, [y], { rate: 44100, float: true });
+  const r = run(["clean", own, "--out", path.join(dir, "not-numbers-44k")]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /not-numbers-44k\.wav holds 1 sample that is not a number \(NaN or infinite\), the first at 1\.50 s/);
+});

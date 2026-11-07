@@ -267,3 +267,15 @@ test("two files of one name in a folder each get a check of their own, and a fit
   assert.match(mm, /the voice over the music, on the timeline of its cues/);
   assert.doesNotMatch(mm, /mix\.mp4|video's timeline/);
 });
+
+test("a track with samples that are not numbers is refused rather than measured wrong", () => {
+  const synth = require("./synth");
+  const x = synth.voice(12, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], { seed: 11 });
+  for (let i = 0; i < 20; i++) x[Math.round(2.08 * 48000) + i] = NaN;
+  const file = path.join(dir, "check-not-numbers.wav");
+  synth.wav(file, [x], { float: true });
+  const r = run(["check", file, "--out", path.join(dir, "check-not-numbers")]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /check-not-numbers\.wav holds 20 samples that are not numbers \(NaN or infinite\), the first at 2\.08 s/);
+  assert.ok(!fs.existsSync(path.join(dir, "check-not-numbers")));
+});

@@ -108,20 +108,44 @@ function clipFinder(channels, rate) {
   };
 }
 
+// Samples that are not numbers (NaN, or infinite), counted as they come,
+// with the time of the first: one poisons every filter and meter after it.
+function badCounter(rate) {
+  const bad = { count: 0, first: null };
+  return {
+    bad,
+    frame(at, ...values) {
+      for (const v of values) {
+        if (v < Infinity && v > -Infinity) continue;
+        if (bad.first === null) bad.first = at / rate;
+        bad.count++;
+      }
+    },
+  };
+}
+
 // The clipped places in the samples as recorded, at the file's own rate:
-// resampling to 48 kHz rounds off the flat tops a clipped take has.
+// resampling to 48 kHz rounds off the flat tops a clipped take has. The
+// samples that are not numbers are counted there too, one for one.
 async function clipsAtOwnRate(file, channels, rate, timeline) {
   const finder = clipFinder(channels, rate);
+  const bad = badCounter(rate);
+  let at = 0;
   await decode(file, {
     channels,
     rate,
     timeline,
     onChunk: (x) => {
       const n = x.length / channels;
-      for (let i = 0; i < n; i++) finder.frame(x[i * channels], channels === 2 ? x[i * channels + 1] : 0);
+      for (let i = 0; i < n; i++, at++) {
+        const l = x[i * channels];
+        const r = channels === 2 ? x[i * channels + 1] : 0;
+        if (!(l < Infinity && l > -Infinity && r < Infinity && r > -Infinity)) bad.frame(at, l, ...(channels === 2 ? [r] : []));
+        finder.frame(l, r);
+      }
     },
   });
-  return finder.done();
+  return { places: finder.done(), bad: bad.bad };
 }
 
 // Which 10 ms frames fall where the file has no sound, from its gaps.
@@ -151,6 +175,7 @@ async function scan(file, info) {
   const corr = { lr: 0, ll: 0, rr: 0 };
   const peaks = [0, 0];
   const dc = [0, 0];
+  const bad = badCounter(RATE);
   let samples = 0;
   const flush = () => {
     out.L.push(level(acc.l, acc.n));
@@ -169,6 +194,7 @@ async function scan(file, info) {
       for (let i = 0; i < n; i++) {
         const l = x[i * channels];
         const r = channels === 2 ? x[i * channels + 1] : l;
+        if (!(l < Infinity && l > -Infinity && r < Infinity && r > -Infinity)) bad.frame(samples, l, ...(channels === 2 ? [r] : []));
         const hl = hp[0](l);
         const hr = channels === 2 ? hp[1](r) : hl;
         const s = (hl + hr) / 2;
@@ -197,8 +223,14 @@ async function scan(file, info) {
     },
   });
   if (acc.n) flush();
-  if (!samples) throw new ArgumentError(`${require("node:path").basename(info.file)} has no sound`);
-  const places = finder ? finder.done() : await clipsAtOwnRate(file, channels, rate, timeline);
+  const name = require("node:path").basename(info.file);
+  if (!samples) throw new ArgumentError(`${name} has no sound`);
+  const atOwn = finder ? null : await clipsAtOwnRate(file, channels, rate, timeline);
+  const places = finder ? finder.done() : atOwn.places;
+  // Counted at the file's own rate where it was read so, since resampling
+  // spreads one such sample over many.
+  const broken = atOwn && (atOwn.bad.count || !bad.bad.count) ? atOwn.bad : bad.bad;
+  if (broken.count) throw new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite), the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.`);
   const gaps = timeline ? await soundGaps(file, info) : [];
   return {
     channels,
