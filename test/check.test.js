@@ -259,6 +259,40 @@ test("CHECK.md quotes a name for the shell it is typed in: in double quotes on W
   }
   assert.equal(shellArg("audio\\take.wav", { platform: "linux" }), '"audio\\take.wav"');
   assert.ok(!fs.existsSync(path.join(dir, "NOPE")));
+  // On Windows a name PowerShell, bash or cmd.exe reads anything in, even in
+  // double quotes, is not quoted at all: $, `, % and ! are read there.
+  for (const name of ["take$(whoami).wav", "voice `$env:USERNAME.wav", "50%PATH%.wav", "wow!.wav", "\\\\server\\share\\take.wav", "end\\"]) assert.equal(shellArg(name, { platform: "win32" }), null, name);
+  assert.equal(shellArg("Emin's take (2).wav", { platform: "win32" }), '"Emin\'s take (2).wav"');
+  assert.equal(shellArg("Q&A #3.wav", { platform: "win32" }), '"Q&A #3.wav"');
+});
+
+test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag in its commands and names it in words, and takes from clean.json only a plain name for the take", () => {
+  const win32 = ["--require", path.join(__dirname, "fixtures", "win32.js")];
+  const { CLI } = require("./helpers");
+  const { spawnSync } = require("node:child_process");
+  const odd = take("take$(whoami).wav", { noise: 0.004 });
+  const r = spawnSync(process.execPath, [...win32, CLI, "check", odd, "--lufs", "-14", "--out", path.join(dir, "check-win-odd")], { cwd: dir, encoding: "utf8" });
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const md = fs.readFileSync(path.join(dir, "check-win-odd", "CHECK.md"), "utf8");
+  assert.match(md, /`voiceoverfit clean <file> --lufs -14`/);
+  assert.ok(md.includes(`In the commands here, <file> stands for ${odd}: its name holds characters that cmd.exe, PowerShell and bash each read in their own way`), md);
+  for (const command of md.match(/`[^`]*`/g)) assert.doesNotMatch(command, /\$\(|whoami/, command);
+  // A clean.json from elsewhere whose take has a quote in its name: the
+  // fixes name the file checked, and nothing of that name gets into one.
+  const inj = path.join(dir, "inj");
+  fs.mkdirSync(inj, { recursive: true });
+  fs.copyFileSync(take("inj-take.wav", { noise: 0.004 }), path.join(inj, "voice.wav"));
+  fs.writeFileSync(path.join(inj, "clean.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "clean", input: 'take.wav" & calc.exe & "x.wav', file: "voice.wav", video: null, skipped: [] }));
+  for (const platform of [win32, []]) {
+    const out = path.join(dir, `check-inj-${platform.length ? "win" : "here"}`);
+    const k = spawnSync(process.execPath, [...platform, CLI, "check", path.join(inj, "voice.wav"), "--lufs", "-14", "--out", out], { cwd: dir, encoding: "utf8" });
+    assert.ok(k.status === 0 || k.status === 1, k.stderr);
+    const kmd = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+    assert.doesNotMatch(kmd, /calc\.exe/);
+    assert.equal(read(path.join(out, "check.json")).cleanedFrom, undefined);
+    // Cleaned already, it has its level set with the filters left out.
+    assert.match(kmd, /Set the loudness with `voiceoverfit clean \S+ --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14`, which changes only its level/);
+  }
 });
 
 test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next check still holds its gaps as the timeline's, and a clean that cuts it says it moved", () => {

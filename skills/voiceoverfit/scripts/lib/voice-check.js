@@ -68,6 +68,15 @@ function timelineOf(file, info = null) {
   return null;
 }
 
+// A file's name as clean writes it in clean.json, a plain name in the
+// clean.json's own folder, else null: clean.json may come from someone else,
+// and CHECK.md puts the name in a command. No folder, no control character,
+// none of the characters a Windows name cannot hold, and no leading dash,
+// which voiceoverfit would read as an option.
+function plainName(name) {
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
+}
+
 // The take a voice.wav was cleaned from, when clean.json next to it says
 // so: the fixes then clean that take again, not the voice cleaned once. A
 // still picture over a recording is such a take too, and the clean.mp4 made
@@ -76,7 +85,7 @@ function cleanedFrom(file) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
     const still = Boolean(c && c.video && c.video.still);
-    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && typeof c.input === "string" ? c.input : null;
+    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) ? plainName(c.input) : null;
   } catch {
     return null;
   }
@@ -102,7 +111,7 @@ function madeBy(file, info = null) {
   const c = read("clean.json");
   if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name)) {
     const down = c.denoise && Number(c.denoise.roomDown);
-    return { by: "clean", source: typeof c.input === "string" ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null };
+    return { by: "clean", source: plainName(c.input), skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -116,7 +125,7 @@ function madeBy(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m && !/ the voice over /.test(info.comment)) {
     const of = /^voiceoverfit clean: the sound of (.+), on its timeline$/.exec(info.comment);
-    return { by: m[1], source: of ? of[1] : null, skipped: [], denoised: null, roomDown: null };
+    return { by: m[1], source: of ? plainName(of[1]) : null, skipped: [], denoised: null, roomDown: null };
   }
   return null;
 }
@@ -138,14 +147,22 @@ function checkDir(file) {
 }
 
 // A name as it can be typed in a shell: as it is when it holds nothing a
-// shell reads, else in quotes. On Windows in double quotes, which cmd.exe
-// and PowerShell both take (cmd.exe passes single quotes on as part of the
-// name), and a Windows name holds no double quote. Elsewhere in double
-// quotes too while no character in it means something there, a backslash
-// included unless it comes before one that does, else in single quotes.
+// shell reads, else in quotes. Elsewhere than on Windows in double quotes
+// while no character in it means something there, a backslash included
+// unless it comes before one that does, else in single quotes. On Windows a
+// command is typed in cmd.exe, in PowerShell (as Codex does) or in Git Bash
+// (as Claude Code does), and only double quotes hold in all three (cmd.exe
+// passes single quotes on as part of the name), for a name none of them
+// reads anything in so quoted: letters, digits, spaces, _.,@+=:()'&#[]~-
+// and the path separators, no backslash doubled or last. In double quotes
+// PowerShell and bash read $ and `, and cmd.exe % and !: a name with any
+// other character gives null, and is named in words.
 function shellArg(name, { platform = process.platform } = {}) {
+  if (platform === "win32") {
+    if (/^[\p{L}\p{N}_@+=:,./-]+$/u.test(name)) return name;
+    return /^[\p{L}\p{N} _@+=:,.()'&#[\]~/\\-]+$/u.test(name) && !/\\\\|\\$/.test(name) ? `"${name}"` : null;
+  }
   if (/^[\p{L}\p{N}_@%+=:,./-]+$/u.test(name)) return name;
-  if (platform === "win32") return `"${name}"`;
   if (!/["$`!]/.test(name) && !/\\(?=[\\$`"\n]|$)/.test(name)) return `"${name}"`;
   return `'${name.replace(/'/g, "'\\''")}'`;
 }
@@ -292,6 +309,16 @@ function checkMarkdown(r) {
   lines.push(`# ${r.file}: ${verdict}`, "");
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
+  // Names as a shell takes them (see shellArg). A name no quoting holds in
+  // every shell here stands in a command as a tag, like <file>, and is named
+  // in words before the table.
+  const stand = new Map();
+  const typed = (name, tag) => {
+    const quoted = shellArg(name);
+    if (quoted !== null) return quoted;
+    stand.set(tag, name);
+    return tag;
+  };
   const known = t && t.report ? `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it` : "the mark voiceoverfit wrote on the file says so";
   // A fit without a video put the voice on its cues alone and wrote no mix.mp4.
   const cuesOnly = Boolean(t && t.by === "fit" && t.video === false);
@@ -299,8 +326,8 @@ function checkMarkdown(r) {
     // The fit's other files are named through the folder of the file as it
     // was given, where its cues.json is; a copy known by its mark alone has
     // no folder of the fit's beside it.
-    const beside = (name) => shellArg(r.path ? path.join(path.dirname(r.path), name) : name);
-    const video = cuesOnly ? null : r.audio.video ? shellArg(r.path || r.file) : t.report ? beside("mix.mp4") : null;
+    const beside = (name) => typed(r.path ? path.join(path.dirname(r.path), name) : name, `<${name}>`);
+    const video = cuesOnly ? null : r.audio.video ? typed(r.path || r.file, "<file>") : t.report ? beside("mix.mp4") : null;
     const also = t.report
       ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture` : ""}`;
@@ -309,6 +336,7 @@ function checkMarkdown(r) {
   else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
+  const table = lines.length;
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${String(c.found).replace(/\|/g, "\\|")} |`);
   lines.push("");
@@ -321,8 +349,8 @@ function checkMarkdown(r) {
   // voice.wav that clean made is cleaned again from its own take.
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
   const level = asked ? ` --lufs ${asked}` : "";
-  const given = shellArg(r.path || r.file);
-  const take = r.cleanedFrom && !t ? shellArg(r.cleanedFrom) : given;
+  const given = typed(r.path || r.file, "<file>");
+  const take = r.cleanedFrom && !t ? typed(r.cleanedFrom, "<take>") : given;
   const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${take}${level}`;
   // What cleaned the track already (a fit, unless it was given --no-clean,
   // or clean). Its loudness and peaks are set again with every filter left
@@ -350,7 +378,8 @@ function checkMarkdown(r) {
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
       if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
-      else if (t && t.by === "clean") fixes.push(`${r.audio.video ? `${r.file} is a video, so the pauses and the length of its sound` : `${r.file} is a video's sound, so its pauses and its length`} have to stay. ${video ? `Run \`voiceoverfit clean ${shellArg(video)} --lufs ${asked}\` again where ${video} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      else if (t && t.by === "clean") fixes.push(`${r.audio.video ? `${r.file} is a video, so the pauses and the length of its sound` : `${r.file} is a video's sound, so its pauses and its length`} have to stay. ${video ? `Run \`voiceoverfit clean ${typed(video, "<video>")} --lufs ${asked}\` again where ${video} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      else if (made && !r.cleanedFrom) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${r.file} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${levelOnly}\` holds them under it.`);
@@ -362,7 +391,7 @@ function checkMarkdown(r) {
   // --skip left out has a command, the run that made it without that skip.
   const who = made ? (made.by === "clean" ? "`voiceoverfit clean`" : "the fit") : null;
   const source = made && made.by === "clean" ? (t && t.by === "clean" ? video : r.cleanedFrom || null) : null;
-  const redo = (step) => (made.by === "fit" ? "run the fit again without it" : source ? `\`voiceoverfit clean ${shellArg(source)}${level}\` cleans ${source} again with it` : "clean what it was made from again without it");
+  const redo = (step) => (made.by === "fit" ? "run the fit again without it" : source ? `\`voiceoverfit clean ${typed(source, t && t.by === "clean" ? "<video>" : "<take>")}${level}\` cleans ${source} again with it` : "clean what it was made from again without it");
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   const roomTone = by.room ? `The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice` : "";
   if (voiced) {
@@ -377,7 +406,10 @@ function checkMarkdown(r) {
       else if (made.skipped.includes("hum")) fixes.push(`Mains hum is in the track, and ${skippedStep("hum", "its notches")}.`);
       else fixes.push(`Mains hum is in the track after ${who} cleaned it: what is left needs the recording made again away from what hums.`);
     }
-    if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${take} --max-pause ${r.rules.pause}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
+    // What voiceoverfit cleaned, with no take of a plain name to clean again,
+    // has its pauses cut with every filter left out.
+    const unfiltered = made && !r.cleanedFrom ? " --skip highpass,hum,denoise,deess,compress" : "";
+    if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${take} --max-pause ${r.rules.pause}${unfiltered}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
     if (by.sibilance && by.sibilance.status === "warn") {
       if (!made) fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
       else if (made.skipped.includes("deess")) fixes.push(`The esses are sharp, and ${skippedStep("deess", "its de-esser")}.`);
@@ -395,6 +427,10 @@ function checkMarkdown(r) {
     else if (cleaning && r.path && !path.isAbsolute(r.path)) lines.push(`Run these where the check was run: they name the file as it was given, ${r.path}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
+  }
+  if (stand.size) {
+    const one = stand.size === 1;
+    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${name}`))}: ${one ? "its name holds" : "their names hold"} characters that cmd.exe, PowerShell and bash each read in their own way, quoted or not, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.`);
