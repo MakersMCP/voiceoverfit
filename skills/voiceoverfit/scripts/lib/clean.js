@@ -31,6 +31,8 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   // The room tone without the hum: measured in the pauses when there are
   // any, else the quietest moments.
   const noise = h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room;
+  // Without a quiet stretch the quietest moments are soft words, not the room.
+  const roomKnown = runs.length > 0 || sp.room <= -100;
   return {
     file,
     name,
@@ -43,6 +45,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
     hum: h,
     sibilance: silent ? null : sibilance(s.high, sp),
     noise,
+    roomKnown,
     silent,
     duration: s.duration,
   };
@@ -52,7 +55,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
 function settings(a, { skip = [] } = {}) {
   const off = new Set(skip);
   const sp = a.speech;
-  const st = { pan: a.map.pan, layout: a.info.audio.channels > 2 ? "stereo" : a.info.audio.channels === 1 ? "mono" : "", pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [] };
+  const st = { pan: a.map.pan, layout: a.info.audio.channels > 2 ? "stereo" : a.info.audio.channels === 1 ? "mono" : "", pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
   // The voice is brought to about -20 dBFS first, so every later setting
   // means the same thing for a quiet take and a loud one.
   st.pre = Math.max(-30, Math.min(40, Math.round((-20 - sp.voice) * 10) / 10));
@@ -71,12 +74,18 @@ function settings(a, { skip = [] } = {}) {
   if (off.has("denoise")) st.skipped.push("denoise");
   else if (snr < 45 && a.noise > -78) {
     const nr = Math.round(Math.max(6, Math.min(24, 52 - snr)));
-    // The noise is learned from a quiet stretch, 0.4 to 2 s of it: the
-    // first one of 0.6 s or more, else the longest.
-    const run = [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.6) || a.runs.find((r) => r.to - r.from >= 0.45);
-    const sample = run ? { from: run.from + 0.05, to: Math.min(run.to - 0.05, run.from + 2.05) } : null;
-    st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre))) };
-    st.done.push(`Took ${nr} dB of noise out${sample ? `, learned from the quiet stretch at ${sample.from.toFixed(2)} s` : ", following the room tone as it goes (no pause long enough to learn it from)"}.`);
+    // The noise is learned from a quiet stretch, 0.2 to 2 s of it: the
+    // first one of 0.6 s or more, else the longest. Without one, what the
+    // room sounds like is not known, and nothing is taken out: a denoiser
+    // that guesses learns the voice as noise.
+    const run = [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.6) || a.runs.find((r) => r.to - r.from >= 0.3);
+    if (run) {
+      const sample = { from: run.from + 0.05, to: Math.min(run.to - 0.05, run.from + 2.05) };
+      // ffmpeg's denoiser takes out most when told the floor sits 10 dB
+      // over the noise it learned; higher, it starts on the softest sounds.
+      st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))) };
+      st.done.push(`Took ${nr} dB of noise out, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
+    } else st.notes.push("The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. A take with a second of silence at its start can be cleaned of it.");
   }
   if (a.sibilance !== null && a.sibilance > -8) {
     if (off.has("deess")) st.skipped.push("deess");
@@ -163,23 +172,33 @@ async function run(a, st, { file = null } = {}) {
   let input = 0;
   let learn = null;
   const hz = st.notches.length ? a.hum.hz : 0;
-  const first = [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.4);
-  const quiet = st.denoise && st.denoise.sample ? st.denoise.sample : hz && first ? { from: first.from + 0.05, to: first.to - 0.05 } : null;
-  if (quiet) {
-    let to = quiet.to;
-    if (hz) to = Math.floor(to * hz) / hz;
-    const from = hz ? Math.max(0, quiet.from - 1) : quiet.from;
-    const n = Math.round((to - from) * RATE);
-    if (to - quiet.from >= 0.2 && n > HOP) {
-      args.push("-ss", from.toFixed(4), "-t", (to - from + 0.5).toFixed(4), "-i", a.file);
-      parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[q]`);
-      lead += n;
-      if (st.denoise && st.denoise.sample) {
-        // Learned once the notches have settled, up to the stretch's end.
-        const a0 = Math.min(quiet.from + (hz ? 0.1 : 0), to - 0.2) - from;
-        learn = { from: a0, to: (n - HOP) / RATE };
-      }
-    }
+  const sample = st.denoise && st.denoise.sample ? st.denoise.sample : null;
+  // The pre-roll for the notches: the first quiet stretch, ending a whole
+  // number of hum cycles in. The earlier it ends, the less a small error in
+  // the hum's frequency puts it out of phase.
+  const first = hz ? [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.3) : null;
+  const preroll = first ? { from: first.from + (first.from > 0 ? 0.05 : 0), to: Math.floor((first.to - 0.05) * hz) / hz } : null;
+  const same = sample && preroll && sample.from < preroll.to && sample.to > preroll.from;
+  if (sample && !same) {
+    const n = Math.round((sample.to - sample.from) * RATE);
+    args.push("-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[q]`);
+    learn = { from: Math.min(0.1, (n - HOP) / RATE / 2), to: (n - HOP) / RATE };
+    lead += n;
+  }
+  if (preroll && preroll.to - preroll.from >= 0.2) {
+    const n = Math.round((preroll.to - preroll.from) * RATE);
+    args.push("-ss", preroll.from.toFixed(4), "-t", (preroll.to - preroll.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[p]`);
+    // The same stretch teaches the denoiser, once the notches have settled.
+    if (same) learn = { from: lead / RATE + Math.min(0.15, (n - HOP) / RATE / 2), to: (lead + n - HOP) / RATE };
+    lead += n;
+  } else if (same) {
+    const n = Math.round((sample.to - sample.from) * RATE);
+    args.push("-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[q]`);
+    learn = { from: 0, to: (n - HOP) / RATE };
+    lead += n;
   }
   args.push("-i", a.file);
   parts.push(`[${input++}:a:0]${pre}[m]`);

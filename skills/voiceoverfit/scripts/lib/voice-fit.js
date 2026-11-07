@@ -75,9 +75,14 @@ async function fitVoice(inputs, options) {
     videoFile = null;
   }
   const videoInfo = video && video.video ? video : null;
-  const fps = fps0 || (videoInfo && videoInfo.video.fps ? Math.round(videoInfo.video.fps * 1000) / 1000 : null) || cues.fps || 30;
+  // A video whose frame rate varies (a screen recording, often) is counted
+  // at its nominal rate, the one an editor conforms it to.
+  const vfr = videoInfo && videoInfo.video.baseFps && videoInfo.video.fps && Math.abs(videoInfo.video.baseFps - videoInfo.video.fps) / videoInfo.video.baseFps > 0.01;
+  const videoFps = videoInfo ? (vfr ? videoInfo.video.baseFps : videoInfo.video.fps) : null;
+  const fps = fps0 || (videoFps ? Math.round(videoFps * 1000) / 1000 : null) || cues.fps || 30;
   const cueSet = cues.kind === "seconds" && !cues.file ? readCues(options.cues, { fps }) : cues;
   const warnings = [];
+  if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = options.length !== undefined ? options.length : videoInfo ? videoInfo.duration : cueSet.length;
   if (videoInfo && cueSet.length && Math.abs(videoInfo.duration - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(videoInfo.duration)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length was used.`);
   if (length !== null && length !== undefined && length > MAX_SECONDS) throw new Error(`The timeline is ${Math.round(length / 60)} minutes long; voiceoverfit places voice on up to 30 minutes of video`);
@@ -252,7 +257,13 @@ async function fitVoice(inputs, options) {
     const frame = (t) => Math.round(r3(t) * fps);
     const over = placed.filter((l) => l.fit === "over");
     const unitName = cueSet.kind === "steps" ? "step" : cueSet.kind === "timeline" ? "clip" : "cue";
-    for (const l of over) warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(l.room)} s before ${l.n < placed.length ? `${unitName} ${placed[l.n].cue}` : "the end"}${l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : ""}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
+    for (const l of over) {
+      const nextDistinct = placed.find((m) => m.time >= l.time + 0.1);
+      const before = nextDistinct ? `${unitName} ${nextDistinct.cue}` : "the end";
+      const shared = placed.filter((m) => Math.abs(m.time - l.time) < 0.1 && m.n !== l.n).map((m) => m.n);
+      const share = shared.length ? `, its share of the time before ${before} that it shares with line ${shared.join(" and ")}` : ` before ${before}`;
+      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : ""}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
+    }
     const result = {
       voiceoverfit: version,
       kind: "fit",

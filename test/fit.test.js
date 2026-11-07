@@ -207,3 +207,31 @@ test("word times split a take whose lines run together, and a cue past the video
   assert.equal(past.status, 1);
   assert.match(past.stderr, /Cue 2 starts at 4 s, past the end of the video \(3 s\)/);
 });
+
+test("lines whose steps start together share that moment, and a variable frame rate video counts frames at its nominal rate", () => {
+  const voice = take("shared-take.wav", { seconds: 8, spans: SPANS });
+  const plain = path.join(dir, "vfr-plain.mp4");
+  const vfr = path.join(dir, "vfr.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", plain]);
+  ffmpeg(["-i", plain, "-vf", "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr]);
+  const steps = {
+    kind: "demo",
+    video: { file: "vfr.mp4", fps: 30, duration: 10 },
+    steps: [
+      { n: 1, action: "visit", label: "Open", note: "Open the board, then pick a card.", start: 0, end: 0 },
+      { n: 2, action: "wait", label: "Wait", note: "Drag it to done.", start: 0.001, end: 5 },
+      { n: 3, action: "wait", label: "Wait", note: "That is the whole loop.", start: 5.5, end: 10 },
+    ],
+  };
+  fs.writeFileSync(path.join(dir, "shared-steps.json"), JSON.stringify(steps));
+  const out = path.join(dir, "fit-shared");
+  const r = run([voice, "--cues", path.join(dir, "shared-steps.json"), "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.deepEqual(c.lines.map((l) => l.fit), ["fits", "fits", "fits"]);
+  assert.ok(c.lines[1].start >= c.lines[0].end + 0.14, "the second line follows the first");
+  assert.ok(c.lines[1].end <= 5.5 - 0.1 + 0.01, "both end before step 3");
+  assert.equal(c.fps, 30);
+  assert.match(c.warnings.join(" "), /changes its frame rate as it plays/);
+  assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - probe(vfr).duration) < 0.05);
+});

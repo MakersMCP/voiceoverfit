@@ -59,7 +59,8 @@ async function checkVoice(input, options = {}) {
   if (!a.silent) {
     const gap = sp.voice - a.noise;
     const digital = a.noise <= -110;
-    add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${Math.round(gap)} dB under the voice`);
+    if (!a.roomKnown) add("room", "room tone", "info", "", "not measured: no pause is long enough to hear the room in");
+    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${Math.round(gap)} dB under the voice`);
     if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
@@ -92,7 +93,7 @@ async function checkVoice(input, options = {}) {
       range: r1(level.range),
       truePeak: r1(tp),
       samplePeak: r1(level.samplePeak),
-      room: a.silent ? null : r1(a.noise),
+      room: a.silent || !a.roomKnown ? null : r1(a.noise),
       voice: a.silent ? null : r1(sp.voice),
       speechShare: a.silent ? 0 : r2(sp.share),
       longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(Math.max(...sp.pauses.map((p) => p.to - p.from))) } : null,
@@ -111,13 +112,13 @@ async function checkVoice(input, options = {}) {
       out.file("wave.png"),
       checkWave({
         name,
-        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ROOM ${a.silent ? "-" : dbfs(a.noise).toUpperCase()}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
         peaks: a.scan.peak,
         seconds: a.duration,
         spans: sp.spans,
         longest,
         clips,
-        room: a.silent ? null : a.noise,
+        room: a.silent || !a.roomKnown ? null : a.noise,
       }),
     );
     out.finish();

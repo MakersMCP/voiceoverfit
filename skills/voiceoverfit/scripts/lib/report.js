@@ -32,11 +32,12 @@ function cleanMarkdown(c) {
   lines.push("## Before and after", "", "| | Before | After |", "| --- | --- | --- |");
   lines.push(`| Loudness | ${lufs(c.loudness.before.integrated)} | ${lufs(c.loudness.after.integrated)} |`);
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
-  lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
+  if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
   if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
   lines.push(`| Longest pause | ${sec(c.pauses.longestBefore)} | ${sec(c.pauses.longestAfter)} |`);
   lines.push(`| Length | ${sec(c.length.before)} | ${sec(c.length.after)} |`, "");
-  lines.push(`The room tone is the level of the quietest moments, between the words. As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare. Loudness is measured on the voice as it comes out of two speakers.`, "");
+  if (c.room.before !== null) lines.push(`The room tone is the level of the quietest moments, between the words. As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare. Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else lines.push("The take has no pause long enough to hear the room in, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
 
   lines.push("## What was done", "");
   const steps = [...c.steps];

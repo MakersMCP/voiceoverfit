@@ -155,3 +155,14 @@ test("a video's sound is cleaned in place: nothing is cut, it stays in step, and
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /is a video: cutting its sound/);
 });
+
+test("a take with no pause to learn the room from is not denoised, and says so", () => {
+  const file = take("no-pause.wav", { seconds: 6, spans: [[0, 6]], noise: 0.004 });
+  const out = path.join(dir, "clean-no-pause");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.denoise, null);
+  assert.equal(c.room.before, null);
+  assert.match(c.notes.join(" "), /no pause in the take is long enough to learn its sound from/);
+});

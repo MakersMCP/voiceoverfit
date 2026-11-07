@@ -114,7 +114,7 @@ async function cleanVoice(input, options) {
     log(`Cleaning: ${st.done.length ? st.done.map((d) => d.split(/[ (:,.]/)[0].toLowerCase()).join(", ") : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
     const sp = speech(cleaned.levels);
-    const notes = [];
+    const notes = [...st.notes];
     if (a.map.note) notes.push(a.map.note);
 
     // Cuts in time, never in a video's sound.
@@ -202,6 +202,17 @@ async function cleanVoice(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: raw.frames / RATE });
     }
+    // The room tone after, in the same quiet stretches it was measured in
+    // before, at the level the take was brought to.
+    let power = 0;
+    let frames = 0;
+    for (const q of a.runs) {
+      for (let i = Math.ceil((q.from + 0.05) / STEP); i < Math.floor((q.to - 0.05) / STEP) && i < cleaned.levels.length; i++) {
+        power += 10 ** (cleaned.levels[i] / 10);
+        frames++;
+      }
+    }
+    const roomAfter = frames ? 10 * Math.log10(power / frames + 1e-30) + level.gain : null;
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     const spAfter = speech(after.levels);
@@ -223,7 +234,7 @@ async function cleanVoice(input, options) {
       },
       // The room tone as recorded, and as it would sound at the new loudness
       // had nothing but the level changed, to compare with after.
-      room: { recorded: r1(a.noise), before: Number.isFinite(a.original.integrated) ? r1(a.noise + (level.after.integrated - a.original.integrated)) : r1(a.noise), after: r1(spAfter.room) },
+      room: a.roomKnown ? { recorded: r1(a.noise), before: Number.isFinite(a.original.integrated) ? r1(a.noise + (level.after.integrated - a.original.integrated)) : r1(a.noise), after: r1(roomAfter) } : { recorded: null, before: null, after: null },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches } : null,
       sibilance: a.sibilance,
@@ -247,15 +258,15 @@ async function cleanVoice(input, options) {
       joints.push((c.from - shift) / tempoFactor);
       shift += c.to - c.from;
     }
-    const info1 = `${r1(a.original.integrated)} -> ${r1(level.after.integrated)} LUFS   ROOM ${Math.round(result.room.before)} -> ${Math.round(spAfter.room)} DBFS AT THE NEW LOUDNESS${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
+    const info1 = `${r1(a.original.integrated)} -> ${r1(level.after.integrated)} LUFS${a.roomKnown && roomAfter !== null ? `   ROOM ${Math.round(result.room.before)} -> ${Math.round(roomAfter)} DBFS AT THE NEW LOUDNESS` : ""}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),
       cleanWave({
         name,
         title: isVideo ? "SOUND CLEANED" : "CLEANED",
         info: info1,
-        before: { peaks: a.scan.peak, seconds: a.duration, room: result.room.recorded },
-        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: spAfter.room, joints },
+        before: { peaks: a.scan.peak, seconds: a.duration, room: a.roomKnown ? result.room.recorded : null },
+        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: a.roomKnown ? roomAfter : null, joints },
         cuts,
       }),
     );

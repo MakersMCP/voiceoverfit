@@ -34,7 +34,8 @@ function fitMarkdown(c) {
     const beds = [];
     if (c.music) beds.push(`the music musicfit fitted to ${sec(c.length)} and ducked under the voice (in \`music/\`)`);
     if (c.videoSound && !c.videoSound.left) beds.push(`the video's own sound, ducked ${c.videoSound.duck} dB under the voice`);
-    intro.push(`\`mix.wav\` has the voice over ${beds.length ? list(beds) : "nothing else"}, at ${lufs(c.loudness.mix.integrated)}.`);
+    if (beds.length) intro.push(`\`mix.wav\` has the voice over ${list(beds)}, at ${lufs(c.loudness.mix.integrated)}.`);
+    else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, since ${c.source.videoFile} has no sound of its own`}, at ${lufs(c.loudness.mix.integrated)}.`);
     if (c.video) intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}.`);
     if (c.videoSound && c.videoSound.left) intro.push(c.videoSound.why === "music" ? "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it)." : "The video's own sound was left out (--video-sound drop).");
   }
@@ -53,8 +54,8 @@ function fitMarkdown(c) {
   if (c.source.split === "one file per line") steps.push(`Took one file per line (${voice.length === 1 ? voice[0] : `${voice.length} files`}), each brought to the same loudness first so takes made apart sound as one.`);
   else if (c.source.split === "one line") steps.push(`Took ${voice[0]} as one line.`);
   else steps.push(`Split ${voice[0]} into ${plural(c.lines.length, "line", "lines")} ${c.source.split === "words" ? "by its word times" : c.source.split === "pauses" ? "at its longest pauses" : "at the pauses that best match the script's lines"}.`);
-  const by = { tags: "the [n] each line starts with", "the steps with notes": "the steps that have notes", "the steps": "the steps (a step that starts with the one before it counts as one)", "the pages": "the pages the demo shows", moments: "the steps (a step that starts with the one before it counts as one)", cues: `the ${unit}s` }[c.source.lines] || c.source.lines;
-  steps.push(`Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
+  const by = { notes: "the steps they were written for", "cue texts": "the cues they were written for", tags: "the [n] each line starts with", "the steps with notes": "the steps that have notes", "the steps": "the steps (a step that starts with the one before it counts as one)", "the pages": "the pages the demo shows", moments: "the steps (a step that starts with the one before it counts as one)", cues: `the ${unit}s` }[c.source.lines] || c.source.lines;
+  steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
   if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
   steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then its pauses are tightened (to 0.15 s at the least), then it is played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %.`);

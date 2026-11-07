@@ -272,7 +272,7 @@ function cleanSummary({ dir, result: c }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
   lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${c.cuts.length ? ` (${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"})` : ""}`);
   lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  lines.push(`  Room    ${c.room.before} to ${c.room.after} dBFS at the new loudness`);
+  if (c.room.before !== null) lines.push(`  Room    ${c.room.before} to ${c.room.after} dBFS at the new loudness`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) lines.push(`  Video   clean.mp4`);

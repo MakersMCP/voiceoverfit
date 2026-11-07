@@ -80,53 +80,63 @@ async function fitLine(line, available) {
 }
 
 // lines: [{ time (the cue), audio (mono, 48 kHz), ... }] in cue order.
-// end: where the timeline ends (the video's length), or null.
+// end: where the timeline ends (the video's length), or null. Lines whose
+// cues start together (a visit and the wait after it, each with a note)
+// share that moment: they play one after the other in its room, and when
+// they do not fit each gets a share of it by its length.
 async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null }) {
+  const groups = [];
+  for (const line of lines) {
+    const g = groups[groups.length - 1];
+    if (g && line.time - g[0].time < 0.1) g.push(line);
+    else groups.push([line]);
+  }
   const out = [];
   let prevEnd = -Infinity;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const next = i + 1 < lines.length ? lines[i + 1].time : end;
-    const earliest = Math.max(line.time + lead, prevEnd + SPACE);
-    const slotEnd = next === null ? Infinity : i + 1 < lines.length ? next - gap : next - 0.2;
-    const m0 = measure(line.audio);
-    const length0 = m0.to - m0.from;
-    let start;
-    let fitted;
-    let snug = false;
-    if (length0 <= slotEnd - earliest) {
-      start = earliest;
-      fitted = { tightened: 0, speed: 1, audio: line.audio, m: m0, length: length0 };
-    } else {
-      // The lead and the gap give way first.
-      start = Math.max(line.time, prevEnd + SPACE);
-      const tight = next === null ? Infinity : i + 1 < lines.length ? next - 0.1 : next - 0.05;
-      fitted = await fitLine({ ...line, maxSpeed }, Math.max(0.05, tight - start));
-      snug = true;
+  for (let k = 0; k < groups.length; k++) {
+    const group = groups[k];
+    const cue = group[0].time;
+    const last = k + 1 === groups.length;
+    const next = last ? end : groups[k + 1][0].time;
+    const slotEnd = next === null ? Infinity : last ? next - 0.2 : next - gap;
+    const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - 0.1;
+    const spaces = SPACE * (group.length - 1);
+    const measured = group.map((l) => measure(l.audio));
+    const lengths = measured.map((m) => m.to - m.from);
+    const total = lengths.reduce((a, b) => a + b, 0);
+    const earliest = Math.max(cue + lead, prevEnd + SPACE);
+    const relaxed = total + spaces > slotEnd - earliest;
+    let at = relaxed ? Math.max(cue, prevEnd + SPACE) : earliest;
+    const room = hardEnd - at - spaces;
+    for (let j = 0; j < group.length; j++) {
+      const line = group[j];
+      let fitted = { tightened: 0, speed: 1, audio: line.audio, m: measured[j], length: lengths[j] };
+      if (relaxed) fitted = await fitLine({ ...line, maxSpeed }, Math.max(0.05, (room * lengths[j]) / total));
+      const start = at;
+      const finish = start + fitted.length;
+      const share = relaxed ? Math.max(0.05, (room * lengths[j]) / total) : Infinity;
+      const own = group.length > 1 ? Math.min(hardEnd, start + share) : hardEnd;
+      const over = Math.max(0, finish - (j === group.length - 1 ? hardEnd : own + 0.005));
+      const status = over > 0.005 ? "over" : fitted.speed > 1.0005 ? "faster" : fitted.tightened > 0.005 ? "tightened" : "fits";
+      out.push({
+        ...line,
+        audio: fitted.audio,
+        head: fitted.m.from,
+        start,
+        end: finish,
+        slot: { start: cue + lead, end: next === null ? null : slotEnd },
+        pushed: start > cue + lead + 0.005 && j === 0 && prevEnd + SPACE > cue + lead ? start - (cue + lead) : 0,
+        shared: group.length > 1,
+        tightened: fitted.tightened,
+        speed: fitted.speed,
+        fit: status,
+        over,
+        room: (j === group.length - 1 ? hardEnd : own) - start,
+        pauses: fitted.m.pauses,
+      });
+      at = finish + SPACE;
+      prevEnd = finish;
     }
-    const finish = start + fitted.length;
-    const slot = { start: line.time + lead, end: next === null ? null : i + 1 < lines.length ? next - gap : next - 0.2 };
-    const hardEnd = next === null ? Infinity : i + 1 < lines.length ? next - 0.1 : next - 0.05;
-    const over = Math.max(0, finish - hardEnd);
-    const room = hardEnd - start;
-    const status = over > 0.005 ? "over" : fitted.speed > 1.0005 ? "faster" : fitted.tightened > 0.005 ? "tightened" : "fits";
-    out.push({
-      ...line,
-      audio: fitted.audio,
-      head: fitted.m.from,
-      start,
-      end: finish,
-      slot,
-      pushed: start > line.time + lead + 0.005 && prevEnd + SPACE > line.time + lead ? start - (line.time + lead) : 0,
-      early: snug && start < line.time + lead - 0.005,
-      tightened: fitted.tightened,
-      speed: fitted.speed,
-      fit: status,
-      over,
-      room,
-      pauses: fitted.m.pauses,
-    });
-    prevEnd = finish;
   }
   return out;
 }

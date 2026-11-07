@@ -229,7 +229,7 @@ function assign(script, cues, { voices = null } = {}) {
       if (out[i].time < out[i - 1].time) throw new Error(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
     if (voices !== null && voices !== out.length) throw new Error(`${voices} voice files for ${out.length} lines; give one file per line, or one take to split`);
-    return { lines: out, from, by: "tags" };
+    return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
   }
   const count = lines ? lines.length : voices;
   if (count === null) {
