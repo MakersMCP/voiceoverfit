@@ -118,7 +118,7 @@ npx voiceoverfit@latest check <voice> [options]
   --musicfit <cmd>    the musicfit to run (default: VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx musicfit@latest)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     fit: how long voice.wav is when there is no video (default: the length the cues file
-                      states, else the end of the last line); clean: the length to fit the take to
+                      states, else half a second after the last line); clean: the length to fit the take to
   --lead <s>          how long after its cue a line starts (default: 0.2)
   --gap <s>           the least time between a line's end and the next cue (default: 0.3)
   --max-speed <n>     how much faster a line (or with clean --length, the take) may play, 1 to 1.25 (default: 1.1)

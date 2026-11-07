@@ -39,9 +39,9 @@ with music, mix.wav and music/.
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is when there is no video, e.g.
                       30, 900f or 1:05 (default: the length the cues file
-                      states, else the end of the last line). With a video,
-                      given or named by the cues file, voice.wav is as long
-                      as the video and --length is refused
+                      states, else half a second after the last line). With
+                      a video, given or named by the cues file, voice.wav is
+                      as long as the video and --length is refused
   --lead <s>          how long after its cue a line starts (default: 0.2)
   --gap <s>           the least time between a line's end and the next cue
                       (default: 0.3)
