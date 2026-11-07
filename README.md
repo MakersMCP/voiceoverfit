@@ -19,9 +19,9 @@ voiceoverfit-demo/
   voice.wav      the voice on the video's timeline, 48 kHz, at -16 LUFS
   mix.wav        with a video or music: the voice over the video's own sound or the music, ducked under it
   mix.mp4        with a video: the video with that mix, its picture copied as it was when an MP4 can hold it
-  captions.srt   captions from the script, timed to where each line landed
+  captions.srt   with a script or step notes: captions from them, timed to where each line landed
   captions.vtt   the same as WebVTT
-  phrases.json   each phrase's start and end, with estimated word times
+  phrases.json   each phrase's start and end, with estimated word times (with a script or step notes)
   cues.json      every line's start and end in seconds and frames, its cue and how it was fitted
   wave.png       the take and the voice on the timeline, like the picture above
   VOICE.md       what was done and where each line landed, for people and agents

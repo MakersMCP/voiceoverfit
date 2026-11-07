@@ -24,6 +24,9 @@ function what(l) {
 
 const cell = (text) => String(text || "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
+// What a fit whose lines have no words says of its captions.
+const NO_CAPTIONS = "No line has its words, so there are no captions: a fit given the script with `--script` (or step notes in steps.json) writes captions.srt, captions.vtt and phrases.json.";
+
 // A loudness more than 0.5 LU under the one asked for: the true-peak
 // ceiling stopped it there.
 const under = (x, target) => Number.isFinite(x) && x < target - 0.5;
@@ -69,6 +72,7 @@ function fitMarkdown(c) {
     }
   }
   if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
+  else intro.push(NO_CAPTIONS);
   lines.push(intro.join(" "), "");
   const short = shortOf(c);
   if (short) lines.push(`${short}.`, "");
@@ -132,4 +136,4 @@ function fitMarkdown(c) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { fitMarkdown, shortOf, reached };
+module.exports = { fitMarkdown, shortOf, reached, NO_CAPTIONS };

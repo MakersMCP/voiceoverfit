@@ -906,6 +906,16 @@ test("a loudness the true-peak ceiling stops short of is said to be, in the summ
   assert.match(fs.readFileSync(path.join(dir, "clean-loud-target", "VOICE.md"), "utf8"), /\d\. Brought the loudness to -\d+\.\d LUFS, short of the -5 LUFS asked for, with a limiter/);
 });
 
+test("a fit whose lines have no words writes no captions and says why, in the summary and VOICE.md", () => {
+  const file = take("wordless-take.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-wordless");
+  const r = run([file, "--cues", "0,2.3,4.6", "--length", "10", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(out, "captions.srt")) && !fs.existsSync(path.join(out, "phrases.json")));
+  assert.match(r.stdout, /  Captions none, since no line has its words; give the script with --script for them\n/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /No line has its words, so there are no captions: a fit given the script with `--script` \(or step notes in steps\.json\) writes captions\.srt, captions\.vtt and phrases\.json\./);
+});
+
 test("the summary's labels are one width, and wave.png names the lower strip by what the voice is on", () => {
   const file = take("labels-take.wav", { seconds: 8, spans: SPANS });
   const r = run([file, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--out", path.join(dir, "fit-labels")]);
