@@ -157,6 +157,35 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   assert.match(bad.stderr, /goes with clip 7, and film\.timeline\.json has no clip 7/);
 });
 
+test("an earlier fit's cues.json places a new take on the same cues, with its words and its timeline's length, and the video it names when that is next to it", () => {
+  const first = take("refit-first.wav");
+  const film = path.join(dir, "refit-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const script = "One two three four.\nFive six seven eight.\nNine ten eleven twelve.\nThirteen fourteen fifteen.";
+  const earlier = path.join(dir, "fit-refit-first");
+  assert.equal(run([first, "--cues", "0,3.5,7,10.5", "--script", script, "--video", film, "--out", earlier]).status, 0);
+  const was = read(path.join(earlier, "cues.json"));
+  const again = take("refit-again.wav", { seed: 23 });
+  const out = path.join(dir, "fit-refit-again");
+  const r = run([again, "--cues", path.join(earlier, "cues.json"), "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.deepEqual(c.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
+  assert.equal(c.length, 14);
+  assert.equal(c.fps, 25);
+  // The video it was on is not next to the earlier fit's folder.
+  assert.match(r.stdout, /cues\.json names refit-film\.mp4 as its video, and it is not next to cues\.json/);
+  // Next to it, it is the video again.
+  fs.copyFileSync(film, path.join(earlier, "refit-film.mp4"));
+  const withVideo = run([again, "--cues", path.join(earlier, "cues.json"), "--out", path.join(dir, "fit-refit-video")]);
+  assert.equal(withVideo.status, 0, withVideo.stderr);
+  assert.equal(read(path.join(dir, "fit-refit-video", "cues.json")).video, "mix.mp4");
+  // Into the earlier fit's own folder, its cues.json is an input it would write over.
+  const same = run([again, "--cues", path.join(earlier, "cues.json"), "--out", earlier]);
+  assert.equal(same.status, 2);
+  assert.match(same.stderr, /cues\.json is a file this run writes in/);
+});
+
 test("a folder of line files is read in name order, each brought to the same loudness", () => {
   const folder = path.join(dir, "lines");
   fs.mkdirSync(folder, { recursive: true });

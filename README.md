@@ -28,7 +28,7 @@ voiceoverfit-demo/
   music/         with --music: musicfit's fit of the track, ducked under the voice
 ```
 
-- The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
+- The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), an earlier fit's `cues.json` (each line's cue and words, to place a new take on the same cues), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
 - One take is split at its pauses. Between the lines of a script a reader pauses, and each line takes about its share of the time by its share of the letters; the split picks the pauses that suit both. Word times from a speech-to-text model (`--words`) split it by the words instead. One file per line works too, each brought to the same loudness first.
 - Each line starts 0.2 s after its cue (`--lead`) and ends at least 0.3 s before the next one (`--gap`). A line too long for that starts on its cue and may end 0.1 s before the next; then its pauses are tightened down to 0.15 s, then it plays faster with the pitch kept, by up to 10 % (`--max-speed`). If it still does not fit, it runs on and the lines after it move along, and VOICE.md says by how much.
 - The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from a quiet stretch of the take, de-essing when the esses are sharp, and gentle compression.
@@ -111,7 +111,7 @@ npx voiceoverfit@latest <voice> --cues <cues> [options]
 npx voiceoverfit@latest clean <voice> [options]
 npx voiceoverfit@latest check <voice> [options]
 
-  --cues <cues>       steps.json, film.timeline.json, a JSON list of seconds, or 0,4.5,9
+  --cues <cues>       steps.json, film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or 0,4.5,9
   --script <file>     one line per cue; [n] at a line's start puts it on cue n
   --video <file>      the video the voice goes on (default: the one the cues file names); writes mix.wav and mix.mp4
   --music <file>      a track for musicfit to fit to the video and duck under the voice

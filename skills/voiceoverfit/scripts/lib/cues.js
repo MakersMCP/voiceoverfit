@@ -2,8 +2,9 @@
 
 // Where the lines go. The cues come from easyscreenshotkit's steps.json
 // (each step's start, and the notes written for the narration), from
-// launch-film's timeline (each clip's start), from a JSON list of seconds,
-// or from seconds typed in. The script has one line per cue; a line can
+// launch-film's timeline (each clip's start), from an earlier fit's
+// cues.json (each line's cue and words), from a JSON list of seconds, or
+// from seconds typed in. The script has one line per cue; a line can
 // start with [n] to go with cue n.
 
 const fs = require("node:fs");
@@ -46,7 +47,7 @@ function readJson(file, what) {
   }
 }
 
-const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, a JSON list of seconds, or seconds like 0,4.5,9";
+const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or seconds like 0,4.5,9";
 
 // The cues as [{ n, time, end, label, note, text }], in time order, with
 // what else the source says: the video's length, frame rate and file
@@ -97,6 +98,21 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // every film at 25 frames a second, which the timeline does not state.
     const named = /\.timeline\.json$/i.test(file) ? path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4")) : null;
     return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, fps: Number(json.fps) > 0 ? Number(json.fps) : 25, video: named && fs.existsSync(named) ? named : null, named, tool: "launch-film" });
+  }
+  // An earlier fit's cues.json: each line's cue, its number and its words,
+  // the timeline's length and frame rate, and the video it was on, so a new
+  // take goes on the same cues. A cue no line was placed on is not in it.
+  if (json && json.voiceoverfit && json.kind === "fit" && Array.isArray(json.lines)) {
+    const cues = json.lines.map((l, i) => ({
+      n: Number.isInteger(l && l.cue) ? l.cue : i + 1,
+      time: Number(l && l.cueTime),
+      label: String((l && l.label) || `cue ${i + 1}`),
+      text: l && typeof l.text === "string" && l.text.trim() ? l.text.trim() : null,
+    }));
+    // Its video by name, next to it, and never the fit's own mix.mp4.
+    const was = json.source && typeof json.source.videoFile === "string" ? path.basename(json.source.videoFile) : null;
+    const named = was && was !== "mix.mp4" ? path.join(dir, was) : null;
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, fps: Number(json.fps) || null, video: named && fs.existsSync(named) ? named : null, named, tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
