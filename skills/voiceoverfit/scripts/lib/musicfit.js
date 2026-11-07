@@ -100,15 +100,27 @@ function describe(cmd) {
 // /s takes off.
 const quoted = (arg) => `"${String(arg).replace(/"/g, '""')}"`;
 
-// musicfit runs in a process group of its own, so that a run that is
-// stopped stops all of it: npx runs musicfit as a child of a shell of its
-// own, which a signal to npx alone does not reach.
+// musicfit runs in the process group the run is in: a supervisor that
+// stops the group (makersmcp's, a terminal's Ctrl-C) stops it too, and one
+// that keeps only the groups of the jobs still running (the hosted worker's
+// sweep) leaves it alone. A run that is stopped stops it, and what npx
+// started under it, by their process numbers (see children.js).
 function start(cmd, args) {
   if (WINDOWS && BATCH.test(cmd[0])) {
     const line = [cmd[0], ...cmd.slice(1), ...args].map(quoted).join(" ");
     return spawn(line, { shell: true, stdio: ["ignore", "pipe", "pipe"] });
   }
-  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
+  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+// The name of the signal a process ended by: given, or as a shell gives
+// it in an exit code of 128 and its number (npx running a musicfit that
+// was killed exits with 137).
+function signalOf(code, signal) {
+  if (signal) return signal;
+  if (!(code > 128 && code < 160)) return null;
+  const name = Object.entries(require("node:os").constants.signals).find(([, n]) => n === code - 128);
+  return name ? name[0] : null;
 }
 
 // Whether the ffmpeg in use has framelog=quiet for its loudness meter,
@@ -167,8 +179,11 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
     });
     child.stderr.on("end", () => pass(partial));
     child.on("error", (err) => reject(new Error(`musicfit could not be started (${err.code === "ENOENT" ? `${cmd[0]} was not found` : err.message}). ${HOW}`)));
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (code === 0 && fs.existsSync(path.join(dir, "mix.wav"))) return resolve();
+      // Stopped from outside: its last progress line is not why.
+      const stopped = signalOf(code, signal);
+      if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
       const npm = /^npm (?:error|ERR!) .+/m.exec(said);
       if (npm) return reject(new Error(`musicfit could not be fetched (${npm[0].trim()}). ${HOW}`));
       const why = said.trim().split("\n").filter(Boolean).filter((l) => /musicfit:/.test(l)).pop() || said.trim().split("\n").filter(Boolean).pop() || `exit ${code}`;
