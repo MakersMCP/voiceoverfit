@@ -201,20 +201,26 @@ async function powerLoudness(raw) {
   return 10 * Math.log10(mean * raw.channels) + (raw.channels === 1 ? 3 : 0);
 }
 
-async function normalize(raw, { lufs, peak = -1, file = null }) {
+// With `most` (dB) the gain goes no higher than that, and `held` says when
+// it stopped the sound short of `lufs`: a fit's mix is never lifted past
+// the voice's own loudness to make up for a quiet sound under it.
+async function normalize(raw, { lufs, peak = -1, file = null, most = Infinity }) {
   const opts = { channels: raw.channels, dualMono: raw.channels === 1 };
   const before = await loudness(raw.data ? raw.data : raw.file, opts);
   // Too short to measure: leveled by its power instead, and said so.
   const heard = Number.isFinite(before.integrated) ? before.integrated : await powerLoudness(raw);
-  if (!Number.isFinite(heard)) return { raw, before, after: before, gain: 0, limited: false };
+  if (!Number.isFinite(heard)) return { raw, before, after: before, gain: 0, limited: false, held: false };
   const estimated = !Number.isFinite(before.integrated) ? { before: heard } : null;
   const done = (result) => (estimated ? { ...result, estimated: { before: heard, after: heard + result.gain } } : result);
-  const gain = lufs - heard;
+  const held = lufs - heard > most;
+  const gain = held ? most : lufs - heard;
+  // What the gain brings it to.
+  const goal = heard + gain;
   const linear = 10 ** (gain / 20);
   const sink = () => new Sink({ file, channels: raw.channels, expected: raw.data ? raw.data.length : 0 });
   if (before.truePeak + gain <= peak) {
     const out = await collect(scaled(raw, linear), sink());
-    return done({ raw: out, before, after: await loudness(out.data || out.file, opts), gain, limited: false });
+    return done({ raw: out, before, after: await loudness(out.data || out.file, opts), gain, limited: false, held });
   }
   let ceiling = peak - 0.3;
   let extra = 0;
@@ -229,11 +235,11 @@ async function normalize(raw, { lufs, peak = -1, file = null }) {
     }
     // Limiting takes a little loudness off; give some back, under the same
     // ceiling, while it still counts.
-    const short = lufs - (estimated ? await powerLoudness(out) : after.integrated);
+    const short = goal - (estimated ? await powerLoudness(out) : after.integrated);
     if (short <= 0.1 || extra >= 6) break;
     extra += short;
   }
-  return done({ raw: out, before, after, gain: gain + extra, limited: true });
+  return done({ raw: out, before, after, gain: gain + extra, limited: true, held });
 }
 
 module.exports = { Limiter, normalize, powerLoudness, scaled, collect };

@@ -408,8 +408,7 @@ function fitSummary({ dir, result: c, folder }) {
   if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
   if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));
   else lines.push(at("Captions", "none, since no line has its words; give the script with --script for them"));
-  const short = require("./lib/report-fit").shortOf(c);
-  if (short) lines.push(at("Note", short));
+  for (const short of require("./lib/report-fit").shortOf(c)) lines.push(at("Note", short));
   for (const w of c.warnings) lines.push(at("Warning", w));
   for (const n of c.notes) lines.push(at("Note", n));
   lines.push(...folderLines(dir, folder, 9));

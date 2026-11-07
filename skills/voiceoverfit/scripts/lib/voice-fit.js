@@ -388,22 +388,37 @@ async function fitVoice(inputs, options) {
         bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });
       const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
+      let cut = 0;
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
         const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo));
         // Never louder than the voice's target; a quiet one stays quiet.
-        const cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
+        cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
         await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck });
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
-      const mixed = await normalize(bed, { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("mix.f32") : null });
+      // The voice is at the loudness asked for already. The video's own
+      // sound under it can bring the mix a little over that, and the mix is
+      // then brought down to it; a quiet one would leave the mix under it,
+      // and the mix is not lifted, which would lift the voice past its
+      // loudness into the limiter. musicfit's mix of the voice and the
+      // music is at that loudness as it comes.
+      const mixed = await normalize(bed, { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("mix.f32") : null, ...(options.music ? {} : { most: 0 }) });
       // The bed's file goes once the mix is made from it.
       if (bed.file && mixed.raw !== bed && mixed.raw.file !== bed.file) fs.rmSync(bed.file, { force: true });
       bed = null;
+      // The video's own sound as it is in mix.wav, the mix's gain included.
+      if (videoSoundUsed && !videoSoundUsed.left) videoSoundUsed.turnedDown = r1(-(cut + mixed.gain));
       const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? [`${path.basename(videoFile)}'s own sound`] : [])];
       const mark = `voiceoverfit fit: ${beds.length ? `the voice over ${beds.join(" and ")}` : "the voice alone"}, ${on}`;
       await writeWav(mixed.raw.data || mixed.raw.file, out.file("mix.wav"), { channels: 2, comment: mark });
-      mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak) } };
+      // Under the loudness asked for, and under the voice's own, since the
+      // video's own sound under the voice is quieter than the voice and the
+      // mix was not lifted. A voice the peaks held short leaves the mix
+      // short with it, which shortOf says apart.
+      const voiceLevel = Number.isFinite(level.after.integrated) ? level.after.integrated : options.lufs;
+      const quiet = Boolean(mixed.held) && Number.isFinite(mixed.after.integrated) && mixed.after.integrated < options.lufs - 0.5 && mixed.after.integrated < voiceLevel - 0.5 && Boolean(videoSoundUsed && !videoSoundUsed.left);
+      mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak), ...(quiet ? { quietVideoSound: true } : {}) } };
       if (videoInfo) {
         log("Putting the mix under the picture");
         const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1 });

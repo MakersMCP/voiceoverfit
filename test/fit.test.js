@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, MUSIC, NO_MUSIC, run, take, ffmpeg, ffmpegOneOf, probe, loud, decode, rms, parseSrt, read } = require("./helpers");
+const { dir, MUSIC, NO_MUSIC, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read } = require("./helpers");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -117,7 +117,10 @@ test("steps.json with notes gives the script, and the mix goes under a 29.97 fps
   assert.ok(Math.abs(mix.duration - before.duration) < 0.05, `${before.duration} -> ${mix.duration}`);
   assert.equal(mix.video.r_frame_rate, "30000/1001");
   assert.equal(mix.rotation, before.rotation);
-  assert.ok(Math.abs(loud(path.join(out, "mix.wav")).integrated + 16) <= 0.5);
+  // The voice is as loud in the mix as alone, and the mix is no louder than asked.
+  const line = c.lines[1];
+  assert.ok(Math.abs(loudOver(path.join(out, "mix.wav"), line.start, line.end) - loudOver(path.join(out, "voice.wav"), line.start, line.end)) < 1);
+  assert.ok(loud(path.join(out, "mix.wav")).integrated <= -15.5);
   // The video's own tone dips under the voice.
   const m = decode(path.join(out, "mix.wav"));
   const v = decode(path.join(out, "voice.wav"));
@@ -627,7 +630,9 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   assert.ok(most >= 1 && most <= 2, `${most} raw files at once`);
   const cl = read(path.join(out, "cues.json"));
   assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 130) < 0.01);
-  assert.ok(Math.abs(loud(path.join(out, "mix.wav")).integrated + 16) <= 0.5);
+  // The voice is as loud in the mix as alone, and the mix is no louder than asked.
+  assert.ok(Math.abs(loudOver(path.join(out, "mix.wav"), cl.lines[1].start, cl.lines[1].end) - loudOver(path.join(out, "voice.wav"), cl.lines[1].start, cl.lines[1].end)) < 1);
+  assert.ok(loud(path.join(out, "mix.wav")).integrated <= -15.5);
   const m = decode(path.join(out, "mix.wav"));
   const v = decode(path.join(out, "voice.wav"));
   // The tone where nobody speaks.
@@ -917,6 +922,39 @@ test("a loudness the true-peak ceiling stops short of is said to be, in the summ
   const cleaned = run(["clean", voice, "--lufs", "-5", "--out", path.join(dir, "clean-loud-target")]);
   assert.equal(cleaned.status, 0, cleaned.stderr);
   assert.match(fs.readFileSync(path.join(dir, "clean-loud-target", "VOICE.md"), "utf8"), /\d\. Brought the loudness to -\d+\.\d LUFS, short of the -5 LUFS asked for, with a limiter/);
+});
+
+test("one line over a long, quiet sound of the video's own is as loud in the mix as in voice.wav, and that sound stays as quiet as it was, the mix under the loudness asked for and said to be", () => {
+  // 60 s of a quiet tone, about -35 LUFS (the sine source is at 1/8), under one line at 20 s.
+  const film = path.join(dir, "quiet-bed.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=60", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=60", "-af", "volume=0.2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const voice = take("quiet-bed-line.wav", { seconds: 2.4, spans: [[0.2, 2.2]] });
+  const out = path.join(dir, "fit-quiet-bed");
+  const r = run([voice, "--cues", "20", "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const line = c.lines[0];
+  const span = (file) => loudOver(file, line.start, line.end);
+  // The line as loud in the mix as alone, give or take the tone under it.
+  const alone = span(path.join(out, "voice.wav"));
+  const mixed = span(path.join(out, "mix.wav"));
+  assert.ok(Math.abs(mixed - alone) < 1, `the line is at ${mixed} LUFS in mix.wav and ${alone} in voice.wav`);
+  // The tone where nobody speaks, at its own level.
+  const before = rms(decode(film), 5, 15);
+  const after = rms(decode(path.join(out, "mix.wav")), 5, 15);
+  assert.ok(Math.abs(after - before) < 1, `the tone is at ${after} dB in the mix and ${before} in the video`);
+  assert.equal(c.videoSound.turnedDown, 0);
+  assert.equal(c.loudness.mix.quietVideoSound, true);
+  assert.ok(c.loudness.mix.integrated < -25, JSON.stringify(c.loudness));
+  assert.match(r.stdout, new RegExp(`Note     mix\\.wav is at ${c.loudness.mix.integrated.toFixed(1)} LUFS, under the -16 LUFS asked for, since quiet-bed\\.mp4's own sound under the voice is quieter than the voice`));
+  assert.doesNotMatch(r.stdout, /any louder and the peaks/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
+  // A check of the mix says why it is under the loudness, and running the
+  // fit again is no fix for it.
+  run(["check", path.join(out, "mix.wav"), "--lufs", "-16"]);
+  const md = fs.readFileSync(path.join(out, "check-mix", "CHECK.md"), "utf8");
+  assert.match(md, /The fit left this mix under the loudness it was asked for, since quiet-bed\.mp4's own sound under the voice is quieter than the voice/);
+  assert.doesNotMatch(md, /Run the fit again/);
 });
 
 test("a fit whose lines have no words writes no captions and says why, in the summary and VOICE.md", () => {

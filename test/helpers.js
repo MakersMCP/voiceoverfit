@@ -75,6 +75,13 @@ function loud(file) {
   return { integrated: Number(/I:\s*(-?[\d.]+)/.exec(s)[1]), truePeak: Number(/Peak:\s*(-?[\d.]+|-inf)/.exec(s)[1]) };
 }
 
+// The integrated loudness of a stretch of a file, in seconds.
+function loudOver(file, from, to) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", file, "-af", "ebur128=framelog=verbose", "-f", "null", "-"], { encoding: "utf8" });
+  const s = r.stderr.slice(r.stderr.lastIndexOf("Integrated loudness:"));
+  return Number(/I:\s*(-?[\d.]+)/.exec(s)[1]);
+}
+
 // The first sound stream as mono floats at 48 kHz.
 function decode(file) {
   const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 30 });
@@ -130,4 +137,4 @@ function pngText(file) {
   return out;
 }
 
-module.exports = { dir, CLI, MUSIC, NO_MUSIC, run, ffmpeg, ffmpegOneOf, take, probe, loud, decode, rms, parseSrt, read, pngText };
+module.exports = { dir, CLI, MUSIC, NO_MUSIC, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText };

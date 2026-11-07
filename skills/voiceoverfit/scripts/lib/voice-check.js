@@ -32,9 +32,11 @@ const RULES = {
 // a fit's voice.wav, mix.wav or mix.mp4 (the fit's cues.json next to it, or
 // the mark the fit wrote on the file, says so), the sound clean took from a
 // video and clean.mp4, or any video's own sound. `bed` is what a fit's mix
-// has under the voice: the music or the video's own sound.
-// `video` says whether the fit had a video (and wrote mix.mp4), or put the
-// voice on its cues alone.
+// has under the voice: the music or the video's own sound, and `quiet` that
+// the mix is under the loudness the fit was asked for (`target`) because
+// the video's own sound under the voice is quiet (see voice-fit). `video`
+// says whether the fit had a video (and wrote mix.mp4), or put the voice on
+// its cues alone.
 function timelineOf(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -48,7 +50,8 @@ function timelineOf(file, info = null) {
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
     const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [`${fit.source.videoFile}'s own sound`] : [])];
-    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video) };
+    const quiet = name !== fit.file && Boolean(fit.loudness && fit.loudness.mix && fit.loudness.mix.quietVideoSound);
+    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}) };
   }
   const clean = read("clean.json");
   if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return { by: "clean", report: "clean.json", video: clean.input };
@@ -206,7 +209,7 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}) } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -283,7 +286,13 @@ function checkMarkdown(r) {
   const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
     // A mix is made again by the fit, not cleaned: the music is not noise.
-    if (by.loudness && by.loudness.status === "fail") fixes.push(`Run the fit again with \`--lufs ${asked}\`; it sets the mix's loudness with the voice's.`);
+    // One the fit left under the loudness it was asked for, over a quiet
+    // sound of the video's own, is as loud as the fit makes it: running the
+    // fit again sets the voice's loudness, and the mix stays under it.
+    const failed = by.loudness && by.loudness.status === "fail";
+    const quiet = failed && t.quiet && Number.isFinite(r.audio.integrated) && Number(asked) > r.audio.integrated;
+    if (failed && !(quiet && Number(asked) === t.target)) fixes.push(`Run the fit again with \`--lufs ${asked}\`; it sets the mix's loudness with the voice's${quiet ? ", as far as the next point lets it" : ""}.`);
+    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${t.bed} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again with a lower \`--lufs\`.`);
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {

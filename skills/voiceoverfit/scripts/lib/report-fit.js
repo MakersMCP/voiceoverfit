@@ -37,14 +37,24 @@ function reached(x, target) {
 }
 
 // Which of voice.wav and mix.wav stopped short of the loudness asked for,
-// and why, or null.
+// and why, as sentences without their full stop: the peaks, or for a mix
+// over a quiet sound of the video's own, that sound.
 function shortOf(c) {
   const t = c.loudness.target;
+  const mix = c.loudness.mix;
+  const quiet = Boolean(mix && mix.quietVideoSound);
   const v = under(c.loudness.integrated, t);
-  const m = c.loudness.mix && under(c.loudness.mix.integrated, t);
-  if (!v && !m) return null;
-  const which = [...(v ? [`voice.wav at ${lufs(c.loudness.integrated)}`] : []), ...(m ? [`mix.wav at ${lufs(c.loudness.mix.integrated)}`] : [])];
-  return `The loudness stopped short of ${t} LUFS, ${list(which)}: any louder and the peaks would pass -1 dBTP`;
+  const m = mix && !quiet && under(mix.integrated, t);
+  const out = [];
+  if (v || m) {
+    const which = [...(v ? [`voice.wav at ${lufs(c.loudness.integrated)}`] : []), ...(m ? [`mix.wav at ${lufs(mix.integrated)}`] : [])];
+    out.push(`The loudness stopped short of ${t} LUFS, ${list(which)}: any louder and the peaks would pass -1 dBTP`);
+  }
+  if (quiet) {
+    const own = c.source.videoFile ? `${c.source.videoFile}'s own sound` : "the video's own sound";
+    out.push(`mix.wav is at ${lufs(mix.integrated)}, under the ${t} LUFS asked for, since ${own} under the voice is quieter than the voice${c.videoSound && Number.isFinite(c.videoSound.loudness) ? ` (${lufs(c.videoSound.loudness)})` : ""} and fills the time between the lines. The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at ${lufs(c.loudness.integrated)}, as in voice.wav`);
+  }
+  return out;
 }
 
 function fitMarkdown(c) {
@@ -74,8 +84,7 @@ function fitMarkdown(c) {
   if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
   else intro.push(NO_CAPTIONS);
   lines.push(intro.join(" "), "");
-  const short = shortOf(c);
-  if (short) lines.push(`${short}.`, "");
+  for (const short of shortOf(c)) lines.push(`${short}.`, "");
 
   lines.push("## Where each line landed", "", `| # | ${unit[0].toUpperCase() + unit.slice(1)} | Starts | Ends | Text | What was done |`, "| --- | --- | --- | --- | --- | --- |");
   for (const l of c.lines) {
