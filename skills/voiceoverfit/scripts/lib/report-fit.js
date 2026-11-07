@@ -24,6 +24,26 @@ function what(l) {
 
 const cell = (text) => String(text || "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
+// A loudness more than 0.5 LU under the one asked for: the true-peak
+// ceiling stopped it there.
+const under = (x, target) => Number.isFinite(x) && x < target - 0.5;
+
+// The step that set the loudness, by the loudness it reached.
+function reached(x, target) {
+  return under(x, target) ? `Brought the loudness to ${lufs(x)}, short of the ${target} LUFS asked for` : `Set the loudness to ${target} LUFS`;
+}
+
+// Which of voice.wav and mix.wav stopped short of the loudness asked for,
+// and why, or null.
+function shortOf(c) {
+  const t = c.loudness.target;
+  const v = under(c.loudness.integrated, t);
+  const m = c.loudness.mix && under(c.loudness.mix.integrated, t);
+  if (!v && !m) return null;
+  const which = [...(v ? [`voice.wav at ${lufs(c.loudness.integrated)}`] : []), ...(m ? [`mix.wav at ${lufs(c.loudness.mix.integrated)}`] : [])];
+  return `The loudness stopped short of ${t} LUFS, ${list(which)}: any louder and the peaks would pass -1 dBTP`;
+}
+
 function fitMarkdown(c) {
   const lines = [];
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
@@ -50,6 +70,8 @@ function fitMarkdown(c) {
   }
   if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
   lines.push(intro.join(" "), "");
+  const short = shortOf(c);
+  if (short) lines.push(`${short}.`, "");
 
   lines.push("## Where each line landed", "", `| # | ${unit[0].toUpperCase() + unit.slice(1)} | Starts | Ends | Text | What was done |`, "| --- | --- | --- | --- | --- | --- |");
   for (const l of c.lines) {
@@ -85,7 +107,7 @@ function fitMarkdown(c) {
   const faster = c.settings.maxSpeed > 1.0005 ? `played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %` : null;
   const then = kept ? (faster ? `it keeps its pauses (--skip pauses) and is ${faster}` : "it keeps its pauses (--skip pauses) and its speed (--max-speed 1)") : faster ? `its pauses are tightened (to 0.15 s at the least), then it is ${faster}` : "its pauses are tightened (to 0.15 s at the least), and it keeps its speed (--max-speed 1)";
   steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then ${then}.`);
-  steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
+  steps.push(`${reached(c.loudness.integrated, c.loudness.target)}${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
   if (c.music) steps.push(`Ran ${c.music.command} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
   lines.push("");
@@ -110,4 +132,4 @@ function fitMarkdown(c) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { fitMarkdown };
+module.exports = { fitMarkdown, shortOf, reached };

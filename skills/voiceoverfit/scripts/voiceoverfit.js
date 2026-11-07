@@ -384,6 +384,8 @@ function fitSummary({ dir, result: c, folder }) {
   if (c.video && c.mp4Lowered > 0) lines.push(`  Mix     mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`);
   if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(`  Mix     without ${c.source.videoFile}'s own sound, since the voice comes from it`);
   if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
+  const short = require("./lib/report-fit").shortOf(c);
+  if (short) lines.push(`  Note    ${short}`);
   for (const w of c.warnings) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   lines.push(...folderLines(dir, folder));

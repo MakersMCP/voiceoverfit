@@ -70,7 +70,8 @@ function cleanMarkdown(c) {
     if (c.fit.padded > 0.005) steps.push(`Added ${sec(c.fit.padded)} of silence at the end, so it is exactly ${sec(c.fit.asked)}.`);
     if (c.fit.trimmed > 0.005 && !c.fit.lost) steps.push(`Cut ${sec(c.fit.trimmed)} of the silence after the last word, so it is exactly ${sec(c.fit.asked)}.`);
   }
-  steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
+  const shortOf = Number.isFinite(c.loudness.after.integrated) && c.loudness.after.integrated < c.loudness.target - 0.5;
+  steps.push(`${shortOf ? `Brought the loudness to ${lufs(c.loudness.after.integrated)}, short of the ${c.loudness.target} LUFS asked for` : `Set the loudness to ${c.loudness.target} LUFS`}${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
   if (c.skipped.length) lines.push("", `Left out on request: ${list(c.skipped)}.`);
   lines.push("");

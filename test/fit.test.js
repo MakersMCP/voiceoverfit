@@ -882,6 +882,30 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   assert.match(fs.readFileSync(path.join(loudOut, "VOICE.md"), "utf8"), /Its sound is \d\.\d dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP/);
 });
 
+test("a loudness the true-peak ceiling stops short of is said to be, in the summary and VOICE.md, for the voice and the mix", () => {
+  const voice = take("loud-target.wav", { noise: 0.002 });
+  const film = path.join(dir, "loud-target.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const out = path.join(dir, "fit-loud-target");
+  const r = run([voice, "--cues", "0,3,6,9", "--video", film, "--lufs", "-5", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.ok(c.loudness.integrated < -5.5, JSON.stringify(c.loudness));
+  assert.match(r.stdout, new RegExp(`Note    The loudness stopped short of -5 LUFS, voice\\.wav at ${c.loudness.integrated.toFixed(1)} LUFS.*: any louder and the peaks would pass -1 dBTP`));
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /The loudness stopped short of -5 LUFS, voice\.wav at/);
+  assert.match(md, new RegExp(`\\d\\. Brought the loudness to ${c.loudness.integrated.toFixed(1)} LUFS, short of the -5 LUFS asked for, with a limiter`));
+  assert.doesNotMatch(md, /Set the loudness to -5 LUFS/);
+  // Reached, it is set to it.
+  const plain = run([voice, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-loud-plain")]);
+  assert.doesNotMatch(plain.stdout, /stopped short/);
+  assert.match(fs.readFileSync(path.join(dir, "fit-loud-plain", "VOICE.md"), "utf8"), /\d\. Set the loudness to -16 LUFS/);
+  // clean words its step by the loudness reached too.
+  const cleaned = run(["clean", voice, "--lufs", "-5", "--out", path.join(dir, "clean-loud-target")]);
+  assert.equal(cleaned.status, 0, cleaned.stderr);
+  assert.match(fs.readFileSync(path.join(dir, "clean-loud-target", "VOICE.md"), "utf8"), /\d\. Brought the loudness to -\d+\.\d LUFS, short of the -5 LUFS asked for, with a limiter/);
+});
+
 test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summary reads as a sentence", () => {
   const file = take("still-speed.wav", { seconds: 8, spans: SPANS });
   const out = path.join(dir, "fit-still-speed");
