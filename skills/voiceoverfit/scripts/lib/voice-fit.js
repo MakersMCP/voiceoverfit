@@ -461,7 +461,8 @@ async function fitVoice(inputs, options) {
         pushed: r3(l.pushed),
         source: l.source ? { file: l.source.file, from: l.source.from, to: l.source.to } : null,
       })),
-      loudness: { target: options.lufs, integrated: r1(level.after.integrated), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
+      // A voice under 0.4 s has no integrated loudness: leveled by its power.
+      loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null }
         : { files: lines.length, loudness: fileLevels.length ? [r1(Math.min(...fileLevels)), r1(Math.max(...fileLevels))] : null },

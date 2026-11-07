@@ -172,16 +172,49 @@ async function collect(generator, sink) {
 // written out that way. Returns the new Raw (in memory, or in `file`) and
 // the numbers. A target too loud to reach under the peak is left short of
 // it rather than clipped.
+// The loudness of a sound too short for the meter's integrated loudness
+// (under 0.4 s), from the power of its loud part: the 10 ms frames within
+// 30 dB of the loudest, heard from two speakers when it is mono, as the
+// meter would hear it, and summed over the channels of a stereo one.
+// -Infinity when it is silent.
+async function powerLoudness(raw) {
+  const frame = Math.round(0.01 * RATE) * raw.channels;
+  const energies = [];
+  let e = 0;
+  let n = 0;
+  for await (const chunk of raw.chunks()) {
+    for (let i = 0; i < chunk.length; i++) {
+      e += chunk[i] * chunk[i];
+      if (++n === frame) {
+        energies.push(e / n);
+        e = n = 0;
+      }
+    }
+  }
+  if (n) energies.push(e / n);
+  const top = Math.max(0, ...energies);
+  if (!(top > 0)) return -Infinity;
+  const loud = energies.filter((v) => v >= top / 1000);
+  const mean = loud.reduce((a, b) => a + b, 0) / loud.length;
+  // The meter's K-weighting gives a tone at 1 kHz its own level; speech
+  // reads within a dB or two of it.
+  return 10 * Math.log10(mean * raw.channels) + (raw.channels === 1 ? 3 : 0);
+}
+
 async function normalize(raw, { lufs, peak = -1, file = null }) {
   const opts = { channels: raw.channels, dualMono: raw.channels === 1 };
   const before = await loudness(raw.data ? raw.data : raw.file, opts);
-  if (!Number.isFinite(before.integrated)) return { raw, before, after: before, gain: 0, limited: false };
-  const gain = lufs - before.integrated;
+  // Too short to measure: leveled by its power instead, and said so.
+  const heard = Number.isFinite(before.integrated) ? before.integrated : await powerLoudness(raw);
+  if (!Number.isFinite(heard)) return { raw, before, after: before, gain: 0, limited: false };
+  const estimated = !Number.isFinite(before.integrated) ? { before: heard } : null;
+  const done = (result) => (estimated ? { ...result, estimated: { before: heard, after: heard + result.gain } } : result);
+  const gain = lufs - heard;
   const linear = 10 ** (gain / 20);
   const sink = () => new Sink({ file, channels: raw.channels, expected: raw.data ? raw.data.length : 0 });
   if (before.truePeak + gain <= peak) {
     const out = await collect(scaled(raw, linear), sink());
-    return { raw: out, before, after: await loudness(out.data || out.file, opts), gain, limited: false };
+    return done({ raw: out, before, after: await loudness(out.data || out.file, opts), gain, limited: false });
   }
   let ceiling = peak - 0.3;
   let extra = 0;
@@ -196,11 +229,11 @@ async function normalize(raw, { lufs, peak = -1, file = null }) {
     }
     // Limiting takes a little loudness off; give some back, under the same
     // ceiling, while it still counts.
-    const short = lufs - after.integrated;
+    const short = lufs - (estimated ? await powerLoudness(out) : after.integrated);
     if (short <= 0.1 || extra >= 6) break;
     extra += short;
   }
-  return { raw: out, before, after, gain: gain + extra, limited: true };
+  return done({ raw: out, before, after, gain: gain + extra, limited: true });
 }
 
-module.exports = { Limiter, normalize, scaled, collect };
+module.exports = { Limiter, normalize, powerLoudness, scaled, collect };

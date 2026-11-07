@@ -325,6 +325,25 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   assert.equal(fit.status, 0, fit.stderr);
 });
 
+test("a take shorter than 0.4 s, too short for an integrated loudness, is leveled by its power and says so, and no hum is looked for under speech that short", () => {
+  const file = take("short.wav", { seconds: 0.35, spans: [[0, 0.35]], peak: 0.2, seed: 41 });
+  const out = path.join(dir, "clean-short");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /null/);
+  assert.match(r.stdout, /Level   too short for an integrated loudness; leveled by its power to about -16 LUFS/);
+  const c = read(path.join(out, "clean.json"));
+  assert.ok(Math.abs(c.loudness.estimated.after + 16) < 0.6, JSON.stringify(c.loudness));
+  assert.equal(c.hum, null, "no hum under 0.35 s of speech");
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /\| Loudness \| too short to measure \| about -16 LUFS by its power \|/);
+  assert.doesNotMatch(md, /\| Loudness \| silent/);
+  // It was turned up: a quiet take comes out louder, not left as it was.
+  const before = decode(file);
+  const after = decode(path.join(out, "voice.wav"));
+  assert.ok(rms(after, 0, 0.35) > rms(before, 0, 0.35) + 3, `${rms(before, 0, 0.35)} -> ${rms(after, 0, 0.35)}`);
+});
+
 test("a take past two minutes goes through the work folder at each step, so clean never holds it whole", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

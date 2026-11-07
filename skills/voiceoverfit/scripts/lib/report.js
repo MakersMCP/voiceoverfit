@@ -36,12 +36,15 @@ function cleanMarkdown(c) {
   const lines = [];
   lines.push(`# ${c.input} cleaned`, "");
   const shorter = c.length.after < c.length.before - 0.01 ? ` (it was ${sec(c.length.before)})` : "";
-  const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
+  // A take under 0.4 s has no integrated loudness; it was leveled by its power.
+  const est = c.loudness.estimated && c.loudness.after.integrated === null ? c.loudness.estimated : null;
+  const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : est ? `, at about ${Math.round(est.after)} LUFS by its power (it is too short for an integrated loudness) with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
   lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${c.video ? ` \`clean.mp4\` is the video with this sound under it; its picture was ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}.${c.video.lowered > 0 ? ` Its sound is ${c.video.lowered.toFixed(1)} dB lower than voice.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}` : ""}`, "");
   if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
 
   lines.push("## Before and after", "", "| | Before | After |", "| --- | --- | --- |");
-  lines.push(`| Loudness | ${lufs(c.loudness.before.integrated)} | ${lufs(c.loudness.after.integrated)} |`);
+  const short = "too short to measure";
+  lines.push(`| Loudness | ${est && c.loudness.before.integrated === null ? short : lufs(c.loudness.before.integrated)} | ${est ? `about ${Math.round(est.after)} LUFS by its power` : lufs(c.loudness.after.integrated)} |`);
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
   if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
   if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);

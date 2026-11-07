@@ -262,7 +262,7 @@ async function cleanVoice(input, options) {
     } else if (a.roomKnown) roomAfter = sp.room + level.gain;
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
-    const roomBefore = a.roomKnown ? (Number.isFinite(a.original.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise) : null;
+    const roomBefore = a.roomKnown ? (Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise + level.gain) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
     st.done = denoised(st, roomDown);
     // The numbers after, read from what was written.
@@ -284,6 +284,9 @@ async function cleanVoice(input, options) {
         before: { integrated: r1(a.original.integrated), truePeak: r1(a.original.truePeak), range: r1(a.original.range) },
         after: { integrated: r1(level.after.integrated), truePeak: r1(level.after.truePeak), range: r1(level.after.range) },
         limited: level.limited,
+        // A take under 0.4 s has no integrated loudness: it was leveled by
+        // its power, to about this.
+        ...(level.estimated ? { estimated: { before: r1(level.estimated.before), after: r1(level.estimated.after) } } : {}),
       },
       // The room tone as recorded, and as it would sound at the new loudness
       // had nothing but the level changed, to compare with after.

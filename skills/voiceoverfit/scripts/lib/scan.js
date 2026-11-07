@@ -363,8 +363,10 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
     total += to - from;
   }
   // No pause to listen in: the middle of the file, where hum still shows as
-  // sharp lines under the speech.
+  // sharp lines under the speech. Under 4 s of it, the voice's own lines
+  // have no time to move and pass for hum, so none is looked for.
   const fromPauses = picked.length > 0 && total >= 0.6;
+  if (!fromPauses && !(duration >= 4)) return { found: false, seconds: 0, noise: null, fromPauses: false };
   if (!fromPauses) {
     const mid = Math.max(0, duration / 2 - 4);
     picked.length = 0;

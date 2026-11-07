@@ -13,7 +13,7 @@ const { ArgumentError } = require("./errors");
 const { analyse } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, clippingLine, times } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, list, clippingLine, times } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -140,6 +140,8 @@ async function checkVoice(input, options = {}) {
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
+  // Under 0.4 s of sound the meter gives no integrated loudness.
+  const lufs = (x) => (!Number.isFinite(x) && !a.silent && a.duration < 0.4 ? "too short for an integrated loudness" : lufsOf(x));
   if (target !== null) add("loudness", "loudness", Number.isFinite(I) && Math.abs(I - target) <= RULES.lufs ? "pass" : "fail", `${target} LUFS, give or take ${RULES.lufs}`, lufs(I), { range: r1(level.range) });
   else add("loudness", "loudness", "info", "", `${lufs(I)}${Number.isFinite(I) ? " (podcasts ask for -16, social video for -14)" : ""}`, { range: r1(level.range) });
   const tp = level.truePeak;
