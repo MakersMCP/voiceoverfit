@@ -572,15 +572,18 @@ function concatPeaks(lines) {
   return out;
 }
 
-// What the cleaning did, over every take.
+// What the cleaning did, over every take, and the steps --skip left out
+// that a take would have had.
 function cleanSummary(takes) {
   const done = new Set();
+  const skipped = new Set();
   let hum = null;
   for (const t of takes) {
     for (const d of t.st.done) done.add(d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim());
+    for (const k of t.st.skipped) skipped.add(k);
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
-  return { steps: [...done], hum, room: takes.length === 1 ? r1(takes[0].a.noise) : null };
+  return { steps: [...done], skipped: [...skipped], hum, room: takes.length === 1 ? r1(takes[0].a.noise) : null };
 }
 
 // What a fit says of a video its cues file goes with that is not next to

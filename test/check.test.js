@@ -386,3 +386,33 @@ test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that ch
   assert.doesNotMatch(leveled.stderr, /compression|high-pass/);
   assert.deepEqual(read(path.join(dir, "bare-mix-leveled", "clean.json")).steps.filter((x) => !/^Set the loudness/.test(x)), []);
 });
+
+test("the fixes for a track clean made say what its cleaning did, give a command only where another setting would do more, and clean a video's cleaned sound again from that video", () => {
+  const noisy = take("made-noisy.wav", { noise: 0.03 });
+  const cleaned = path.join(dir, "made-clean");
+  assert.equal(run(["clean", noisy, "--out", cleaned]).status, 0);
+  run(["check", path.join(cleaned, "voice.wav"), "--out", path.join(dir, "check-made")]);
+  const md = fs.readFileSync(path.join(dir, "check-made", "CHECK.md"), "utf8");
+  assert.match(md, /The room tone is (audible|loud) under the voice after `voiceoverfit clean` took it down by \d+ dB: what is left needs a quieter room, or a speech model made for it\./);
+  // The same clean of the same take would write the same file.
+  assert.doesNotMatch(md, /takes steady noise down/);
+  // With its noise reduction left out, the take cleaned again with it does more.
+  const skipped = path.join(dir, "made-skip");
+  assert.equal(run(["clean", noisy, "--skip", "denoise", "--out", skipped]).status, 0);
+  run(["check", path.join(skipped, "voice.wav"), "--out", path.join(dir, "check-made-skip")]);
+  assert.match(fs.readFileSync(path.join(dir, "check-made-skip", "CHECK.md"), "utf8"), /, and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean made-noisy\.wav` cleans made-noisy\.wav again with it\./);
+  // A video's cleaned sound: its loudness fix cleans the video again, and no
+  // command cleans voice.wav or clean.mp4 again with the filters on.
+  const film = path.join(dir, "made-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", noisy, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
+  const fromFilm = path.join(dir, "made-film-clean");
+  assert.equal(run(["clean", film, "--out", fromFilm]).status, 0);
+  for (const name of ["voice.wav", "clean.mp4"]) {
+    const where = path.join(dir, `check-made-${name}`);
+    run(["check", path.join(fromFilm, name), "--lufs", "-14", "--out", where]);
+    const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
+    assert.match(vmd, /Run `voiceoverfit clean made-film\.mp4 --lufs -14` again where made-film\.mp4 is, or `voiceoverfit clean [^`]+ --skip highpass,hum,denoise,deess,compress --lufs -14`, which changes only its level and keeps its timing\./, name);
+    for (const command of vmd.match(/`voiceoverfit clean [^`]*`/g)) assert.ok(command.includes("made-film.mp4") || command.includes("--skip highpass,hum,denoise,deess,compress"), `${name}: ${command}`);
+    assert.match(vmd, /after `voiceoverfit clean` took it down/, name);
+  }
+});
