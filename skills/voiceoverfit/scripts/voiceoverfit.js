@@ -37,11 +37,12 @@ with music, mix.wav and music/.
                       VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
                       musicfit@latest, which downloads it)
   --hit <time>        with --music: where the music's drop lands
-  --length <time>     how long voice.wav is when there is no video, e.g.
-                      30, 900f or 1:05 (default: the length the cues file
-                      states, else half a second after the last line). With
-                      a video, given or named by the cues file, voice.wav is
-                      as long as the video and --length is refused
+  --length <time>     how long voice.wav is when there is no video, 1
+                      second to 30 minutes, e.g. 30, 900f or 1:05
+                      (default: the length the cues file states, else half
+                      a second after the last line). With a video, given or
+                      named by the cues file, voice.wav is as long as the
+                      video and --length is refused
   --lead <s>          how long after its cue a line starts (default: 0.2)
   --gap <s>           the least time between a line's end and the next cue
                       (default: 0.3)
@@ -70,18 +71,21 @@ with music, mix.wav and music/.
                       the voice)
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
-which is put back under the picture as clean.mp4:
+which is put back under the picture as clean.mp4. A video's sound is never
+cut in time; a still picture's (a podcast's cover over its recording) is,
+as a recording's:
 
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16)
   --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0
                       keeps every pause and the silence at either end,
-                      unless --length needs them shorter (default: 1).
-                      A video's sound is never cut
-  --length <time>     make it this long, like 30 or 1:05: shorter pauses
-                      first, then a faster tempo (up to --max-speed), then
-                      silence added. A take that still does not fit is cut
-                      at the length, and the summary and VOICE.md warn how
-                      much is lost
+                      unless --length needs them shorter (default: 1)
+  --length <time>     make it this long, 1 second to 4 hours, like 30 or
+                      1:05: shorter pauses first, then a faster tempo (up
+                      to --max-speed), then silence added. A take that
+                      still does not fit is cut at the length, and the
+                      summary and VOICE.md warn how much is lost. Refused
+                      for a video, as --words is: a cut would put its
+                      sound out of step with the picture
   --max-speed <n>     with --length: how much faster it may play, 1 to
                       1.25 (default: 1.1)
   --words <file>      word times that keep the fillers, as JSON with a start
