@@ -614,12 +614,13 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   // The processes running fake-musicfit.js on this track (not the run, whose
   // arguments name both), as [pid, process group].
+  // Matched on the whole line, since the folders in it can have spaces.
   const musicfits = () =>
     spawnSync("ps", ["-eo", "pid=,pgid=,args="], { encoding: "utf8" })
       .stdout.split("\n")
-      .map((l) => l.trim().split(/\s+/))
-      .filter((w) => /fake-musicfit\.js$/.test(w[3] || "") && w.includes(track))
-      .map((w) => [Number(w[0]), Number(w[1])]);
+      .map((l) => l.trim())
+      .filter((l) => l.includes(FAKE_MUSICFIT) && l.includes(track) && !l.includes(CLI))
+      .map((l) => l.split(/\s+/).slice(0, 2).map(Number));
   const until = (child, re) =>
     new Promise((resolve) => {
       let said = "";

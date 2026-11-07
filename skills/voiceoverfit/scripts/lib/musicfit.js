@@ -79,6 +79,9 @@ function commands(given = "") {
     }
     if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
     const words = raw.split(/\s+/).filter(Boolean);
+    // A script's path in a folder with a space in its name, mistyped, is a
+    // file that is not there, not a command whose first word is missing.
+    if (!program(words[0]) && SCRIPT.test(raw) && /[\\/]/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
     if (!program(words[0])) throw new ArgumentError(`${from} ${raw}: ${/[\\/]/.test(words[0]) ? `${words[0]} is not there` : `${words[0]} is not on PATH`}`);
     return [words];
   }

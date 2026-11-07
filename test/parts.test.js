@@ -244,6 +244,10 @@ test("the musicfit to run: a file is one argument, spaces and all, and a missing
   assert.deepEqual(commands("npx -y musicfit@0.1.2"), [["npx", "-y", "musicfit@0.1.2"]]);
   assert.throws(() => commands(path.join(dir, "nope", "musicfit.js")), /no such file/);
   assert.throws(() => commands("/nope/musicfit"), /no such file/);
+  // Mistyped in a folder with a space in its name, as home folders on
+  // macOS and Windows often are: the file is not there, whatever its words.
+  assert.throws(() => commands(path.join(spaced, "musicfit-typo.js")), (err) => err.message === `--musicfit ${path.join(spaced, "musicfit-typo.js")}: no such file`);
+  assert.throws(() => commands(path.join(dir, "My Tools", "musicfit.js")), /My Tools\/musicfit\.js: no such file/);
 });
 
 test("the walk up to a folder that is there stops at a drive or share that is not", () => {
