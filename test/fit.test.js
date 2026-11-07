@@ -1083,7 +1083,7 @@ test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summa
   assert.match(c.stdout, /warn  channels: Only the left channel carries the voice \(the right one is \d+ dB quieter\) \(asked for the voice on both channels\)\n/);
 });
 
-test("VOICE.md names a script and cues given as text as that, the summary gives each line's cue by the cues' own word", () => {
+test("VOICE.md names a script and cues given as text as that, the summary gives each line's cue by the cues' own word, and the launch-film command runs as written", () => {
   const voice = take("words-take.wav", { seconds: 8, spans: SPANS });
   const film = path.join(dir, "words-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
@@ -1094,6 +1094,8 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.match(md, /The captions, from the script given as text, are in/);
   assert.match(md, /\d\. Matched the lines of the script given as text to the cues given\./);
   assert.doesNotMatch(md, /from --script|of --script|in --cues/);
+  // The command, as typed in this folder, takes no flag of voiceoverfit's.
+  assert.match(md, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture; launch-film's `--lufs -16` holds its sound/);
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.
   const site = path.join(dir, "easyscreenshotkit-demo-words.test");

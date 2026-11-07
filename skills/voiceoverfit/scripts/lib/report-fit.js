@@ -144,7 +144,8 @@ function fitMarkdown(c) {
   lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted.`);
   if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
-  if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4 --lufs ${c.loudness.target}\`, run in this folder, measures the finished video's sound and picture.`);
+  // launch-film's own --lufs stays after the command, which runs as it is.
+  if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; launch-film's \`--lufs ${c.loudness.target}\` holds its sound to the loudness asked for here.`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
   return lines.join("\n") + "\n";
