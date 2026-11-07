@@ -1,0 +1,153 @@
+"use strict";
+
+// Speech-like test sound made in JavaScript, with known answers: where the
+// words and pauses are, how loud the room is, the hum. Syllables are a
+// glottal pulse train through two formant filters, with some hissed esses;
+// nothing here is a real voice, but the cleaning, the splitting and the
+// placing see it the way they see one.
+
+const fs = require("node:fs");
+
+const TAU = 2 * Math.PI;
+
+function random(seed) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+function resonator(freq, q, rate) {
+  const w = (TAU * freq) / rate;
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha;
+  const b0 = alpha / a0;
+  const b2 = -alpha / a0;
+  const a1 = (-2 * Math.cos(w)) / a0;
+  const a2 = (1 - alpha) / a0;
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  return (x) => {
+    const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+    return y;
+  };
+}
+
+// Speech in each of the spans [from, to] (seconds): syllables of 0.12 to
+// 0.25 s, words of one to three of them with 40 ms between, some ending in
+// a hissed s. Returns mono floats peaking near `peak`.
+function voice(seconds, spans, { rate = 48000, seed = 7, peak = 0.5, pitch = 120, esses = 0.25 } = {}) {
+  const rnd = random(seed);
+  const out = new Float32Array(Math.round(seconds * rate));
+  const vowels = [
+    [730, 1090],
+    [270, 2290],
+    [530, 1840],
+    [570, 840],
+    [440, 1020],
+  ];
+  for (const [from, to] of spans) {
+    let t = from;
+    while (t < to - 0.08) {
+      const syllables = 1 + Math.floor(rnd() * 3);
+      for (let k = 0; k < syllables && t < to - 0.08; k++) {
+        const length = Math.min(to - t, 0.12 + rnd() * 0.13);
+        const [f1, f2] = vowels[Math.floor(rnd() * vowels.length)];
+        const r1 = resonator(f1, 6, rate);
+        const r2 = resonator(f2, 8, rate);
+        const a = Math.round(t * rate);
+        const n = Math.round(length * rate);
+        let phase = 0;
+        const level = 0.6 + rnd() * 0.4;
+        for (let i = 0; i < n && a + i < out.length; i++) {
+          const u = i / n;
+          const f0 = pitch * (1 + 0.08 * Math.sin(TAU * 1.3 * (t + i / rate)) - 0.05 * u);
+          phase = (phase + f0 / rate) % 1;
+          // A sawtooth glottal wave, its edge softened.
+          const source = 2 * phase - 1 - (phase > 0.97 ? (phase - 0.97) * 66 : 0);
+          const env = Math.sin(Math.PI * Math.min(1, u * 1.15)) ** 0.6;
+          out[a + i] += (r1(source) * 1.0 + r2(source) * 0.6 + source * 0.08) * env * level;
+        }
+        t += length;
+      }
+      // An s at the end of some words.
+      if (rnd() < esses && t < to - 0.1) {
+        const n = Math.round(0.09 * rate);
+        const a = Math.round(t * rate);
+        const hiss = resonator(6500, 2, rate);
+        for (let i = 0; i < n && a + i < out.length; i++) out[a + i] += hiss(rnd() * 2 - 1) * esses * 0.6 * Math.sin((Math.PI * i) / n);
+        t += 0.09;
+      }
+      t += 0.04 + rnd() * 0.03;
+    }
+  }
+  let top = 0;
+  for (const v of out) top = Math.max(top, Math.abs(v));
+  if (top > 0) for (let i = 0; i < out.length; i++) out[i] *= peak / top;
+  return out;
+}
+
+// Room noise (white, a little low-passed), mains hum and DC, added in.
+function addNoise(x, { level = 0.003, seed = 3, rate = 48000 } = {}) {
+  const rnd = random(seed);
+  let y = 0;
+  for (let i = 0; i < x.length; i++) {
+    y = 0.7 * y + 0.3 * (rnd() * 2 - 1);
+    x[i] += y * level * 2.5;
+  }
+  void rate;
+  return x;
+}
+
+function addHum(x, { base = 50, level = 0.01, lines = [1, 2, 3, 5], rate = 48000 } = {}) {
+  for (let i = 0; i < x.length; i++) {
+    const t = i / rate;
+    let v = 0;
+    for (const k of lines) v += Math.sin(TAU * base * k * t + k) / k;
+    x[i] += v * level;
+  }
+  return x;
+}
+
+// A plain WAV: 16-bit PCM, or 32-bit float.
+function wav(file, channels, { rate = 48000, float = false } = {}) {
+  const n = channels[0].length;
+  const c = channels.length;
+  const bytes = float ? 4 : 2;
+  const buf = Buffer.alloc(44 + n * c * bytes);
+  buf.write("RIFF", 0, "latin1");
+  buf.writeUInt32LE(36 + n * c * bytes, 4);
+  buf.write("WAVEfmt ", 8, "latin1");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(float ? 3 : 1, 20);
+  buf.writeUInt16LE(c, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * c * bytes, 28);
+  buf.writeUInt16LE(c * bytes, 32);
+  buf.writeUInt16LE(bytes * 8, 34);
+  buf.write("data", 36, "latin1");
+  buf.writeUInt32LE(n * c * bytes, 40);
+  let at = 44;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < c; k++) {
+      const v = channels[k][i];
+      if (float) buf.writeFloatLE(v, at);
+      else buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 32767))), at);
+      at += bytes;
+    }
+  }
+  fs.writeFileSync(file, buf);
+}
+
+module.exports = { voice, addNoise, addHum, wav, random };

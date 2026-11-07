@@ -1,0 +1,157 @@
+"use strict";
+
+// voiceoverfit clean on generated takes: hum, noise, long pauses, fillers,
+// a length to fit, one live channel of two, other sample rates, and a
+// video whose sound is cleaned in place.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { dir, run, take, ffmpeg, probe, loud, decode, rms, read } = require("./helpers");
+
+test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
+  const file = take("hum.wav", { noise: 0.004, hum: 0.012, base: 60 });
+  const out = path.join(dir, "clean-hum");
+  const r = run(["clean", file, "--out", out, "--lufs", "-16"]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.hum.base, 60);
+  assert.ok(c.hum.lines.length >= 3, JSON.stringify(c.hum));
+  assert.equal(c.hum.after, null, "the hum is not found after");
+  assert.ok(c.denoise && c.denoise.learnedFrom, "the noise is learned from a quiet stretch");
+  assert.ok(c.room.after < c.room.before - 6, `room tone ${c.room.before} -> ${c.room.after}`);
+  const level = loud(path.join(out, "voice.wav"));
+  assert.ok(Math.abs(level.integrated + 16) <= 0.3, `loudness ${level.integrated}`);
+  assert.ok(level.truePeak <= -0.95, `true peak ${level.truePeak}`);
+  const info = probe(path.join(out, "voice.wav"));
+  assert.equal(info.audio.sample_rate, "48000");
+  assert.equal(info.audio.channels, 2);
+  for (const name of ["voice.wav", "clean.json", "wave.png", "VOICE.md"]) assert.ok(fs.existsSync(path.join(out, name)), name);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /Notched out the 60 Hz hum/);
+  assert.match(md, /What classic filters cannot remove/);
+  assert.doesNotMatch(md, /—|–/, "no dashes in the report");
+});
+
+test("long pauses are cut to --max-pause, and the silence at the ends to a moment", () => {
+  const spans = [[1.5, 3], [5.5, 7], [7.6, 9.5]];
+  const file = take("pauses.wav", { seconds: 12, spans });
+  const out = path.join(dir, "clean-pauses");
+  const r = run(["clean", file, "--out", out, "--max-pause", "0.8"]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.ok(c.pauses.longestBefore >= 2.3, `longest before ${c.pauses.longestBefore}`);
+  assert.ok(c.pauses.longestAfter <= 0.82, `longest after ${c.pauses.longestAfter}`);
+  // The short pause between the last two stays as it was.
+  assert.ok(c.cuts.every((x) => x.to <= 7.5 || x.from >= 9.4), JSON.stringify(c.cuts));
+  assert.deepEqual(c.cuts.map((x) => x.kind), ["head", "pause", "tail"]);
+  const length = probe(path.join(out, "voice.wav")).duration;
+  assert.ok(Math.abs(length - c.length.after) < 0.01);
+  assert.ok(length < 12 - 4, `length ${length}`);
+});
+
+test("--length fits the take: shorter pauses, then a faster tempo, then silence to the exact length", () => {
+  const file = take("long.wav", { seconds: 12 });
+  const shorter = path.join(dir, "clean-length");
+  const a = run(["clean", file, "--out", shorter, "--length", "8.5"]);
+  assert.equal(a.status, 0, a.stderr);
+  const ca = read(path.join(shorter, "clean.json"));
+  assert.ok(Math.abs(probe(path.join(shorter, "voice.wav")).duration - 8.5) < 0.005);
+  assert.ok(ca.fit.tempo >= 1 && ca.fit.tempo <= 1.1, JSON.stringify(ca.fit));
+  const longer = path.join(dir, "clean-pad");
+  const b = run(["clean", file, "--out", longer, "--length", "15"]);
+  assert.equal(b.status, 0, b.stderr);
+  const cb = read(path.join(longer, "clean.json"));
+  assert.ok(cb.fit.padded > 3, JSON.stringify(cb.fit));
+  assert.ok(Math.abs(probe(path.join(longer, "voice.wav")).duration - 15) < 0.005);
+  const tooShort = path.join(dir, "clean-tooshort");
+  const c = run(["clean", file, "--out", tooShort, "--length", "4"]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /does not fit in 4 s/);
+});
+
+test("fillers in a words file are cut at their edges, and a file without any says so", () => {
+  const file = take("fillers.wav", { seconds: 8, spans: [[0.5, 2], [2.5, 2.9], [3.4, 5.5]] });
+  const words = path.join(dir, "fillers.json");
+  fs.writeFileSync(words, JSON.stringify({ text: "so um then", words: [{ word: "so", start: 0.5, end: 2 }, { word: "um,", start: 2.5, end: 2.9 }, { word: "then", start: 3.4, end: 5.5 }] }));
+  const out = path.join(dir, "clean-fillers");
+  const r = run(["clean", file, "--out", out, "--words", words]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.fillers.found, 1);
+  assert.ok(c.cuts.some((x) => x.kind === "filler" && x.from <= 2.55 && x.to >= 2.85), JSON.stringify(c.cuts));
+  const none = path.join(dir, "nofillers.srt");
+  fs.writeFileSync(none, "1\n00:00:00,500 --> 00:00:05,500\nso then\n");
+  const out2 = path.join(dir, "clean-nofillers");
+  const r2 = run(["clean", file, "--out", out2, "--words", none]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(fs.readFileSync(path.join(out2, "VOICE.md"), "utf8"), /has no um or uh in it/);
+});
+
+test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {
+  const file = take("left.wav", { stereo: "left", rate: 44100, float: true, noise: 0.002 });
+  const out = path.join(dir, "clean-left");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.channels.used, "left");
+  assert.equal(c.channels.sampleRate, 44100);
+  assert.ok(Math.abs(loud(path.join(out, "voice.wav")).integrated + 16) <= 0.3);
+  const inverted = take("inverted.wav", { stereo: "inverted" });
+  const r2 = run(["clean", inverted, "--out", path.join(dir, "clean-inverted")]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(read(path.join(dir, "clean-inverted", "clean.json")).channels.used, "difference");
+});
+
+test("a silent take is refused, and --skip leaves steps out", () => {
+  const silent = path.join(dir, "silent.wav");
+  ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "3", silent]);
+  const r = run(["clean", silent, "--out", path.join(dir, "clean-silent")]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /holds no voice/);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-silent")));
+  const file = take("skip.wav", { hum: 0.01, noise: 0.003 });
+  const out = path.join(dir, "clean-skip");
+  const s = run(["clean", file, "--out", out, "--skip", "hum,pauses"]);
+  assert.equal(s.status, 0, s.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.ok(c.skipped.includes("hum"));
+  assert.equal(c.hum.notched.length, 0);
+  assert.equal(c.cuts.filter((x) => x.kind === "pause").length, 0);
+});
+
+test("a video's sound is cleaned in place: nothing is cut, it stays in step, and the picture is copied", () => {
+  const voice = take("for-video.wav", { seconds: 6, spans: [[0.4, 2.5], [4, 5.6]], hum: 0.01, noise: 0.003 });
+  const film = path.join(dir, "talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=6", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
+  const out = path.join(dir, "clean-video");
+  const r = run(["clean", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.cuts.length, 0);
+  assert.equal(c.video.picture, "copied");
+  const before = probe(film);
+  const after = probe(path.join(out, "clean.mp4"));
+  assert.ok(Math.abs(after.duration - before.duration) < 0.05, `${before.duration} -> ${after.duration}`);
+  assert.equal(after.video.r_frame_rate, "25/1");
+  // In step: the cleaned sound lines up with the original within 2 ms.
+  const a = decode(film);
+  const b = decode(path.join(out, "clean.mp4"));
+  let best = 0;
+  let lag = 0;
+  for (let k = -480; k <= 480; k += 8) {
+    let s = 0;
+    for (let i = 24000; i < 120000; i += 3) if (i + k >= 0 && i + k < b.length) s += a[i] * b[i + k];
+    if (s > best) {
+      best = s;
+      lag = k;
+    }
+  }
+  assert.ok(Math.abs(lag) <= 96, `lag ${lag} samples`);
+  // And the room between the words is quieter than before, at the same loudness.
+  assert.ok(rms(b, 2.9, 3.6) < rms(a, 2.9, 3.6), "the pause is quieter");
+  const refused = run(["clean", film, "--length", "4", "--out", path.join(dir, "clean-video-length")]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /is a video: cutting its sound/);
+});

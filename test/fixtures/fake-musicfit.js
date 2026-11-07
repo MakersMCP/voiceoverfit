@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+"use strict";
+
+// Stands in for musicfit in the tests: takes the same arguments, writes the
+// same files (a quiet 220 Hz tone as the "music", the voice over it), and
+// fails on purpose when FAKE_MUSICFIT_FAIL is set.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const args = process.argv.slice(2);
+const flag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+if (process.env.FAKE_MUSICFIT_FAIL) {
+  process.stderr.write("musicfit: the track is too quiet to fit\n");
+  process.exit(1);
+}
+const out = flag("--out");
+const length = Number(flag("--length"));
+const voice = flag("--voice");
+fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, "args.json"), JSON.stringify(args));
+const tone = ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${length}`];
+let r = spawnSync("ffmpeg", ["-v", "error", "-y", ...tone, "-af", "volume=-30dB", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "fitted.wav")]);
+if (r.status !== 0) process.exit(1);
+r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(out, "fitted.wav"), "-i", voice, "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0:duration=first", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "mix.wav")]);
+if (r.status !== 0) process.exit(1);
+fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps: Number(flag("--fps")), frames: Math.round(length * Number(flag("--fps"))), beats: [], bars: [], hits: [] }));
+fs.writeFileSync(path.join(out, "FIT.md"), "# fake fit\n");
+fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
+process.stderr.write("Reading the track\n");
+process.stdout.write(`Fitted the track to ${length} s\n`);

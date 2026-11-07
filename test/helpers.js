@@ -1,0 +1,94 @@
+"use strict";
+
+// Fixtures made by test/synth.js and ffmpeg in a temporary folder, one per
+// test file, and helpers that read results back with ffmpeg and ffprobe.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const synth = require("./synth");
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voiceoverfit-test-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+
+const CLI = path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit.js");
+
+function run(args, options = {}) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: dir, timeout: 300000, ...options });
+}
+
+function ffmpeg(args) {
+  const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// A speech-like take: spans of speech in a silent, noisy or humming room.
+function take(name, { seconds = 12, spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], seed = 11, noise = 0, hum = 0, base = 50, rate = 48000, peak = 0.5, stereo = null, float = false } = {}) {
+  const file = path.join(dir, name);
+  let x = synth.voice(seconds, spans, { seed, peak, rate });
+  if (noise) synth.addNoise(x, { level: noise, rate });
+  if (hum) synth.addHum(x, { level: hum, base, rate });
+  let channels = [x];
+  if (stereo === "left") channels = [x, new Float32Array(x.length)];
+  else if (stereo === "inverted") channels = [x, x.map((v) => -v)];
+  else if (stereo === "both") channels = [x, x];
+  synth.wav(file, channels, { rate, float });
+  return file;
+}
+
+function probe(file) {
+  const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,sample_rate,channels,r_frame_rate,avg_frame_rate,width,height,duration:stream_side_data=rotation", "-of", "json", file], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const json = JSON.parse(r.stdout);
+  const audio = json.streams.find((s) => s.codec_type === "audio");
+  const video = json.streams.find((s) => s.codec_type === "video");
+  return { duration: Number(json.format.duration), audio, video, rotation: video && video.side_data_list ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) : 0 };
+}
+
+// Integrated loudness and true peak as ffmpeg's meter reads the file.
+function loud(file) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], { encoding: "utf8" });
+  const s = r.stderr.slice(r.stderr.lastIndexOf("Integrated loudness:"));
+  return { integrated: Number(/I:\s*(-?[\d.]+)/.exec(s)[1]), truePeak: Number(/Peak:\s*(-?[\d.]+|-inf)/.exec(s)[1]) };
+}
+
+// The first sound stream as mono floats at 48 kHz.
+function decode(file) {
+  const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 30 });
+  assert.equal(r.status, 0, String(r.stderr));
+  return new Float32Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.length / 4);
+}
+
+// RMS in dBFS of a stretch, in seconds.
+function rms(x, from, to) {
+  const a = Math.round(from * 48000);
+  const b = Math.min(x.length, Math.round(to * 48000));
+  let e = 0;
+  for (let i = a; i < b; i++) e += x[i] * x[i];
+  return 10 * Math.log10(e / Math.max(1, b - a) + 1e-30);
+}
+
+function parseSrt(text) {
+  const t = (s) => {
+    const m = /(\d+):(\d+):(\d+)[,.](\d+)/.exec(s);
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+  };
+  return text
+    .trim()
+    .split(/\n\n+/)
+    .filter((b) => b.includes("-->"))
+    .map((b) => {
+      const lines = b.split("\n");
+      const k = lines.findIndex((l) => l.includes("-->"));
+      const [a, z] = lines[k].split("-->");
+      return { start: t(a), end: t(z), text: lines.slice(k + 1).join("\n") };
+    });
+}
+
+function read(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+module.exports = { dir, CLI, run, ffmpeg, take, probe, loud, decode, rms, parseSrt, read };

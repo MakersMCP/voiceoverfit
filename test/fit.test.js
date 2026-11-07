@@ -1,0 +1,209 @@
+"use strict";
+
+// Fitting lines to a video: one take split at its pauses, one file per
+// line, easyscreenshotkit's steps.json with notes, launch-film's timeline,
+// lines too long for their room, the mix under a 29.97 fps rotated video,
+// the hand-off to musicfit, and word times.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { dir, run, take, ffmpeg, probe, loud, decode, rms, parseSrt, read } = require("./helpers");
+
+const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
+
+// Three lines: the first with a pause inside it, after a comma.
+const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
+const SCRIPT = "Open the board, then pick a card.\nDrag it to done.\nThat is the whole loop.\n";
+
+test("one take is split at the pauses that match the script, and each line lands on its cue", () => {
+  const file = take("three.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-seconds");
+  const r = run([file, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.lines.length, 3);
+  assert.equal(c.length, 12);
+  // The split found the line ends at 2.8 s and 5.0 s in the take.
+  assert.ok(Math.abs(c.lines[0].source.to - 2.95) < 0.1, JSON.stringify(c.lines[0].source));
+  assert.ok(Math.abs(c.lines[1].source.from - 3.52) < 0.1, JSON.stringify(c.lines[1].source));
+  for (const [i, cue] of [0, 4, 8].entries()) {
+    const l = c.lines[i];
+    assert.equal(l.cueTime, cue);
+    assert.ok(Math.abs(l.start - (cue + 0.2)) < 0.03, `line ${i + 1} starts at ${l.start}`);
+    assert.equal(l.fit, "fits");
+    assert.equal(l.startFrame, Math.round(l.start * 30));
+  }
+  assert.ok(c.lines[0].end <= 4 - 0.3 + 0.01);
+  // voice.wav is the timeline: 12 s, and quiet before the first line.
+  const info = probe(path.join(out, "voice.wav"));
+  assert.ok(Math.abs(info.duration - 12) < 0.005);
+  const x = decode(path.join(out, "voice.wav"));
+  assert.ok(rms(x, 0, 0.15) < -70, "silence before the first line");
+  assert.ok(rms(x, c.lines[1].start + 0.1, c.lines[1].end - 0.1) > -30, "the second line is heard where cues.json says");
+  assert.ok(Math.abs(loud(path.join(out, "voice.wav")).integrated + 16) <= 0.3);
+  // Captions from the script, each inside its line's time.
+  const caps = parseSrt(fs.readFileSync(path.join(out, "captions.srt"), "utf8"));
+  assert.equal(caps.map((k) => k.text.replace(/\n/g, " ")).join(" "), "Open the board, then pick a card. Drag it to done. That is the whole loop.");
+  for (const k of caps) {
+    const line = c.lines.find((l) => k.start >= l.start - 0.01 && k.start < l.end);
+    assert.ok(line, `caption at ${k.start} is in a line`);
+    assert.ok(k.end <= line.end + 0.81, `caption ends at ${k.end}`);
+  }
+  assert.match(fs.readFileSync(path.join(out, "captions.vtt"), "utf8"), /^WEBVTT\n\n00:00:00\.2\d\d --> /);
+  const phrases = read(path.join(out, "phrases.json"));
+  assert.ok(phrases.phrases[0].words.length >= 4);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /## Where each line landed/);
+});
+
+test("a line too long for its room has its pauses tightened, then plays faster, or is flagged", () => {
+  const file = take("tight.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-tight");
+  const r = run([file, "--cues", "0,2,4.3", "--script", SCRIPT, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const first = c.lines[0];
+  assert.ok(first.tightened > 0.1, JSON.stringify(first));
+  assert.ok(first.speed > 1 && first.speed <= 1.1, JSON.stringify(first));
+  assert.equal(first.fit, "faster");
+  assert.equal(first.start, 0);
+  assert.ok(first.end <= 2 - 0.1 + 0.01, `ends at ${first.end}`);
+  const over = path.join(dir, "fit-over");
+  const o = run([file, "--cues", "0,1.2,4.3", "--script", SCRIPT, "--out", over]);
+  assert.equal(o.status, 0, o.stderr);
+  const co = read(path.join(over, "cues.json"));
+  assert.equal(co.lines[0].fit, "over");
+  assert.ok(co.lines[0].over > 0.2);
+  assert.ok(co.lines[1].pushed > 0, "the next line moves along");
+  assert.ok(co.lines[1].start >= co.lines[0].end + 0.14);
+  assert.match(co.warnings.join(" "), /Line 1 needs .* runs .* over/);
+  assert.match(o.stdout, /runs .* over/);
+});
+
+test("steps.json with notes gives the script, and the mix goes under a 29.97 fps rotated video", () => {
+  const voice = take("demo-take.wav", { seconds: 8, spans: SPANS });
+  const plain = path.join(dir, "demo-plain.mp4");
+  const film = path.join(dir, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=30000/1001:duration=9", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", plain]);
+  ffmpeg(["-display_rotation", "90", "-i", plain, "-c", "copy", film]);
+  const steps = {
+    version: 1,
+    kind: "demo",
+    tool: "easyscreenshotkit 0.1.1",
+    video: { file: "demo.mp4", width: 320, height: 180, fps: 30, frames: 270, duration: 9 },
+    pages: [{ n: 1, url: "https://example.com/", start: 0, end: 9 }],
+    steps: [
+      { n: 1, action: "visit", label: "Open example.com", start: 0, end: 0 },
+      { n: 2, action: "wait", label: "Wait 1 s", note: "Open the board, then pick a card.", start: 0.001, end: 1 },
+      { n: 3, action: "click", label: "Click Done", note: "Drag it to **done**.", start: 3.5, end: 4.2 },
+      { n: 4, action: "scroll", label: "Scroll down", start: 5, end: 5.5 },
+      { n: 5, action: "wait", label: "Wait 2 s", note: "That is the whole loop.", start: 6.5, end: 9 },
+    ],
+  };
+  fs.writeFileSync(path.join(dir, "steps.json"), JSON.stringify(steps));
+  const out = path.join(dir, "fit-demo");
+  const r = run([voice, "--cues", path.join(dir, "steps.json"), "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.source.script, "the step notes");
+  assert.deepEqual(c.lines.map((l) => l.cue), [2, 3, 5]);
+  assert.equal(c.source.videoFile, "demo.mp4");
+  assert.ok(Math.abs(c.fps - 29.97) < 0.01);
+  assert.equal(c.lines[2].startFrame, Math.round(c.lines[2].start * c.fps));
+  const before = probe(film);
+  const mix = probe(path.join(out, "mix.mp4"));
+  assert.ok(Math.abs(mix.duration - before.duration) < 0.05, `${before.duration} -> ${mix.duration}`);
+  assert.equal(mix.video.r_frame_rate, "30000/1001");
+  assert.equal(mix.rotation, before.rotation);
+  assert.ok(Math.abs(loud(path.join(out, "mix.wav")).integrated + 16) <= 0.5);
+  // The video's own tone dips under the voice.
+  const m = decode(path.join(out, "mix.wav"));
+  const v = decode(path.join(out, "voice.wav"));
+  const toneOnly = rms(m, 2.6, 3.4);
+  assert.ok(rms(v, 2.6, 3.4) < -70 && toneOnly > -40, "the tone plays where nobody speaks");
+  const caps = parseSrt(fs.readFileSync(path.join(out, "captions.srt"), "utf8"));
+  assert.ok(caps.some((k) => k.text === "Drag it to done."), "Markdown is taken out of the notes");
+});
+
+test("launch-film's timeline places lines on its clips, and [n] skips a clip", () => {
+  const voice = take("film-take.wav", { seconds: 8, spans: SPANS });
+  const timeline = path.join(dir, "film.timeline.json");
+  fs.writeFileSync(timeline, JSON.stringify({ film: "film.json", seconds: 16, look: "launch", clips: [{ index: 1, kind: "scene", type: "opener", start: 0, seconds: 4 }, { index: 2, kind: "screen", start: 4, seconds: 4 }, { index: 3, kind: "scene", type: "headline", start: 8, seconds: 4 }, { index: 4, kind: "logo", start: 12, seconds: 4 }] }));
+  const out = path.join(dir, "fit-film");
+  const r = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.deepEqual(c.lines.map((l) => l.cue), [1, 3, 4]);
+  assert.equal(c.length, 16);
+  assert.equal(c.mix, null, "no video next to the timeline, so no mix");
+  assert.ok(Math.abs(c.lines[1].start - 8.2) < 0.03);
+  const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /goes with clip 7, and film\.timeline\.json has no clip 7/);
+});
+
+test("a folder of line files is read in name order, each brought to the same loudness", () => {
+  const folder = path.join(dir, "lines");
+  fs.mkdirSync(folder, { recursive: true });
+  take(path.join("lines", "1.wav"), { seconds: 2.5, spans: [[0.3, 2.1]], peak: 0.5, seed: 1 });
+  take(path.join("lines", "2.wav"), { seconds: 2, spans: [[0.2, 1.6]], peak: 0.08, seed: 2 });
+  take(path.join("lines", "10.wav"), { seconds: 2, spans: [[0.2, 1.5]], peak: 0.3, seed: 3, rate: 44100 });
+  const out = path.join(dir, "fit-folder");
+  const r = run([folder, "--cues", "0,3,6", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.deepEqual(c.lines.map((l) => l.source.file), ["1.wav", "2.wav", "10.wav"]);
+  assert.equal(c.captions, null, "no script, no captions");
+  assert.ok(!fs.existsSync(path.join(out, "captions.srt")));
+  const x = decode(path.join(out, "voice.wav"));
+  const levels = c.lines.map((l) => rms(x, l.start, l.end));
+  assert.ok(Math.max(...levels) - Math.min(...levels) < 3, `levels ${levels.map((v) => v.toFixed(1))}`);
+  const wrong = run([path.join(folder, "1.wav"), path.join(folder, "2.wav"), "--cues", "0,3,6", "--out", path.join(dir, "fit-wrong")]);
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
+});
+
+test("the music goes through musicfit with the voice, and a musicfit that fails leaves nothing behind", () => {
+  const voice = take("music-take.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-music");
+  const track = path.join(dir, "track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const r = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--hit", "9", "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.music.dir, "music");
+  const args = read(path.join(out, "music", "args.json"));
+  assert.equal(args[args.indexOf("--length") + 1], "12.000");
+  assert.equal(args[args.indexOf("--hit") + 1], "9.000");
+  assert.equal(path.basename(args[args.indexOf("--voice") + 1]), "voice.wav");
+  assert.ok(fs.existsSync(path.join(out, "mix.wav")));
+  assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 12) < 0.01);
+  const failed = path.join(dir, "fit-music-failed");
+  const f = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", failed], { env: { ...process.env, FAKE_MUSICFIT_FAIL: "1" } });
+  assert.equal(f.status, 1);
+  assert.match(f.stderr, /musicfit failed: the track is too quiet to fit/);
+  assert.ok(!fs.existsSync(failed), "no half-written folder");
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
+});
+
+test("word times split a take whose lines run together, and a cue past the video's end is refused", () => {
+  // Two lines with no pause between them.
+  const file = take("joined.wav", { seconds: 6, spans: [[0.5, 4.5]], seed: 5 });
+  const words = path.join(dir, "joined.json");
+  fs.writeFileSync(words, JSON.stringify({ segments: [{ start: 0.5, end: 4.5, text: "one two three four five six", words: [["one", 0.5, 1.1], ["two", 1.1, 1.8], ["three", 1.8, 2.5], ["four", 2.5, 3.2], ["five", 3.2, 3.9], ["six", 3.9, 4.5]].map(([word, start, end]) => ({ word, start, end })) }] }));
+  const without = run([file, "--cues", "0,5", "--script", "One two three.\nFour five six.", "--out", path.join(dir, "fit-joined")]);
+  assert.equal(without.status, 0, without.stderr);
+  assert.match(read(path.join(dir, "fit-joined", "cues.json")).notes.join(" "), /a gap of only 0\.\d+ s in the take/);
+  const out = path.join(dir, "fit-words");
+  const r = run([file, "--cues", "0,5", "--script", "One two three.\nFour five six.", "--words", words, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.source.split, "words");
+  assert.ok(Math.abs(c.lines[1].source.from - 2.42) < 0.12, JSON.stringify(c.lines[1].source));
+  const film = path.join(dir, "short.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const past = run([file, "--cues", "0,4", "--video", film, "--out", path.join(dir, "fit-past")]);
+  assert.equal(past.status, 1);
+  assert.match(past.stderr, /Cue 2 starts at 4 s, past the end of the video \(3 s\)/);
+});
