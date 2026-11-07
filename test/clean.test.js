@@ -357,3 +357,24 @@ test("a take past two minutes goes through the work folder at each step, so clea
   assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);
   assert.ok(Math.abs(probe(path.join(dir, "clean-four", "voice.wav")).duration - 200) < 0.01);
 });
+
+test("clean's words: the room in dBFS or as digital silence, \"to fit\" only when --length shortened the pauses, and no late start for a codec's few milliseconds of priming", () => {
+  const file = take("words-take.wav", { seconds: 12, spans: [[0.5, 2.6], [5.3, 7.8], [8.6, 10.1]], noise: 0.004 });
+  const longer = run(["clean", file, "--length", "20", "--out", path.join(dir, "clean-words-longer")]);
+  assert.equal(longer.status, 0, longer.stderr);
+  const md = fs.readFileSync(path.join(dir, "clean-words-longer", "VOICE.md"), "utf8");
+  assert.match(md, /Shortened 1 pause to 1 s, keeping half/);
+  assert.doesNotMatch(md, /to fit/);
+  assert.match(longer.stdout, /Room    -\d+ dBFS to -\d+ dBFS at the new loudness/);
+  const shorter = run(["clean", file, "--length", "7", "--out", path.join(dir, "clean-words-shorter")]);
+  assert.equal(shorter.status, 0, shorter.stderr);
+  assert.match(fs.readFileSync(path.join(dir, "clean-words-shorter", "VOICE.md"), "utf8"), /Shortened \d pauses? to 0\.\d+ s, to fit 7\.00 s/);
+  const quiet = take("words-silent-room.wav");
+  assert.match(run(["clean", quiet, "--out", path.join(dir, "clean-words-silent")]).stdout, /Room    digital silence, before and after/);
+  // Opus in Matroska starts 7 ms before the picture, by its priming.
+  const mkv = path.join(dir, "opus.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", file, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-shortest", mkv]);
+  const opus = run(["clean", mkv, "--out", path.join(dir, "clean-opus")]);
+  assert.equal(opus.status, 0, opus.stderr);
+  assert.doesNotMatch(opus.stdout + fs.readFileSync(path.join(dir, "clean-opus", "VOICE.md"), "utf8"), /starts 0\.0\d s after the picture/);
+});

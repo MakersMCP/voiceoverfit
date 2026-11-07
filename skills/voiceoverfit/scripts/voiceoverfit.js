@@ -389,7 +389,8 @@ function cleanSummary({ dir, result: c, folder }) {
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  if (c.room.before !== null) lines.push(`  Room    ${c.room.before} to ${c.room.after} dBFS at the new loudness`);
+  const { dbfs } = require("./lib/report");
+  if (c.room.before !== null) lines.push(c.room.before <= -100 && c.room.after <= -100 ? "  Room    digital silence, before and after" : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) lines.push(`  Video   clean.mp4, its picture ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}${c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : ""}`);
@@ -403,7 +404,7 @@ function cleanSummary({ dir, result: c, folder }) {
 
 function checkSummary({ dir, result: r, folder }) {
   const lines = [`${r.pass ? "PASS" : "FAIL"} ${r.file}${r.warnings.length ? `, ${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}` : ""}`];
-  for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.found}${c.expected && c.status !== "info" ? ` (asked for ${c.expected})` : ""}`);
+  for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.expected && c.status !== "info" ? `${String(c.found).replace(/\.$/, "")} (asked for ${c.expected})` : c.found}`);
   lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/CHECK.md for every check.`);
   return lines.join("\n");

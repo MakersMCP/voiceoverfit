@@ -58,7 +58,8 @@ function cleanMarkdown(c) {
   if (c.channels.used !== "mono" && c.channels.used !== "both") steps.unshift(`Used ${c.channels.used === "difference" ? "the two channels with one turned over" : `the ${c.channels.used} channel alone`}.`);
   const pauses = c.cuts.filter((x) => x.kind === "pause");
   const ends = c.cuts.filter((x) => x.kind === "head" || x.kind === "tail");
-  if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.tempo ? "fit" : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
+  // To fit --length only when it brought them under --max-pause.
+  if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.pauses !== null && c.fit.pauses !== undefined ? `${sec(c.fit.pauses)}, to fit ${sec(c.fit.asked)}` : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
   if (ends.length) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
   if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => f.text.toLowerCase()))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
   if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);

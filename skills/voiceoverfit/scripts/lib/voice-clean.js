@@ -150,10 +150,15 @@ async function cleanVoice(input, options) {
     let fillers = [];
     let tempoFactor = 1;
     let padded = 0;
+    // What --length brought the pauses down to, under --max-pause.
+    let fitPauses = null;
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
-    const late = isVideo && a.info.audio.offset > 0.005 ? a.info.audio.offset : 0;
+    // A start a few milliseconds late is a codec's priming (Opus in WebM or
+    // MKV skips 7 ms), not worth a note: one frame of the picture is, or 20 ms.
+    const frame = info.video && info.video.fps > 0 ? 1 / info.video.fps : 0.04;
+    const late = isVideo && a.info.audio.offset >= Math.max(0.02, frame) - 1e-6 ? a.info.audio.offset : 0;
     const gaps = isVideo ? a.scan.gaps.filter((g) => g.from > 0) : [];
     if (late) notes.push(`The sound starts ${r2(late)} s after the picture, so voice.wav starts with ${r2(late)} s of silence and lines up with it.`);
     if (gaps.length) notes.push(`The sound has ${gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((s, g) => s + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`}, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.`);
@@ -183,6 +188,7 @@ async function cleanVoice(input, options) {
         const kept = joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
         const t = tighten(kept, length - options.length, { floor: 0.25 });
         if (t.removed > 0) {
+          fitPauses = t.level;
           cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.level, head: 0.15, tail: 0.25 }), ...fillers]);
           length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
         }
@@ -302,7 +308,7 @@ async function cleanVoice(input, options) {
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
-      fit: options.length !== undefined ? { asked: options.length, tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
+      fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
       warnings,
       notes,

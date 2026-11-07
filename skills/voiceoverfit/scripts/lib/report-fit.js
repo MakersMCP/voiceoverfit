@@ -80,7 +80,11 @@ function fitMarkdown(c) {
   steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
   if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
-  steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then ${c.settings.pauses === "kept" ? "it keeps its pauses (--skip pauses) and" : "its pauses are tightened (to 0.15 s at the least), then it"} is played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %.`);
+  // --max-speed 1 plays no line faster, and --skip pauses tightens none.
+  const kept = c.settings.pauses === "kept";
+  const faster = c.settings.maxSpeed > 1.0005 ? `played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %` : null;
+  const then = kept ? (faster ? `it keeps its pauses (--skip pauses) and is ${faster}` : "it keeps its pauses (--skip pauses) and its speed (--max-speed 1)") : faster ? `its pauses are tightened (to 0.15 s at the least), then it is ${faster}` : "its pauses are tightened (to 0.15 s at the least), and it keeps its speed (--max-speed 1)";
+  steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then ${then}.`);
   steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
   if (c.music) steps.push(`Ran ${c.music.command} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));

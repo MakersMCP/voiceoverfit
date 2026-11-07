@@ -729,3 +729,16 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   assert.ok(Math.abs(m.integrated + 10) <= 1.5, `mix.mp4 at ${m.integrated} LUFS`);
   assert.match(fs.readFileSync(path.join(loudOut, "VOICE.md"), "utf8"), /Its sound is \d\.\d dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP/);
 });
+
+test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summary reads as a sentence", () => {
+  const file = take("still-speed.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-still-speed");
+  const r = run([file, "--cues", "0,2.3,4.6", "--script", SCRIPT, "--skip", "pauses", "--max-speed", "1", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /then it keeps its pauses \(--skip pauses\) and its speed \(--max-speed 1\)\./);
+  assert.doesNotMatch(md, /up to 0 %/);
+  const left = take("summary-left.wav", { stereo: "left" });
+  const c = run(["check", left, "--out", path.join(dir, "check-summary-left")]);
+  assert.match(c.stdout, /warn  channels: Only the left channel carries the voice \(the right one is \d+ dB quieter\) \(asked for the voice on both channels\)\n/);
+});
