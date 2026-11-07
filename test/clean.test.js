@@ -344,18 +344,39 @@ test("a take shorter than 0.4 s, too short for an integrated loudness, is levele
   assert.ok(rms(after, 0, 0.35) > rms(before, 0, 0.35) + 3, `${rms(before, 0, 0.35)} -> ${rms(after, 0, 0.35)}`);
 });
 
-test("a take past two minutes goes through the work folder at each step, so clean never holds it whole", () => {
-  const { spawnSync } = require("node:child_process");
+test("a take past two minutes goes through the work folder at each step, so clean never holds it whole, and each step's file goes once the next is written", async () => {
+  const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
   const file = take("four-minutes.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]), noise: 0.004 });
   const preload = path.join(__dirname, "fixtures", "maxrss.js");
-  // Cut, sped up and leveled: each step a copy of the take, were it held.
-  const r = spawnSync(process.execPath, ["--require", preload, CLI, "clean", file, "--length", "200", "--out", path.join(dir, "clean-four")], { cwd: dir, encoding: "utf8", timeout: 300000 });
-  assert.equal(r.status, 0, r.stderr);
-  const kb = Number(/maxrss (\d+)/.exec(r.stderr)[1]);
+  // Cut, sped up, trimmed and leveled: each step a copy of the take, were
+  // it held, or were the steps' files all kept.
+  const parent = path.join(dir, "four");
+  fs.mkdirSync(parent, { recursive: true });
+  const child = spawn(process.execPath, ["--require", preload, CLI, "clean", file, "--length", "175", "--max-speed", "1.05", "--out", path.join(parent, "clean-four")], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  // The most raw step files on the disk at once.
+  let most = 0;
+  const poll = setInterval(() => {
+    let n = 0;
+    try {
+      for (const w of fs.readdirSync(parent).filter((e) => e.startsWith(".voiceoverfit-"))) n += fs.readdirSync(path.join(parent, w, ".work")).filter((f) => f.endsWith(".f32")).length;
+    } catch {
+      // Between steps, or done.
+    }
+    most = Math.max(most, n);
+  }, 25);
+  const code = await new Promise((resolve) => child.on("exit", resolve));
+  clearInterval(poll);
+  assert.equal(code, 0, stderr);
+  const kb = Number(/maxrss (\d+)/.exec(stderr)[1]);
   // Held whole it took about 380 MB; through the work folder about 120.
   assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);
-  assert.ok(Math.abs(probe(path.join(dir, "clean-four", "voice.wav")).duration - 200) < 0.01);
+  assert.ok(Math.abs(probe(path.join(parent, "clean-four", "voice.wav")).duration - 175) < 0.01);
+  const c = read(path.join(parent, "clean-four", "clean.json"));
+  assert.ok(c.fit.tempo > 1 && c.cuts.length && c.length.after < 175.01, JSON.stringify(c.fit));
+  assert.ok(most >= 1 && most <= 2, `${most} step files at once`);
 });
 
 test("clean's words: the room in dBFS or as digital silence, \"to fit\" only when --length shortened the pauses, and no late start for a codec's few milliseconds of priming", () => {

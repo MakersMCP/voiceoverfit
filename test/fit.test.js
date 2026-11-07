@@ -564,7 +564,7 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
   assert.equal(read(path.join(dir, "fit-narrated-kept", "cues.json")).videoSound.duck, 10);
 });
 
-test("a video's own sound is read only as far as the timeline goes, and a long timeline is mixed in the work folder", () => {
+test("a video's own sound is read only as far as the timeline goes, and a long timeline is mixed in the work folder, each raw file going once the next is made from it", async () => {
   const voice = take("long-mix-take.wav", { seconds: 8, spans: SPANS });
   // A 12 s picture with 600 s of sound.
   const longSound = path.join(dir, "short-picture-long-sound.mkv");
@@ -590,9 +590,28 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   // 130 s of picture and sound: the bed and the mix go through the work folder.
   const film = path.join(dir, "long-mix.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=130", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=130", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", film]);
-  const out = path.join(dir, "fit-long-mix");
-  const long = run([voice, "--cues", "0,60,120", "--script", SCRIPT, "--video", film, "--out", out]);
-  assert.equal(long.status, 0, long.stderr);
+  const parent = path.join(dir, "long-mix");
+  fs.mkdirSync(parent, { recursive: true });
+  const out = path.join(parent, "fit-long-mix");
+  const child = require("node:child_process").spawn(process.execPath, [CLI, voice, "--cues", "0,60,120", "--script", SCRIPT, "--video", film, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  child.stderr.on("data", (d) => (said += d));
+  // The most raw files in the work folder at once: the voice's goes once
+  // it is read back, the bed's once the mix is made from it.
+  let most = 0;
+  const poll = setInterval(() => {
+    let n = 0;
+    try {
+      for (const w of fs.readdirSync(parent).filter((e) => e.startsWith(".voiceoverfit-"))) n += fs.readdirSync(path.join(parent, w, ".work")).filter((f) => f.endsWith(".f32")).length;
+    } catch {
+      // Not made yet, or gone.
+    }
+    most = Math.max(most, n);
+  }, 25);
+  const code = await new Promise((resolve) => child.on("exit", resolve));
+  clearInterval(poll);
+  assert.equal(code, 0, said);
+  assert.ok(most >= 1 && most <= 2, `${most} raw files at once`);
   const cl = read(path.join(out, "cues.json"));
   assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 130) < 0.01);
   assert.ok(Math.abs(loud(path.join(out, "mix.wav")).integrated + 16) <= 0.5);

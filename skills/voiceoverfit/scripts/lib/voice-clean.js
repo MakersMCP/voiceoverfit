@@ -145,6 +145,20 @@ async function cleanVoice(input, options) {
     // file has none; those frames are not the room.
     const absent = a.absent;
     const sp = speech(cleaned.levels, { absent });
+    // The room tone after, measured as before (and as check measures it) in
+    // the same quiet stretches of the cleaned take, before anything is cut;
+    // it is brought to the new loudness once that is set.
+    let roomFloor = null;
+    if (a.roomKnown && a.runs.length) {
+      const h = await hum(cleaned.raw, null, a.runs, a.duration);
+      roomFloor = Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
+    } else if (a.roomKnown) roomFloor = sp.room;
+    // Each step's sound in the work folder goes once the next one is
+    // written, so a long take is on the disk at most twice over.
+    const next = (made, from) => {
+      if (from && from.file && made !== from && made.file !== from.file) fs.rmSync(from.file, { force: true });
+      return made;
+    };
     const notes = [...st.notes];
     const warnings = [];
     if (a.map.note) notes.push(a.map.note);
@@ -207,11 +221,11 @@ async function cleanVoice(input, options) {
     let raw = cleaned.raw;
     if (cuts.length) {
       log(`Cutting ${cuts.length} ${cuts.length === 1 ? "stretch" : "stretches"} (${r2(cuts.reduce((s, c) => s + c.to - c.from, 0))} s)`);
-      raw = await collect(applyCuts(raw, cuts), new Sink({ file: long ? out.tempFile("cut.f32") : null }));
+      raw = next(await collect(applyCuts(raw, cuts), new Sink({ file: long ? out.tempFile("cut.f32") : null })), raw);
     }
     if (tempoFactor > 1.0005) {
       log(`Tempo up ${((tempoFactor - 1) * 100).toFixed(1)} %`);
-      raw = await tempo(raw, tempoFactor, { file: long ? out.tempFile("tempo.f32") : null });
+      raw = next(await tempo(raw, tempoFactor, { file: long ? out.tempFile("tempo.f32") : null }), raw);
     }
     if (options.length !== undefined) {
       const want = Math.round(options.length * RATE);
@@ -221,7 +235,7 @@ async function cleanVoice(input, options) {
         const sink = new Sink({ file: long ? out.tempFile("padded.f32") : null });
         for await (const chunk of raw.chunks()) sink.write(chunk);
         sink.write(new Float32Array(want - have));
-        raw = sink.close();
+        raw = next(sink.close(), raw);
       } else if (have > want + RATE * 0.005) {
         // Over by what could not be fitted: the end is cut with a short fade.
         const sink = new Sink({ file: long ? out.tempFile("trimmed.f32") : null });
@@ -238,13 +252,13 @@ async function cleanVoice(input, options) {
           at += chunk.length;
           if (at >= want) break;
         }
-        raw = sink.close();
+        raw = next(sink.close(), raw);
         warnings.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2((have - want) / RATE)} s are missing.`);
       }
     }
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
-    raw = level.raw;
+    raw = next(level.raw, raw);
     // A video's sound stays on its timeline; the mark tells check so,
     // wherever the file is copied. A track that sat on a timeline already
     // (a fit's voice.wav, the sound clean took from a video) keeps its mark
@@ -267,15 +281,8 @@ async function cleanVoice(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1 });
     }
-    // The room tone after, measured as before (and as check measures it) in
-    // the same quiet stretches of the cleaned take, at the level it was
-    // brought to.
-    let roomAfter = null;
-    if (a.roomKnown && a.runs.length) {
-      const h = await hum(cleaned.raw, null, a.runs, a.duration);
-      const floor = h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room;
-      roomAfter = Math.max(-120, floor) + level.gain;
-    } else if (a.roomKnown) roomAfter = sp.room + level.gain;
+    // The room tone after, at the level it was brought to.
+    const roomAfter = roomFloor === null ? null : roomFloor + level.gain;
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
     const roomBefore = a.roomKnown ? (Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise + level.gain) : null;

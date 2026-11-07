@@ -333,9 +333,11 @@ async function fitVoice(inputs, options) {
     // held twice; the mix likewise.
     const onDisk = seconds > 120;
     const level = await normalize(new Raw({ data: voice }), { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("voice.f32") : null });
-    // The voice as laid goes before the leveled one is read back.
+    // The voice as laid goes before the leveled one is read back, and the
+    // leveled one's file once it is.
     voice = null;
     const voiceOut = await level.raw.all();
+    if (level.raw.file) fs.rmSync(level.raw.file, { force: true });
     // The mark that tells check, wherever the file is copied, that its gaps
     // are where the lines were placed.
     const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}`;
@@ -395,6 +397,8 @@ async function fitVoice(inputs, options) {
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
       const mixed = await normalize(bed, { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("mix.f32") : null });
+      // The bed's file goes once the mix is made from it.
+      if (bed.file && mixed.raw !== bed && mixed.raw.file !== bed.file) fs.rmSync(bed.file, { force: true });
       bed = null;
       const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? [`${path.basename(videoFile)}'s own sound`] : [])];
       const mark = `voiceoverfit fit: ${beds.length ? `the voice over ${beds.join(" and ")}` : "the voice alone"}, ${on}`;
