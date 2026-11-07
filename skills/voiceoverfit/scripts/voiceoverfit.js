@@ -156,7 +156,8 @@ function parse(argv) {
     const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
     if (arg === "-h" || arg === "--help") flags.help = true;
     else if (arg === "-v" || arg === "--version") flags.version = true;
-    else if (SWITCHES[arg]) {
+    // Its own names only: a file called constructor or __proto__ is a file.
+    else if (Object.hasOwn(SWITCHES, arg)) {
       flags[SWITCHES[arg]] = true;
       given.push(arg);
     } else if (VALUED.has(name)) {

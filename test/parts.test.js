@@ -486,3 +486,15 @@ test("a recording clipped all the way through is held as one clipped place, not 
   // A run kept for each of the 1.2 million half waves took over 60 MB more.
   assert.ok(grown < 40e6, `${Math.round(grown / 1e6)} MB`);
 });
+
+test("a --musicfit command that runs musicfit's script with node is taken as a command", () => {
+  const { commands } = require(path.join(lib, "musicfit"));
+  const script = path.join(dir, "mf tools", "musicfit.js");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, "");
+  assert.deepEqual(commands("node /opt/musicfit/skills/musicfit/scripts/musicfit.js"), [["node", "/opt/musicfit/skills/musicfit/scripts/musicfit.js"]]);
+  assert.deepEqual(commands("node --no-warnings /opt/musicfit.js"), [["node", "--no-warnings", "/opt/musicfit.js"]]);
+  // A script's own path, spaces and all, is still one argument.
+  assert.deepEqual(commands(script), [[process.execPath, script]]);
+  assert.throws(() => commands("/nope/musicfit.js"), /no such file/);
+});

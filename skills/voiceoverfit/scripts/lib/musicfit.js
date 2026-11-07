@@ -60,15 +60,16 @@ function program(name) {
 }
 
 // The command to run, as [program, ...arguments]. A value that names a
-// file is one argument, spaces and all; a .js file runs with this node.
-// What is not there is told now, before any work, by the name the value
-// came from.
+// file is one argument, spaces and all; a .js file runs with this node. A
+// value with spaces that names no file is a command, like "node
+// /opt/musicfit/scripts/musicfit.js". What is not there is told now,
+// before any work, by the name the value came from.
 function commands(given = "") {
   const from = given ? "--musicfit" : "VOICEOVERFIT_MUSICFIT";
   const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
   if (raw) {
     const asFile = fs.existsSync(raw) && fs.statSync(raw).isFile();
-    if (SCRIPT.test(raw)) {
+    if (SCRIPT.test(raw) && (asFile || !/\s/.test(raw))) {
       if (!asFile) throw new ArgumentError(`${from} ${raw}: no such file`);
       return [[process.execPath, path.resolve(raw)]];
     }

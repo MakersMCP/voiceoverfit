@@ -656,3 +656,31 @@ test("a run stopped while it reads, before its work folder is made, stops its ff
   }
   assert.deepEqual(left, []);
 });
+
+test("a voice file named like a property every object has is a file, not an option", () => {
+  for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+    assert.deepEqual(parse(["check", name]).inputs, [name], name);
+    assert.deepEqual(parse([name, "--cues", "0"]).inputs, [name], name);
+  }
+  fs.copyFileSync(take("prop-take.wav"), path.join(dir, "constructor"));
+  const r = run(["check", "constructor", "--out", path.join(dir, "check-constructor")]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.match(r.stdout, /^(PASS|FAIL) constructor/);
+});
+
+test("on a disk that keeps letter case, a file in music/ whose name differs from one of musicfit's only in case is the user's, also where the platform as a rule ignores case", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("case-take.wav");
+  const track = path.join(dir, "case-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const out = path.join(dir, "case-fit");
+  const darwin = ["--require", path.join(__dirname, "fixtures", "darwin.js")];
+  const fit = () => spawnSync(process.execPath, [...darwin, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(fit().status, 0);
+  fs.writeFileSync(path.join(out, "music", "Mix.wav"), "mine\n");
+  const again = fit();
+  assert.equal(again.status, 2, again.stdout + again.stderr);
+  assert.match(again.stderr, /music is not musicfit's: it holds Mix\.wav, which musicfit does not write/);
+  assert.equal(fs.readFileSync(path.join(out, "music", "Mix.wav"), "utf8"), "mine\n");
+});

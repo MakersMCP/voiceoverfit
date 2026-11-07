@@ -142,11 +142,22 @@ function listed(kind, r) {
 
 const WHO = { fit: "a fit", clean: "voiceoverfit clean", check: "voiceoverfit check" };
 
+// Whether `entry` in `folder` is the file musicfit writes as `name`: that
+// very name, or other letters for it on a disk that ignores letter case,
+// where both names reach one file. On a disk that keeps case, Mix.wav next
+// to musicfit's mix.wav is a file of its own, and not musicfit's.
+function sameName(folder, entry, name) {
+  if (entry === name) return true;
+  if (entry.toLowerCase() !== name.toLowerCase()) return false;
+  const id = identity(path.join(folder, entry));
+  return id !== null && id === identity(path.join(folder, name));
+}
+const musicfits = (folder, entry) => MUSICFIT.some((name) => sameName(folder, entry, name));
+
 // musicfit's own files in a music folder, by name.
 function musicfitEntries(folder) {
-  const known = new Set(MUSICFIT.map(fold));
   return fs.readdirSync(folder).filter((e) => {
-    if (!known.has(fold(e))) return false;
+    if (!musicfits(folder, e)) return false;
     const s = lstat(path.join(folder, e));
     return Boolean(s) && !s.isDirectory();
   });
@@ -156,11 +167,10 @@ function musicfitEntries(folder) {
 function musicOwner(folder) {
   const entries = fs.readdirSync(folder).filter((e) => !CLUTTER.has(e.toLowerCase()));
   if (!entries.length) return null;
-  const known = new Set(MUSICFIT.map(fold));
-  const others = entries.filter((e) => !known.has(fold(e)));
+  const others = entries.filter((e) => !musicfits(folder, e));
   const named = others.length <= 3 ? others : [...others.slice(0, 3), `${others.length - 3} more`];
   if (others.length) return `it holds ${and(named)}, which musicfit does not write`;
-  const cues = entries.find((e) => fold(e) === fold("cues.json"));
+  const cues = entries.find((e) => sameName(folder, e, "cues.json"));
   const json = cues ? readJson(path.join(folder, cues)) : null;
   if (!json || !json.musicfit) return "its files were not written by musicfit (it has no cues.json from musicfit)";
   return null;
