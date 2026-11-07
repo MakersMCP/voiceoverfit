@@ -256,13 +256,23 @@ async function fitVoice(inputs, options) {
       fs.writeFileSync(out.file("captions.srt"), srt(caps.captions));
       fs.writeFileSync(out.file("captions.vtt"), vtt(caps.captions));
       const frame = (t) => Math.round(r3(t) * fps);
+      // A last line cut at the end of the timeline: its phrase ends there,
+      // and the words estimated past it are left out, as they are not heard.
+      const end = r3(seconds);
+      const phraseOf = (p) => {
+        const words = wordTimes(p.text, p.start, p.end)
+          .filter((w) => w.start < end)
+          .map((w) => ({ ...w, end: Math.min(w.end, end) }));
+        const until = Math.min(p.end, end);
+        return { line: p.line, text: p.text, start: r3(p.start), end: r3(until), startFrame: frame(p.start), endFrame: frame(until), words, ...(p.end > end + 0.0005 ? { cut: r3(p.end - end) } : {}) };
+      };
       const phrases = {
         voiceoverfit: version,
         file: "voice.wav",
         fps,
-        length: r3(seconds),
+        length: end,
         words: "estimated from each word's length inside its phrase",
-        phrases: caps.phrases.map((p) => ({ line: p.line, text: p.text, start: r3(p.start), end: r3(p.end), startFrame: frame(p.start), endFrame: frame(p.end), words: wordTimes(p.text, p.start, p.end) })),
+        phrases: caps.phrases.map(phraseOf),
       };
       fs.writeFileSync(out.file("phrases.json"), JSON.stringify(phrases, null, 2) + "\n");
     }

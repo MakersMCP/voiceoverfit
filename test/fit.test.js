@@ -339,3 +339,20 @@ test("line files that hold more than 30 minutes between them are refused before 
   assert.match(r.stderr, /The 2 line files hold 32 minutes of sound; voiceoverfit places up to 30 minutes of voice/);
   assert.doesNotMatch(r.stderr, /Line 1/);
 });
+
+test("a last line cut at the end of the timeline ends there in phrases.json too, without the words past it", () => {
+  const file = take("cut-take.wav");
+  const out = path.join(dir, "fit-cut");
+  const r = run([file, "--cues", "0,3,6,9.5", "--script", "One two three four.\nFive six seven eight.\nNine ten eleven twelve.\nThirteen fourteen fifteen sixteen seventeen.", "--length", "10.6", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /The last line's words run .* past the end/);
+  const p = read(path.join(out, "phrases.json"));
+  const frames = Math.round(10.6 * 30);
+  for (const ph of p.phrases) {
+    assert.ok(ph.end <= 10.6 && ph.endFrame <= frames, JSON.stringify(ph));
+    for (const w of ph.words) assert.ok(w.start < 10.6 && w.end <= 10.6, JSON.stringify(w));
+  }
+  const last = p.phrases[p.phrases.length - 1];
+  assert.ok(last.cut > 0, JSON.stringify(last));
+  assert.ok(last.words.length < 5, "a word that is not heard is left out");
+});

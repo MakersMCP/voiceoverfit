@@ -280,3 +280,75 @@ test("a long input piped into ffmpeg leaves no listeners behind, so Node warns o
   }
   assert.deepEqual(warnings, []);
 });
+
+test("captions break only at spaces, so URLs, paths and package@version stay whole, and an opening mark stays with its word", () => {
+  const { chunks } = require(path.join(lib, "captions"));
+  const whole = (text, lines) => {
+    for (const token of text.split(/\s+/)) assert.ok(lines.some((l) => l.split(/\s+/).includes(token)), `${token} is broken in ${JSON.stringify(lines)}`);
+  };
+  const cases = [
+    "Recuerden bien lo que dijimos antes, ¡esto se hace más omega al cuadrado!",
+    "Pulsen el botón que dice «Guardar y salir» abajo a la derecha",
+    "Run the command npx voiceoverfit@latest in a terminal to try it out",
+    "Go to https://example.com/docs/start for the full guide today",
+    "Open the file settings/config/defaults.json and change it",
+    "Set my_var_name to 2 * 3 * 4 and try the [beta] menu now, Mr. Smith said e.g. today.",
+  ];
+  for (const text of cases) {
+    // As captions are made: chunks of the phrase, each on two lines at most.
+    const lines = chunks(text).flatMap((c) => wrap(c));
+    for (const l of lines) assert.ok(width(l) <= 42, l);
+    whole(text, lines);
+  }
+  // French sets its marks apart with spaces: each stays with its word.
+  const fr = wrap("Cliquez sur « Enregistrer » puis fermez la fenêtre tout de suite , merci !");
+  for (const l of fr) assert.doesNotMatch(l, /«$|^[»,!]/, JSON.stringify(fr));
+  // A URL in a phrase longer than one caption is never split across two,
+  // and no caption is left with a word or two.
+  const long = "When you are ready head over to the page at https://example.com/docs/getting-started where the guide waits";
+  const parts = chunks(long);
+  assert.equal(parts.length, 2, JSON.stringify(parts));
+  whole(long, parts);
+  for (const c of parts) for (const l of wrap(c)) assert.ok(width(l) <= 42, l);
+  // Many sentences with a pair of marks in them: no line ends on an opening one.
+  const words = "esto se hace más omega cuadrado antes dijimos recuerden bien que lo la el botón dice abajo derecha".split(" ");
+  const pairs = [["¿", "?"], ["¡", "!"], ["(", ")"], ["“", "”"], ["«", "»"]];
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let k = 0; k < 2000; k++) {
+    const list = Array.from({ length: 8 + Math.floor(rnd() * 6) }, () => words[Math.floor(rnd() * words.length)]);
+    const [open, close] = pairs[Math.floor(rnd() * pairs.length)];
+    const a = 1 + Math.floor(rnd() * (list.length - 3));
+    list[a] = open + list[a];
+    list[a + 1] += close;
+    const text = list.join(" ");
+    if (width(text) <= 42) continue;
+    for (const l of wrap(text)) assert.doesNotMatch(l, /[¿¡(“«]$/, `${text}: ${l}`);
+  }
+  // Scripts without spaces are still broken between words.
+  for (const l of wrap("このムキムキのお兄さんがいるしバーだし少し高そうだと思いますよね")) assert.ok(width(l) <= 42, l);
+  const ja = wrap("「はい、そうです」と彼は言いました。それから「いいえ」とも言いました");
+  for (const l of ja) assert.doesNotMatch(l, /「$/, JSON.stringify(ja));
+});
+
+test("braces and backslashes in SRT read as text in ffmpeg and libass, not as an override or a line break", () => {
+  const { spawnSync } = require("node:child_process");
+  const caps = [
+    { start: 0, end: 2, lines: ["Type {name} in the box, then {\\b1}save."] },
+    { start: 2.5, end: 4, lines: ["Open C:\\new\\folder and C:\\Users\\Nina now."] },
+  ];
+  const text = srt(caps);
+  assert.doesNotMatch(text, /[{}]/);
+  assert.doesNotMatch(text, /\\(?!\u2060)/, "every backslash has a word joiner after it");
+  const file = write("braces.srt", text);
+  const ass = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-f", "ass", "-"], { encoding: "utf8" }).stdout;
+  const dialogue = ass.split("\n").filter((l) => l.startsWith("Dialogue:")).map((l) => l.split(",").slice(9).join(","));
+  assert.equal(dialogue.length, 2, ass);
+  // libass hides a {...} block and breaks a line at \N, \n or \h.
+  for (const d of dialogue) {
+    assert.doesNotMatch(d, /\{[^}]*\}/, d);
+    assert.doesNotMatch(d, /\\[Nnh]/, d);
+  }
+  assert.match(dialogue[0], /Type \u2774name\u2775 in the box, then \u2774\\\u2060b1\u2775save\./);
+  assert.equal(dialogue[1].replace(/\u2060/g, ""), "Open C:\\new\\folder and C:\\Users\\Nina now.");
+});

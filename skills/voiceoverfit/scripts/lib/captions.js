@@ -23,15 +23,60 @@ function width(text) {
   return n;
 }
 
-// Pieces of text to break between: words with the space after them, or
-// for scripts without spaces, the words a segmenter finds.
-function pieces(text) {
-  if (!segmenter) return text.split(/(?<=\s)/);
+// Scripts written without spaces between words, which a segmenter breaks.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+// Marks that open what follows them: ( [ « “ ¿ ¡ 「 and the like.
+const OPENS = /^[\p{Ps}\p{Pi}¿¡]+$/u;
+// A piece of marks alone, such as French « and !, set apart by spaces.
+const MARKS = /^[\p{P}\p{S}]+$/u;
+
+// The words of a run without spaces, each with the marks that close it, and
+// with the marks that open the next one.
+function unspaced(token) {
   const out = [];
-  for (const s of segmenter.segment(text)) {
-    if (!s.isWordLike && out.length && !/^\s/.test(s.segment)) out[out.length - 1] += s.segment;
-    else if (/^\s+$/.test(s.segment) && out.length) out[out.length - 1] += s.segment;
-    else out.push(s.segment);
+  let opening = "";
+  for (const s of segmenter.segment(token)) {
+    if (/^\s+$/.test(s.segment) || (!s.isWordLike && !OPENS.test(s.segment))) {
+      if (out.length) out[out.length - 1] += s.segment;
+      else opening += s.segment;
+    } else if (!s.isWordLike) opening += s.segment;
+    else {
+      out.push(opening + s.segment);
+      opening = "";
+    }
+  }
+  if (opening) {
+    if (out.length) out[out.length - 1] += opening;
+    else out.push(opening);
+  }
+  return out;
+}
+
+// Pieces of text to break between: words with the space after them, so a
+// break falls only at a space, and a URL, a path or name@1.0 stays whole.
+// A run in a script written without spaces is broken between the words a
+// segmenter finds. Marks set apart by spaces stay with their word: an
+// opening one with the word after it, any other with the word before.
+function pieces(text) {
+  const tokens = [];
+  for (const token of text.match(/\s*\S+\s*/g) || []) {
+    if (segmenter && UNSPACED.test(token)) tokens.push(...unspaced(token));
+    else tokens.push(token);
+  }
+  const out = [];
+  let opening = "";
+  for (const token of tokens) {
+    const bare = token.trim();
+    if (OPENS.test(bare)) opening += token;
+    else if (MARKS.test(bare) && out.length && !opening) out[out.length - 1] += token;
+    else {
+      out.push(opening + token);
+      opening = "";
+    }
+  }
+  if (opening) {
+    if (out.length) out[out.length - 1] += opening;
+    else out.push(opening);
   }
   return out.filter((p) => p.length);
 }
@@ -96,12 +141,19 @@ function chunks(text) {
   for (const p of ps) {
     const next = current + p;
     if (current.trim() && (width(next.trim()) > target || !fits(next.trim()))) {
-      out.push(current.trim());
+      out.push(current);
       current = p;
     } else current = next;
   }
-  if (current.trim()) out.push(current.trim());
-  return out;
+  if (current.trim()) out.push(current);
+  // A word too long to share a caption evenly (a URL, say) can leave more
+  // captions than the text needs, the last one a word or two: two that fit
+  // as one become one.
+  for (let i = out.length - 1; i > 0 && out.length > n; i--) {
+    const joined = (out[i - 1] + out[i]).trim();
+    if (width(joined) <= MAX_CAPTION && fits(joined)) out.splice(i - 1, 2, out[i - 1] + out[i]);
+  }
+  return out.map((c) => c.trim());
 }
 
 // One caption's text on one line, or two of about the same width, each
@@ -233,9 +285,18 @@ function stamp(t, comma) {
 
 // SRT has no escapes and its players read <i> and the like as tags, so a
 // tag-like run keeps its text in angle quotes, and an arrow in the text
-// cannot pass for a timing line.
+// cannot pass for a timing line. Players that draw SRT with libass (ffmpeg's
+// subtitles filter, mpv) read {...} as an override that hides its words and
+// \N or \n as a line break: braces become the curly brackets \u2774 \u2775, and a word
+// joiner, which shows as nothing, follows every backslash, as ffmpeg's own
+// WebVTT reader does.
 function srtText(text) {
-  return text.replace(/<([^<>]*)>/g, "\u2039$1\u203a").replace(/-->/g, "\u2192");
+  return text
+    .replace(/<([^<>]*)>/g, "\u2039$1\u203a")
+    .replace(/-->/g, "\u2192")
+    .replace(/\{/g, "\u2774")
+    .replace(/\}/g, "\u2775")
+    .replace(/\\/g, "\\\u2060");
 }
 
 // WebVTT reads & and < as markup; escaped, --> is safe too.
