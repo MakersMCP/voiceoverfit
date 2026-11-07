@@ -74,6 +74,14 @@ test("the dry run gives the settings as the flags that set them, each only where
   assert.match(clean.stdout, /  settings  --lufs -16\n/);
   const fitted = run(["clean", voice, "--length", "10", "--dry-run"]);
   assert.match(fitted.stdout, /  settings  --lufs -16 --length 10 --max-speed 1\.1\n/);
+  // A video with no sound of its own has nothing to dip either; one with a sound has.
+  const silent = path.join(dir, "flags-silent.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
+  assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--video", silent, "--dry-run"]).stdout, /--duck/);
+  const sounding = path.join(dir, "flags-sounding.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sounding]);
+  assert.match(run([voice, "--cues", "0,3,6,9", "--video", sounding, "--dry-run"]).stdout, /--duck 10\n/);
+  assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--video", sounding, "--video-sound", "drop", "--dry-run"]).stdout, /--duck/);
 });
 
 test("one reading of a time for the command line and the cues files, and clean takes no frames", () => {

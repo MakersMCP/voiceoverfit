@@ -264,6 +264,8 @@ async function dryRun(o) {
   let noted = false;
   let stated = null;
   let cueSet = null;
+  // The fit's own plan, when every file is there.
+  let fitPlan = null;
   // What can only be held against the sound once it is read, and what the
   // run would say.
   const later = [];
@@ -313,6 +315,7 @@ async function dryRun(o) {
     }
   } else if (!missing.length) {
     const p = await require("./lib/voice-fit").planFit(o.inputs, o);
+    fitPlan = p;
     out = p.dir;
     writes = describe(p.writes);
     notes.push(...p.warnings);
@@ -341,7 +344,9 @@ async function dryRun(o) {
   const settings = {};
   const applies = {
     cues: () => isTimes(o.cues),
-    duck: () => Boolean(o.music || (video && o.videoSound !== "drop")),
+    // With the video read, only one with a sound of its own that stays:
+    // not when it has none, nor when the voice is that video's own file.
+    duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) : video && o.videoSound !== "drop")),
     maxSpeed: () => o.command !== "clean" || o.length !== undefined,
   };
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
