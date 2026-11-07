@@ -31,7 +31,9 @@ const RULES = {
 // length are where they have to be, and whether it holds more than a voice:
 // a fit's voice.wav, mix.wav or mix.mp4 (the fit's cues.json next to it, or
 // the mark the fit wrote on the file, says so), the sound clean took from a
-// video and clean.mp4, or any video's own sound. `bed` is what a fit's mix
+// video and clean.mp4, or any video's own sound. A still picture over a
+// recording keeps no timeline, and nor does what clean made of one, which
+// it cleans as a recording, its pauses cut. `bed` is what a fit's mix
 // has under the voice: the music or the video's own sound, and `quiet` that
 // the mix is under the loudness the fit was asked for (`target`) because
 // the video's own sound under the voice is quiet (see voice-fit). `video`
@@ -54,7 +56,7 @@ function timelineOf(file, info = null) {
     return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}) };
   }
   const clean = read("clean.json");
-  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return { by: "clean", report: "clean.json", video: clean.input };
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: clean.input };
   // The mark a run wrote on the file, which a copy keeps.
   const m = info && MARK.exec(info.comment || "");
   if (m) {
@@ -67,11 +69,14 @@ function timelineOf(file, info = null) {
 }
 
 // The take a voice.wav was cleaned from, when clean.json next to it says
-// so: the fixes then clean that take again, not the voice cleaned once.
+// so: the fixes then clean that take again, not the voice cleaned once. A
+// still picture over a recording is such a take too, and the clean.mp4 made
+// of it is its voice.wav under that picture.
 function cleanedFrom(file) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
-    return c && c.voiceoverfit && c.kind === "clean" && !c.video && c.file === path.basename(file) && typeof c.input === "string" ? c.input : null;
+    const still = Boolean(c && c.video && c.video.still);
+    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && typeof c.input === "string" ? c.input : null;
   } catch {
     return null;
   }

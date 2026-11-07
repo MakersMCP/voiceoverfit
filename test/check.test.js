@@ -338,3 +338,32 @@ test("a track with samples that are not numbers is refused rather than measured 
   assert.match(r.stderr, /check-not-numbers\.wav holds 20 samples that are not numbers \(NaN or infinite\), the first at 2\.08 s/);
   assert.ok(!fs.existsSync(path.join(dir, "check-not-numbers")));
 });
+
+test("what clean made of a still picture over a recording is checked and cleaned as a recording: its pauses count, and its fixes clean that MP4 again", () => {
+  const file = take("still-take.wav", { seconds: 14, spans: [[0.5, 3], [5.5, 9], [9.6, 13]], noise: 0.004 });
+  const cover = path.join(dir, "still-cover.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
+  const podcast = path.join(dir, "still-podcast.mp4");
+  ffmpeg(["-i", cover, "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", podcast]);
+  const out = path.join(dir, "still-clean");
+  assert.equal(run(["clean", podcast, "--max-pause", "2", "--out", out]).status, 0);
+  for (const name of ["voice.wav", "clean.mp4"]) {
+    const where = path.join(dir, `check-still-${name}`);
+    run(["check", path.join(out, name), "--lufs", "-14", "--max-pause", "0.5", "--out", where]);
+    const c = read(path.join(where, "check.json"));
+    assert.equal(c.timeline, null, name);
+    assert.equal(c.checks.find((x) => x.key === "pause").status, "warn", name);
+    const md = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
+    assert.doesNotMatch(md, /It is the cleaned sound of a video|a pause in the video's own sound|is a video's sound/, name);
+    assert.match(md, new RegExp(`${name.replace(".", "\\.")} is what \`voiceoverfit clean\` made of still-podcast\\.mp4 \\(the clean\\.json next to it says so\\)`), name);
+    assert.match(md, /`voiceoverfit clean still-podcast\.mp4 --max-pause 0\.5 --lufs -14` shortens every pause/, name);
+  }
+  // Cleaned again, it is a recording: cutting it moves nothing off a
+  // timeline, and keeping its pauses writes no timeline's mark on it.
+  const again = run(["clean", path.join(out, "voice.wav"), "--max-pause", "0.5", "--out", path.join(dir, "still-again")]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /sat on a video's timeline/);
+  assert.equal(run(["clean", path.join(out, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "still-kept")]).status, 0);
+  const { spawnSync } = require("node:child_process");
+  assert.equal(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0", path.join(dir, "still-kept", "voice.wav")], { encoding: "utf8" }).stdout.trim(), "");
+});
