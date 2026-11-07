@@ -67,12 +67,21 @@ class Raw {
     return out;
   }
 
-  // The whole sound as one array (short sounds only).
+  // The whole sound as one array, read from a file straight into it.
   async all() {
     if (this.data) return this.data;
-    const buf = fs.readFileSync(this.file);
-    const out = new Float32Array(buf.length / 4);
-    new Uint8Array(out.buffer).set(buf);
+    const out = new Float32Array(fs.statSync(this.file).size / 4);
+    const bytes = new Uint8Array(out.buffer);
+    const fd = fs.openSync(this.file, "r");
+    try {
+      for (let at = 0; at < bytes.length; ) {
+        const got = fs.readSync(fd, bytes, at, Math.min(1 << 24, bytes.length - at), at);
+        if (got <= 0) break;
+        at += got;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
     return out;
   }
 }

@@ -518,3 +518,39 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
   assert.equal(kept.status, 0, kept.stderr);
   assert.equal(read(path.join(dir, "fit-narrated-kept", "cues.json")).videoSound.duck, 10);
 });
+
+test("a video's own sound is read only as far as the timeline goes, and a long timeline is mixed in the work folder", () => {
+  const voice = take("long-mix-take.wav", { seconds: 8, spans: SPANS });
+  // A 12 s picture with 600 s of sound.
+  const longSound = path.join(dir, "short-picture-long-sound.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=8000:duration=600", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_u8", longSound]);
+  const preload = path.join(__dirname, "fixtures", "maxrss.js");
+  const { CLI } = require("./helpers");
+  const measured = require("node:child_process").spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,4,8", "--video", longSound, "--out", path.join(dir, "fit-long-sound")], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(measured.status, 0, measured.stderr);
+  const kb = Number(/maxrss (\d+)/.exec(measured.stderr)[1]);
+  // Holding the 600 s whole would take over 400 MB.
+  assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);
+  // The picture is 12 s, as its DURATION tag says, though the file is as long as its sound.
+  const c = read(path.join(dir, "fit-long-sound", "cues.json"));
+  assert.equal(c.length, 12);
+  assert.ok(Math.abs(probe(path.join(dir, "fit-long-sound", "mix.mp4")).duration - 12) < 0.05);
+  assert.ok(Number.isFinite(c.videoSound.loudness));
+  // 130 s of picture and sound: the bed and the mix go through the work folder.
+  const film = path.join(dir, "long-mix.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=130", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=130", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", film]);
+  const out = path.join(dir, "fit-long-mix");
+  const long = run([voice, "--cues", "0,60,120", "--script", SCRIPT, "--video", film, "--out", out]);
+  assert.equal(long.status, 0, long.stderr);
+  const cl = read(path.join(out, "cues.json"));
+  assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 130) < 0.01);
+  assert.ok(Math.abs(loud(path.join(out, "mix.wav")).integrated + 16) <= 0.5);
+  const m = decode(path.join(out, "mix.wav"));
+  const v = decode(path.join(out, "voice.wav"));
+  // The tone where nobody speaks.
+  const between = rms(m, 30, 40);
+  assert.ok(rms(v, 30, 40) < -70 && between > -40, `the tone plays at ${between} dB where nobody speaks`);
+  // Ducked under each line as in memory: the mix bed is the same either way (see parts.test.js).
+  assert.ok(rms(m, cl.lines[1].start + 0.3, cl.lines[1].end - 0.3) > rms(m, 30, 40), "the voice is over the tone");
+  assert.equal(fs.readdirSync(out).filter((n) => n.startsWith(".")).length, 0, "no work files are left");
+});

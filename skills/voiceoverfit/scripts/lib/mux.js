@@ -5,47 +5,126 @@
 // its frames, frame rate and rotation stay. A picture an MP4 cannot hold is
 // encoded to H.264 instead.
 
+const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, ffmpeg, decodeAll } = require("./ffmpeg");
-
-// The video's own sound as stereo floats at 48 kHz on the video's
-// timeline, `seconds` long: silence before a sound that starts after the
-// picture, and after one that stops before it ends.
-async function videoSound(file, info, seconds) {
-  if (!info.audio) return null;
-  const x = await decodeAll(file, { channels: 2, timeline: true });
-  const n = Math.round(seconds * RATE) * 2;
-  if (x.length === n) return x;
-  const out = new Float32Array(n);
-  out.set(x.subarray(0, Math.min(n, x.length)));
-  return out;
-}
+const { RATE, ffmpeg, decode, loudness } = require("./ffmpeg");
+const { Raw, Sink } = require("./raw");
 
 const sCurve = (u) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
 
-// Lowers interleaved stereo by `depth` dB wherever the voice speaks,
+// The gain that lowers a sound by `depth` dB wherever the voice speaks,
 // starting 0.15 s before each span and coming back over 0.5 s after it, as
-// musicfit ducks its music.
-function duck(stereo, spans, depth) {
-  const n = stereo.length / 2;
+// musicfit ducks its music. Returned as fill(from, out): the gains of the
+// frames from `from` on, as many as `out` holds, so a long sound is ducked a
+// block at a time.
+function ducking(spans, depth) {
   const floor = 10 ** (-depth / 20);
-  const gain = new Float32Array(n).fill(1);
   const attack = Math.round(0.15 * RATE);
   const release = Math.round(0.5 * RATE);
-  for (const { from, to } of spans) {
-    const a = Math.round(from * RATE);
-    const b = Math.round(to * RATE);
-    for (let i = Math.max(0, a - attack); i < Math.min(n, b + release); i++) {
-      let g = floor;
-      if (i < a) g = 1 - (1 - floor) * sCurve((i - (a - attack)) / attack);
-      else if (i >= b) g = floor + (1 - floor) * sCurve((i - b) / release);
-      if (g < gain[i]) gain[i] = g;
+  const regions = spans.map(({ from, to }) => ({ a: Math.round(from * RATE), b: Math.round(to * RATE) })).sort((x, y) => x.a - y.a);
+  return (from, out) => {
+    out.fill(1);
+    const to = from + out.length;
+    for (const { a, b } of regions) {
+      if (a - attack >= to) break;
+      if (b + release <= from) continue;
+      for (let i = Math.max(from, a - attack, 0); i < Math.min(to, b + release); i++) {
+        let g = floor;
+        if (i < a) g = 1 - (1 - floor) * sCurve((i - (a - attack)) / attack);
+        else if (i >= b) g = floor + (1 - floor) * sCurve((i - b) / release);
+        if (g < out[i - from]) out[i - from] = g;
+      }
+    }
+  };
+}
+
+// Lowers interleaved stereo by `depth` dB wherever the voice speaks.
+function duck(stereo, spans, depth) {
+  const fill = ducking(spans, depth);
+  const n = stereo.length / 2;
+  const block = new Float32Array(RATE);
+  for (let at = 0; at < n; at += block.length) {
+    const g = block.length <= n - at ? block : block.subarray(0, n - at);
+    fill(at, g);
+    for (let i = 0; i < g.length; i++) {
+      stereo[2 * (at + i)] *= g[i];
+      stereo[2 * (at + i) + 1] *= g[i];
     }
   }
-  for (let i = 0; i < n; i++) {
-    stereo[2 * i] *= gain[i];
-    stereo[2 * i + 1] *= gain[i];
+}
+
+// The loudness of a video's own sound on its timeline, the first `seconds`
+// of it, as stereo.
+function videoLoudness(file, seconds) {
+  return loudness(file, { timeline: true, filter: `atrim=end=${seconds.toFixed(6)},aformat=channel_layouts=stereo` });
+}
+
+// Adds the video's own sound, read on the video's timeline as stereo at
+// 48 kHz, into `bed` (a Raw of interleaved stereo, in memory or in a file,
+// `seconds` long) as it is read: at `gain`, and ducked `depth` dB under the
+// voice's `spans`. A sound that starts after the picture, or stops before it
+// ends, is silence there; one longer than the timeline is read no further.
+// Nothing of it is held whole.
+async function addVideoSound(bed, file, { seconds, gain = 1, spans = [], depth = 10 }) {
+  const frames = bed.frames;
+  const fill = ducking(spans, depth);
+  const fd = bed.data ? null : fs.openSync(bed.file, "r+");
+  let at = 0;
+  let g = new Float32Array(0);
+  try {
+    await decode(file, {
+      channels: 2,
+      timeline: true,
+      until: seconds,
+      onChunk: (x) => {
+        const n = Math.min(x.length / 2, frames - at);
+        if (n <= 0) return;
+        if (g.length < n) g = new Float32Array(n);
+        const block = g.subarray(0, n);
+        fill(at, block);
+        const into = bed.data ? bed.data.subarray(2 * at, 2 * (at + n)) : bed.read(at, n);
+        for (let i = 0; i < n; i++) {
+          const k = gain * block[i];
+          into[2 * i] += x[2 * i] * k;
+          into[2 * i + 1] += x[2 * i + 1] * k;
+        }
+        if (fd !== null) fs.writeSync(fd, Buffer.from(into.buffer, into.byteOffset, into.byteLength), 0, into.byteLength, 8 * at);
+        at += n;
+      },
+    });
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
+}
+
+// The bed the mix is made on, as interleaved stereo `frames` long: the voice
+// on both channels, or a stereo file (musicfit's mix) cut or padded to the
+// timeline. With `file` it is built there a chunk at a time, so a long
+// timeline is not held in memory.
+async function bedOf({ voice = null, from = null, frames, file = null }) {
+  const sink = new Sink({ file, channels: 2, expected: file ? 0 : frames * 2 });
+  let at = 0;
+  if (voice) {
+    const step = 1 << 17;
+    for (; at < frames; at += step) {
+      const n = Math.min(step, frames - at);
+      const out = new Float32Array(2 * n);
+      for (let i = 0; i < n && at + i < voice.length; i++) out[2 * i] = out[2 * i + 1] = voice[at + i];
+      sink.write(out);
+    }
+  } else {
+    await decode(from, {
+      channels: 2,
+      until: frames / RATE,
+      onChunk: (x) => {
+        const n = Math.min(x.length / 2, frames - at);
+        if (n > 0) sink.write(n * 2 < x.length ? x.subarray(0, n * 2) : x);
+        at += Math.max(0, n);
+      },
+    });
+    for (; at < frames; at += 1 << 17) sink.write(new Float32Array(2 * Math.min(1 << 17, frames - at)));
+  }
+  return sink.close();
 }
 
 // The voice (mono) over any number of stereo beds, as stereo.
@@ -85,4 +164,4 @@ async function mux(video, wav, out, { seconds, comment = "" }) {
   }
 }
 
-module.exports = { videoSound, duck, mixDown, mux };
+module.exports = { ducking, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux };

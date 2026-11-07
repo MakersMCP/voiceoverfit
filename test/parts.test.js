@@ -352,3 +352,50 @@ test("braces and backslashes in SRT read as text in ffmpeg and libass, not as an
   assert.match(dialogue[0], /Type \u2774name\u2775 in the box, then \u2774\\\u2060b1\u2775save\./);
   assert.equal(dialogue[1].replace(/\u2060/g, ""), "Open C:\\new\\folder and C:\\Users\\Nina now.");
 });
+
+test("the mix bed is the same built in memory or in the work folder, and the ducking in blocks is the ducking whole", async () => {
+  const { bedOf, addVideoSound, duck } = require(path.join(lib, "mux"));
+  const { spawnSync } = require("node:child_process");
+  const film = path.join(dir, "bed-film.mp4");
+  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", film], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const voice = new Float32Array(12 * 48000);
+  for (let i = 0; i < voice.length; i++) voice[i] = 0.1 * Math.sin(i / 7);
+  const spans = [{ from: 1, to: 3 }, { from: 6, to: 8.5 }];
+  const inMemory = await bedOf({ voice, frames: voice.length });
+  await addVideoSound(inMemory, film, { seconds: 12, gain: 0.5, spans, depth: 10 });
+  const onDisk = await bedOf({ voice, frames: voice.length, file: path.join(dir, "bed.f32") });
+  await addVideoSound(onDisk, film, { seconds: 12, gain: 0.5, spans, depth: 10 });
+  const a = inMemory.data;
+  const b = await onDisk.all();
+  assert.equal(a.length, b.length);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff = Math.max(diff, Math.abs(a[i] - b[i]));
+  assert.equal(diff, 0);
+  // The whole-array ducking it replaces, as a reference.
+  const whole = (stereo) => {
+    const n = stereo.length / 2;
+    const floor = 10 ** (-10 / 20);
+    const gain = new Float32Array(n).fill(1);
+    const curve = (u) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
+    for (const { from, to } of spans) {
+      const s = Math.round(from * 48000);
+      const e = Math.round(to * 48000);
+      for (let i = Math.max(0, s - 7200); i < Math.min(n, e + 24000); i++) {
+        let g = floor;
+        if (i < s) g = 1 - (1 - floor) * curve((i - (s - 7200)) / 7200);
+        else if (i >= e) g = floor + (1 - floor) * curve((i - e) / 24000);
+        if (g < gain[i]) gain[i] = g;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      stereo[2 * i] *= gain[i];
+      stereo[2 * i + 1] *= gain[i];
+    }
+  };
+  const x = new Float32Array(2 * 12 * 48000).fill(1);
+  const y = Float32Array.from(x);
+  whole(x);
+  duck(y, spans, 10);
+  assert.deepEqual(y, x);
+});

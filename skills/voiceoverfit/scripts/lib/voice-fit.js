@@ -20,7 +20,7 @@ const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
 const { speech, hum } = require("./scan");
-const { videoSound, duck, mixDown, mux } = require("./mux");
+const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, commands } = require("./musicfit");
 const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
@@ -256,6 +256,13 @@ async function fitVoice(inputs, options) {
     }
   }
 
+  // What the report and the picture need of the take, before its sound is
+  // let go: a long take is held once, in its lines.
+  const roomAfter = take && clean ? await roomOf(take) : null;
+  const takePeaks = take ? take.a.scan.peak : concatPeaks(lines);
+  const takeSeconds = take ? take.a.duration : lines.reduce((s, l) => s + l.audio.length / RATE + 0.25, 0);
+  if (take) take.audio = take.raw = take.levels = null;
+
   const out = stage(folderPlan);
   try {
     log(`Placing ${lines.length} ${lines.length === 1 ? "line" : "lines"} on ${cueSet.kind === "steps" ? "the steps" : cueSet.kind === "timeline" ? "the film's clips" : "the cues"}`);
@@ -266,7 +273,7 @@ async function fitVoice(inputs, options) {
     // Without a video or a length, the timeline ends where the lines do:
     // only now is the drop's place known to be inside it, or not.
     if (hit !== undefined && hit > seconds - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end of the timeline, which the lines end at ${r2(seconds)} s. Give an earlier --hit, or --length.`);
-    const voice = lay(placed, seconds);
+    let voice = lay(placed, seconds);
     const want = voice.length;
     // A line's decay may run a moment past the end: it fades out there. The
     // speech itself running past it is a cut worth a warning.
@@ -274,9 +281,16 @@ async function fitVoice(inputs, options) {
       const fade = Math.min(want, Math.round(0.05 * RATE));
       for (let i = 0; i < fade; i++) voice[want - 1 - i] *= i / fade;
     }
+    // The lines are on the timeline now; their own sound is let go.
+    for (const l of [...placed, ...lines]) l.audio = null;
     if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${videoInfo ? "video" : "timeline"} and were cut there. Hold the last scene longer, or shorten the line.`);
     log(`Loudness to ${options.lufs} LUFS`);
-    const level = await normalize(new Raw({ data: voice }), { lufs: options.lufs, peak: -1 });
+    // A long timeline is leveled into the work folder, so the voice is not
+    // held twice; the mix likewise.
+    const onDisk = seconds > 120;
+    const level = await normalize(new Raw({ data: voice }), { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("voice.f32") : null });
+    // The voice as laid goes before the leveled one is read back.
+    voice = null;
     const voiceOut = await level.raw.all();
     // The mark that tells check, wherever the file is copied, that its gaps
     // are where the lines were placed.
@@ -317,35 +331,30 @@ async function fitVoice(inputs, options) {
     let music = null;
     let videoSoundUsed = null;
     if (videoInfo || options.music) {
-      let base;
+      // The bed: the voice alone, or musicfit's mix of it with the music,
+      // built in the work folder for a long timeline.
+      let bed;
+      const bedFile = onDisk ? out.tempFile("bed.f32") : null;
       if (options.music) {
         const musicDir = out.file("music");
         const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, command: options.musicfit, log });
         music = { dir: "music", track: path.basename(options.music), command: m.command, cues: m.cues };
-        const { decodeAll } = require("./ffmpeg");
-        base = await decodeAll(path.join(musicDir, "mix.wav"), { channels: 2 });
-        if (base.length !== want * 2) {
-          const fixed = new Float32Array(want * 2);
-          fixed.set(base.subarray(0, Math.min(base.length, want * 2)));
-          base = fixed;
-        }
-      } else base = mixDown(voiceOut, []);
+        bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
+      } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });
       const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
-        const own = await videoSound(videoFile, videoInfo, seconds);
-        const ownLevel = await loudness(own, { channels: 2 });
+        const ownLevel = await videoLoudness(videoFile, seconds);
         // Never louder than the voice's target; a quiet one stays quiet.
         const cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
-        const g = 10 ** (cut / 20);
-        for (let i = 0; i < own.length; i++) own[i] *= g;
-        duck(own, spans, options.duck);
-        for (let i = 0; i < Math.min(base.length, own.length); i++) base[i] += own[i];
+        // Added in as it is read, ducked under the lines, never held whole.
+        await addVideoSound(bed, videoFile, { seconds, gain: 10 ** (cut / 20), spans, depth: options.duck });
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
-      const mixed = await normalize(new Raw({ data: base, channels: 2 }), { lufs: options.lufs, peak: -1 });
+      const mixed = await normalize(bed, { lufs: options.lufs, peak: -1, file: onDisk ? out.tempFile("mix.f32") : null });
+      bed = null;
       const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? [`${path.basename(videoFile)}'s own sound`] : [])];
       const mark = `voiceoverfit fit: ${beds.length ? `the voice over ${beds.join(" and ")}` : "the voice alone"}, ${on}`;
-      await writeWav(await mixed.raw.all(), out.file("mix.wav"), { channels: 2, comment: mark });
+      await writeWav(mixed.raw.data || mixed.raw.file, out.file("mix.wav"), { channels: 2, comment: mark });
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak) } };
       if (videoInfo) {
         log("Putting the mix under the picture");
@@ -365,7 +374,6 @@ async function fitVoice(inputs, options) {
     }
     // The take before and voice.wav after, as clean reports them.
     const roomBefore = take && take.a.roomKnown && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
-    const roomAfter = take && clean ? await roomOf(take) : null;
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
@@ -426,8 +434,6 @@ async function fitVoice(inputs, options) {
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
-    const takePeaks = take ? take.a.scan.peak : concatPeaks(lines);
-    const takeSeconds = take ? take.a.duration : lines.reduce((s, l) => s + l.audio.length / RATE + 0.25, 0);
     const voicePeaks = peaksOf(voiceOut);
     const counts = { fits: 0, tightened: 0, faster: 0, over: 0 };
     for (const l of placed) counts[l.fit]++;

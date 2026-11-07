@@ -145,7 +145,7 @@ async function probe(file) {
   if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
   let raw;
   try {
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
@@ -179,7 +179,16 @@ async function probe(file) {
       // The stream's start time stands.
     }
   }
-  const videoSeconds = video && Number(video.duration) > 0 ? Number(video.duration) : null;
+  // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
+  // in the stream: without it a short picture with a long sound would be
+  // taken for as long as the sound.
+  const own = (s) => {
+    if (!s) return null;
+    if (Number(s.duration) > 0) return Number(s.duration);
+    const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(String((s.tags && (s.tags.DURATION || s.tags.duration)) || "").trim());
+    return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+  };
+  const videoSeconds = own(video);
   const tags = format.tags || {};
   return {
     file,
@@ -189,7 +198,7 @@ async function probe(file) {
     // What a voiceoverfit run wrote on the file: where it sits (see MARK).
     comment: typeof (tags.comment || tags.COMMENT) === "string" ? tags.comment || tags.COMMENT : "",
     audio: audio
-      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: Number(audio.duration) || duration, offset: soundAt }
+      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: own(audio) || duration, offset: soundAt }
       : null,
     video: video
       ? {
@@ -251,14 +260,16 @@ function floatReader(channels, onFrames) {
 // floats at `rate`, chunk by chunk. `filter` is an audio filter chain run on
 // the way; `seek` and `length` (seconds) read a stretch of it. With
 // `timeline` (for a video) the sound is read on the file's timeline, so its
-// times and the seeks agree with the picture's.
-async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, timeline = false, onChunk }) {
+// times and the seeks agree with the picture's. `until` (seconds) stops the
+// sound there, as it comes out: ffmpeg reads no further.
+async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, onChunk }) {
   const args = ["-v", "error"];
   if (seek !== null) args.push("-ss", String(seek));
   if (length !== null) args.push("-t", String(length));
   args.push("-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn");
   const chain = [timeline ? TIMELINE : "", filter].filter(Boolean).join(",");
   if (chain) args.push("-af", chain);
+  if (until !== null) args.push("-t", Number(until).toFixed(6));
   args.push("-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
   try {
     await ffmpeg(args, { onData: floatReader(channels, onChunk) });
@@ -267,8 +278,25 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
   }
 }
 
-// The whole decoded sound in one array, for short files.
+// The whole decoded sound in one array, for short files. With `frames`, it
+// is exactly that many frames, filled as it is read and padded with silence,
+// and nothing past them is read.
 async function decodeAll(file, options = {}) {
+  const channels = options.channels || 1;
+  if (options.frames !== undefined) {
+    const whole = new Float32Array(options.frames * channels);
+    let at = 0;
+    await decode(file, {
+      ...options,
+      until: options.frames / (options.rate || RATE),
+      onChunk: (floats) => {
+        const take = Math.min(floats.length, whole.length - at);
+        if (take > 0) whole.set(take < floats.length ? floats.subarray(0, take) : floats, at);
+        at += take;
+      },
+    });
+    return whole;
+  }
   const parts = [];
   let n = 0;
   await decode(file, {
