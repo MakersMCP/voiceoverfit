@@ -72,7 +72,7 @@ async function cleanTake(file, { clean, skip, log, info = null }) {
 // in the quiet stretches it was measured in before.
 async function roomOf(t) {
   if (!t.a.roomKnown) return null;
-  const sp = speech(t.levels);
+  const sp = speech(t.levels, { absent: t.a.absent });
   if (!t.a.runs.length) return sp.room;
   const h = await hum(t.raw, null, t.a.runs, t.a.duration);
   return Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
@@ -165,9 +165,9 @@ async function fitVoice(inputs, options) {
       splitBy = "words";
       splitNotes.push(`Split by the word times in ${path.basename(options.words)} (${matched.matched} of ${matched.of} script words found).`);
     } else {
-      const s = byPauses(take.levels, lines.length, hasText ? texts : null);
+      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent });
       if (!s) {
-        const found = byPauses(take.levels, 1, null);
+        const found = byPauses(take.levels, 1, null, { absent: take.a.absent });
         throw new Error(`The take has ${found ? found.pauses.length : 0} pauses for ${lines.length} lines, too few to split it. Give one file per line, a take with a clear pause between lines, or word times with --words`);
       }
       parts = s.parts;
@@ -247,7 +247,10 @@ async function fitVoice(inputs, options) {
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(new Raw({ data: voice }), { lufs: options.lufs, peak: -1 });
     const voiceOut = await level.raw.all();
-    await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true });
+    // The mark that tells check, wherever the file is copied, that its gaps
+    // are where the lines were placed.
+    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}`;
+    await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
 
     // Captions from the script.
     let caps = null;
@@ -308,11 +311,13 @@ async function fitVoice(inputs, options) {
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
       const mixed = await normalize(new Raw({ data: base, channels: 2 }), { lufs: options.lufs, peak: -1 });
-      await writeWav(await mixed.raw.all(), out.file("mix.wav"), { channels: 2 });
+      const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? [`${path.basename(videoFile)}'s own sound`] : [])];
+      const mark = `voiceoverfit fit: ${beds.length ? `the voice over ${beds.join(" and ")}` : "the voice alone"}, ${on}`;
+      await writeWav(await mixed.raw.all(), out.file("mix.wav"), { channels: 2, comment: mark });
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak) } };
       if (videoInfo) {
         log("Putting the mix under the picture");
-        mix.video = { file: "mix.mp4", picture: await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds }) };
+        mix.video = { file: "mix.mp4", picture: await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark }) };
       }
     }
 

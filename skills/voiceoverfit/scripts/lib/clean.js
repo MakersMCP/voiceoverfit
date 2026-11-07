@@ -5,10 +5,11 @@
 // de-essing and gentle compression. The notches, the noise reduction and
 // the de-essing run only when the reading of the take calls for them.
 // ffmpeg runs the chain in one pass; the result comes back as raw floats on
-// the take's own timeline, to the sample.
+// the take's own timeline, to the sample. A video's sound is read on the
+// video's timeline throughout, so every time is a time in the picture.
 
 const path = require("node:path");
-const { RATE, ffmpeg, floatReader, probe, readError, loudness } = require("./ffmpeg");
+const { RATE, TIMELINE, ffmpeg, floatReader, probe, readError, loudness } = require("./ffmpeg");
 const { scan, channelMap, speech, quietRuns, hum, sibilance, HOP } = require("./scan");
 const { Sink } = require("./raw");
 
@@ -23,13 +24,12 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   log(`Reading ${name}`);
   const s = await scan(file, info);
   const map = channelMap(s);
-  const sp = speech(map.levels);
+  const sp = speech(map.levels, { absent: s.absent });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
-  const runs = silent ? [] : quietRuns(map.levels, sp.room);
-  // A video's sound can start after its picture: the reading is in the
-  // sound's own time, and a seek into the file adds where it starts.
-  const offset = info.video && info.audio.offset > 0 ? info.audio.offset : 0;
-  const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration, { offset });
+  const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent });
+  // A video's sound is read on the video's timeline, where the times are.
+  const timeline = Boolean(info.video);
+  const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration, { timeline });
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   // The room tone without the hum: measured in the pauses when there are
@@ -52,7 +52,8 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
     roomKnown,
     silent,
     duration: s.duration,
-    offset,
+    timeline,
+    absent: s.absent,
   };
 }
 
@@ -170,14 +171,14 @@ async function delayOf(st) {
 // after it: the denoiser learns the room from it, and when there is hum it
 // ends a whole number of hum cycles from the take's start, so the narrow
 // notches, which ring when a hum starts or a voice stops suddenly, have
-// settled and meet the take's first sample in the same phase. The seeks
-// add where the sound starts in the file, since the take's times are the
-// sound's own.
+// settled and meet the take's first sample in the same phase. A video's
+// sound is read on its timeline in every input, so a seek lands at that
+// time in the picture, past a late start or a gap alike.
 async function run(a, st, { file = null } = {}) {
-  const at = (t) => (t + (a.offset || 0)).toFixed(4);
+  const at = (t) => t.toFixed(4);
   const delay = await delayOf(st);
   const total = a.scan.samples;
-  const pre = front(st);
+  const pre = a.timeline ? `${TIMELINE},${front(st)}` : front(st);
   const args = ["-v", "error"];
   const parts = [];
   let lead = 0;

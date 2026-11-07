@@ -103,12 +103,6 @@ function snap(levels, t, dir) {
   return Math.max(0, (best + (dir > 0 ? 1 : 0)) * STEP);
 }
 
-// `frames` of silence, then the sound.
-async function* afterSilence(raw, frames) {
-  yield new Float32Array(frames * raw.channels);
-  yield* raw.chunks();
-}
-
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
   const file = path.resolve(input);
@@ -132,7 +126,10 @@ async function cleanVoice(input, options) {
     const named = stepNames(st);
     log(`Cleaning: ${named.length ? named.join(", ") : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
-    const sp = speech(cleaned.levels);
+    // A video's sound is on the video's timeline, with silence where the
+    // file has none; those frames are not the room.
+    const absent = a.absent;
+    const sp = speech(cleaned.levels, { absent });
     const notes = [...st.notes];
     const warnings = [];
     if (a.map.note) notes.push(a.map.note);
@@ -145,6 +142,10 @@ async function cleanVoice(input, options) {
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
+    const late = isVideo && a.info.audio.offset > 0.005 ? a.info.audio.offset : 0;
+    const gaps = isVideo ? a.scan.gaps.filter((g) => g.from > 0) : [];
+    if (late) notes.push(`The sound starts ${r2(late)} s after the picture, so voice.wav starts with ${r2(late)} s of silence and lines up with it.`);
+    if (gaps.length) notes.push(`The sound has ${gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((s, g) => s + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`}, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.`);
     if (words && !english) {
       notes.push(`${path.basename(options.words)} ${words.language ? `says the take is in ${words.language}` : "does not read as English"}, so no filler was cut: um and er are words in German and Portuguese, and er in Danish and Norwegian. Only an English take has its fillers cut.`);
     } else if (words) {
@@ -218,16 +219,15 @@ async function cleanVoice(input, options) {
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
     raw = level.raw;
-    // A video's sound that starts after its picture starts that late in
-    // voice.wav too, so the two line up as the video has them.
-    const lead = isVideo ? Math.round(a.offset * RATE) : 0;
-    if (lead) notes.push(`The sound starts ${r2(a.offset)} s after the picture, so voice.wav starts with ${r2(a.offset)} s of silence and lines up with it.`);
-    await writeWav(lead ? afterSilence(raw, lead) : raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true });
+    // A video's sound stays on its timeline; the mark tells check so,
+    // wherever the file is copied.
+    const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : "";
+    await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     let picture = null;
     if (isVideo) {
       log("Putting the clean sound back under the picture");
       // As long as the picture, whatever the length of its sound.
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration });
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration, comment: mark });
     }
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, at the level it was
@@ -240,8 +240,8 @@ async function cleanVoice(input, options) {
     } else if (a.roomKnown) roomAfter = sp.room + level.gain;
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
-    const spAfter = speech(after.levels);
-    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room), raw.frames / RATE, { offset: lead / RATE }) : null;
+    const spAfter = speech(after.levels, { absent: isVideo ? absent : null });
+    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null }), raw.frames / RATE) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
     const result = {
       voiceoverfit: version,

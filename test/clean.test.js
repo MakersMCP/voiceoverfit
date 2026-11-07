@@ -222,3 +222,62 @@ test("fillers are cut only from an English take", () => {
   assert.equal(g.status, 0, g.stderr);
   assert.equal(read(path.join(dir, "clean-de", "clean.json")).fillers.found, 0);
 });
+
+// Where speech starts in a file, read on its timeline, in seconds.
+function onsets(file) {
+  const { spawnSync } = require("node:child_process");
+  const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 30 });
+  const x = new Float32Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.length / 4);
+  const out = [];
+  let quiet = 100;
+  for (let k = 0; k * 480 < x.length; k++) {
+    const loud = rms(x, k * 0.01, k * 0.01 + 0.01) > -40;
+    if (loud && quiet >= 20) out.push(Math.round(k) / 100);
+    quiet = loud ? 0 : quiet + 1;
+  }
+  return out;
+}
+
+test("a video whose sound has a gap is cleaned in step after the gap too, its room measured where there is sound", () => {
+  const voice = take("gap-voice.wav", { seconds: 9, spans: [[0.5, 2], [3, 4.2], [5.5, 6.8], [7.6, 8.6]], seed: 3, noise: 0.003 });
+  const film = path.join(dir, "gap.mkv");
+  // The sound's times jump a second ahead at 4.6 s, as a recording that dropped a stretch has them.
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=12", "-i", voice, "-af", "asetpts='PTS+if(gte(T\\,4.6)\\,1.0/TB\\,0)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "flac", film]);
+  const before = onsets(film);
+  assert.deepEqual(before, [0.5, 3, 6.5, 8.6]);
+  const out = path.join(dir, "clean-gap");
+  const r = run(["clean", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  for (const name of ["clean.mp4", "voice.wav"]) {
+    const after = onsets(path.join(out, name));
+    assert.equal(after.length, before.length, `${name}: ${after}`);
+    after.forEach((t, i) => assert.ok(Math.abs(t - before[i]) <= 0.03, `${name}: ${after} against ${before}`));
+  }
+  const c = read(path.join(out, "clean.json"));
+  assert.match(c.notes.join(" "), /The sound has a gap of 1 s at 4\.6\d s, where the file holds no sound/);
+  assert.ok(Math.abs(c.length.after - probe(path.join(out, "voice.wav")).duration) < 0.01, JSON.stringify(c.length));
+  // The room is the noise between the words, not the silence of the gap.
+  const plain = run(["clean", voice, "--out", path.join(dir, "clean-gap-voice")]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok(Math.abs(c.room.recorded - read(path.join(dir, "clean-gap-voice", "clean.json")).room.recorded) < 3, `${c.room.recorded}`);
+  assert.ok(c.denoise, "its noise is taken down as the take's would be");
+});
+
+test("a video whose sound starts late gives voice.wav's length with the silence before the sound, as the file has it", () => {
+  const voice = take("late-length-voice.wav", { seconds: 8, spans: [[0.5, 2.5], [3.5, 7.5]], noise: 0.003 });
+  const picture = path.join(dir, "late-length-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const film = path.join(dir, "late-length.mp4");
+  ffmpeg(["-i", picture, "-itsoffset", "1.5", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", film]);
+  const out = path.join(dir, "clean-late-length");
+  const r = run(["clean", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  const file = probe(path.join(out, "voice.wav")).duration;
+  assert.ok(Math.abs(c.length.after - file) < 0.01, `clean.json says ${c.length.after} s, voice.wav is ${file} s`);
+  assert.ok(file > 9.4, `voice.wav is ${file} s`);
+  assert.match(r.stdout, new RegExp(`Length  ${c.length.before.toFixed(2)} s to ${c.length.after.toFixed(2)} s`));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`voice\\.wav\` is ${c.length.after.toFixed(2)} s long`));
+  // Its room is the room, not the silence before the sound.
+  assert.ok(c.room.recorded > -80, `room ${c.room.recorded}`);
+});

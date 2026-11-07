@@ -103,3 +103,80 @@ test("check says what clean would do with one live channel, and what it does wit
   run(["check", inverted, "--out", path.join(dir, "check-inverted")]);
   assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), /`voiceoverfit clean check-inverted\.wav` mixes the two with one turned over\./);
 });
+
+test("a video's own sound keeps its pauses, and every fix keeps the loudness the check was given", () => {
+  const voice = take("check-video-voice.wav", { seconds: 14, spans: [[0.5, 3], [6.5, 9], [9.6, 12]], noise: 0.004 });
+  const film = path.join(dir, "check-screen.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
+  const r = run(["check", film, "--lufs", "-20", "--out", path.join(dir, "check-screen")]);
+  const c = read(path.join(dir, "check-screen", "check.json"));
+  assert.equal(c.checks.find((x) => x.key === "pause").status, "info", r.stdout);
+  const md = fs.readFileSync(path.join(dir, "check-screen", "CHECK.md"), "utf8");
+  assert.match(md, /It is a video's own sound, so its pauses keep the video's timing/);
+  assert.doesNotMatch(md, /--max-pause/);
+  // Every clean command in the fixes keeps --lufs -20, and none cuts.
+  const commands = md.match(/`voiceoverfit clean [^`]*`/g) || [];
+  assert.ok(commands.length >= 1, md);
+  for (const command of commands) assert.match(command, /--lufs -20`$/, command);
+  // A plain take checked at -20: the same.
+  const plain = take("check-lufs-take.wav", { noise: 0.004, hum: 0.01 });
+  run(["check", plain, "--lufs", "-20", "--out", path.join(dir, "check-lufs")]);
+  const fixes = (fs.readFileSync(path.join(dir, "check-lufs", "CHECK.md"), "utf8").match(/`voiceoverfit clean [^`]*`/g) || []);
+  assert.ok(fixes.length >= 2, fixes.join(" "));
+  for (const command of fixes) assert.match(command, /--lufs -20/, command);
+});
+
+test("a fit's mix with music or the video's own sound under the voice is checked as a mix, and mix.mp4 as on the timeline", () => {
+  const FAKE = path.join(__dirname, "fixtures", "fake-musicfit.js");
+  const voice = take("check-mix-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const track = path.join(dir, "check-mix-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
+  const film = path.join(dir, "check-mix-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const withMusic = path.join(dir, "check-mix-music");
+  assert.equal(run([voice, "--cues", "0,6,10", "--length", "14", "--music", track, "--musicfit", FAKE, "--out", withMusic]).status, 0);
+  const withSound = path.join(dir, "check-mix-sound");
+  assert.equal(run([voice, "--cues", "0,6,10", "--video", film, "--out", withSound]).status, 0);
+  for (const [folder, file, bed] of [[withMusic, "mix.wav", /the voice over the music/], [withSound, "mix.wav", /the voice over check-mix-film\.mp4's own sound/], [withSound, "mix.mp4", /the voice over check-mix-film\.mp4's own sound/]]) {
+    const out = path.join(dir, `checked-${path.basename(folder)}-${file}`);
+    const r = run(["check", path.join(folder, file), "--lufs", "-14", "--out", out]);
+    const c = read(path.join(out, "check.json"));
+    assert.deepEqual(c.checks.map((x) => x.key).sort(), ["channels", "clipping", "loudness", "speech", "truePeak"], `${file}: ${r.stdout}`);
+    assert.equal(c.checks.find((x) => x.key === "channels").status, "info");
+    assert.match(c.checks.find((x) => x.key === "speech").found, bed);
+    const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+    assert.match(md, /It is a fit's mix \(the fit's cues\.json is next to it\)/);
+    assert.match(md, /Run the fit again with `--lufs -14`/);
+    assert.doesNotMatch(md, /voiceoverfit clean/, "no cleaning of a mix: the music is not noise");
+    assert.match(md, /`voiceoverfit check voice\.wav` checks the voice alone/);
+  }
+});
+
+test("a fit's voice.wav copied away from its cues.json is still known by the mark on it", () => {
+  const voice = take("check-copy-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const fit = path.join(dir, "check-copy-fit");
+  assert.equal(run([voice, "--cues", "0,6,12", "--length", "16", "--out", fit]).status, 0);
+  const pub = path.join(dir, "check-copy-public");
+  fs.mkdirSync(pub, { recursive: true });
+  fs.copyFileSync(path.join(fit, "voice.wav"), path.join(pub, "voice.wav"));
+  run(["check", path.join(pub, "voice.wav"), "--lufs", "-16"]);
+  const c = read(path.join(pub, "check-voice", "check.json"));
+  assert.equal(c.checks.find((x) => x.key === "pause").status, "info");
+  assert.equal(c.timeline.by, "fit");
+  const md = fs.readFileSync(path.join(pub, "check-voice", "CHECK.md"), "utf8");
+  assert.match(md, /It is on a video's timeline \(the mark voiceoverfit wrote on the file says so\)/);
+  assert.doesNotMatch(md, /--max-pause 2/);
+});
+
+test("clipped places close together are each named once", () => {
+  const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const clipped = take("check-clips.wav", { peak: 2.5 });
+  run(["check", clipped, "--out", path.join(dir, "check-clips")]);
+  const c = read(path.join(dir, "check-clips", "check.json"));
+  const found = c.checks.find((x) => x.key === "clipping").found;
+  const shown = found.replace(/^.*first at /, "").split(/, | and /);
+  assert.equal(new Set(shown).size, shown.length, found);
+  // Two clips in the same hundredth of a second read as one time.
+  const md = checkMarkdown({ ...c, audio: { ...c.audio, clipping: { places: 3, first: [0.151, 0.154, 0.25] } } });
+  assert.match(md, /clipped in 3 places \(first at 0\.15 s and 0\.25 s\)/);
+});

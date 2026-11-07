@@ -62,10 +62,11 @@ function mixDown(voice, beds) {
 
 // Puts `wav` under the picture of `video` as AAC in an MP4, exactly
 // `seconds` long, the sound padded with silence when it is shorter. The
-// sound starts where the video's timeline does. Returns how the picture went
-// in: "copied" or the encoder.
-async function mux(video, wav, out, { seconds }) {
-  const common = ["-v", "error", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3)];
+// sound starts where the video's timeline does. `comment` replaces the
+// video's own comment tag, so a mark of an earlier run is not carried over.
+// Returns how the picture went in: "copied" or the encoder.
+async function mux(video, wav, out, { seconds, comment = "" }) {
+  const common = ["-v", "error", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   try {
     await ffmpeg([...common, "-c:v", "copy", ...sound]);

@@ -46,7 +46,7 @@ It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then up to 10 % faster (`--max-speed` up to 1.25), then silence added to the end. A take that still does not fit is cut at 30 seconds; the summary and VOICE.md warn how much was lost.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out, in an English take only (um and er are words in German and Portuguese).
 - `--skip denoise,deess` leaves steps out.
-- Given a video, its sound is cleaned without cutting anything, so it stays in step, and `clean.mp4` is the video with the clean sound.
+- Given a video, its sound is cleaned without cutting anything, on the video's timeline, so it stays in step also where it starts late or has a gap, and `clean.mp4` is the video with the clean sound.
 
 ## Check a voice track
 
@@ -54,7 +54,7 @@ It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it
 node <skill>/scripts/voiceoverfit.js check voice.wav --lufs -16
 ```
 
-It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check-<name>/` next to the file (`check-voice/` for voice.wav, apart from launch-film's `check/`). It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A fit's voice.wav is on the video's timeline, so its gaps between lines are not held against it, and the fixes keep its timing. A finished video's sound and picture are launch-film check's job.
+It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check-<name>/` next to the file (`check-voice/` for voice.wav, apart from launch-film's `check/`). It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A fit's voice.wav is on the video's timeline, so its gaps between lines are not held against it, and the fixes keep its timing; check knows it by the fit's cues.json next to it or by the mark the fit writes in the file, so a copy in a project folder is known too. A video's own sound keeps its pauses as well. A fit's mix.wav or mix.mp4 with music or the video's sound under the voice is checked only for loudness, true peak and clipping; check voice.wav for the voice. A finished video's sound and picture are launch-film check's job.
 
 ## When it goes wrong
 

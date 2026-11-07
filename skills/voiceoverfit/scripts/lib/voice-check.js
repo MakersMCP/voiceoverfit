@@ -8,11 +8,11 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { probe, loudness } = require("./ffmpeg");
+const { probe, loudness, MARK } = require("./ffmpeg");
 const { analyse } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, clippingLine } = require("./report");
+const { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, clippingLine, times } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -27,9 +27,12 @@ const RULES = {
 };
 
 // Whether the track sits on a video's timeline, so that its pauses and its
-// length are where they have to be: a fit's voice.wav or mix.wav (the fit's
-// cues.json next to it says so), or the sound clean took from a video.
-function timelineOf(file) {
+// length are where they have to be, and whether it holds more than a voice:
+// a fit's voice.wav, mix.wav or mix.mp4 (the fit's cues.json next to it, or
+// the mark the fit wrote on the file, says so), the sound clean took from a
+// video and clean.mp4, or any video's own sound. `bed` is what a fit's mix
+// has under the voice: the music or the video's own sound.
+function timelineOf(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
   const read = (n) => {
@@ -40,9 +43,19 @@ function timelineOf(file) {
     }
   };
   const fit = read("cues.json");
-  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix].includes(name)) return { by: "fit", report: "cues.json" };
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
+    const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [`${fit.source.videoFile}'s own sound`] : [])];
+    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null };
+  }
   const clean = read("clean.json");
-  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && clean.file === name) return { by: "clean", report: "clean.json", video: clean.input };
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return { by: "clean", report: "clean.json", video: clean.input };
+  // The mark a run wrote on the file, which a copy keeps.
+  const m = info && MARK.exec(info.comment || "");
+  if (m) {
+    const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
+    return { by: m[1], report: null, bed: bed ? bed[1] : null };
+  }
+  if (info && info.video) return { by: "video", report: null };
   return null;
 }
 
@@ -55,7 +68,11 @@ async function checkVoice(input, options = {}) {
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || path.join(path.dirname(file), `check-${slug(file)}`);
   const plan = claim(dir, { kind: "check", inputs: [file] });
-  const timeline = timelineOf(file);
+  const timeline = timelineOf(file, info);
+  // A fit's mix holds the music or the video's own sound under the voice:
+  // only what a mix is held to is checked, and the voice alone is
+  // voice.wav's to check.
+  const mix = Boolean(timeline && timeline.bed);
   const a = await analyse(file, { log, info });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
@@ -66,7 +83,8 @@ async function checkVoice(input, options = {}) {
   const checks = [];
   const add = (key, label, status, expected, found, extra = {}) => checks.push({ key, name: label, status, expected, found, ...extra });
 
-  if (a.silent) add("speech", "voice", "fail", "a voice", "none: the track is silent, or nothing in it rises above its own background");
+  if (mix) add("speech", "voice", "info", "", `a fit's mix: the voice over ${timeline.bed}`);
+  else if (a.silent) add("speech", "voice", "fail", "a voice", "none: the track is silent, or nothing in it rises above its own background");
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
@@ -75,23 +93,25 @@ async function checkVoice(input, options = {}) {
   const tp = level.truePeak;
   add("truePeak", "true peak", !Number.isFinite(tp) || tp <= RULES.truePeak ? "pass" : tp <= 0 ? "warn" : "fail", `${RULES.truePeak} dBTP or lower`, dbtp(tp));
   const clips = a.scan.clips;
-  add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(clips.slice(0, 3).map((c) => sec(c.time)))}` : "none");
+  add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(times(clips.map((c) => c.time), 3))}` : "none");
 
-  if (!a.silent) {
-    const gap = sp.voice - a.noise;
+  if (!a.silent && !mix) {
+    // Shown in whole dB, rounded down, so the figure never reads as reaching
+    // a bound the track does not reach.
+    const gap = Math.floor(sp.voice - a.noise);
     const digital = a.noise <= -100;
     if (!a.roomKnown) add("room", "room tone", "info", "", "not measured: no pause is long enough to hear the room in");
-    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${Math.round(gap)} dB under the voice`);
+    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${gap} dB under the voice`);
     if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     const lp = longest ? longest.to - longest.from : 0;
     // On a video's timeline a long pause is a gap the video has, not a fault.
-    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
     else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words", { at: longest ? r3(longest.from) : null });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
-  if (a.map.kind !== "mono" && a.map.kind !== "both") add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
+  if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
   else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
 
   const failed = checks.filter((c) => c.status === "fail");
@@ -123,7 +143,7 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}) } : null,
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -137,13 +157,13 @@ async function checkVoice(input, options = {}) {
       out.file("wave.png"),
       checkWave({
         name,
-        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
         peaks: a.scan.peak,
         seconds: a.duration,
         spans: sp.spans,
         longest,
         clips,
-        room: a.silent || !a.roomKnown ? null : a.noise,
+        room: a.silent || !a.roomKnown || mix ? null : a.noise,
       }),
     );
     folder = out.finish();
@@ -159,27 +179,40 @@ function checkMarkdown(r) {
   const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
   lines.push(`# ${r.file}: ${verdict}`, "");
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
-  if (r.timeline) lines.push(r.timeline.by === "fit" ? `It is on a video's timeline (the fit's ${r.timeline.report} is next to it), so its pauses are the gaps between lines and are not held against it.` : `It is the cleaned sound of a video (${r.timeline.report} is next to it), so its pauses are the video's and are not held against it.`, "");
+  const t = r.timeline;
+  const known = t && t.report ? `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it` : "the mark voiceoverfit wrote on the file says so";
+  if (t && t.bed) lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on the video's timeline. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. \`voiceoverfit check voice.wav\` checks the voice alone, and \`npx launch-film@latest check mix.mp4\` the finished video's sound and picture.`, "");
+  else if (t && t.by === "fit") lines.push(`It is on a video's timeline (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
+  else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
+  else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${String(c.found).replace(/\|/g, "\\|")} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
   // A track on a video's timeline keeps its pauses and its length: clean
-  // with --max-pause 0 cuts nothing in time.
-  const clean = r.timeline ? `voiceoverfit clean ${r.file} --max-pause 0` : `voiceoverfit clean ${r.file}`;
-  const asked = by.loudness && by.loudness.expected ? by.loudness.expected.split(" ")[0] : "-16";
-  if (by.loudness && by.loudness.status === "fail") {
-    if (r.timeline && r.timeline.by === "fit") fixes.push(`${r.file} is on the video's timeline (${r.timeline.report} is next to it), so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean} --lufs ${asked}\`, which cuts nothing.`);
-    else if (r.timeline) fixes.push(`${r.file} is a video's sound, so its pauses and its length have to stay. Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\`.`);
-    else fixes.push(`Set the loudness with \`${clean} --lufs ${asked}\`.`);
+  // with --max-pause 0 cuts nothing in time, and clean never cuts a video's
+  // sound. Every fix keeps the loudness the check asked for.
+  const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
+  const level = asked ? ` --lufs ${asked}` : "";
+  const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${r.file} --max-pause 0${level}` : `voiceoverfit clean ${r.file}${level}`;
+  if (t && t.bed) {
+    // A mix is made again by the fit, not cleaned: the music is not noise.
+    if (by.loudness && by.loudness.status === "fail") fixes.push(`Run the fit again with \`--lufs ${asked}\`; it sets the mix's loudness with the voice's.`);
+    if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again with a lower \`--lufs\`.`);
+  } else {
+    if (by.loudness && by.loudness.status === "fail") {
+      if (t && t.by === "fit") fixes.push(`${r.file} is on the video's timeline, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean}\`, which cuts nothing.`);
+      else if (t && t.by === "clean") fixes.push(`${r.file} is a video's sound, so its pauses and its length have to stay. Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\`.`);
+      else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
+    }
+    if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${clean}\` holds them under it.`);
   }
-  if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${clean}\` holds them under it.`);
   const clip = clippingLine(r.audio.clipping);
   if (clip) fixes.push(clip);
   if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`${clean}\` takes steady noise down; a quieter room does more.`);
   if (by.hum && by.hum.status === "warn") fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
-  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${r.file} --max-pause ${r.rules.pause}\` shortens every pause to that.`);
+  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${r.file} --max-pause ${r.rules.pause}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
   if (by.sibilance && by.sibilance.status === "warn") fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
   if (by.channels && by.channels.status === "warn") fixes.push(`\`${clean}\` ${by.channels.used === "difference" ? "mixes the two with one turned over" : `would use the ${by.channels.used} channel alone`}.`);
   if (by.speech && by.speech.status === "fail") fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");

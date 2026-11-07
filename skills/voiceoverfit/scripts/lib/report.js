@@ -12,13 +12,24 @@ const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "non
 const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+// Up to `most` times as shown, each once: two clips in the same hundredth
+// of a second read as one time.
+function times(values, most = 3) {
+  const shown = [];
+  for (const t of values) {
+    const s = sec(t);
+    if (!shown.includes(s)) shown.push(s);
+    if (shown.length === most) break;
+  }
+  return shown;
+}
 
 const LIMITS =
   "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
 
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
-  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(clipping.first.map(sec))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
+  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
 }
 
 function cleanMarkdown(c) {
@@ -80,4 +91,4 @@ function cleanMarkdown(c) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, LIMITS, clippingLine, cleanMarkdown };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, times, LIMITS, clippingLine, cleanMarkdown };

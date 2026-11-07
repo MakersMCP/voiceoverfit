@@ -7,7 +7,7 @@
 // come which channel holds the voice, where it speaks and pauses, the room
 // tone, and the quiet stretches the hum and noise are measured in.
 
-const { RATE, decode, decodeAll } = require("./ffmpeg");
+const { RATE, decode, decodeAll, soundGaps } = require("./ffmpeg");
 const { biquad, powerSpectrum, db, percentile, median } = require("./dsp");
 
 const HOP = 480; // 10 ms at 48 kHz
@@ -91,11 +91,12 @@ function clipFinder(channels, rate) {
 
 // The clipped places in the samples as recorded, at the file's own rate:
 // resampling to 48 kHz rounds off the flat tops a clipped take has.
-async function clipsAtOwnRate(file, channels, rate) {
+async function clipsAtOwnRate(file, channels, rate, timeline) {
   const finder = clipFinder(channels, rate);
   await decode(file, {
     channels,
     rate,
+    timeline,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++) finder.frame(x[i * channels], channels === 2 ? x[i * channels + 1] : 0);
@@ -104,9 +105,21 @@ async function clipsAtOwnRate(file, channels, rate) {
   return finder.done();
 }
 
-// One pass over the sound from its first sample: every time here is in the
-// sound's own time, which in a video can start after the picture.
+// Which 10 ms frames fall where the file has no sound, from its gaps.
+function absentFrames(gaps, frames) {
+  if (!gaps.length) return null;
+  const absent = new Uint8Array(frames);
+  for (const g of gaps) for (let k = Math.max(0, Math.floor(g.from / STEP)); k < Math.min(frames, Math.ceil(g.to / STEP)); k++) if ((k + 0.5) * STEP > g.from && (k + 0.5) * STEP < g.to) absent[k] = 1;
+  return absent;
+}
+
+// One pass over the sound. A video's sound is read on the video's
+// timeline, so every time here is a time in the picture: where its sound
+// starts late or has a gap, the timeline has silence, and `absent` marks
+// those frames, which are not the room. Any other file is read from its
+// first sample.
 async function scan(file, info) {
+  const timeline = Boolean(info.video);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
   const rate = info.audio.sampleRate;
   const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
@@ -131,6 +144,7 @@ async function scan(file, info) {
   };
   await decode(file, {
     channels,
+    timeline,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++) {
@@ -165,11 +179,14 @@ async function scan(file, info) {
   });
   if (acc.n) flush();
   if (!samples) throw new Error(`${info.file} has no sound`);
-  const places = finder ? finder.done() : await clipsAtOwnRate(file, channels, rate);
+  const places = finder ? finder.done() : await clipsAtOwnRate(file, channels, rate, timeline);
+  const gaps = timeline ? await soundGaps(file, info) : [];
   return {
     channels,
     samples,
     duration: samples / RATE,
+    gaps,
+    absent: absentFrames(gaps, out.L.done().length),
     levels: { L: out.L.done(), R: out.R.done(), sum: out.sum.done(), diff: out.diff.done() },
     high: out.high.done(),
     peak: out.peak.done(),
@@ -186,7 +203,7 @@ async function scan(file, info) {
 // says what was heard, `note` also what the cleaning did about it.
 function channelMap(s) {
   if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, found: null, note: null };
-  const loud = (v) => percentile(v, 0.95);
+  const loud = (v) => percentile(s.absent ? v.filter((_, i) => !s.absent[i]) : v, 0.95);
   const l = loud(s.levels.L);
   const r = loud(s.levels.R);
   if (r < l - 20) {
@@ -209,9 +226,11 @@ function channelMap(s) {
 // frames well above it. A frame is quiet below the louder of: 8 dB over the
 // room tone, or 30 dB under the voice. Quiet runs shorter than 0.15 s (gaps between words,
 // the hold of a p or a t) count as speech; louder runs shorter than 40 ms
-// in a pause (a click) do not.
-function speech(levels, { minPause = 0.15 } = {}) {
+// in a pause (a click) do not. Frames marked `absent` (where a video's file
+// has no sound) count neither as speech nor as the room.
+function speech(levels, { minPause = 0.15, absent = null } = {}) {
   const n = levels.length;
+  const present = (i) => !absent || !absent[i];
   const smooth = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     let p = 0;
@@ -222,15 +241,16 @@ function speech(levels, { minPause = 0.15 } = {}) {
     }
     smooth[i] = 10 * Math.log10(p / c + 1e-30);
   }
-  const room = Math.max(FLOOR, percentile(smooth, 0.05));
+  const heard = absent ? smooth.filter((_, i) => present(i)) : smooth;
+  const room = Math.max(FLOOR, heard.length ? percentile(heard, 0.05) : FLOOR);
   // The voice's level from the frames well above the room only, so a few
   // words in a long silence still give it.
   const active = [];
-  for (let i = 0; i < n; i++) if (levels[i] > room + 10) active.push(levels[i]);
+  for (let i = 0; i < n; i++) if (present(i) && levels[i] > room + 10) active.push(levels[i]);
   const voice = active.length >= 5 ? percentile(active, 0.9) : room;
   const threshold = Math.max(room + 8, voice - 30, -90);
   const on = new Uint8Array(n);
-  for (let i = 0; i < n; i++) on[i] = levels[i] > threshold ? 1 : 0;
+  for (let i = 0; i < n; i++) on[i] = present(i) && levels[i] > threshold ? 1 : 0;
   // Clicks out, gaps between words in.
   const runsOf = (value) => {
     const out = [];
@@ -248,7 +268,16 @@ function speech(levels, { minPause = 0.15 } = {}) {
   for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
   const gap = Math.round(minPause / STEP);
   for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
-  return { room, voice, threshold, ...spansOf(on) };
+  const sp = spansOf(on);
+  // The share of the sound there is, not of the timeline.
+  if (absent) {
+    let there = 0;
+    for (let i = 0; i < n; i++) there += present(i) ? 1 : 0;
+    let spoken = 0;
+    for (let i = 0; i < n; i++) spoken += on[i];
+    sp.share = there ? spoken / there : 0;
+  }
+  return { room, voice, threshold, ...sp };
 }
 
 // Spans of speech and the pauses between them, from a frame-by-frame
@@ -280,12 +309,13 @@ function spansOf(on) {
 }
 
 // The quiet stretches (frames within 4 dB of the room tone), longest first,
-// as [from, to] seconds, each at least `min` long.
-function quietRuns(levels, room, { min = 0.25 } = {}) {
+// as [from, to] seconds, each at least `min` long. Where the file has no
+// sound is not quiet: it is not the room.
+function quietRuns(levels, room, { min = 0.25, absent = null } = {}) {
   const runs = [];
   let start = -1;
   for (let i = 0; i <= levels.length; i++) {
-    const quiet = i < levels.length && levels[i] <= room + 4;
+    const quiet = i < levels.length && levels[i] <= room + 4 && !(absent && absent[i]);
     if (quiet && start < 0) start = i;
     if (!quiet && start >= 0) {
       if ((i - start) * STEP >= min) runs.push({ from: start * STEP, to: i * STEP });
@@ -299,10 +329,9 @@ function quietRuns(levels, room, { min = 0.25 } = {}) {
 // peaks at whole multiples of 50 or 60 Hz that stand out from the bins
 // around them. Also gives the broadband noise floor without the hum. The
 // sound is a file, or one channel of raw floats at 48 kHz (a Raw), such as
-// a take once it is cleaned. Times are the sound's own; `offset` is where
-// the sound starts in the file (a video's sound can start late), so the
-// seeks land where they should.
-async function hum(file, map, runs, duration, { offset = 0 } = {}) {
+// a take once it is cleaned. With `timeline` (a video's sound) a file is
+// read on the video's timeline, where the times are.
+async function hum(file, map, runs, duration, { timeline = false } = {}) {
   const picked = [];
   let total = 0;
   for (const r of runs) {
@@ -325,7 +354,7 @@ async function hum(file, map, runs, duration, { offset = 0 } = {}) {
   const pieces = [];
   for (const p of picked) {
     if (typeof file !== "string") pieces.push(file.read(Math.round(p.from * RATE), Math.round((p.to - p.from) * RATE)));
-    else pieces.push(await decodeAll(file, { channels: 1, seek: p.from + offset, length: p.to - p.from, filter: (map && map.pan) || "" }));
+    else pieces.push(await decodeAll(file, { channels: 1, seek: p.from, length: p.to - p.from, filter: (map && map.pan) || "", timeline }));
   }
   const seconds = pieces.reduce((s, p) => s + p.length, 0) / RATE;
   const size = seconds >= 1.4 ? 32768 : seconds >= 0.7 ? 16384 : 8192;

@@ -63,7 +63,7 @@ npx voiceoverfit@latest clean take.wav
 
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end. A take that still does not fit is cut at 30 seconds, and the summary and VOICE.md warn how much of it is lost.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges, in an English take.
-- Given a video, its sound is cleaned without cutting anything, so it stays in step with the picture, and `clean.mp4` is the video with the clean sound, as long as its picture.
+- Given a video, its sound is cleaned without cutting anything and read on the video's timeline, so it stays in step with the picture also where it starts late or has a gap (as a screen recording that dropped a stretch can have), and `voice.wav` has silence there. `clean.mp4` is the video with the clean sound, as long as its picture.
 - It reads a long recording in chunks: 58 minutes of speech took 70 to 90 seconds here, in about 200 MB of memory.
 
 ## Check a voice track
@@ -72,7 +72,7 @@ npx voiceoverfit@latest clean take.wav
 npx voiceoverfit@latest check voice.wav --lufs -16
 ```
 
-`check` measures a voice track and changes nothing: loudness, true peak, clipping, the room tone, mains hum, the longest pause, how much of it is speech, and whether one channel holds the voice alone. It writes `CHECK.md`, `check.json` and `wave.png` to `check-<name>/` next to the file (`check-voice/` for voice.wav) and exits with 1 when a check fails. A fit's `voice.wav` sits on the video's timeline, so its gaps between lines are not held against it, and the fixes CHECK.md gives keep its timing. A finished video's sound and picture are measured by [launch-film](https://github.com/EminBudak/launch-film)'s `check`, which writes to `check/`.
+`check` measures a voice track and changes nothing: loudness, true peak, clipping, the room tone, mains hum, the longest pause, how much of it is speech, and whether one channel holds the voice alone. It writes `CHECK.md`, `check.json` and `wave.png` to `check-<name>/` next to the file (`check-voice/` for voice.wav) and exits with 1 when a check fails. A fit's `voice.wav` sits on the video's timeline, so its gaps between lines are not held against it, and the fixes CHECK.md gives keep its timing; check knows it by the fit's `cues.json` next to it, or by the mark the fit writes in the file's comment tag, which a copy keeps. A video's own sound keeps its pauses too, since they are the video's timing. A fit's `mix.wav` or `mix.mp4` with music or the video's own sound under the voice is checked only for loudness, true peak and clipping, and its fixes run the fit again rather than clean the music. When check is given `--lufs`, every command in its fixes keeps it. A finished video's sound and picture are measured by [launch-film](https://github.com/EminBudak/launch-film)'s `check`, which writes to `check/`.
 
 ## Use it with your agent
 

@@ -12,6 +12,10 @@ const { track } = require("./children");
 const { ArgumentError } = require("./errors");
 
 const RATE = 48000;
+// The comment a run writes on a track that sits on a video's timeline, so
+// that check knows it wherever the file is copied: "voiceoverfit fit: the
+// voice ..." or "voiceoverfit clean: the sound of ...".
+const MARK = /^voiceoverfit (fit|clean): /;
 // A video's sound read on the video's own timeline: silence where the sound
 // starts after the picture, or has a gap, so that a second into the sound is
 // a second into the picture.
@@ -141,7 +145,7 @@ async function probe(file) {
   if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
   let raw;
   try {
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
@@ -176,10 +180,14 @@ async function probe(file) {
     }
   }
   const videoSeconds = video && Number(video.duration) > 0 ? Number(video.duration) : null;
+  const tags = format.tags || {};
   return {
     file,
     duration,
+    start: zero,
     format: format.format_name || "",
+    // What a voiceoverfit run wrote on the file: where it sits (see MARK).
+    comment: typeof (tags.comment || tags.COMMENT) === "string" ? tags.comment || tags.COMMENT : "",
     audio: audio
       ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: Number(audio.duration) || duration, offset: soundAt }
       : null,
@@ -199,6 +207,27 @@ async function probe(file) {
         }
       : null,
   };
+}
+
+// Where a video's file has no sound on its timeline: before its sound
+// starts, and in each gap between two of its packets, as when a recording
+// dropped a stretch. Read on the timeline those stretches are silence that
+// is not the room. A gap under 0.1 s is not filled on the timeline (as
+// aresample's async does not), so it is not one here either.
+async function soundGaps(file, info) {
+  const gaps = [];
+  if (!info.audio || !info.video) return gaps;
+  if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
+  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  let end = null;
+  for (const line of stdout.toString("utf8").split("\n")) {
+    const [at, length] = line.split(",").map((v) => Number(v) - 0);
+    if (!Number.isFinite(at)) continue;
+    const t = at - (info.start || 0);
+    if (end !== null && t - end > 0.1) gaps.push({ from: end, to: t });
+    end = Math.max(end === null ? -Infinity : end, t + (Number.isFinite(length) ? length : 0));
+  }
+  return gaps;
 }
 
 // Raw floats from a pipe, handed on in whole frames of `channels` samples:
@@ -285,13 +314,15 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
 
 // Writes raw interleaved floats (in memory, from a raw file, or from an
 // async generator) as a WAV: 24-bit, at `rate`. Mono goes out as the same
-// sound on two channels when `stereo` is set.
-async function writeWav(source, file, { channels = 1, rate = RATE, stereo = false } = {}) {
+// sound on two channels when `stereo` is set. `comment` goes in the file's
+// comment tag, which a copy of the file keeps.
+async function writeWav(source, file, { channels = 1, rate = RATE, stereo = false, comment = "" } = {}) {
   const fromFile = typeof source === "string";
   const args = ["-v", "error", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", fromFile ? source : "pipe:0"];
   if (stereo && channels === 1) args.push("-af", "pan=stereo|c0=c0|c1=c0");
+  if (comment) args.push("-metadata", `comment=${comment}`);
   args.push("-c:a", "pcm_s24le", "-rf64", "auto", "-y", file);
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, TIMELINE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
