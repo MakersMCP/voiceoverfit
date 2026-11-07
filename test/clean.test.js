@@ -189,7 +189,10 @@ test("a take with no pause to learn the room from is not denoised, and says so",
   const c = read(path.join(out, "clean.json"));
   assert.equal(c.denoise, null);
   assert.equal(c.room.before, null);
-  assert.match(c.notes.join(" "), /no pause in the take is long enough to learn its sound from/);
+  // How loud its room is is not known, so it is not said to be loud.
+  assert.match(c.notes.join(" "), /No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran/);
+  assert.doesNotMatch(c.notes.join(" "), /The room is not quiet/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The take has no pause long enough to hear the room in, so its room tone is not measured/);
 });
 
 test("a video whose sound starts late is cleaned in step with its picture, and clean.mp4 is as long as the picture", () => {

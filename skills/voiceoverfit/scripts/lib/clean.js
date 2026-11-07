@@ -98,7 +98,10 @@ function settings(a, { skip = [] } = {}) {
       st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))), step: st.done.length };
       // How far it took the room down is known once it ran (see denoised).
       st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
-    } else st.notes.push("The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. A take with a second of silence at its start can be cleaned of it.");
+    } else if (a.roomKnown) st.notes.push("The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. A take with a second of silence at its start can be cleaned of it.");
+    // With no quiet stretch at all, the quietest moments are soft words,
+    // and how loud the room is is not known.
+    else st.notes.push("No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take with a second of silence at its start can be cleaned of any noise.");
   }
   if (a.sibilance !== null && a.sibilance > -8) {
     if (off.has("deess")) st.skipped.push("deess");
