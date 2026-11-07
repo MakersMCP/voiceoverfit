@@ -53,7 +53,9 @@ function voiceFiles(inputs) {
 
 // A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels.
 async function cleanTake(file, { clean, skip, log }) {
-  const a = await analyse(file, { log });
+  const info = await probe(file);
+  if (info.duration > MAX_SECONDS + 1) throw new Error(`${path.basename(file)} is ${Math.round(info.duration / 60)} minutes long; voiceoverfit places up to 30 minutes of voice. Clean a long recording with voiceoverfit clean.`);
+  const a = await analyse(file, { log, info });
   if (a.silent) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
   if (a.duration > MAX_SECONDS) throw new Error(`${path.basename(file)} is ${Math.round(a.duration / 60)} minutes long; voiceoverfit places up to 30 minutes of voice. Clean a long recording with voiceoverfit clean.`);
   const st = settings(a, { skip: clean ? skip : STEPS });
@@ -167,13 +169,21 @@ async function fitVoice(inputs, options) {
       if (!m) throw new Error(`${path.basename(files[i])} holds no speech`);
       const trimmed = trim(t.audio, m);
       const level = await loudness(trimmed.audio, { channels: 1, dualMono: true });
-      if (Number.isFinite(level.integrated)) {
-        const g = 10 ** ((-23 - level.integrated) / 20);
+      // A line under 0.4 s has no integrated loudness; its speech's power
+      // stands in.
+      let heard = level.integrated;
+      if (!Number.isFinite(heard)) {
+        let e = 0;
+        for (let k = 0; k < trimmed.audio.length; k++) e += trimmed.audio[k] * trimmed.audio[k];
+        heard = 10 * Math.log10(e / Math.max(1, trimmed.audio.length) + 1e-30) + 3;
+      }
+      if (Number.isFinite(heard) && heard > -90) {
+        const g = 10 ** ((-23 - heard) / 20);
         for (let k = 0; k < trimmed.audio.length; k++) trimmed.audio[k] *= g;
       }
       lines[i].audio = trimmed.audio;
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
-      lines[i].take = t;
+      lines[i].take = { a: t.a, st: t.st };
       at += trimmed.audio.length / RATE + 0.25;
     }
   }

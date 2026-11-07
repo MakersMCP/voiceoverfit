@@ -157,7 +157,7 @@ function checkMarkdown(r) {
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.`);
   lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails.`);
-  lines.push("- Hum is looked for in the pauses, as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
+  lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later).");
   lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");
