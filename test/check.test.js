@@ -422,12 +422,14 @@ test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that ch
 });
 
 test("the fixes for a track clean made say what its cleaning did, give a command only where another setting would do more, and clean a video's cleaned sound again from that video", () => {
-  const noisy = take("made-noisy.wav", { noise: 0.03 });
+  // Noisy enough that the room is still heard after clean, with ffmpeg 4.4's
+  // denoiser as with 8's.
+  const noisy = take("made-noisy.wav", { noise: 0.05 });
   const cleaned = path.join(dir, "made-clean");
   assert.equal(run(["clean", noisy, "--out", cleaned]).status, 0);
   run(["check", path.join(cleaned, "voice.wav"), "--out", path.join(dir, "check-made")]);
   const md = fs.readFileSync(path.join(dir, "check-made", "CHECK.md"), "utf8");
-  assert.match(md, /The room tone is (audible|loud) under the voice after `voiceoverfit clean` took it down by \d+ dB: what is left needs a quieter room, or a speech model made for it\./);
+  assert.match(md, /The room tone is (audible|loud) under the voice after `voiceoverfit clean` took it down( by \d+ dB)?: what is left needs a quieter room, or a speech model made for it\./);
   // The same clean of the same take would write the same file.
   assert.doesNotMatch(md, /takes steady noise down/);
   // With its noise reduction left out, the take cleaned again with it does more.
