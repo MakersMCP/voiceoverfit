@@ -60,11 +60,14 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
 
 test("the dry run gives the settings as the flags that set them, each only where it applies", () => {
   const voice = take("flags-take.wav");
-  const fit = run([voice, "--cues", "0,3,6,9", "--skip", "deess", "--no-clean", "--dry-run"]);
+  // With --no-clean nothing is cleaned, so of --skip only pauses applies.
+  const fit = run([voice, "--cues", "0,3,6,9", "--skip", "deess,pauses", "--no-clean", "--dry-run"]);
   assert.equal(fit.status, 0, fit.stderr);
-  assert.match(fit.stdout, /  settings  --cues 0,3,6,9 --lufs -16 --lead 0\.2 --gap 0\.3 --max-speed 1\.1 --skip deess --no-clean\n/);
+  assert.match(fit.stdout, /  settings  --cues 0,3,6,9 --lufs -16 --lead 0\.2 --gap 0\.3 --max-speed 1\.1 --skip pauses --no-clean\n/);
   // No video and no music: nothing for --duck to dip.
   assert.doesNotMatch(fit.stdout, /--duck|maxSpeed|videoSound/);
+  assert.match(run([voice, "--cues", "0,3,6,9", "--skip", "deess", "--no-clean", "--dry-run"]).stdout, /  settings  --cues 0,3,6,9 --lufs -16 --lead 0\.2 --gap 0\.3 --max-speed 1\.1 --no-clean\n/);
+  assert.match(run([voice, "--cues", "0,3,6,9", "--skip", "deess", "--dry-run"]).stdout, /--max-speed 1\.1 --skip deess\n/);
   const clean = run(["clean", voice, "--dry-run"]);
   assert.match(clean.stdout, /  settings  --lufs -16\n/);
   const fitted = run(["clean", voice, "--length", "10", "--dry-run"]);

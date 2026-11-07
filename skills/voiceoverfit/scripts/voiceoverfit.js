@@ -341,7 +341,12 @@ async function dryRun(o) {
     maxSpeed: () => o.command !== "clean" || o.length !== undefined,
   };
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
-  for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length) && (!applies[k] || applies[k]())) settings[k] = o[k];
+  // A fit with --no-clean cleans nothing, so of --skip only pauses applies.
+  const value = (k) => (k === "skip" && o.noClean && Array.isArray(o.skip) ? o.skip.filter((s) => s === "pauses") : o[k]);
+  for (const k of keys) {
+    const v = value(k);
+    if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && (!applies[k] || applies[k]())) settings[k] = v;
+  }
   if (o.noClean) settings.clean = false;
   return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, notes, missing };
 }
