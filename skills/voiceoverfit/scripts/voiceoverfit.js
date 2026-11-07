@@ -211,7 +211,7 @@ function parse(argv) {
       // Seconds can be told now; frames without --fps once the rate is known.
       const known = items.map((item) => (later && inFrames(item) ? null : parseTime("--cues", item, options.fps || 30)));
       const far = known.find((t) => t !== null && t > MAX_SECONDS);
-      if (far !== undefined) throw new Error(`--cues reach ${Math.round(far)} s; voiceoverfit places voice on up to 30 minutes of video`);
+      if (far !== undefined) throw new Error(`--cues reach ${Math.round(far * 10) / 10} s; voiceoverfit places voice on up to 1800 s (30 minutes) of video`);
       for (let i = 1; i < items.length; i++) {
         if (known[i] === null || known[i - 1] === null) continue;
         if (known[i] < known[i - 1]) throw new Error(`--cues go back in time at ${items[i]}`);
@@ -250,6 +250,9 @@ function dryRun(o) {
   o.inputs.forEach((p) => add(o.command === "fit" ? "voice" : o.command === "clean" ? "recording" : "track", p));
   let named = null;
   let noted = false;
+  let stated = null;
+  // What can only be held against the sound once it is read.
+  const later = [];
   if (o.command === "fit") {
     const { readCues } = require("./lib/cues");
     if (!isTimes(o.cues)) {
@@ -259,6 +262,7 @@ function dryRun(o) {
           const read = readCues(o.cues, { fps: o.fps, ordered: false });
           if (!o.video) named = read.video;
           noted = read.cues.some((c) => c.note || c.text);
+          stated = read.length;
         } catch {
           // The run says what is wrong with it.
         }
@@ -275,6 +279,10 @@ function dryRun(o) {
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
+  if (o.command === "fit" && o.hit !== undefined && o.length === undefined) {
+    if (video) later.push(`--hit against the length of ${path.basename(video)}`);
+    else if (!stated) later.push("--hit against the end of the timeline, where the lines end");
+  }
   let out;
   let writes;
   // The names the run would write, as far as they can be told without the
@@ -306,7 +314,7 @@ function dryRun(o) {
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
   for (const k of keys) if (o[k] !== undefined && o[k] !== null && !(Array.isArray(o[k]) && !o[k].length)) settings[k] = o[k];
   if (o.noClean) settings.clean = false;
-  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, missing: inputs.filter((i) => !i.exists).map((i) => i.path) };
+  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, missing: inputs.filter((i) => !i.exists).map((i) => i.path) };
 }
 
 function dryRunText(d) {
@@ -315,7 +323,8 @@ function dryRunText(d) {
   lines.push(`  writes    ${d.writes.join(", ")}`);
   const s = Object.entries(d.settings).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(",") : v}`);
   if (s.length) lines.push(`  settings  ${s.join(", ")}`);
-  lines.push("", d.missing.length ? `Nothing was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : "Nothing was read; the arguments are good.");
+  if (d.later.length) lines.push(`  later     ${d.later.join("; ")}, once the sound is read`);
+  lines.push("", d.missing.length ? `Nothing was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "Nothing was read; the arguments are good as far as they can be told without the sound." : "Nothing was read; the arguments are good.");
   return lines.join("\n");
 }
 

@@ -47,22 +47,39 @@ function npx() {
   return fs.existsSync(cli) ? [process.execPath, cli] : ["npx.cmd"];
 }
 
+// A program as a command line names it: a path, or a name looked up on PATH
+// (on Windows with the endings PATHEXT gives).
+function program(name) {
+  if (/[\\/]/.test(name)) return fs.existsSync(name) && fs.statSync(name).isFile() ? name : null;
+  const ends = WINDOWS ? ["", ...String(process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)] : [""];
+  for (const end of ends) {
+    const found = onPath(name + end);
+    if (found) return found;
+  }
+  return null;
+}
+
 // The command to run, as [program, ...arguments]. A value that names a
 // file is one argument, spaces and all; a .js file runs with this node.
+// What is not there is told now, before any work, by the name the value
+// came from.
 function commands(given = "") {
+  const from = given ? "--musicfit" : "VOICEOVERFIT_MUSICFIT";
   const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
   if (raw) {
     const asFile = fs.existsSync(raw) && fs.statSync(raw).isFile();
     if (SCRIPT.test(raw)) {
-      if (!asFile) throw new ArgumentError(`--musicfit ${raw}: no such file`);
+      if (!asFile) throw new ArgumentError(`${from} ${raw}: no such file`);
       return [[process.execPath, path.resolve(raw)]];
     }
     if (asFile) {
       const script = WINDOWS && BATCH.test(raw) ? scriptBehind(path.resolve(raw)) : null;
       return [script ? [process.execPath, script] : [path.resolve(raw)]];
     }
-    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new ArgumentError(`--musicfit ${raw}: no such file`);
-    return [raw.split(/\s+/).filter(Boolean)];
+    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (!program(words[0])) throw new ArgumentError(`${from} ${raw}: ${/[\\/]/.test(words[0]) ? `${words[0]} is not there` : `${words[0]} is not on PATH`}`);
+    return [words];
   }
   const installed = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
   if (installed) {
@@ -83,12 +100,15 @@ function describe(cmd) {
 // /s takes off.
 const quoted = (arg) => `"${String(arg).replace(/"/g, '""')}"`;
 
+// musicfit runs in a process group of its own, so that a run that is
+// stopped stops all of it: npx runs musicfit as a child of a shell of its
+// own, which a signal to npx alone does not reach.
 function start(cmd, args) {
   if (WINDOWS && BATCH.test(cmd[0])) {
     const line = [cmd[0], ...cmd.slice(1), ...args].map(quoted).join(" ");
     return spawn(line, { shell: true, stdio: ["ignore", "pipe", "pipe"] });
   }
-  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
@@ -100,17 +120,31 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, co
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = children.track(start(cmd, args));
+      child = children.track(start(cmd, args), { tree: true });
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
     }
     let said = "";
+    // musicfit's progress lines are passed on as they come, whole. A line
+    // that starts "musicfit:" is its error, the last thing it says that
+    // matters: what comes after it (its usage) is not passed on.
+    let partial = "";
+    let done = false;
+    const pass = (line) => {
+      const text = line.trim();
+      if (!text || done) return;
+      if (/^musicfit:/.test(text)) done = true;
+      log(`  musicfit: ${text.replace(/^musicfit:\s*/, "")}`);
+    };
     child.stdout.on("data", (d) => (said = (said + d).slice(-4000)));
     child.stderr.on("data", (d) => {
       said = (said + d).slice(-4000);
-      for (const line of String(d).split("\n")) if (line.trim()) log(`  musicfit: ${line.trim()}`);
+      const lines = (partial + d).split("\n");
+      partial = lines.pop();
+      lines.forEach(pass);
     });
+    child.stderr.on("end", () => pass(partial));
     child.on("error", (err) => reject(new Error(`musicfit could not be started (${err.code === "ENOENT" ? `${cmd[0]} was not found` : err.message}). ${HOW}`)));
     child.on("close", (code) => {
       if (code === 0 && fs.existsSync(path.join(dir, "mix.wav"))) return resolve();

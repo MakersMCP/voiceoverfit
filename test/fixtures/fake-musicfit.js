@@ -4,7 +4,9 @@
 // Stands in for musicfit in the tests: takes the same arguments, writes the
 // same files and no others (a quiet 220 Hz tone as the "music", the voice
 // over it, and the arguments it was given on FIT.md's second line), and
-// fails on purpose when FAKE_MUSICFIT_FAIL is set.
+// fails on purpose when FAKE_MUSICFIT_FAIL is set: with "usage", as
+// musicfit does for a wrong argument, its error and then its usage. With
+// FAKE_MUSICFIT_WAIT (milliseconds) it waits that long before the work.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -15,21 +17,27 @@ const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
 };
+if (process.env.FAKE_MUSICFIT_FAIL === "usage") {
+  process.stderr.write("musicfit: --hit has to fall inside --length (0 to 11.9 s)\n\nUsage: musicfit <track> --length <time> [options]\n\n  --length <time>     how long the cut is\n  --hit <time>        where the drop lands\n");
+  process.exit(2);
+}
 if (process.env.FAKE_MUSICFIT_FAIL) {
   process.stderr.write("musicfit: the track is too quiet to fit\n");
   process.exit(1);
 }
-const out = flag("--out");
-const length = Number(flag("--length"));
-const voice = flag("--voice");
-fs.mkdirSync(out, { recursive: true });
-const tone = ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${length}`];
-let r = spawnSync("ffmpeg", ["-v", "error", "-y", ...tone, "-af", "volume=-30dB", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "fitted.wav")]);
-if (r.status !== 0) process.exit(1);
-r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(out, "fitted.wav"), "-i", voice, "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0:duration=first", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "mix.wav")]);
-if (r.status !== 0) process.exit(1);
-fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps: Number(flag("--fps")), frames: Math.round(length * Number(flag("--fps"))), beats: [], bars: [], hits: [] }));
-fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n`);
-fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
 process.stderr.write("Reading the track\n");
-process.stdout.write(`Fitted the track to ${length} s\n`);
+setTimeout(() => {
+  const out = flag("--out");
+  const length = Number(flag("--length"));
+  const voice = flag("--voice");
+  fs.mkdirSync(out, { recursive: true });
+  const tone = ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${length}`];
+  let r = spawnSync("ffmpeg", ["-v", "error", "-y", ...tone, "-af", "volume=-30dB", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "fitted.wav")]);
+  if (r.status !== 0) process.exit(1);
+  r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(out, "fitted.wav"), "-i", voice, "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0:duration=first", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "mix.wav")]);
+  if (r.status !== 0) process.exit(1);
+  fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps: Number(flag("--fps")), frames: Math.round(length * Number(flag("--fps"))), beats: [], bars: [], hits: [] }));
+  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n`);
+  fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
+  process.stdout.write(`Fitted the track to ${length} s\n`);
+}, Number(process.env.FAKE_MUSICFIT_WAIT) || 0);

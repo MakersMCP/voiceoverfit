@@ -32,6 +32,10 @@ const version = require("./version");
 const NAMES = OUT_NAMES.fit;
 const AUDIO = /\.(wav|wave|mp3|m4a|aac|flac|ogg|oga|opus|webm|aif|aiff|caf|wma|mp4|mov|mkv)$/i;
 const MAX_SECONDS = 30 * 60;
+// The bound in words, and a length to hold against it: in seconds, so a
+// length a little past it never reads as the bound itself.
+const BOUND = "1800 s (30 minutes)";
+const span = (t) => `${r1(t)} s`;
 
 // A time given as text, where frames count at `fps`, or seconds already.
 const toSeconds = (name, value, fps) => (typeof value === "string" ? parseTime(name, value, fps) : value);
@@ -59,10 +63,10 @@ function voiceFiles(inputs) {
 // A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels.
 async function cleanTake(file, { clean, skip, log, info = null }) {
   info = info || (await probe(file));
-  if (info.duration > MAX_SECONDS + 1) throw new Error(`${path.basename(file)} is ${Math.round(info.duration / 60)} minutes long; voiceoverfit places up to 30 minutes of voice. Clean a long recording with voiceoverfit clean.`);
+  if (info.duration > MAX_SECONDS + 1) throw new Error(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const a = await analyse(file, { log, info });
   if (a.silent) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
-  if (a.duration > MAX_SECONDS) throw new Error(`${path.basename(file)} is ${Math.round(a.duration / 60)} minutes long; voiceoverfit places up to 30 minutes of voice. Clean a long recording with voiceoverfit clean.`);
+  if (a.duration > MAX_SECONDS) throw new Error(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const st = settings(a, { skip: clean ? skip : STEPS });
   const r = await run(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels };
@@ -107,6 +111,12 @@ async function fitVoice(inputs, options) {
   const cueSet = readCues(options.cues, { fps });
   // The picture's length on the video's timeline, whatever its sound's.
   const picture = videoInfo ? videoInfo.video.end || videoInfo.duration : null;
+  // A PNG or JPEG, or a picture with no length, is a still and not a video:
+  // easyscreenshotkit leaves poster.png next to demo.mp4.
+  if (videoInfo && (/(^|,)(image2|\w+_pipe)(,|$)/.test(video.format || "") || !(picture >= 0.2))) {
+    const name = path.basename(videoFile);
+    throw new ArgumentError(options.video ? `${name} is a still picture, not a video; give the video with --video` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
+  }
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
@@ -114,9 +124,9 @@ async function fitVoice(inputs, options) {
   if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = asked !== undefined ? asked : videoInfo ? picture : cueSet.length;
   if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length was used.`);
-  if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${Math.round(length / 60)} minutes long; voiceoverfit places voice on up to 30 minutes of video`);
+  if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${span(length)} long; voiceoverfit places voice on up to ${BOUND} of video`);
   const late = cueSet.cues.find((c) => c.time > MAX_SECONDS);
-  if (late) throw new ArgumentError(`Cue ${late.n} is at ${r2(late.time)} s; voiceoverfit places voice on up to 30 minutes of video`);
+  if (late) throw new ArgumentError(`Cue ${late.n} is at ${r2(late.time)} s; voiceoverfit places voice on up to ${BOUND} of video`);
   const past = cueSet.cues.filter((c) => length && c.time >= length);
   if (past.length) throw new ArgumentError(`Cue ${past[0].n} starts at ${r2(past[0].time)} s, past the end of the ${videoInfo ? "video" : "timeline"} (${r2(length)} s)`);
   const hit = options.hit !== undefined ? toSeconds("--hit", options.hit, fps) : undefined;
@@ -129,7 +139,7 @@ async function fitVoice(inputs, options) {
   const infos = [];
   for (const f of files) infos.push(await probe(f));
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
-  if (files.length > 1 && held > MAX_SECONDS + 1) throw new Error(`The ${files.length} line files hold ${Math.round(held / 60)} minutes of sound; voiceoverfit places up to 30 minutes of voice`);
+  if (files.length > 1 && held > MAX_SECONDS + 1) throw new Error(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
@@ -238,7 +248,10 @@ async function fitVoice(inputs, options) {
     const placed = await place(lines, { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, end: length || null, tighten: !skip.includes("pauses") });
     const lastEnd = placed.reduce((m, l) => Math.max(m, l.end), 0);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
-    if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${Math.round(seconds / 60)} minutes; voiceoverfit places voice on up to 30 minutes of video`);
+    if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);
+    // Without a video or a length, the timeline ends where the lines do:
+    // only now is the drop's place known to be inside it, or not.
+    if (hit !== undefined && hit > seconds - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end of the timeline, which the lines end at ${r2(seconds)} s. Give an earlier --hit, or --length.`);
     const voice = lay(placed, seconds);
     const want = voice.length;
     // A line's decay may run a moment past the end: it fades out there. The

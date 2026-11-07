@@ -336,7 +336,7 @@ test("line files that hold more than 30 minutes between them are refused before 
   for (const n of [1, 2]) ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "960", "-c:a", "pcm_u8", path.join(folder, `${n}.wav`)]);
   const r = run([folder, "--cues", "0,900", "--out", path.join(dir, "fit-long-lines")]);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /The 2 line files hold 32 minutes of sound; voiceoverfit places up to 30 minutes of voice/);
+  assert.match(r.stderr, /The 2 line files hold 1920 s of sound; voiceoverfit places up to 1800 s \(30 minutes\) of voice/);
   assert.doesNotMatch(r.stderr, /Line 1/);
 });
 
@@ -370,4 +370,102 @@ test("a take split by an SRT says when a line starts inside a caption, where the
   const t = run([file, "--cues", "0,5", "--script", "One two three.\nFour five six.", "--words", two, "--out", path.join(dir, "fit-srt-two")]);
   assert.equal(t.status, 0, t.stderr);
   assert.doesNotMatch(read(path.join(dir, "fit-srt-two", "cues.json")).notes.join(" "), /inside a caption/);
+});
+
+test("the 30 minute bound is told in seconds, so a length just past it never reads as the bound itself", () => {
+  const voice = take("bound-take.wav", { seconds: 8, spans: SPANS });
+  const steps = path.join(dir, "bound-steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "none.mp4", fps: 30, duration: 1810 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
+  const r = run([voice, "--cues", steps, "--out", path.join(dir, "fit-bound")]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /The timeline is 1810 s long; voiceoverfit places voice on up to 1800 s \(30 minutes\) of video/);
+  const lines = run([voice, "--cues", "0,3,6,1799.9", "--out", path.join(dir, "fit-bound-lines")]);
+  assert.equal(lines.status, 2);
+  assert.match(lines.stderr, /The lines run to 18\d\d(\.\d)? s; voiceoverfit places voice on up to 1800 s \(30 minutes\) of video/);
+});
+
+test("a still picture given as the video is refused before any sound is read", () => {
+  const voice = take("still-take.wav", { seconds: 8, spans: SPANS });
+  const poster = path.join(dir, "poster.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1", "-frames:v", "1", poster]);
+  const r = run([voice, "--cues", "0,3", "--video", poster, "--out", path.join(dir, "fit-still")]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /poster\.png is a still picture, not a video; give the video with --video/);
+  assert.doesNotMatch(r.stderr, /Reading/);
+  assert.ok(!fs.existsSync(path.join(dir, "fit-still")));
+  // Named by the cues file, too.
+  const steps = path.join(dir, "still-steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "poster.png", fps: 25, duration: 6 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
+  const named = run([voice, "--cues", steps, "--out", path.join(dir, "fit-still-named")]);
+  assert.equal(named.status, 2, named.stderr);
+  assert.match(named.stderr, /still-steps\.json names poster\.png as its video, and it is a still picture/);
+});
+
+test("--hit past the end of the lines is refused once they are placed, before musicfit runs, and musicfit's own error is passed on once", () => {
+  const voice = take("hit-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "hit-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const out = path.join(dir, "fit-hit");
+  const r = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--music", track, "--hit", "100", "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--hit lands at 100 s and has to leave at least half a second before the end of the timeline, which the lines end at \d+(\.\d+)? s/);
+  assert.doesNotMatch(r.stderr, /Fitting the music/);
+  assert.ok(!fs.existsSync(out));
+  const dry = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--music", track, "--hit", "100", "--musicfit", FAKE_MUSICFIT, "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /later     --hit against the end of the timeline, where the lines end, once the sound is read/);
+  assert.match(dry.stdout, /the arguments are good as far as they can be told without the sound/);
+  // musicfit refusing an argument: its error once, without its usage.
+  const usage = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--hit", "9", "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "fit-hit-usage")], { env: { ...process.env, FAKE_MUSICFIT_FAIL: "usage" } });
+  assert.equal(usage.status, 1);
+  assert.match(usage.stderr, /\n  musicfit: --hit has to fall inside --length \(0 to 11\.9 s\)\n/);
+  assert.doesNotMatch(usage.stderr, /musicfit: musicfit:|Usage: musicfit|--length <time>/);
+});
+
+test("a musicfit that is not there is named as it was given, before any sound is read", () => {
+  const voice = take("where-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "where-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const env = run([voice, "--cues", "0,4,8", "--music", track, "--out", path.join(dir, "fit-where-env")], { env: { ...process.env, VOICEOVERFIT_MUSICFIT: "/nope/dir/musicfit.js" } });
+  assert.equal(env.status, 2, env.stderr);
+  assert.match(env.stderr, /VOICEOVERFIT_MUSICFIT \/nope\/dir\/musicfit\.js: no such file/);
+  assert.doesNotMatch(env.stderr, /--musicfit/);
+  const spaced = run([voice, "--cues", "0,4,8", "--music", track, "--musicfit", "/nope/my musicfit", "--out", path.join(dir, "fit-where-spaced")]);
+  assert.equal(spaced.status, 2, spaced.stderr);
+  assert.match(spaced.stderr, /--musicfit \/nope\/my musicfit: \/nope\/my is not there/);
+  assert.doesNotMatch(spaced.stderr, /Reading/);
+  const unknown = run([voice, "--cues", "0,4,8", "--music", track, "--musicfit", "no-such-musicfit-here --x", "--out", path.join(dir, "fit-where-name")]);
+  assert.equal(unknown.status, 2, unknown.stderr);
+  assert.match(unknown.stderr, /no-such-musicfit-here is not on PATH/);
+});
+
+test("a run stopped while musicfit runs under an npx of its own stops musicfit too", async () => {
+  const { spawn, spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("stop-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "stop-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const out = path.join(dir, "fit-stop-under-npx");
+  const npx = path.join(__dirname, "fixtures", "npx-like.js");
+  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", npx, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
+  let said = "";
+  const code = await new Promise((resolve) => {
+    child.stderr.on("data", (d) => {
+      said += d;
+      if (/musicfit: Reading the track/.test(said) && !child.signalled) {
+        child.signalled = true;
+        child.kill("SIGTERM");
+      }
+    });
+    child.on("exit", (c) => resolve(c));
+  });
+  assert.equal(code, 143, said);
+  let left = [];
+  for (let i = 0; i < 30; i++) {
+    left = spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /fake-musicfit\.js/.test(l) && l.includes(track));
+    if (!left.length) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.deepEqual(left, [], "musicfit still runs");
+  assert.ok(!fs.existsSync(out));
 });
