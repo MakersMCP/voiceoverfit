@@ -5,18 +5,26 @@
 // ducking stays in one place and the track is fitted once. The musicfit run
 // is the one given (a command, or the path of its scripts/musicfit.js),
 // else VOICEOVERFIT_MUSICFIT, else musicfit on PATH, else npx musicfit@latest.
+//
+// On Windows the musicfit on PATH and npx are .cmd files, which Node starts
+// only through a shell, so the script behind each is run with node instead
+// when it can be found.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
 
+const WINDOWS = process.platform === "win32";
+const SCRIPT = /\.(c?js|mjs)$/i;
+const BATCH = /\.(cmd|bat)$/i;
+
 function onPath(name) {
   for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
     if (!dir) continue;
     const file = path.join(dir, name);
     try {
-      fs.accessSync(file, fs.constants.X_OK);
+      if (!WINDOWS) fs.accessSync(file, fs.constants.X_OK);
       if (fs.statSync(file).isFile()) return file;
     } catch {
       // Not here.
@@ -25,25 +33,61 @@ function onPath(name) {
   return null;
 }
 
-// The commands to try, in order.
+// npm puts a package's .cmd next to its node_modules folder.
+function scriptBehind(cmd) {
+  const script = path.join(path.dirname(cmd), "node_modules", "musicfit", "skills", "musicfit", "scripts", "musicfit.js");
+  return fs.existsSync(script) ? script : null;
+}
+
+function npx() {
+  if (!WINDOWS) return ["npx"];
+  // npx is npm's npx-cli.js, next to node.exe in a Windows install.
+  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js");
+  return fs.existsSync(cli) ? [process.execPath, cli] : ["npx.cmd"];
+}
+
+// The command to run, as [program, ...arguments]. A value that names a
+// file is one argument, spaces and all; a .js file runs with this node.
 function commands(given = "") {
   const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
   if (raw) {
-    if (/\.(c?js|mjs)$/i.test(raw)) {
-      if (!fs.existsSync(raw)) throw new Error(`--musicfit ${raw}: no such file`);
+    const asFile = fs.existsSync(raw) && fs.statSync(raw).isFile();
+    if (SCRIPT.test(raw)) {
+      if (!asFile) throw new Error(`--musicfit ${raw}: no such file`);
       return [[process.execPath, path.resolve(raw)]];
     }
-    return [raw.split(" ").filter(Boolean)];
+    if (asFile) {
+      const script = WINDOWS && BATCH.test(raw) ? scriptBehind(path.resolve(raw)) : null;
+      return [script ? [process.execPath, script] : [path.resolve(raw)]];
+    }
+    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new Error(`--musicfit ${raw}: no such file`);
+    return [raw.split(/\s+/).filter(Boolean)];
   }
-  const installed = onPath(process.platform === "win32" ? "musicfit.cmd" : "musicfit");
-  if (installed) return [[installed]];
-  return [[process.platform === "win32" ? "npx.cmd" : "npx", "-y", "musicfit@latest"]];
+  const installed = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
+  if (installed) {
+    const script = WINDOWS ? scriptBehind(installed) : null;
+    return [script ? [process.execPath, script] : [installed]];
+  }
+  return [[...npx(), "-y", "musicfit@latest"]];
 }
 
 const HOW = "Install musicfit (npm install -g musicfit), or point VOICEOVERFIT_MUSICFIT (or --musicfit) at its scripts/musicfit.js.";
 
 function describe(cmd) {
   return cmd.map((p) => (p === process.execPath ? "node" : p)).join(" ");
+}
+
+// A .cmd file runs only through cmd.exe, which takes one line: each
+// argument is quoted for it, and Node puts the line in the quotes cmd.exe
+// /s takes off.
+const quoted = (arg) => `"${String(arg).replace(/"/g, '""')}"`;
+
+function start(cmd, args) {
+  if (WINDOWS && BATCH.test(cmd[0])) {
+    const line = [cmd[0], ...cmd.slice(1), ...args].map(quoted).join(" ");
+    return spawn(line, { shell: true, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
@@ -55,7 +99,7 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, co
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = children.track(spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] }));
+      child = children.track(start(cmd, args));
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
@@ -84,4 +128,4 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, co
   return { dir, cues, command: describe(cmd) };
 }
 
-module.exports = { runMusicfit, commands, describe };
+module.exports = { runMusicfit, commands, describe, scriptBehind };

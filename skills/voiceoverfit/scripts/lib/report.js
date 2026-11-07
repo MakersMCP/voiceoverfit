@@ -57,6 +57,11 @@ function cleanMarkdown(c) {
   if (c.skipped.length) lines.push("", `Left out on request: ${list(c.skipped)}.`);
   lines.push("");
 
+  if (c.warnings && c.warnings.length) {
+    lines.push("## Warnings", "");
+    for (const w of c.warnings) lines.push(`- ${w}`);
+    lines.push("");
+  }
   const notes = [...c.notes];
   const clip = clippingLine(c.clipping);
   if (clip) notes.push(clip);

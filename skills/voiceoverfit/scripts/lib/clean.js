@@ -76,8 +76,12 @@ function settings(a, { skip = [] } = {}) {
     }
   }
   const snr = sp.voice - a.noise;
+  // The compression evens the words and the loudness gain then lifts what
+  // is under them, the room included, by a few dB against the voice: the
+  // noise is taken down when the room would end up under 45 dB from it.
+  const lift = off.has("compress") ? 0 : 5;
   if (off.has("denoise")) st.skipped.push("denoise");
-  else if (snr < 45 && a.noise > -78) {
+  else if (snr < 45 + lift && a.noise > -78) {
     const nr = Math.round(Math.max(6, Math.min(24, 52 - snr)));
     // The noise is learned from a quiet stretch, 0.2 to 2 s of it: the
     // first one of 0.6 s or more, else the longest. Without one, what the

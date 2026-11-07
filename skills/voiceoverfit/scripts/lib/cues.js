@@ -255,15 +255,19 @@ function assign(script, cues, { voices = null } = {}) {
   if (lines && voices !== null && voices !== lines.length) throw new Error(`${voices} voice files for ${lines.length} lines in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
   const options = [];
   const noted = cues.cues.filter((c) => c.note);
-  if (noted.length) options.push(["the steps with notes", noted]);
-  if (cues.kind === "steps") options.push(["the steps", joined(cues.cues)]);
-  if (cues.pages.length > 1) options.push(["the pages", cues.pages]);
-  options.push([`the ${unit}s`, cues.cues]);
+  if (noted.length) options.push(["the steps with notes", noted, `${noted.length} ${noted.length === 1 ? "step" : "steps"} with notes`]);
+  if (cues.kind === "steps") {
+    const moments = joined(cues.cues);
+    options.push(["the steps", moments, `${moments.length} ${moments.length === 1 ? "moment" : "moments"} (a step and the wait after it count once)`]);
+  }
+  if (cues.pages.length > 1) options.push(["the pages", cues.pages, `${cues.pages.length} pages`]);
+  options.push([`the ${unit}s`, cues.cues, `${cues.cues.length} ${cues.cues.length === 1 ? unit : `${unit}s`}`]);
   const fits = options.find(([, list]) => list.length === count);
   if (!fits) {
-    const counts = [...new Set(options.map(([what, list]) => `${list.length} ${what.replace(/^the /, "")}`))].join(", ");
+    const counts = [...new Set(options.map(([, , said]) => said))];
+    const said = counts.length > 1 ? `${counts.slice(0, -1).join(", ")} and ${counts[counts.length - 1]}` : counts[0];
     const what = lines ? `${count} lines in the ${from === "notes" ? "step notes" : "script"}` : `${count} voice files`;
-    throw new Error(`${what}, and ${where} has ${counts}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
+    throw new Error(`${what}, and ${where} has ${said}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
   }
   const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));
   return { lines: placed, from, by: fits[0] };

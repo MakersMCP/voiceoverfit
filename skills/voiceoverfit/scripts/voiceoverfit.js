@@ -15,9 +15,10 @@ the script's lines, or one file per line (several files, or a folder of
 them in name order). Each line is cleaned, placed on its step or scene so
 it ends before the next one, tightened at its pauses or sped up a little
 when it is too long, and the voice is written on the video's timeline as
-voice.wav, with captions.srt and captions.vtt from the script, cues.json
-(where each line landed, in seconds and frames), wave.png and VOICE.md.
-With a video it also writes mix.wav and mix.mp4.
+voice.wav, with captions.srt, captions.vtt and phrases.json from the
+script, cues.json (where each line landed, in seconds and frames),
+wave.png and VOICE.md. With a video it also writes mix.wav and mix.mp4;
+with music, mix.wav and music/.
 
   --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
                       launch-film's film.timeline.json, a JSON list of
@@ -32,10 +33,13 @@ With a video it also writes mix.wav and mix.mp4.
   --musicfit <cmd>    the musicfit to run for --music: a command, or the
                       path of its scripts/musicfit.js (default:
                       VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
-                      musicfit@latest)
+                      musicfit@latest, which downloads it)
   --hit <time>        with --music: where the music's drop lands
-  --length <time>     how long voice.wav is (default: the video's length,
-                      else the end of the last line), e.g. 30, 900f, 1:05
+  --length <time>     how long voice.wav is when there is no video, e.g.
+                      30, 900f or 1:05 (default: the length the cues file
+                      states, else the end of the last line). With a video,
+                      given or named by the cues file, voice.wav is as long
+                      as the video and --length is refused
   --lead <s>          how long after its cue a line starts (default: 0.2)
   --gap <s>           the least time between a line's end and the next cue
                       (default: 0.3)
@@ -45,38 +49,51 @@ With a video it also writes mix.wav and mix.mp4.
                       (default: 10); passed to musicfit too
   --video-sound <how> duck (the video's own sound stays, under the voice)
                       or drop (left out); default: duck, or drop with
-                      --music
+                      --music or when the voice is the video's own sound
   --words <file>      word times for the take from a speech-to-text model
                       (JSON, SRT or VTT), to split it by its words
-  --fps <n>           frame rate for frame numbers (default: the video's,
-                      else the steps', else 30)
+  --fps <n>           frame rate for frame numbers in cues.json and for
+                      times in frames (default: the video's, else the
+                      steps', else 30)
+  --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16;
+                      -14 for social video)
+  --skip <steps>      leave out any of highpass, hum, denoise, deess,
+                      compress, and pauses (a line too long for its room
+                      keeps its pauses and is only played faster)
   --no-clean          place the lines as they are, without cleaning them
+  --out <dir>         where to save (default: ./voiceoverfit-<name>, after
+                      the video, else the voice)
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
 which is put back under the picture as clean.mp4:
 
-  --max-pause <s>     pauses longer than this are cut to it; 0 keeps them
-                      all (default: 1). A video's sound is never cut
+  --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16)
+  --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0
+                      keeps every pause and the silence at either end,
+                      unless --length needs them shorter (default: 1).
+                      A video's sound is never cut
   --length <time>     make it this long: shorter pauses first, then a
-                      faster tempo (up to --max-speed), then silence added
-  --words <file>      word times that keep the fillers: um and uh are cut
-                      out at their edges
+                      faster tempo (up to --max-speed), then silence added.
+                      A take that still does not fit is cut at the length,
+                      and the summary and VOICE.md warn how much is lost
+  --max-speed <n>     with --length: how much faster it may play, 1 to
+                      1.25 (default: 1.1)
+  --words <file>      word times that keep the fillers: um, uh, er and the
+                      like are cut out at their edges, in an English take
+  --skip <steps>      leave out any of highpass, hum, denoise, deess,
+                      compress, and pauses (no pause or silence is cut,
+                      unless --length needs it)
+  --out <dir>         where to save (default: ./voiceoverfit-clean-<name>)
 
 Check a voice track and change nothing (voiceoverfit check <voice>); it
 exits with 1 when a check fails:
 
   --lufs <n>          the loudness it should have, give or take 1 LU
-  --max-pause <s>     the longest pause before a warning (default: 2)
+                      (default: none asked, the loudness is only reported)
+  --max-pause <s>     the longest pause before a warning, 0.15 to 10
+                      (default: 2)
   --out <dir>         where CHECK.md, check.json and wave.png go
                       (default: check-<name>/ next to the file)
-
-For fit and clean:
-  --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16;
-                      -14 for social video)
-  --skip <steps>      leave out any of highpass, hum, denoise, deess,
-                      compress, pauses
-  --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit,
-                      ./voiceoverfit-clean-<name> for clean)
 
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done,
@@ -173,7 +190,7 @@ function parse(argv) {
     if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${bad.join(", ")}`);
   } else options.skip = [];
   if (raw.out !== undefined) options.out = raw.out;
-  if (raw["max-pause"] !== undefined) options.maxPause = number("--max-pause", raw["max-pause"], 0, 10, " seconds");
+  if (raw["max-pause"] !== undefined) options.maxPause = command === "check" ? number("--max-pause", raw["max-pause"], 0.15, 10, " seconds") : number("--max-pause", raw["max-pause"], 0, 10, " seconds");
   options.maxSpeed = raw["max-speed"] !== undefined ? number("--max-speed", raw["max-speed"], 1, 1.25) : 1.1;
   if (raw.length !== undefined) {
     options.length = time("--length", raw.length);
@@ -207,15 +224,13 @@ function parse(argv) {
     options.lead = raw.lead !== undefined ? number("--lead", raw.lead, 0, 2, " seconds") : 0.2;
     options.gap = raw.gap !== undefined ? number("--gap", raw.gap, 0, 2, " seconds") : 0.3;
     options.duck = raw.duck !== undefined ? Math.abs(number("--duck", String(raw.duck).replace(/^-/, ""), 0, 40, " dB")) : 10;
+    // Left unset, it is worked out once the voice and the video are known.
     if (raw["video-sound"] !== undefined) {
       options.videoSound = String(raw["video-sound"]).toLowerCase();
       if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck or drop");
-    } else options.videoSound = raw.music !== undefined ? "drop" : "duck";
+    }
     if (options.words && rest.length > 1) throw new Error("--words splits one take; with one file per line there is nothing to split");
-  } else {
-    if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);
-    if (command === "check" && options.maxPause === 0) options.maxPause = undefined;
-  }
+  } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);
   return options;
 }
 
@@ -301,14 +316,17 @@ function folderLines(dir, folder) {
 }
 
 function fitSummary({ dir, result: c, folder }) {
-  const voice = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
-  const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} of ${voice} on ${c.source.cues} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
+  const v = c.source.voice;
+  const of = Array.isArray(v) ? `of ${v.length === 1 ? v[0] : `${v.length} line files`}` : `from ${v}/`;
+  const on = c.source.cues === "--cues" ? "the cues given" : c.source.cues;
+  const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} ${of} on ${on} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
   for (const l of c.lines) {
     const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
     lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}`);
   }
   lines.push(`  Voice   voice.wav at ${c.loudness.integrated} LUFS, true peak ${c.loudness.truePeak} dBTP`);
   if (c.mix) lines.push(`  Mix     ${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`);
+  if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(`  Mix     without ${c.source.videoFile}'s own sound, since the voice comes from it`);
   if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
   for (const w of c.warnings) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
@@ -325,6 +343,7 @@ function cleanSummary({ dir, result: c, folder }) {
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) lines.push(`  Video   clean.mp4`);
+  for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);
   lines.push(...folderLines(dir, folder));

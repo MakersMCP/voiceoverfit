@@ -14,14 +14,15 @@ const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, run, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime } = require("./cues");
 const { byPauses, byWords } = require("./split");
-const { place, lay, measure, trim, HEAD, TAIL } = require("./place");
+const { place, lay, reach, measure, trim, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
+const { speech, hum } = require("./scan");
 const { videoSound, duck, mixDown, mux } = require("./mux");
 const { runMusicfit, commands } = require("./musicfit");
-const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
@@ -64,7 +65,17 @@ async function cleanTake(file, { clean, skip, log, info = null }) {
   if (a.duration > MAX_SECONDS) throw new Error(`${path.basename(file)} is ${Math.round(a.duration / 60)} minutes long; voiceoverfit places up to 30 minutes of voice. Clean a long recording with voiceoverfit clean.`);
   const st = settings(a, { skip: clean ? skip : STEPS });
   const r = await run(a, st);
-  return { a, st, audio: await r.raw.all(), levels: r.levels };
+  return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels };
+}
+
+// The room tone of a cleaned take, measured as clean and check measure it,
+// in the quiet stretches it was measured in before.
+async function roomOf(t) {
+  if (!t.a.roomKnown) return null;
+  const sp = speech(t.levels);
+  if (!t.a.runs.length) return sp.room;
+  const h = await hum(t.raw, null, t.a.runs, t.a.duration);
+  return Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
 }
 
 async function fitVoice(inputs, options) {
@@ -119,6 +130,10 @@ async function fitVoice(inputs, options) {
   for (const f of files) infos.push(await probe(f));
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
   if (files.length > 1 && held > MAX_SECONDS + 1) throw new Error(`The ${files.length} line files hold ${Math.round(held / 60)} minutes of sound; voiceoverfit places up to 30 minutes of voice`);
+  // A take that is the video itself (a screen recording with its narration)
+  // is not mixed over its own sound again.
+  const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
+  const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
   const name = videoInfo ? slug(videoFile) : slug(folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
@@ -207,7 +222,7 @@ async function fitVoice(inputs, options) {
       }
       lines[i].audio = trimmed.audio;
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
-      lines[i].take = { a: t.a, st: t.st };
+      lines[i].take = { a: t.a, st: t.st, loudness: level.integrated };
       at += trimmed.audio.length / RATE + 0.25;
     }
   }
@@ -215,19 +230,19 @@ async function fitVoice(inputs, options) {
   const out = stage(folderPlan);
   try {
     log(`Placing ${lines.length} ${lines.length === 1 ? "line" : "lines"} on ${cueSet.kind === "steps" ? "the steps" : cueSet.kind === "timeline" ? "the film's clips" : "the cues"}`);
-    const placed = await place(lines, { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, end: length || null });
+    const placed = await place(lines, { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, end: length || null, tighten: !skip.includes("pauses") });
     const lastEnd = placed.reduce((m, l) => Math.max(m, l.end), 0);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${Math.round(seconds / 60)} minutes; voiceoverfit places voice on up to 30 minutes of video`);
-    let voice = lay(placed, seconds);
-    const want = Math.round(seconds * RATE);
-    if (voice.length > want) {
-      const lost = (voice.length - want) / RATE;
-      warnings.push(`The last line runs ${r2(lost)} s past the end of the ${videoInfo ? "video" : "timeline"} and was cut there. Hold the last scene longer, or shorten the line.`);
-      voice = voice.subarray(0, want);
+    const voice = lay(placed, seconds);
+    const want = voice.length;
+    // A line's decay may run a moment past the end: it fades out there. The
+    // speech itself running past it is a cut worth a warning.
+    if (reach(placed) > seconds + 1 / RATE) {
       const fade = Math.min(want, Math.round(0.05 * RATE));
       for (let i = 0; i < fade; i++) voice[want - 1 - i] *= i / fade;
     }
+    if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${videoInfo ? "video" : "timeline"} and were cut there. Hold the last scene longer, or shorten the line.`);
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(new Raw({ data: voice }), { lufs: options.lufs, peak: -1 });
     const voiceOut = await level.raw.all();
@@ -270,7 +285,7 @@ async function fitVoice(inputs, options) {
           base = fixed;
         }
       } else base = mixDown(voiceOut, []);
-      if (videoInfo && videoInfo.audio && options.videoSound !== "drop") {
+      if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
         const own = await videoSound(videoFile, videoInfo, seconds);
         const ownLevel = await loudness(own, { channels: 2 });
         // Never louder than the voice's target; a quiet one stays quiet.
@@ -280,7 +295,7 @@ async function fitVoice(inputs, options) {
         duck(own, spans, options.duck);
         for (let i = 0; i < Math.min(base.length, own.length); i++) base[i] += own[i];
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
-      } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.music ? "music" : "asked" };
+      } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
       const mixed = await normalize(new Raw({ data: base, channels: 2 }), { lufs: options.lufs, peak: -1 });
       await writeWav(await mixed.raw.all(), out.file("mix.wav"), { channels: 2 });
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak) } };
@@ -300,6 +315,10 @@ async function fitVoice(inputs, options) {
       const share = shared.length ? `, its share of the time before ${before} that it shares with line ${shared.join(" and ")}` : ` before ${before}`;
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : ""}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
+    // The take before and voice.wav after, as clean reports them.
+    const roomBefore = take && take.a.roomKnown && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
+    const roomAfter = take && clean ? await roomOf(take) : null;
+    const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -320,6 +339,7 @@ async function fitVoice(inputs, options) {
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,
         videoFile: videoFile ? path.basename(videoFile) : null,
         videoFound,
+        fromVideo,
       },
       lines: placed.map((l) => ({
         n: l.n,
@@ -342,11 +362,14 @@ async function fitVoice(inputs, options) {
         source: l.source ? { file: l.source.file, from: l.source.from, to: l.source.to } : null,
       })),
       loudness: { target: options.lufs, integrated: r1(level.after.integrated), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
+      before: take
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null }
+        : { files: lines.length, loudness: fileLevels.length ? [r1(Math.min(...fileLevels)), r1(Math.max(...fileLevels))] : null },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,
       music,
-      settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck },
+      settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
       notes: [...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : [])],
       warnings,
     };

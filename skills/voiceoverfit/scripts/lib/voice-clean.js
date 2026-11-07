@@ -13,7 +13,7 @@ const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
 const { applyCuts, collect, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
-const { readWords, isFiller } = require("./words");
+const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
@@ -21,6 +21,17 @@ const { cleanMarkdown, r1, r2, r3 } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
+
+// The cleaning steps as the progress line names them.
+function stepNames(st) {
+  const names = [];
+  if (st.highpass) names.push("high-pass");
+  if (st.notches.length) names.push("hum notches");
+  if (st.denoise) names.push("noise reduction");
+  if (st.compress) names.push("compression");
+  if (st.deess) names.push("de-essing");
+  return names;
+}
 
 // Peaks (dBFS) and levels (dB) every 10 ms of a sound, read in chunks.
 async function measureRaw(raw) {
@@ -109,6 +120,7 @@ async function cleanVoice(input, options) {
   const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
   const plan = claim(dir, { kind: "clean", inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
+  const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   const a = await analyse(file, { log, info });
   if (a.silent) throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
@@ -116,10 +128,12 @@ async function cleanVoice(input, options) {
   const out = stage(plan);
   try {
     const long = a.duration > 600;
-    log(`Cleaning: ${st.done.length ? st.done.map((d) => d.split(/[ (:,.]/)[0].toLowerCase()).join(", ") : "nothing needed"}`);
+    const named = stepNames(st);
+    log(`Cleaning: ${named.length ? named.join(", ") : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
     const sp = speech(cleaned.levels);
     const notes = [...st.notes];
+    const warnings = [];
     if (a.map.note) notes.push(a.map.note);
 
     // Cuts in time, never in a video's sound.
@@ -130,7 +144,9 @@ async function cleanVoice(input, options) {
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
-    if (words) {
+    if (words && !english) {
+      notes.push(`${path.basename(options.words)} ${words.language ? `says the take is in ${words.language}` : "does not read as English"}, so no filler was cut: um and er are words in German and Portuguese, and er in Danish and Norwegian. Only an English take has its fillers cut.`);
+    } else if (words) {
       const found = words.words.filter(isFiller);
       fillers = found.map((w) => ({ from: snap(cleaned.levels, w.start, -1), to: snap(cleaned.levels, w.end, 1), kind: "filler", text: w.text }));
       if (!found.length) notes.push(`${path.basename(options.words)} has no um or uh in it, so no filler was cut. Many speech-to-text models leave them out; one that keeps them is needed.`);
@@ -156,7 +172,7 @@ async function cleanVoice(input, options) {
         if (length > options.length + 0.005) {
           const want = length / options.length;
           tempoFactor = Math.min(options.maxSpeed || 1.1, want);
-          if (want > tempoFactor + 0.001) notes.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script, or allow more with --max-speed (up to 1.25).`);
+          if (want > tempoFactor + 0.001) warnings.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script, or allow more with --max-speed (up to 1.25).`);
         }
       }
     }
@@ -195,7 +211,7 @@ async function cleanVoice(input, options) {
           if (at >= want) break;
         }
         raw = sink.close();
-        notes.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2((have - want) / RATE)} s are missing.`);
+        warnings.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2((have - want) / RATE)} s are missing.`);
       }
     }
     log(`Loudness to ${options.lufs} LUFS`);
@@ -212,17 +228,15 @@ async function cleanVoice(input, options) {
       // As long as the picture, whatever the length of its sound.
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration });
     }
-    // The room tone after, in the same quiet stretches it was measured in
-    // before, at the level the take was brought to.
-    let power = 0;
-    let frames = 0;
-    for (const q of a.runs) {
-      for (let i = Math.ceil((q.from + 0.05) / STEP); i < Math.floor((q.to - 0.05) / STEP) && i < cleaned.levels.length; i++) {
-        power += 10 ** (cleaned.levels[i] / 10);
-        frames++;
-      }
-    }
-    const roomAfter = frames ? 10 * Math.log10(power / frames + 1e-30) + level.gain : null;
+    // The room tone after, measured as before (and as check measures it) in
+    // the same quiet stretches of the cleaned take, at the level it was
+    // brought to.
+    let roomAfter = null;
+    if (a.roomKnown && a.runs.length) {
+      const h = await hum(cleaned.raw, null, a.runs, a.duration);
+      const floor = h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room;
+      roomAfter = Math.max(-120, floor) + level.gain;
+    } else if (a.roomKnown) roomAfter = sp.room + level.gain;
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     const spAfter = speech(after.levels);
@@ -256,9 +270,10 @@ async function cleanVoice(input, options) {
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
-      fillers: words ? { file: path.basename(options.words), found: fillers.length, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
+      fillers: words ? { file: path.basename(options.words), language: words.language, english, found: fillers.length, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
+      warnings,
       notes,
     };
     fs.writeFileSync(out.file("clean.json"), JSON.stringify(result, null, 2) + "\n");
@@ -289,4 +304,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, measureRaw, merge, pauseCutsTo, NAMES };
+module.exports = { cleanVoice, measureRaw, merge, pauseCutsTo, stepNames, NAMES };

@@ -286,6 +286,50 @@ test("a video whose sound starts late and stops early keeps its own sound in ste
   assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - 10) < 0.05);
 });
 
+test("a take that is the video's own sound is not mixed under itself", () => {
+  const voice = take("own-sound.wav", { seconds: 8, spans: SPANS });
+  const film = path.join(dir, "screen.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=8", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const out = path.join(dir, "fit-own");
+  const r = run([film, "--cues", "0,4,6", "--script", SCRIPT, "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.deepEqual(c.videoSound, { left: true, why: "voice" });
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is screen\.mp4's own sound/);
+  const kept = run([film, "--cues", "0,4,6", "--script", SCRIPT, "--video", film, "--video-sound", "duck", "--out", path.join(dir, "fit-own-duck")]);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(read(path.join(dir, "fit-own-duck", "cues.json")).videoSound.duck, 10);
+});
+
+test("--skip pauses keeps a long line's pauses and only plays it faster", () => {
+  const file = take("keep-pauses.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-keep-pauses");
+  const r = run([file, "--cues", "0,2.3,4.6", "--script", SCRIPT, "--skip", "pauses", "--max-speed", "1.25", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const first = read(path.join(out, "cues.json")).lines[0];
+  assert.equal(first.tightened, 0);
+  assert.ok(first.speed > 1, JSON.stringify(first));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /keeps its pauses \(--skip pauses\)/);
+});
+
+test("a last line that ends just before the end loses only its decay, quietly, and no caption runs past the end", () => {
+  const file = take("end-take.wav", { seconds: 8, spans: SPANS });
+  const out = path.join(dir, "fit-end");
+  // The last line, about 1.3 s of speech, on a cue 1.4 s from the end, so
+  // its decay (0.15 s) runs past it.
+  const r = run([file, "--cues", "0,4,8.6", "--script", SCRIPT, "--length", "10", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const last = c.lines[2];
+  assert.ok(last.end > 10 - 0.15 && last.end <= 10, `ends at ${last.end}`);
+  assert.equal(c.warnings.filter((w) => /past the end/.test(w)).length, 0, c.warnings.join(" "));
+  const caps = parseSrt(fs.readFileSync(path.join(out, "captions.srt"), "utf8"));
+  assert.ok(caps[caps.length - 1].end <= 10, `the last caption ends at ${caps[caps.length - 1].end}`);
+  const x = decode(path.join(out, "voice.wav"));
+  assert.equal(x.length, 10 * 48000);
+  assert.ok(Math.abs(x[x.length - 1]) < 1e-4, "faded out at the end");
+});
+
 test("line files that hold more than 30 minutes between them are refused before any is cleaned", () => {
   const folder = path.join(dir, "long-lines");
   fs.mkdirSync(folder, { recursive: true });

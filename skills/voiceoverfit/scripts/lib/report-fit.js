@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, plural, list, LIMITS } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, list, LIMITS } = require("./report");
 
 const STATUS = {
   fits: "fits",
@@ -37,7 +37,13 @@ function fitMarkdown(c) {
     if (beds.length) intro.push(`\`mix.wav\` has the voice over ${list(beds)}, at ${lufs(c.loudness.mix.integrated)}.`);
     else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, since ${c.source.videoFile} has no sound of its own`}, at ${lufs(c.loudness.mix.integrated)}.`);
     if (c.video) intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}.`);
-    if (c.videoSound && c.videoSound.left) intro.push(c.videoSound.why === "music" ? "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it)." : "The video's own sound was left out (--video-sound drop).");
+    if (c.videoSound && c.videoSound.left) {
+      const why = {
+        music: "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it).",
+        voice: `The video's own sound was left out, since the voice is ${c.source.videoFile}'s own sound, placed again line by line (--video-sound duck keeps it under the lines as well).`,
+      }[c.videoSound.why];
+      intro.push(why || "The video's own sound was left out (--video-sound drop).");
+    }
   }
   if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
   lines.push(intro.join(" "), "");
@@ -47,6 +53,19 @@ function fitMarkdown(c) {
     lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${sec(l.start)} (frame ${l.startFrame}) | ${sec(l.end)} (frame ${l.endFrame}) | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
   }
   lines.push("", "Starts and ends are where the first word starts and the last one ends.", "");
+
+  const b = c.before;
+  if (b && (b.loudness !== undefined || b.files)) {
+    lines.push("## Before and after", "", `| | ${b.files ? `The ${b.files} line files` : "The take"} | voice.wav |`, "| --- | --- | --- |");
+    if (b.files) lines.push(`| Loudness | ${b.loudness ? (b.loudness[0] === b.loudness[1] ? lufs(b.loudness[0]) : `${lufs(b.loudness[0])} to ${lufs(b.loudness[1])}`) : "silent"} | ${lufs(c.loudness.integrated)} |`);
+    else {
+      lines.push(`| Loudness | ${lufs(b.loudness)} | ${lufs(c.loudness.integrated)} |`);
+      lines.push(`| True peak | ${dbtp(b.truePeak)} | ${dbtp(c.loudness.truePeak)} |`);
+      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : dbfs(b.roomAfter)} |`);
+      if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${b.hum.notched ? "notched out" : "left in"} |`);
+    }
+    lines.push("", b.files ? "Each line file was brought to the same loudness before the lines were placed." : "The room tone is the level of the quietest moments between the words, shown as it would be at the new loudness had only the level changed, so the two compare. The gaps between lines on the timeline are silence.", "");
+  }
 
   lines.push("## What was done", "");
   const steps = [];
@@ -58,7 +77,7 @@ function fitMarkdown(c) {
   steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
   if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
-  steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then its pauses are tightened (to 0.15 s at the least), then it is played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %.`);
+  steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to 0.1 s before the next; then ${c.settings.pauses === "kept" ? "it keeps its pauses (--skip pauses) and" : "its pauses are tightened (to 0.15 s at the least), then it"} is played faster (pitch kept) by up to ${Math.round((c.settings.maxSpeed - 1) * 100)} %.`);
   steps.push(`Set the loudness to ${c.loudness.target} LUFS${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
   if (c.music) steps.push(`Ran ${c.music.command} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
@@ -78,7 +97,7 @@ function fitMarkdown(c) {
   lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted.`);
   if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
-  if (c.video) lines.push(`- \`launch-film check mix.mp4 --lufs ${c.loudness.target}\` measures the finished video's sound and picture.`);
+  if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4 --lufs ${c.loudness.target}\`, run in this folder, measures the finished video's sound and picture.`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
   return lines.join("\n") + "\n";

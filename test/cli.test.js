@@ -67,8 +67,9 @@ test("times in seconds, frames and minutes, and options in both spellings", () =
   assert.equal(o.duck, 12);
   assert.equal(o.hit, 20);
   assert.equal(o.length, 70);
-  assert.equal(o.videoSound, "drop");
-  assert.equal(parse(["a.wav", "--cues", "0"]).videoSound, "duck");
+  // The video's own sound is decided once the voice and the video are known.
+  assert.equal(o.videoSound, undefined);
+  assert.equal(parse(["a.wav", "--cues", "0", "--video-sound", "Drop"]).videoSound, "drop");
   assert.equal(parse(["a.wav", "--cues", "0"]).lufs, -16);
   assert.equal(parse(["check", "a.wav"]).lufs, undefined);
   assert.deepEqual(parse(["clean", "a.wav", "--skip", "Hum,deess"]).skip, ["hum", "deess"]);

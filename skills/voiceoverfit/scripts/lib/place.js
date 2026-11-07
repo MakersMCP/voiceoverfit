@@ -3,9 +3,9 @@
 // Each line on its cue, ending before the next one. A line starts `lead`
 // after its cue and ends `gap` before the next. One too long for that
 // starts on its cue and runs to 0.1 s before the next; if it is still too
-// long its pauses are tightened, then it is played faster, up to
-// `maxSpeed`, and if even that is not enough it runs over and is flagged,
-// and the lines after it move along.
+// long its pauses are tightened (unless `tighten` is off), then it is
+// played faster, up to `maxSpeed`, and if even that is not enough it runs
+// over and is flagged, and the lines after it move along.
 
 const { RATE } = require("./ffmpeg");
 const { speech, HOP } = require("./scan");
@@ -57,7 +57,7 @@ async function fitLine(line, available) {
   const result = { tightened: 0, speed: 1 };
   if (length <= available) return { ...result, audio, m, length };
   // Pauses inside the line, down to 0.15 s each.
-  const t = tighten(m.pauses, length - available, { floor: 0.15 });
+  const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
   if (t.removed > 0.005) {
     audio = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
     m = measure(audio);
@@ -84,7 +84,7 @@ async function fitLine(line, available) {
 // cues start together (a visit and the wait after it, each with a note)
 // share that moment: they play one after the other in its room, and when
 // they do not fit each gets a share of it by its length.
-async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null }) {
+async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null, tighten: tightenPauses = true }) {
   const groups = [];
   for (const line of lines) {
     const g = groups[groups.length - 1];
@@ -111,7 +111,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null 
     for (let j = 0; j < group.length; j++) {
       const line = group[j];
       let fitted = { tightened: 0, speed: 1, audio: line.audio, m: measured[j], length: lengths[j] };
-      if (relaxed) fitted = await fitLine({ ...line, maxSpeed }, Math.max(0.05, (room * lengths[j]) / total));
+      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, Math.max(0.05, (room * lengths[j]) / total));
       const start = at;
       const finish = start + fitted.length;
       const share = relaxed ? Math.max(0.05, (room * lengths[j]) / total) : Infinity;
@@ -141,11 +141,13 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null 
   return out;
 }
 
+// Where the last sound of the placed lines ends, their decay included.
+const reach = (placed) => placed.reduce((m, l) => Math.max(m, l.start - l.head + l.audio.length / RATE), 0);
+
 // The voice on the timeline: each line's sound laid where its speech
-// starts, `seconds` long (longer when a line runs past it).
+// starts, `seconds` long; what runs past that is left out.
 function lay(placed, seconds) {
-  const last = placed.reduce((m, l) => Math.max(m, l.start - l.head + l.audio.length / RATE), 0);
-  const total = Math.round(Math.max(seconds || 0, last) * RATE);
+  const total = Math.round((seconds || reach(placed)) * RATE);
   const voice = new Float32Array(total);
   for (const l of placed) {
     const at = Math.round((l.start - l.head) * RATE);
@@ -157,4 +159,4 @@ function lay(placed, seconds) {
   return voice;
 }
 
-module.exports = { place, lay, measure, trim, levelsOf, HEAD, TAIL };
+module.exports = { place, lay, reach, measure, trim, levelsOf, HEAD, TAIL };

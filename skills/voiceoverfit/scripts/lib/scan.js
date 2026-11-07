@@ -34,8 +34,83 @@ function series(expected) {
 
 const level = (sumSquares, count) => Math.max(FLOOR, 10 * Math.log10(sumSquares / Math.max(1, count) + 1e-30));
 
+// Codecs that give back the samples as they were recorded.
+const LOSSLESS = /^(pcm_|flac$|alac$|wavpack$|tta$|ape$|tak$)/;
+
+// Where a recording was clipped, fed one frame at a time: runs of three or
+// more samples at full scale, and runs of four or more of the same value at
+// the track's very peak. A recording clipped and then turned down sits flat
+// a little under full scale; four equal samples are rare in sound that was
+// never clipped, and never at its peak.
+function clipFinder(channels, rate) {
+  const runs = [0, 0];
+  const last = [NaN, NaN];
+  const same = [0, 0];
+  const peaks = [0, 0];
+  const clips = [];
+  const flats = [];
+  let at = 0;
+  const endRun = (c) => {
+    if (runs[c] >= 3) clips.push({ time: (at - runs[c]) / rate, samples: runs[c], channel: c });
+    runs[c] = 0;
+  };
+  const flat = (c, v) => {
+    if (v === last[c] && Math.abs(v) > 0.05) same[c]++;
+    else {
+      if (same[c] >= 3 && flats.length < 200000) flats.push({ time: (at - same[c] - 1) / rate, samples: same[c] + 1, value: Math.abs(last[c]), channel: c });
+      same[c] = 0;
+      last[c] = v;
+    }
+  };
+  const one = (c, v) => {
+    const a = Math.abs(v);
+    if (a > peaks[c]) peaks[c] = a;
+    if (a >= CLIP) runs[c]++;
+    else if (runs[c]) endRun(c);
+    flat(c, v);
+  };
+  return {
+    frame(l, r) {
+      one(0, l);
+      if (channels === 2) one(1, r);
+      at++;
+    },
+    done() {
+      endRun(0);
+      endRun(1);
+      flat(0, NaN);
+      flat(1, NaN);
+      const top = Math.max(...peaks.slice(0, channels));
+      for (const f of flats) if (f.samples >= 4 && f.value >= 0.97 * top) clips.push(f);
+      // A clip on both channels at once is one place.
+      clips.sort((a, b) => a.time - b.time);
+      return clips.filter((c, i) => i === 0 || c.time - clips[i - 1].time > 0.005);
+    },
+  };
+}
+
+// The clipped places in the samples as recorded, at the file's own rate:
+// resampling to 48 kHz rounds off the flat tops a clipped take has.
+async function clipsAtOwnRate(file, channels, rate) {
+  const finder = clipFinder(channels, rate);
+  await decode(file, {
+    channels,
+    rate,
+    onChunk: (x) => {
+      const n = x.length / channels;
+      for (let i = 0; i < n; i++) finder.frame(x[i * channels], channels === 2 ? x[i * channels + 1] : 0);
+    },
+  });
+  return finder.done();
+}
+
+// One pass over the sound from its first sample: every time here is in the
+// sound's own time, which in a video can start after the picture.
 async function scan(file, info) {
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
+  const rate = info.audio.sampleRate;
+  const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
+  const finder = own ? null : clipFinder(channels, RATE);
   const expected = Math.ceil(((info.audio.duration || info.duration || 60) / STEP) * 1.05) + 16;
   const out = { L: series(expected), R: series(expected), sum: series(expected), diff: series(expected), high: series(expected), peak: series(expected) };
   const hp = [biquad("highpass", 80, Math.SQRT1_2, RATE), biquad("highpass", 80, Math.SQRT1_2, RATE)];
@@ -44,13 +119,6 @@ async function scan(file, info) {
   const corr = { lr: 0, ll: 0, rr: 0 };
   const peaks = [0, 0];
   const dc = [0, 0];
-  const runs = [0, 0];
-  const clips = [];
-  // Runs of the same value repeated, at any level: a recording clipped and
-  // then turned down sits flat a little under full scale.
-  const flats = [];
-  const last = [NaN, NaN];
-  const same = [0, 0];
   let samples = 0;
   const flush = () => {
     out.L.push(level(acc.l, acc.n));
@@ -60,18 +128,6 @@ async function scan(file, info) {
     out.high.push(level(acc.h, acc.n));
     out.peak.push(acc.p > 0 ? 20 * Math.log10(acc.p) : FLOOR);
     acc.l = acc.r = acc.s = acc.d = acc.h = acc.p = acc.n = 0;
-  };
-  const endRun = (c, at) => {
-    if (runs[c] >= 3) clips.push({ time: (at - runs[c]) / RATE, samples: runs[c], channel: c });
-    runs[c] = 0;
-  };
-  const flat = (c, v, at) => {
-    if (v === last[c] && Math.abs(v) > 0.05) same[c]++;
-    else {
-      if (same[c] >= 3 && flats.length < 200000) flats.push({ time: (at - same[c] - 1) / RATE, samples: same[c] + 1, value: Math.abs(last[c]), channel: c });
-      same[c] = 0;
-      last[c] = v;
-    }
   };
   await decode(file, {
     channels,
@@ -101,32 +157,15 @@ async function scan(file, info) {
         corr.lr += hl * hr;
         corr.ll += hl * hl;
         corr.rr += hr * hr;
-        if (al >= CLIP) runs[0]++;
-        else if (runs[0]) endRun(0, samples);
-        flat(0, l, samples);
-        if (channels === 2) {
-          if (ar >= CLIP) runs[1]++;
-          else if (runs[1]) endRun(1, samples);
-          flat(1, r, samples);
-        }
+        if (finder) finder.frame(l, r);
         samples++;
         if (++acc.n === HOP) flush();
       }
     },
   });
   if (acc.n) flush();
-  endRun(0, samples);
-  endRun(1, samples);
-  flat(0, NaN, samples);
-  flat(1, NaN, samples);
   if (!samples) throw new Error(`${info.file} has no sound`);
-  // Flat runs at the very top of the file count; four equal samples are
-  // rare in sound that was never clipped, and never at its peak.
-  const top = Math.max(...peaks.slice(0, channels));
-  for (const f of flats) if (f.samples >= 4 && f.value >= 0.97 * top) clips.push(f);
-  // A clip on both channels at once is one place.
-  clips.sort((a, b) => a.time - b.time);
-  const places = clips.filter((c, i) => i === 0 || c.time - clips[i - 1].time > 0.005);
+  const places = finder ? finder.done() : await clipsAtOwnRate(file, channels, rate);
   return {
     channels,
     samples,
@@ -143,16 +182,26 @@ async function scan(file, info) {
 
 // Which channel carries the voice. A channel more than 20 dB quieter than
 // the other while the voice speaks is left out; two channels that cancel
-// when added (one wired backwards) are taken as their difference.
+// when added (one wired backwards) are taken as their difference. `found`
+// says what was heard, `note` also what the cleaning did about it.
 function channelMap(s) {
-  if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, note: null };
+  if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, found: null, note: null };
   const loud = (v) => percentile(v, 0.95);
   const l = loud(s.levels.L);
   const r = loud(s.levels.R);
-  if (r < l - 20) return { kind: "left", pan: "pan=mono|c0=c0", levels: s.levels.L, note: `Only the left channel carries the voice (the right one is ${Math.round(l - r)} dB quieter), so the left one was used alone.` };
-  if (l < r - 20) return { kind: "right", pan: "pan=mono|c0=c1", levels: s.levels.R, note: `Only the right channel carries the voice (the left one is ${Math.round(r - l)} dB quieter), so the right one was used alone.` };
-  if (s.correlation < -0.5) return { kind: "difference", pan: "pan=mono|c0=0.5*c0-0.5*c1", levels: s.levels.diff, note: "The two channels cancel each other when mixed (one is wired backwards), so they were mixed with one turned over." };
-  return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", levels: s.levels.sum, note: null };
+  if (r < l - 20) {
+    const found = `Only the left channel carries the voice (the right one is ${Math.round(l - r)} dB quieter).`;
+    return { kind: "left", pan: "pan=mono|c0=c0", levels: s.levels.L, found, note: found.replace(/\.$/, ", so the left one was used alone.") };
+  }
+  if (l < r - 20) {
+    const found = `Only the right channel carries the voice (the left one is ${Math.round(r - l)} dB quieter).`;
+    return { kind: "right", pan: "pan=mono|c0=c1", levels: s.levels.R, found, note: found.replace(/\.$/, ", so the right one was used alone.") };
+  }
+  if (s.correlation < -0.5) {
+    const found = "The two channels cancel each other when mixed (one is wired backwards).";
+    return { kind: "difference", pan: "pan=mono|c0=0.5*c0-0.5*c1", levels: s.levels.diff, found, note: found.replace(/\.$/, ", so they were mixed with one turned over.") };
+  }
+  return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", levels: s.levels.sum, found: null, note: null };
 }
 
 // Where a voice speaks, from its levels every 10 ms. The room tone is the
@@ -248,9 +297,11 @@ function quietRuns(levels, room, { min = 0.25 } = {}) {
 
 // Mains hum: the averaged spectrum of the quiet stretches, searched for
 // peaks at whole multiples of 50 or 60 Hz that stand out from the bins
-// around them. Also gives the broadband noise floor without the hum. Times
-// are the sound's own; `offset` is where the sound starts in the file (a
-// video's sound can start late), so the seeks land where they should.
+// around them. Also gives the broadband noise floor without the hum. The
+// sound is a file, or one channel of raw floats at 48 kHz (a Raw), such as
+// a take once it is cleaned. Times are the sound's own; `offset` is where
+// the sound starts in the file (a video's sound can start late), so the
+// seeks land where they should.
 async function hum(file, map, runs, duration, { offset = 0 } = {}) {
   const picked = [];
   let total = 0;
@@ -273,7 +324,8 @@ async function hum(file, map, runs, duration, { offset = 0 } = {}) {
   }
   const pieces = [];
   for (const p of picked) {
-    pieces.push(await decodeAll(file, { channels: 1, seek: p.from + offset, length: p.to - p.from, filter: map.pan || "" }));
+    if (typeof file !== "string") pieces.push(file.read(Math.round(p.from * RATE), Math.round((p.to - p.from) * RATE)));
+    else pieces.push(await decodeAll(file, { channels: 1, seek: p.from + offset, length: p.to - p.from, filter: (map && map.pan) || "" }));
   }
   const seconds = pieces.reduce((s, p) => s + p.length, 0) / RATE;
   const size = seconds >= 1.4 ? 32768 : seconds >= 0.7 ? 16384 : 8192;
@@ -371,4 +423,4 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
-module.exports = { HOP, STEP, scan, channelMap, speech, spansOf, quietRuns, hum, sibilance };
+module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, hum, sibilance };

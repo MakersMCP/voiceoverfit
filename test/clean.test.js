@@ -68,7 +68,9 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   const tooShort = path.join(dir, "clean-tooshort");
   const c = run(["clean", file, "--out", tooShort, "--length", "4"]);
   assert.equal(c.status, 0, c.stderr);
-  assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /does not fit in 4 s/);
+  assert.match(c.stdout, /Warning It does not fit in 4 s/);
+  assert.match(c.stdout, /Warning voice\.wav was cut at 4 s, so its last .* s are missing/);
+  assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /## Warnings\n\n- It does not fit in 4 s/);
 });
 
 test("fillers in a words file are cut at their edges, and a file without any says so", () => {
@@ -189,3 +191,34 @@ test("a video whose sound starts late is cleaned in step with its picture, and c
   assert.match(read(path.join(out, "clean.json")).notes.join(" "), /The sound starts (0\.9\d|1(\.0\d)?) s after the picture/);
 });
 
+test("noise a little under the voice is taken down too, since the compression lifts it, and the result passes check", () => {
+  const file = take("near-threshold.wav", { noise: 0.001 });
+  const out = path.join(dir, "clean-near");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.ok(c.denoise, "the noise is taken down");
+  assert.ok(c.room.after < c.room.before - 3, `room ${c.room.before} -> ${c.room.after}`);
+  const checked = run(["check", path.join(out, "voice.wav"), "--out", path.join(dir, "check-near")]);
+  const room = read(path.join(dir, "check-near", "check.json")).checks.find((x) => x.key === "room");
+  assert.equal(room.status, "pass", room.found);
+  // clean's room after and check's room are the same measure.
+  assert.ok(Math.abs(read(path.join(dir, "check-near", "check.json")).audio.room - c.room.after) < 2, `${c.room.after} and ${room.found}`);
+  assert.equal(checked.status, 0);
+});
+
+test("fillers are cut only from an English take", () => {
+  const file = take("pt-fillers.wav", { seconds: 8, spans: [[0.5, 2], [2.5, 2.9], [3.4, 5.5]] });
+  const pt = path.join(dir, "pt-words.json");
+  fs.writeFileSync(pt, JSON.stringify({ language: "portuguese", words: [{ word: "Eu", start: 0.5, end: 2 }, { word: "um", start: 2.5, end: 2.9 }, { word: "carro", start: 3.4, end: 5.5 }] }));
+  const r = run(["clean", file, "--out", path.join(dir, "clean-pt"), "--words", pt]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(dir, "clean-pt", "clean.json"));
+  assert.equal(c.cuts.filter((x) => x.kind === "filler").length, 0);
+  assert.match(c.notes.join(" "), /says the take is in portuguese, so no filler was cut/);
+  const de = path.join(dir, "de-words.srt");
+  fs.writeFileSync(de, "1\n00:00:00,500 --> 00:00:05,500\nEr sagt um acht\n");
+  const g = run(["clean", file, "--out", path.join(dir, "clean-de"), "--words", de]);
+  assert.equal(g.status, 0, g.stderr);
+  assert.equal(read(path.join(dir, "clean-de", "clean.json")).fillers.found, 0);
+});

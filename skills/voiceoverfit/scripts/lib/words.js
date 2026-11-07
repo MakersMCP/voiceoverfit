@@ -13,8 +13,13 @@ const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
 const END_KEYS = ["end", "end_time", "endTime", "end_ms", "to", "stop"];
 
-// Fillers a model that keeps them writes, in English.
+// Fillers a model that keeps them writes, in English. In other languages
+// some of them are words (um and er in German and Portuguese, er in Danish
+// and Norwegian), so they are cut only from a take in English.
 const FILLERS = new Set(["um", "umm", "uhm", "uh", "uhh", "erm", "er", "hmm", "hm", "mm", "mmm"]);
+// Common English words that are not words in the languages close to it, to
+// tell an English take when the words file names no language.
+const ENGLISH = new Set(["the", "and", "of", "you", "that", "this", "it", "with", "are", "have", "be", "they", "what", "your", "can", "just", "not", "but", "if", "there", "here", "about", "our", "how", "when", "would", "could", "should", "which", "their", "from", "been", "has", "does", "then", "don't", "it's", "i'm", "that's", "let's", "we're", "you're"]);
 
 const pick = (o, keys) => {
   for (const k of keys) if (o[k] !== undefined && o[k] !== null) return [k, o[k]];
@@ -104,8 +109,34 @@ function subtitles(text) {
   return words;
 }
 
-// Reads a words file into [{ text, start, end }] in seconds, in order.
-// `duration` (seconds) tells milliseconds from seconds when the keys do not.
+// The language a speech-to-text JSON names: OpenAI's and WhisperX's
+// language, AssemblyAI's and ElevenLabs' language_code, Deepgram's
+// detected_language, and the like, near the top of the file.
+function languageOf(json) {
+  const keys = ["language", "language_code", "languageCode", "detected_language", "lang"];
+  const walk = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > 4) return null;
+    if (!Array.isArray(node)) for (const k of keys) if (typeof node[k] === "string" && node[k].trim()) return node[k].trim();
+    for (const v of Array.isArray(node) ? node.slice(0, 3) : Object.values(node)) {
+      const found = walk(v, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(json, 0);
+}
+
+// Whether the take is in English: as the words file says, else as its words read.
+function isEnglish({ words, language }) {
+  if (language) return /^(en|eng|english)(?:[-_].*)?$/i.test(language);
+  const said = words.map((w) => bare(w.text)).filter((t) => t && !FILLERS.has(t));
+  const known = said.filter((t) => ENGLISH.has(t)).length;
+  return said.length > 0 && known >= 1 && known / said.length >= 0.1;
+}
+
+// Reads a words file into [{ text, start, end }] in seconds, in order, with
+// the language it names (or null). `duration` (seconds) tells milliseconds
+// from seconds when the keys do not.
 function readWords(file, { duration = null } = {}) {
   let text;
   try {
@@ -116,6 +147,7 @@ function readWords(file, { duration = null } = {}) {
   const name = path.basename(file);
   let words;
   let source;
+  let language = null;
   if (/^\s*WEBVTT/.test(text) || /-->/.test(text.slice(0, 2000))) {
     words = subtitles(text);
     source = /^\s*WEBVTT/.test(text) ? "vtt" : "srt";
@@ -126,6 +158,7 @@ function readWords(file, { duration = null } = {}) {
     } catch (err) {
       throw new Error(`${name} is not JSON, SRT or VTT: ${err.message}`);
     }
+    language = languageOf(json);
     const found = collect(json);
     if (!found) throw new Error(`${name} holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed`);
     words = found.words;
@@ -141,7 +174,7 @@ function readWords(file, { duration = null } = {}) {
     .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}) }))
     .sort((a, b) => a.start - b.start);
   if (!words.length) throw new Error(`${name} holds no words with times`);
-  return { words, source };
+  return { words, source, language };
 }
 
 const bare = (text) =>
@@ -152,4 +185,4 @@ const bare = (text) =>
 
 const isFiller = (w) => FILLERS.has(bare(w.text).replace(/'/g, ""));
 
-module.exports = { readWords, isFiller, bare, FILLERS };
+module.exports = { readWords, isFiller, isEnglish, bare, FILLERS };

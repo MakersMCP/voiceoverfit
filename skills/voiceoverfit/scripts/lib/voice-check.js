@@ -26,6 +26,26 @@ const RULES = {
   sibilance: -3, // dB, the esses against the voice
 };
 
+// Whether the track sits on a video's timeline, so that its pauses and its
+// length are where they have to be: a fit's voice.wav or mix.wav (the fit's
+// cues.json next to it says so), or the sound clean took from a video.
+function timelineOf(file) {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  const read = (n) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const fit = read("cues.json");
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix].includes(name)) return { by: "fit", report: "cues.json" };
+  const clean = read("clean.json");
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && clean.file === name) return { by: "clean", report: "clean.json", video: clean.input };
+  return null;
+}
+
 async function checkVoice(input, options = {}) {
   const log = options.log || (() => {});
   const file = path.resolve(input);
@@ -35,6 +55,7 @@ async function checkVoice(input, options = {}) {
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || path.join(path.dirname(file), `check-${slug(file)}`);
   const plan = claim(dir, { kind: "check", inputs: [file] });
+  const timeline = timelineOf(file);
   const a = await analyse(file, { log, info });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
@@ -65,10 +86,12 @@ async function checkVoice(input, options = {}) {
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     const lp = longest ? longest.to - longest.from : 0;
-    add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    // On a video's timeline a long pause is a gap the video has, not a fault.
+    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words", { at: longest ? r3(longest.from) : null });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
-  if (a.map.kind !== "mono" && a.map.kind !== "both") add("channels", "channels", "warn", "the voice on both channels", a.map.note);
+  if (a.map.kind !== "mono" && a.map.kind !== "both") add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
   else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
 
   const failed = checks.filter((c) => c.status === "fail");
@@ -100,6 +123,7 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
+    timeline: timeline ? { by: timeline.by, report: timeline.report } : null,
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -135,20 +159,29 @@ function checkMarkdown(r) {
   const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
   lines.push(`# ${r.file}: ${verdict}`, "");
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
+  if (r.timeline) lines.push(r.timeline.by === "fit" ? `It is on a video's timeline (the fit's ${r.timeline.report} is next to it), so its pauses are the gaps between lines and are not held against it.` : `It is the cleaned sound of a video (${r.timeline.report} is next to it), so its pauses are the video's and are not held against it.`, "");
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${String(c.found).replace(/\|/g, "\\|")} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
-  if (by.loudness && by.loudness.status === "fail") fixes.push(`Set the loudness with \`voiceoverfit clean ${r.file} --lufs ${r.rules.lufs !== null ? (r.checks.find((c) => c.key === "loudness").expected.split(" ")[0]) : "-16"}\`.`);
-  if (by.truePeak && by.truePeak.status !== "pass") fixes.push("The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; `voiceoverfit clean` holds them under it.");
+  // A track on a video's timeline keeps its pauses and its length: clean
+  // with --max-pause 0 cuts nothing in time.
+  const clean = r.timeline ? `voiceoverfit clean ${r.file} --max-pause 0` : `voiceoverfit clean ${r.file}`;
+  const asked = by.loudness && by.loudness.expected ? by.loudness.expected.split(" ")[0] : "-16";
+  if (by.loudness && by.loudness.status === "fail") {
+    if (r.timeline && r.timeline.by === "fit") fixes.push(`${r.file} is on the video's timeline (${r.timeline.report} is next to it), so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean} --lufs ${asked}\`, which cuts nothing.`);
+    else if (r.timeline) fixes.push(`${r.file} is a video's sound, so its pauses and its length have to stay. Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\`.`);
+    else fixes.push(`Set the loudness with \`${clean} --lufs ${asked}\`.`);
+  }
+  if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${clean}\` holds them under it.`);
   const clip = clippingLine(r.audio.clipping);
   if (clip) fixes.push(clip);
-  if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`voiceoverfit clean\` takes steady noise down; a quieter room does more.`);
-  if (by.hum && by.hum.status === "warn") fixes.push("Mains hum is in the track; `voiceoverfit clean` notches it out.");
-  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean --max-pause ${r.rules.pause}\` shortens every pause to that.`);
-  if (by.sibilance && by.sibilance.status === "warn") fixes.push("The esses are sharp; `voiceoverfit clean` softens them.");
-  if (by.channels && by.channels.status === "warn") fixes.push(`${by.channels.found} \`voiceoverfit clean\` uses the channel that holds it.`);
+  if (by.room && by.room.status !== "pass") fixes.push(`The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice. \`${clean}\` takes steady noise down; a quieter room does more.`);
+  if (by.hum && by.hum.status === "warn") fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
+  if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${r.file} --max-pause ${r.rules.pause}\` shortens every pause to that.`);
+  if (by.sibilance && by.sibilance.status === "warn") fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
+  if (by.channels && by.channels.status === "warn") fixes.push(`\`${clean}\` ${by.channels.used === "difference" ? "mixes the two with one turned over" : `would use the ${by.channels.used} channel alone`}.`);
   if (by.speech && by.speech.status === "fail") fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
   if (fixes.length) {
     lines.push("## What to fix", "");
@@ -160,9 +193,9 @@ function checkMarkdown(r) {
   lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails.`);
   lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
-  lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later).");
+  lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");
   lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, checkMarkdown, RULES, NAMES };
+module.exports = { checkVoice, checkMarkdown, timelineOf, RULES, NAMES };

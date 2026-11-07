@@ -215,9 +215,15 @@ function columns(peaks, seconds, scale) {
   return out;
 }
 
-function strip(c, y, label) {
+function strip(c, y) {
   c.rect(PAD, y, INNER, STRIP, INK.panel);
-  c.text(PAD + 8, y + 8, label, INK.text, 2);
+}
+
+// A strip's name, drawn after its wave on a dark box so the wave never
+// covers it.
+function label(c, y, text) {
+  c.rect(PAD + 4, y + 4, c.textWidth(text, 2) + 8, 22, INK.ground, 0.85);
+  c.text(PAD + 8, y + 8, text, INK.text, 2);
 }
 
 // A wave in dB, mirrored about the strip's middle; color(t) picks each
@@ -276,17 +282,19 @@ function cleanWave({ name, before, after, cuts, title, info }) {
   const seconds = Math.max(before.seconds, after.seconds, 0.1);
   const scale = INNER / seconds;
   const y1 = 96;
-  strip(c, y1, "BEFORE");
+  strip(c, y1);
   const inCut = (t) => cuts.some((x) => t >= x.from && t < x.to);
   wave(c, y1, before.peaks, before.seconds, scale, (t) => (inCut(t) ? INK.cut : INK.wave));
+  label(c, y1, "BEFORE");
   // Every cut also as a tick under the strip, since a short one is narrower
   // than a column of a long take.
   for (const x of cuts) c.vline(PAD + x.from * scale, y1 + STRIP - 12, y1 + STRIP, INK.cut);
   levelLine(c, y1, before.room, before.seconds, scale, INK.room, `ROOM ${Number.isFinite(before.room) ? Math.round(before.room) : ""}`);
   ruler(c, y1 + STRIP + 4, seconds, scale);
   const y2 = y1 + STRIP + 34 + 30;
-  strip(c, y2, "AFTER");
+  strip(c, y2);
   wave(c, y2, after.peaks, after.seconds, scale, () => INK.fits);
+  label(c, y2, "AFTER");
   levelLine(c, y2, after.room, after.seconds, scale, INK.room, `ROOM ${Number.isFinite(after.room) ? Math.round(after.room) : ""}`);
   for (const t of after.joints || []) c.vline(PAD + t * scale, y2 + STRIP - 12, y2 + STRIP, INK.cut);
   ruler(c, y2 + STRIP + 4, seconds, scale);
@@ -305,7 +313,7 @@ function fitWave({ name, take, voice, lines, cues, info, split }) {
   // The take, colored by the line each part became.
   const y1 = 96;
   const ts = INNER / Math.max(0.1, take.seconds);
-  strip(c, y1, take.label);
+  strip(c, y1);
   const sourceOf = (t) => lines.find((l) => l.source && t >= l.source.at && t < l.source.at + l.source.to - l.source.from);
   wave(c, y1, take.peaks, take.seconds, ts, (t) => {
     const l = sourceOf(t);
@@ -313,11 +321,12 @@ function fitWave({ name, take, voice, lines, cues, info, split }) {
   });
   for (const t of split || []) c.vline(PAD + t * ts, y1, y1 + STRIP, INK.cue, 0.8);
   for (const l of lines) if (l.source) c.text(PAD + l.source.at * ts + 4, y1 + STRIP - 20, `${l.n}`, INK.text, 2);
+  label(c, y1, take.label);
   ruler(c, y1 + STRIP + 4, take.seconds, ts);
   // The timeline.
   const y2 = y1 + STRIP + 34 + 40;
   const vs = INNER / Math.max(0.1, voice.seconds);
-  strip(c, y2, "ON THE VIDEO");
+  strip(c, y2);
   for (const l of lines) c.rect(PAD + l.slot.start * vs, y2 + 30, Math.max(1, (l.slot.end - l.slot.start) * vs), STRIP - 30, lineColor(l.fit), 0.1);
   const lineAt = (t) => lines.find((l) => t >= l.start && t < l.end);
   wave(c, y2, voice.peaks, voice.seconds, vs, (t) => {
@@ -332,6 +341,7 @@ function fitWave({ name, take, voice, lines, cues, info, split }) {
     c.text(x + 5, y2 - 22, label, INK.cue, 2);
   });
   for (const l of lines) if (l.over > 0) c.rect(PAD + l.slot.end * vs, y2 + STRIP - 6, Math.max(2, (l.end - l.slot.end) * vs), 6, INK.over);
+  label(c, y2, "ON THE VIDEO");
   ruler(c, y2 + STRIP + 4, voice.seconds, vs);
   legend(c, H - 34, [[INK.fits, "FITS"], [INK.tightened, "PAUSES TIGHTENED"], [INK.faster, "SPED UP"], [INK.over, "DOES NOT FIT"]], "WHITE LINES: CUES");
   return png(c, { Software: "voiceoverfit" });
@@ -345,12 +355,13 @@ function checkWave({ name, peaks, seconds, spans, longest, clips, room, info }) 
   c.text(PAD, 60, info.slice(0, 125), INK.dim, 2);
   const y = 96;
   const scale = INNER / Math.max(0.1, seconds);
-  strip(c, y, "TRACK");
+  strip(c, y);
   if (longest) c.rect(PAD + longest.from * scale, y, Math.max(2, (longest.to - longest.from) * scale), STRIP, INK.faster, 0.18);
   wave(c, y, peaks, seconds, scale, () => INK.wave);
   for (const s of spans) c.rect(PAD + s.from * scale, y + STRIP - 6, Math.max(1, (s.to - s.from) * scale), 6, INK.speech, 0.9);
   for (const k of clips) c.vline(PAD + k.time * scale, y + 26, y + STRIP - 8, INK.clip);
   levelLine(c, y, room, seconds, scale, INK.room, `ROOM ${Number.isFinite(room) ? Math.round(room) : ""}`);
+  label(c, y, "TRACK");
   ruler(c, y + STRIP + 4, seconds, scale);
   legend(c, H - 34, [[INK.speech, "SPEECH"], [INK.faster, "LONGEST PAUSE"], [INK.clip, "CLIPPED"], [INK.room, "ROOM TONE"]]);
   return png(c, { Software: "voiceoverfit" });

@@ -13,13 +13,14 @@ A voiceover rarely lands where the video needs it. Text-to-speech reads a line f
 node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme.com/steps.json --out audio/vo
 ```
 
-`<skill>` is this skill's folder. The script needs Node 22 or newer and ffmpeg on the machine; it installs nothing and needs no API key. A run takes a few seconds.
+`<skill>` is this skill's folder. The script needs Node 22 or newer and ffmpeg on the machine, and no API key. It installs nothing, unless `--music` has to fetch musicfit through npx. A run takes a few seconds.
 
 - The voice is one take, which is split at its pauses into the script's lines, or one file per line: several files in the order given, or a folder of them in name order (2 before 10).
 - `--cues` is easyscreenshotkit's steps.json (its step notes are the script unless you give one), launch-film's film.timeline.json, a JSON list of seconds, or seconds like `0,4.5,9`.
 - `--script script.md` has one line per cue. A line that starts with `[3]` goes on step 3 (or clip 3), so steps without narration can be skipped. Headings, comments and blank lines are not lines. Markdown emphasis, images, SSML tags and directions in square brackets like `[pause]` or `[laughs]` are taken out of a line, and a link keeps its text; other bracketed words like `[Save]` stay.
 - `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there, and voice.wav is then as long as it (`--length` is refused).
-- `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`.
+- `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`. musicfit runs from PATH, else through `npx musicfit@latest`, which downloads it; `--musicfit` or VOICEOVERFIT_MUSICFIT picks a copy.
+- When the voice is the video's own sound (a screen recording with its narration), that sound is left out of the mix, so the voice is not heard twice.
 - `--out` can be a folder that is there already: a run replaces only its own files, keeps everything else, and is refused before any work when the folder's `music/` holds files that are not musicfit's (with `--music`) or when an input would be written over.
 - `--lufs -14` for social video; the default -16 suits podcasts and most video.
 
@@ -31,7 +32,7 @@ node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme
 4. Use `mix.mp4` in place of the video, or put `voice.wav` (or `mix.wav`) under the video from frame 0. It is exactly as long as the video; do not trim or stretch it.
 5. Time the edit with `cues.json`: each line's `start` and `end` in seconds and `startFrame` and `endFrame` at the video's frame rate.
 6. `captions.srt` and `captions.vtt` go to places that take a captions file. `phrases.json` has each phrase's time and estimated word times, for captions drawn into the picture. Their timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound.
-7. Check the finished video with launch-film: `launch-film check mix.mp4 --lufs -16`.
+7. Check the finished video with launch-film: `npx launch-film@latest check audio/vo/mix.mp4 --lufs -16`.
 
 ## Clean a recording
 
@@ -42,8 +43,8 @@ node <skill>/scripts/voiceoverfit.js clean take.wav --out audio/clean
 It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it learns from a quiet stretch, softens sharp esses, evens the level with gentle compression, shortens pauses longer than a second, and sets the loudness with the true peak under -1 dBTP. The hum notches, the noise reduction and the de-essing run only when the reading of the take calls for them; VOICE.md says what was done and shows the numbers before and after.
 
 - `--max-pause 0.6` shortens pauses to 0.6 s; `--max-pause 0` keeps them all.
-- `--length 30` fits the take to 30 seconds: shorter pauses first, then up to 10 % faster (`--max-speed` up to 1.25), then silence added to the end.
-- `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out.
+- `--length 30` fits the take to 30 seconds: shorter pauses first, then up to 10 % faster (`--max-speed` up to 1.25), then silence added to the end. A take that still does not fit is cut at 30 seconds; the summary and VOICE.md warn how much was lost.
+- `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out, in an English take only (um and er are words in German and Portuguese).
 - `--skip denoise,deess` leaves steps out.
 - Given a video, its sound is cleaned without cutting anything, so it stays in step, and `clean.mp4` is the video with the clean sound.
 
@@ -53,7 +54,7 @@ It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it
 node <skill>/scripts/voiceoverfit.js check voice.wav --lufs -16
 ```
 
-It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check-<name>/` next to the file (`check-voice/` for voice.wav, apart from launch-film's `check/`). It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A finished video's sound and picture are launch-film check's job.
+It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check-<name>/` next to the file (`check-voice/` for voice.wav, apart from launch-film's `check/`). It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A fit's voice.wav is on the video's timeline, so its gaps between lines are not held against it, and the fixes keep its timing. A finished video's sound and picture are launch-film check's job.
 
 ## When it goes wrong
 
