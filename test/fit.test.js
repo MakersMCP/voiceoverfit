@@ -702,3 +702,30 @@ test("a steps.json whose video is not next to it says so, in the run and the dry
   assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-demo", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
   assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo", "mix.mp4")));
 });
+
+test("mix.mp4 says when its picture had to be encoded again, and its AAC sound keeps its true peak under -1 dBTP", () => {
+  const voice = take("mp4-take.wav", { seconds: 12, noise: 0.002 });
+  // ProRes, which an MP4 cannot carry.
+  const prores = path.join(dir, "prores.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", "-c:v", "prores_ks", "-c:a", "pcm_s16le", prores]);
+  const out = path.join(dir, "fit-prores");
+  const r = run([voice, "--cues", "0,3,6,9", "--video", prores, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.notEqual(c.picture, "copied");
+  if (c.picture === "libx264") assert.equal(probe(path.join(out, "mix.mp4")).video.codec_name, "h264");
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is prores\\.mov with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry prores\\.mov's as it was`));
+  assert.match(r.stdout, /Video   mix\.mp4's picture encoded again with/);
+  // A loud mix over a buzzing sound, where AAC lifts the peaks.
+  const buzz = path.join(dir, "buzz.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "aevalsrc=0.5*(2*mod(220*t\\,1)-1):s=48000:d=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", buzz]);
+  const loudOut = path.join(dir, "fit-buzz");
+  const l = run([voice, "--cues", "0,3,6,9", "--video", buzz, "--video-sound", "duck", "--duck", "0", "--lufs", "-10", "--out", loudOut]);
+  assert.equal(l.status, 0, l.stderr);
+  const lc = read(path.join(loudOut, "cues.json"));
+  assert.ok(lc.mp4Lowered > 0, "the AAC passed -1 dBTP and was encoded again lower");
+  const m = loud(path.join(loudOut, "mix.mp4"));
+  assert.ok(m.truePeak <= -0.95, `mix.mp4 true peak ${m.truePeak}`);
+  assert.ok(Math.abs(m.integrated + 10) <= 1.5, `mix.mp4 at ${m.integrated} LUFS`);
+  assert.match(fs.readFileSync(path.join(loudOut, "VOICE.md"), "utf8"), /Its sound is \d\.\d dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP/);
+});

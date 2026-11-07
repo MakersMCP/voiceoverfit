@@ -247,7 +247,7 @@ async function cleanVoice(input, options) {
     if (isVideo) {
       log("Putting the clean sound back under the picture");
       // As long as the picture, whatever the length of its sound.
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration, comment: mark });
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration, comment: mark, ceiling: -1 });
     }
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, at the level it was
@@ -274,7 +274,7 @@ async function cleanVoice(input, options) {
       input: name,
       file: "voice.wav",
       files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(isVideo ? ["clean.mp4"] : [])],
-      video: isVideo ? { file: "clean.mp4", picture } : null,
+      video: isVideo ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered } : null,
       length: { before: r3(a.duration), after: r3(raw.frames / RATE) },
       channels: { input: a.info.audio.channels, sampleRate: a.info.audio.sampleRate, used: a.map.kind },
       loudness: {

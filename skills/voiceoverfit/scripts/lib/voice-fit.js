@@ -388,7 +388,8 @@ async function fitVoice(inputs, options) {
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak) } };
       if (videoInfo) {
         log("Putting the mix under the picture");
-        mix.video = { file: "mix.mp4", picture: await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark }) };
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1 });
+        mix.video = { file: "mix.mp4", picture: put.picture, lowered: put.lowered };
       }
     }
 
@@ -414,6 +415,10 @@ async function fitVoice(inputs, options) {
       file: "voice.wav",
       mix: mix ? "mix.wav" : null,
       video: mix && mix.video ? "mix.mp4" : null,
+      // How mix.mp4's picture went in ("copied", or the encoder), and how
+      // much lower than mix.wav its AAC sound is, to keep its true peak
+      // under -1 dBTP.
+      ...(mix && mix.video ? { picture: mix.video.picture, mp4Lowered: mix.video.lowered } : {}),
       files: written,
       fps,
       length: r3(seconds),

@@ -143,27 +143,47 @@ function mixDown(voice, beds) {
 // `seconds` long, the sound padded with silence when it is shorter. The
 // sound starts where the video's timeline does. `comment` replaces the
 // video's own comment tag, so a mark of an earlier run is not carried over.
-// Returns how the picture went in: "copied" or the encoder.
-async function mux(video, wav, out, { seconds, comment = "" }) {
+// AAC can lift a true peak by a decibel or so over the sound it is given:
+// with `ceiling` (dBTP) the MP4's sound is measured, and encoded again that
+// much lower (the picture copied from the first MP4) while it passes it.
+// Returns how the picture went in ("copied" or the encoder) and how many dB
+// the sound was lowered.
+async function mux(video, wav, out, { seconds, comment = "", ceiling = null }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${path.basename(video)} has no length to put the sound under`);
-  const common = ["-v", "error", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
-  const sound = ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
+  const head = (from) => ["-v", "error", "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
+  let picture = null;
   try {
-    await ffmpeg([...common, "-c:v", "copy", ...sound]);
-    return "copied";
+    await ffmpeg([...head(video), "-c:v", "copy", ...sound(0)]);
+    picture = "copied";
   } catch (err) {
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
       try {
-        await ffmpeg([...common, "-c:v", ...encoder, ...sound]);
-        return encoder[0];
+        await ffmpeg([...head(video), "-c:v", ...encoder, ...sound(0)]);
+        picture = encoder[0];
+        break;
       } catch {
         // the next encoder
       }
     }
-    throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
+    if (!picture) throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
   }
+  let lowered = 0;
+  for (let round = 0; ceiling !== null && round < 2; round++) {
+    const peak = (await loudness(out)).truePeak;
+    if (!(peak > ceiling)) break;
+    lowered += peak - ceiling + 0.1;
+    const first = `${out}.first.mp4`;
+    fs.renameSync(out, first);
+    try {
+      await ffmpeg([...head(first), "-c:v", "copy", ...sound(-lowered)]);
+    } finally {
+      fs.rmSync(first, { force: true });
+    }
+  }
+  return { picture, lowered: Math.round(lowered * 10) / 10 };
 }
 
 module.exports = { ducking, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux };

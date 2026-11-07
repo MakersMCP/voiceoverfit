@@ -371,6 +371,8 @@ function fitSummary({ dir, result: c, folder }) {
   }
   lines.push(`  Voice   voice.wav at ${c.loudness.integrated} LUFS, true peak ${c.loudness.truePeak} dBTP`);
   if (c.mix) lines.push(`  Mix     ${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`);
+  if (c.video && c.picture && c.picture !== "copied") lines.push(`  Video   mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`);
+  if (c.video && c.mp4Lowered > 0) lines.push(`  Mix     mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`);
   if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(`  Mix     without ${c.source.videoFile}'s own sound, since the voice comes from it`);
   if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
   for (const w of c.warnings) lines.push(`  Warning ${w}`);
@@ -387,7 +389,7 @@ function cleanSummary({ dir, result: c, folder }) {
   if (c.room.before !== null) lines.push(`  Room    ${c.room.before} to ${c.room.after} dBFS at the new loudness`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
-  if (c.video) lines.push(`  Video   clean.mp4`);
+  if (c.video) lines.push(`  Video   clean.mp4, its picture ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}${c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : ""}`);
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);

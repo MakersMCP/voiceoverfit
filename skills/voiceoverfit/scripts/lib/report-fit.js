@@ -36,7 +36,10 @@ function fitMarkdown(c) {
     if (c.videoSound && !c.videoSound.left) beds.push(`the video's own sound, ducked ${c.videoSound.duck} dB under the voice`);
     if (beds.length) intro.push(`\`mix.wav\` has the voice over ${list(beds)}, at ${lufs(c.loudness.mix.integrated)}.`);
     else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, since ${c.source.videoFile} has no sound of its own`}, at ${lufs(c.loudness.mix.integrated)}.`);
-    if (c.video) intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}.`);
+    if (c.video) {
+      const picture = !c.picture || c.picture === "copied" ? "its picture copied as it was" : `its picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`;
+      intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}, ${picture}.${c.mp4Lowered > 0 ? ` Its sound is ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}`);
+    }
     if (c.videoSound && c.videoSound.left) {
       const why = {
         music: "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it).",

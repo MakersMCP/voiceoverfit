@@ -37,7 +37,7 @@ function cleanMarkdown(c) {
   lines.push(`# ${c.input} cleaned`, "");
   const shorter = c.length.after < c.length.before - 0.01 ? ` (it was ${sec(c.length.before)})` : "";
   const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
-  lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${c.video ? ` \`clean.mp4\` is the video with this sound under it; its picture was ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}.` : ""}`, "");
+  lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${c.video ? ` \`clean.mp4\` is the video with this sound under it; its picture was ${c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`}.${c.video.lowered > 0 ? ` Its sound is ${c.video.lowered.toFixed(1)} dB lower than voice.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}` : ""}`, "");
   if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
 
   lines.push("## Before and after", "", "| | Before | After |", "| --- | --- | --- |");
