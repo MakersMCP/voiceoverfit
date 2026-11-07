@@ -46,12 +46,12 @@ voiceoverfit-demo-acme.com/
   "frames": 480,
   "lines": [
     { "n": 1, "cue": 1, "label": "Open acme.example", "text": "This is the board, every card in one place.", "cueTime": 0, "start": 0.2, "end": 2.48, "startFrame": 6, "endFrame": 74, "fit": "fits", "tightened": 0, "speed": 1, "over": 0 },
-    { "n": 2, "cue": 3, "label": "Click New card", "text": "Add a card, then give it a name and an owner.", "cueTime": 3.4, "start": 3.4, "end": 7.59, "startFrame": 102, "endFrame": 228, "fit": "faster", "tightened": 0.22, "speed": 1.007, "over": 0 }
+    { "n": 2, "cue": 3, "label": "Click New card", "text": "Add a card, then give it a name and an owner.", "cueTime": 3.4, "start": 3.4, "end": 7.6, "startFrame": 102, "endFrame": 228, "fit": "faster", "tightened": 0.22, "speed": 1.002, "over": 0 }
   ]
 }
 ```
 
-The list is cut short here; the file has every line, the loudness, the captions and the source of each line in the take.
+The list and each line are cut short here. The file has every line, each with its cue's frame, its length, the room it had (`slot`), how late the line before pushed it (`pushed`) and where it came from in the take (`source`), and the loudness and the captions.
 
 ## Clean a take
 
