@@ -139,7 +139,7 @@ async function cleanVoice(input, options) {
     // so it is never held whole, as a fit does with a long timeline.
     const long = a.duration > 120;
     const named = stepNames(st);
-    log(`Cleaning: ${named.length ? named.join(", ") : "nothing needed"}`);
+    log(`Cleaning: ${named.length ? named.join(", ") : st.skipped.length ? `nothing, with ${list(st.skipped)} left out` : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
     // A video's sound is on the video's timeline, with silence where the
     // file has none; those frames are not the room.

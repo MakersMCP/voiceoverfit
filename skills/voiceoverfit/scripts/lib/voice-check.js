@@ -246,7 +246,17 @@ function checkMarkdown(r) {
   const known = t && t.report ? `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it` : "the mark voiceoverfit wrote on the file says so";
   // A fit without a video put the voice on its cues alone and wrote no mix.mp4.
   const cuesOnly = Boolean(t && t.by === "fit" && t.video === false);
-  if (t && t.bed) lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. \`voiceoverfit check voice.wav\` checks the voice alone${cuesOnly ? "" : ", and `npx launch-film@latest check mix.mp4` the finished video's sound and picture"}.`, "");
+  if (t && t.bed) {
+    // The fit's other files are named through the folder of the file as it
+    // was given, where its cues.json is; a copy known by its mark alone has
+    // no folder of the fit's beside it.
+    const beside = (name) => shellArg(r.path ? path.join(path.dirname(r.path), name) : name);
+    const video = cuesOnly ? null : r.audio.video ? shellArg(r.path || r.file) : t.report ? beside("mix.mp4") : null;
+    const also = t.report
+      ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture` : ""}`
+      : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture` : ""}`;
+    lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.`, "");
+  }
   else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
@@ -265,6 +275,10 @@ function checkMarkdown(r) {
   const given = shellArg(r.path || r.file);
   const take = r.cleanedFrom && !t ? shellArg(r.cleanedFrom) : given;
   const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${take}${level}`;
+  // A fit's voice.wav was cleaned and compressed by the fit (unless it was
+  // given --no-clean): its loudness and peaks are set again with every
+  // filter left out, so only its level changes, and nothing in time.
+  const levelOnly = t && t.by === "fit" && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0 --skip highpass,hum,denoise,deess,compress${level}` : clean;
   // With no voice found, cleaning has nothing to work on.
   const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
@@ -273,11 +287,11 @@ function checkMarkdown(r) {
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again with a lower \`--lufs\`.`);
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
-      if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${clean}\`, which cuts nothing.`);
+      if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") fixes.push(`${r.file} is a video's sound, so its pauses and its length have to stay. Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\`.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
-    if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${clean}\` holds them under it.`);
+    if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${levelOnly}\` holds them under it.`);
   }
   const clip = clippingLine(r.audio.clipping);
   if (clip) fixes.push(clip);
