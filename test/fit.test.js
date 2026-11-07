@@ -173,7 +173,7 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
   assert.equal(c.music.dir, "music");
-  const args = read(path.join(out, "music", "args.json"));
+  const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
   assert.equal(args[args.indexOf("--length") + 1], "12.000");
   assert.equal(args[args.indexOf("--hit") + 1], "9.000");
   assert.equal(path.basename(args[args.indexOf("--voice") + 1]), "voice.wav");

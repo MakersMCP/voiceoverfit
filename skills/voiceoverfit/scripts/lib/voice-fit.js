@@ -21,13 +21,13 @@ const { normalize } = require("./level");
 const { Raw } = require("./raw");
 const { videoSound, duck, mixDown, mux } = require("./mux");
 const { runMusicfit } = require("./musicfit");
-const { slug, writable, guardInputs, stage } = require("./out");
+const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { r1, r2, r3 } = require("./report");
 const version = require("./version");
 
-const NAMES = ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "phrases.json", "captions.srt", "captions.vtt", "wave.png", "VOICE.md", "music"];
+const NAMES = OUT_NAMES.fit;
 const AUDIO = /\.(wav|wave|mp3|m4a|aac|flac|ogg|oga|opus|webm|aif|aiff|caf|wma|mp4|mov|mkv)$/i;
 const MAX_SECONDS = 30 * 60;
 
@@ -96,8 +96,8 @@ async function fitVoice(inputs, options) {
   if (options.music && !fs.existsSync(options.music)) throw new Error(`Cannot read ${options.music}: no such file`);
   const name = videoInfo ? slug(videoFile) : slug(folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
-  writable(dir);
-  guardInputs(dir, NAMES, [...files, options.script, options.cues, videoFile, options.music, options.words]);
+  const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
+  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words] });
   const clean = options.clean !== false;
   const skip = options.skip || [];
 
@@ -188,7 +188,7 @@ async function fitVoice(inputs, options) {
     }
   }
 
-  const out = stage(dir, NAMES);
+  const out = stage(folderPlan);
   try {
     log(`Placing ${lines.length} ${lines.length === 1 ? "line" : "lines"} on ${cueSet.kind === "steps" ? "the steps" : cueSet.kind === "timeline" ? "the film's clips" : "the cues"}`);
     const placed = await place(lines, { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, end: length || null });
@@ -275,12 +275,14 @@ async function fitVoice(inputs, options) {
       const share = shared.length ? `, its share of the time before ${before} that it shares with line ${shared.join(" and ")}` : ` before ${before}`;
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : ""}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
+    const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
       kind: "fit",
       file: "voice.wav",
       mix: mix ? "mix.wav" : null,
       video: mix && mix.video ? "mix.mp4" : null,
+      files: written,
       fps,
       length: r3(seconds),
       frames: frame(seconds),
@@ -345,8 +347,8 @@ async function fitVoice(inputs, options) {
         split: take ? splitAt : lines.slice(1).map((l) => l.source.at - 0.125),
       }),
     );
-    out.finish();
-    return { dir: out.dir, result };
+    const folderChanges = out.finish();
+    return { dir: out.dir, result, folder: folderChanges };
   } catch (err) {
     out.abort();
     throw err;

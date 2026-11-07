@@ -9,6 +9,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const children = require("./children");
 
 function onPath(name) {
   for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
@@ -54,7 +55,7 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, co
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      child = children.track(spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] }));
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;

@@ -8,6 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { track } = require("./children");
 
 const RATE = 48000;
 const HOW = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
@@ -37,7 +38,7 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(program, args, { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+      child = track(spawn(program, args, { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
     } catch (err) {
       reject(err);
       return;

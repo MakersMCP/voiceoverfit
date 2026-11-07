@@ -134,11 +134,150 @@ test("a folder that cannot be written is told before any work, and a failed run 
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
 });
 
-test("an input is never overwritten by an output", () => {
+test("an input is never overwritten by an output, by its own path or through a link", () => {
   const folder = path.join(dir, "same");
   fs.mkdirSync(folder, { recursive: true });
   const file = take(path.join("same", "voice.wav"));
+  const before = fs.readFileSync(file);
   const r = run(["clean", file, "--out", folder]);
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 2);
   assert.match(r.stderr, /is a file this run writes/);
+  // The same folder through a link to it.
+  fs.symlinkSync(folder, path.join(dir, "same-link"));
+  const linked = run(["clean", file, "--out", path.join(dir, "same-link")]);
+  assert.equal(linked.status, 2, linked.stderr);
+  assert.match(linked.stderr, /is a file this run writes in .*same-link \(voice\.wav\)/);
+  // The input given through a link, into the folder it is in.
+  fs.symlinkSync(file, path.join(dir, "alias.wav"));
+  const alias = run(["clean", path.join(dir, "alias.wav"), "--out", folder]);
+  assert.equal(alias.status, 2, alias.stderr);
+  assert.deepEqual(fs.readFileSync(file), before, "the take is as it was");
+  assert.deepEqual(fs.readdirSync(folder), ["voice.wav"]);
+});
+
+const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
+
+test("a fit into a folder that is there keeps the user's files and music/, and refuses to put musicfit's fit among them", () => {
+  const voice = take("folder-take.wav");
+  const proj = path.join(dir, "proj");
+  fs.mkdirSync(path.join(proj, "music"), { recursive: true });
+  const theme = path.join(proj, "music", "theme.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", theme]);
+  fs.writeFileSync(path.join(proj, "music", "licence.txt"), "my notes\n");
+  fs.writeFileSync(path.join(proj, "mix.mp4"), "keep me\n");
+  fs.writeFileSync(path.join(proj, "captions.srt"), "my captions\n");
+  const plain = run([voice, "--cues", "0,3,6,9", "--out", proj]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.deepEqual(fs.readdirSync(path.join(proj, "music")).sort(), ["licence.txt", "theme.wav"]);
+  assert.equal(fs.readFileSync(path.join(proj, "mix.mp4"), "utf8"), "keep me\n");
+  assert.equal(fs.readFileSync(path.join(proj, "captions.srt"), "utf8"), "my captions\n");
+  // With the music: the track is in music/ (and so are the user's notes).
+  const inside = run([voice, "--cues", "0,3,6,9", "--music", theme, "--musicfit", FAKE_MUSICFIT, "--out", proj]);
+  assert.equal(inside.status, 2, inside.stderr);
+  assert.match(inside.stderr, /proj\/music is not musicfit's: it holds licence\.txt and theme\.wav, which musicfit does not write/);
+  assert.doesNotMatch(inside.stderr, /Reading/);
+  const outside = path.join(dir, "outside-track.wav");
+  fs.copyFileSync(theme, outside);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", outside, "--musicfit", FAKE_MUSICFIT, "--out", proj]).status, 2);
+  assert.deepEqual(fs.readdirSync(path.join(proj, "music")).sort(), ["licence.txt", "theme.wav"]);
+  assert.deepEqual(fs.readdirSync(proj).filter((n) => n.startsWith(".voiceoverfit-")), []);
+});
+
+test("a run removes only what an earlier run wrote and it does not write again, and replaces musicfit's own files", () => {
+  const voice = take("rerun-take.wav");
+  const track = path.join(dir, "rerun-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const out = path.join(dir, "rerun");
+  const first = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.ok(fs.existsSync(path.join(out, "captions.srt")) && fs.existsSync(path.join(out, "music", "mix.wav")));
+  // The music again: musicfit's files are replaced.
+  const again = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(fs.readdirSync(path.join(out, "music")).sort(), ["FIT.md", "cues.json", "fitted.wav", "mix.wav", "seams.png"]);
+  // An earlier run's music track as the input: it would be replaced.
+  const own = run([voice, "--cues", "0,3,6,9", "--music", path.join(out, "music", "mix.wav"), "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(own.status, 2, own.stderr);
+  assert.match(own.stderr, /is a file this run writes|is in .*music, which this run fills/);
+  // No music and no script this time: those files go, the user's note stays.
+  fs.writeFileSync(path.join(out, "music", "notes.txt"), "mine\n");
+  const plain = run([voice, "--cues", "0,3,6,9", "--out", out]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Removed mix\.wav, phrases\.json, captions\.srt, captions\.vtt and musicfit's files in music\/, which an earlier run wrote and this one does not/);
+  assert.deepEqual(fs.readdirSync(path.join(out, "music")), ["notes.txt"]);
+  assert.deepEqual(fs.readdirSync(out).sort(), ["VOICE.md", "cues.json", "music", "voice.wav", "wave.png"]);
+  // A file of the user's under a name this run writes is replaced, and said.
+  fs.unlinkSync(path.join(out, "cues.json"));
+  fs.writeFileSync(path.join(out, "VOICE.md"), "my notes\n");
+  const listed = run([voice, "--cues", "0,3,6,9", "--out", out]);
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /Replaced voice\.wav, wave\.png and VOICE\.md, which were in .*rerun already/);
+});
+
+test("clean, fit and check each keep to a folder of their own, and another tool's report is never replaced", () => {
+  const voice = take("own-take.wav");
+  const cleaned = run(["clean", voice]);
+  assert.equal(cleaned.status, 0, cleaned.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "voiceoverfit-clean-own-take", "clean.json")));
+  const fitted = run([voice, "--cues", "0,3,6,9"]);
+  assert.equal(fitted.status, 0, fitted.stderr);
+  const fit = path.join(dir, "voiceoverfit-own-take");
+  assert.ok(fs.existsSync(path.join(fit, "cues.json")) && !fs.existsSync(path.join(fit, "clean.json")));
+  // check writes next to the file in a folder named after it, not in check/.
+  const checked = run(["check", path.join(fit, "voice.wav")]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.ok(fs.existsSync(path.join(fit, "check-voice", "CHECK.md")));
+  const mixed = run(["check", path.join(fit, "voice.wav"), "--out", fit]);
+  assert.equal(mixed.status, 2);
+  assert.match(mixed.stderr, /holds the files of a fit \(cues\.json\), and voiceoverfit check would replace its wave\.png/);
+  // launch-film's check folder, and musicfit's folder.
+  const theirs = path.join(dir, "check");
+  fs.mkdirSync(theirs, { recursive: true });
+  fs.writeFileSync(path.join(theirs, "check.json"), JSON.stringify({ launchFilm: "0.2.0", pass: true }));
+  const refused = run(["check", voice, "--out", theirs]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /check\.json is not a voiceoverfit report/);
+  const musicfit = path.join(dir, "musicfit-out");
+  fs.mkdirSync(musicfit, { recursive: true });
+  fs.writeFileSync(path.join(musicfit, "cues.json"), JSON.stringify({ musicfit: "0.1.2", beats: [] }));
+  const over = run([voice, "--cues", "0,3,6,9", "--out", musicfit]);
+  assert.equal(over.status, 2);
+  assert.match(over.stderr, /cues\.json is not a voiceoverfit report \(musicfit wrote it\)/);
+  // clean into the fit's folder: the fit's own files go with it.
+  const swapped = run(["clean", voice, "--out", fit]);
+  assert.equal(swapped.status, 0, swapped.stderr);
+  assert.ok(!fs.existsSync(path.join(fit, "cues.json")));
+  assert.match(swapped.stdout, /Removed cues\.json, which an earlier run wrote/);
+});
+
+test("a run stopped by a signal leaves no work folder and no ffmpeg behind", async () => {
+  const { spawn } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("signal-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
+  const out = path.join(dir, "signal", "out");
+  for (const signal of ["SIGHUP", "SIGTERM"]) {
+    const child = spawn(process.execPath, [CLI, "clean", voice, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+    let said = "";
+    const code = await new Promise((resolve) => {
+      child.stderr.on("data", (d) => {
+        said += d;
+        if (/Cleaning:/.test(said) && !child.signalled) {
+          child.signalled = true;
+          child.kill(signal);
+        }
+      });
+      child.on("exit", (c) => resolve(c));
+    });
+    assert.equal(code, signal === "SIGHUP" ? 129 : 143, said);
+    assert.ok(!fs.existsSync(path.join(dir, "signal")), `${signal}: ${fs.existsSync(path.join(dir, "signal")) ? fs.readdirSync(path.join(dir, "signal")) : ""}`);
+    // The ffmpeg it had started is stopped with it.
+    const { spawnSync } = require("node:child_process");
+    let left = [];
+    for (let i = 0; i < 20; i++) {
+      left = spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /ffmpeg/.test(l) && l.includes(voice));
+      if (!left.length) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.deepEqual(left, []);
+  }
 });

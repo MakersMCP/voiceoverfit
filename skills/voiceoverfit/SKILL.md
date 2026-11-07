@@ -20,6 +20,7 @@ node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme
 - `--script script.md` has one line per cue. A line that starts with `[3]` goes on step 3 (or clip 3), so steps without narration can be skipped. Headings, comments and blank lines are not lines.
 - `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there.
 - `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`.
+- `--out` can be a folder that is there already: a run replaces only its own files, keeps everything else, and is refused before any work when the folder's `music/` holds files that are not musicfit's (with `--music`) or when an input would be written over.
 - `--lufs -14` for social video; the default -16 suits podcasts and most video.
 
 ## Use the result
@@ -52,13 +53,14 @@ It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it
 node <skill>/scripts/voiceoverfit.js check voice.wav --lufs -16
 ```
 
-It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check/` next to the file. It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A finished video's sound and picture are launch-film check's job.
+It measures loudness, true peak, clipping, the room tone, hum, the longest pause and how much is speech, changes nothing, and writes CHECK.md, check.json and wave.png to `check-<name>/` next to the file (`check-voice/` for voice.wav, apart from launch-film's `check/`). It exits with 1 when a check fails; that is a result, and CHECK.md says what to fix. A finished video's sound and picture are launch-film check's job.
 
 ## When it goes wrong
 
 - "too few pauses to split it" means the take runs its lines together. Give one file per line, a take with a clear pause between lines, or word times from a speech-to-text model with `--words`.
 - A note that a line starts at a gap of only a few hundredths of a second means the split fell between two words. Listen at that line's start, and pass `--words` if it is off.
 - "N lines in the script, and steps.json has ..." means the counts differ. Start lines with `[n]` to say which step each goes on.
+- "music is not musicfit's", "is a file this run writes" or "is not a voiceoverfit report" means the `--out` folder holds the user's files where the run writes. Pick another folder; never move or delete the user's files to make room.
 - Lines on steps that start together (a visit and the wait after it) share that moment and play one after the other.
 - Classic filters take out steady noise only. Reverb, other voices and music under the voice stay; a clipped recording stays clipped. Say so rather than promise a clean result.
 - The voice can come from any text-to-speech model or the user's own recording. Never say a voice is cleared for use; voiceoverfit does not check whose voice it is.

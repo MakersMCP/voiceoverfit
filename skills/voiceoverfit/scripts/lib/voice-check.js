@@ -10,12 +10,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { probe, loudness } = require("./ffmpeg");
 const { analyse } = require("./clean");
-const { writable, guardInputs, stage } = require("./out");
+const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, clippingLine } = require("./report");
 const version = require("./version");
 
-const NAMES = ["CHECK.md", "check.json", "wave.png"];
+const NAMES = OUT_NAMES.check;
 
 const RULES = {
   lufs: 1, // LU either side of the loudness asked for
@@ -32,9 +32,9 @@ async function checkVoice(input, options = {}) {
   const name = path.basename(file);
   const info = await probe(file);
   if (!info.audio) throw new Error(`${name} has no sound`);
-  const dir = options.out || path.join(path.dirname(file), "check");
-  writable(dir);
-  guardInputs(dir, NAMES, [file]);
+  // A folder of its own, next to the file: launch-film check writes check/.
+  const dir = options.out || path.join(path.dirname(file), `check-${slug(file)}`);
+  const plan = claim(dir, { kind: "check", inputs: [file] });
   const a = await analyse(file, { log, info });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
@@ -103,7 +103,8 @@ async function checkVoice(input, options = {}) {
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
-  const out = stage(dir, NAMES);
+  const out = stage(plan);
+  let folder;
   try {
     fs.writeFileSync(out.file("check.json"), JSON.stringify(result, null, 2) + "\n");
     fs.writeFileSync(out.file("CHECK.md"), checkMarkdown(result));
@@ -121,12 +122,12 @@ async function checkVoice(input, options = {}) {
         room: a.silent || !a.roomKnown ? null : a.noise,
       }),
     );
-    out.finish();
+    folder = out.finish();
   } catch (err) {
     out.abort();
     throw err;
   }
-  return { dir: path.resolve(dir), result, pass };
+  return { dir: path.resolve(dir), result, pass, folder };
 }
 
 function checkMarkdown(r) {

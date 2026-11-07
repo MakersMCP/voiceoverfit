@@ -59,7 +59,7 @@ The list is cut short here; the file has every line, the loudness, the captions 
 npx voiceoverfit@latest clean take.wav
 ```
 
-`clean` takes one recording or text-to-speech take, cleans it as above, cuts pauses longer than a second down to a second (`--max-pause`), cuts the silence before the first word and after the last to a moment, and sets the loudness. It writes `voice.wav`, `clean.json`, `wave.png` (the take before and after) and `VOICE.md`, which shows the loudness, true peak, room tone, hum, longest pause and length before and after.
+`clean` takes one recording or text-to-speech take, cleans it as above, cuts pauses longer than a second down to a second (`--max-pause`), cuts the silence before the first word and after the last to a moment, and sets the loudness. It writes `voice.wav`, `clean.json`, `wave.png` (the take before and after) and `VOICE.md`, which shows the loudness, true peak, room tone, hum, longest pause and length before and after, into `voiceoverfit-clean-<name>/`.
 
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges.
@@ -72,7 +72,7 @@ npx voiceoverfit@latest clean take.wav
 npx voiceoverfit@latest check voice.wav --lufs -16
 ```
 
-`check` measures a voice track and changes nothing: loudness, true peak, clipping, the room tone, mains hum, the longest pause, how much of it is speech, and whether one channel holds the voice alone. It writes `CHECK.md`, `check.json` and `wave.png` to `check/` next to the file and exits with 1 when a check fails. A finished video's sound and picture are measured by [launch-film](https://github.com/EminBudak/launch-film)'s `check`.
+`check` measures a voice track and changes nothing: loudness, true peak, clipping, the room tone, mains hum, the longest pause, how much of it is speech, and whether one channel holds the voice alone. It writes `CHECK.md`, `check.json` and `wave.png` to `check-<name>/` next to the file (`check-voice/` for voice.wav) and exits with 1 when a check fails. A finished video's sound and picture are measured by [launch-film](https://github.com/EminBudak/launch-film)'s `check`, which writes to `check/`.
 
 ## Use it with your agent
 
@@ -129,12 +129,15 @@ npx voiceoverfit@latest check <voice> [options]
   --max-pause <s>     clean: pauses longer than this are cut to it (default: 1, 0 keeps them)
   --skip <steps>      leave out highpass, hum, denoise, deess, compress or pauses
   --no-clean          place the lines as they are
-  --out <dir>         where to save (default: ./voiceoverfit-<name>)
+  --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit, ./voiceoverfit-clean-<name>
+                      for clean, check-<name>/ next to the file for check)
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done, reading no sound
 ```
 
-Times are seconds unless they end in `f`, which counts frames at `--fps`, or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong.
+Times are seconds unless they end in `f`, which counts frames at `--fps`, or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong, also when that shows only once the files are read, like `--length` next to a video.
+
+An output folder that is there already keeps what is not voiceoverfit's. A run replaces the files it writes, and removes a file an earlier run wrote there that it does not write again (the earlier run's `cues.json`, `clean.json` or `check.json` lists them); the summary names any it replaced or removed. `music/` only ever loses musicfit's own files. A run is refused before any work when it would write over one of its inputs, replace another tool's report, put musicfit's files into a `music/` folder that holds other files, or mix a check with a fit in one folder.
 
 Some runs:
 

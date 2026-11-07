@@ -67,14 +67,15 @@ exits with 1 when a check fails:
   --lufs <n>          the loudness it should have, give or take 1 LU
   --max-pause <s>     the longest pause before a warning (default: 2)
   --out <dir>         where CHECK.md, check.json and wave.png go
-                      (default: check/ next to the file)
+                      (default: check-<name>/ next to the file)
 
 For fit and clean:
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16;
                       -14 for social video)
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, pauses
-  --out <dir>         where to save (default: ./voiceoverfit-<name>)
+  --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit,
+                      ./voiceoverfit-clean-<name> for clean)
 
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done,
@@ -225,10 +226,10 @@ function dryRun(o) {
   let out;
   let writes;
   if (o.command === "check") {
-    out = o.out || path.join(path.dirname(path.resolve(o.inputs[0])), "check");
+    out = o.out || path.join(path.dirname(path.resolve(o.inputs[0])), `check-${slug(o.inputs[0])}`);
     writes = ["CHECK.md", "check.json", "wave.png"];
   } else if (o.command === "clean") {
-    out = o.out || `voiceoverfit-${slug(o.inputs[0])}`;
+    out = o.out || `voiceoverfit-clean-${slug(o.inputs[0])}`;
     writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
   } else {
     out = o.out || `voiceoverfit-${slug(o.video || o.inputs[0])}`;
@@ -252,7 +253,16 @@ function dryRunText(d) {
   return lines.join("\n");
 }
 
-function fitSummary({ dir, result: c }) {
+// What the run found in an output folder that was there already.
+function folderLines(dir, folder) {
+  const { list } = require("./lib/report");
+  const lines = [];
+  if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
+  if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
+  return lines;
+}
+
+function fitSummary({ dir, result: c, folder }) {
   const voice = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
   const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} of ${voice} on ${c.source.cues} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
   for (const l of c.lines) {
@@ -264,11 +274,12 @@ function fitSummary({ dir, result: c }) {
   if (c.captions) lines.push(`  Captions captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`);
   for (const w of c.warnings) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
+  lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/VOICE.md for where each line landed.`);
   return lines.join("\n");
 }
 
-function cleanSummary({ dir, result: c }) {
+function cleanSummary({ dir, result: c, folder }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
   lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${c.cuts.length ? ` (${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"})` : ""}`);
   lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
@@ -278,6 +289,7 @@ function cleanSummary({ dir, result: c }) {
   if (c.video) lines.push(`  Video   clean.mp4`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);
+  lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/VOICE.md for the numbers before and after.`);
   return lines.join("\n");
 }
@@ -288,6 +300,9 @@ function checkSummary({ dir, result: r }) {
   lines.push("", `Read ${dir}/CHECK.md for every check.`);
   return lines.join("\n");
 }
+
+// The report as JSON, with what was found in a folder that was there.
+const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
 
 async function main() {
   let options;
@@ -310,7 +325,7 @@ async function main() {
       const { checkVoice } = require("./lib/voice-check");
       const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : checkSummary({ dir: rel, result: r.result }) + "\n");
+      process.stdout.write(options.json ? asJson(r) : checkSummary({ dir: rel, result: r.result }) + "\n");
       if (!r.pass) process.exitCode = 1;
       return;
     }
@@ -318,7 +333,7 @@ async function main() {
       const { cleanVoice } = require("./lib/voice-clean");
       const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : cleanSummary({ dir: rel, result: r.result }) + "\n");
+      process.stdout.write(options.json ? asJson(r) : cleanSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
       return;
     }
     const { fitVoice } = require("./lib/voice-fit");
@@ -344,11 +359,12 @@ async function main() {
       log,
     });
     const rel = path.relative(process.cwd(), r.dir) || ".";
-    process.stdout.write(options.json ? JSON.stringify(r.result, null, 2) + "\n" : fitSummary({ dir: rel, result: r.result }) + "\n");
+    process.stdout.write(options.json ? asJson(r) : fitSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
   } catch (err) {
+    const code = err.exitCode === 2 ? 2 : 1;
     if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
     process.stderr.write(`voiceoverfit: ${err.message}\n`);
-    process.exit(1);
+    process.exit(code);
   }
 }
 

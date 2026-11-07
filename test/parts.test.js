@@ -151,3 +151,11 @@ test("cuts join with a crossfade and shorten the sound by what they remove; paus
   const m = byWords(w, ["Hello world.", "Again."]);
   assert.deepEqual(m.ranges, [{ first: 0, last: 2 }, { first: 3, last: 3 }]);
 });
+
+test("the walk up to a folder that is there stops at a drive or share that is not", () => {
+  const { nearest } = require(path.join(lib, "out"));
+  assert.throws(() => nearest("Z:\\vo\\take", { p: path.win32, exists: () => false }), /Z:\\ is not there/);
+  assert.throws(() => nearest("\\\\server\\share\\vo", { p: path.win32, exists: () => false }), /\\\\server\\share\\ is not there/);
+  assert.equal(nearest("C:\\Users\\me\\vo", { p: path.win32, exists: (at) => at === "C:\\Users" }), "C:\\Users");
+});
+
