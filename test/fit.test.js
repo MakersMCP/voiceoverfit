@@ -716,9 +716,10 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   if (c.picture === "libx264") assert.equal(probe(path.join(out, "mix.mp4")).video.codec_name, "h264");
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is prores\\.mov with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry prores\\.mov's as it was`));
   assert.match(r.stdout, /Video   mix\.mp4's picture encoded again with/);
-  // A loud mix over a buzzing sound, where AAC lifts the peaks.
+  // A loud mix over a hiss, where AAC lifts the peaks (by about 1 dB in
+  // ffmpeg 8, half that in 4.4).
   const buzz = path.join(dir, "buzz.mp4");
-  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "aevalsrc=0.5*(2*mod(220*t\\,1)-1):s=48000:d=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", buzz]);
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.5:sample_rate=48000:seed=7:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", buzz]);
   const loudOut = path.join(dir, "fit-buzz");
   const l = run([voice, "--cues", "0,3,6,9", "--video", buzz, "--video-sound", "duck", "--duck", "0", "--lufs", "-10", "--out", loudOut]);
   assert.equal(l.status, 0, l.stderr);
@@ -726,7 +727,8 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   assert.ok(lc.mp4Lowered > 0, "the AAC passed -1 dBTP and was encoded again lower");
   const m = loud(path.join(loudOut, "mix.mp4"));
   assert.ok(m.truePeak <= -0.95, `mix.mp4 true peak ${m.truePeak}`);
-  assert.ok(Math.abs(m.integrated + 10) <= 1.5, `mix.mp4 at ${m.integrated} LUFS`);
+  // Lowered that much, and a little more as AAC leaves out the hiss's top.
+  assert.ok(Math.abs(m.integrated - (-10 - lc.mp4Lowered)) <= 1.2, `mix.mp4 at ${m.integrated} LUFS, lowered ${lc.mp4Lowered} dB`);
   assert.match(fs.readFileSync(path.join(loudOut, "VOICE.md"), "utf8"), /Its sound is \d\.\d dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP/);
 });
 
