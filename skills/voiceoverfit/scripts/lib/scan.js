@@ -43,16 +43,32 @@ const LOSSLESS = /^(pcm_|flac$|alac$|wavpack$|tta$|ape$|tak$)/;
 // the track's very peak. A recording clipped and then turned down sits flat
 // a little under full scale; four equal samples are rare in sound that was
 // never clipped, and never at its peak.
+//
+// Runs that start within 5 ms of the run before are one place, joined as
+// they are found, so a long take clipped all the way through is held as a
+// few places rather than a run for every clipped wave.
 function clipFinder(channels, rate) {
   const runs = [0, 0];
   const last = [NaN, NaN];
   const same = [0, 0];
   const peaks = [0, 0];
-  const clips = [];
+  const places = [];
   const flats = [];
   let at = 0;
+  const join = (list, p) => {
+    const q = list[list.length - 1];
+    if (q && p.time - q.last <= 0.005) {
+      // A run on the other channel may have started a moment before.
+      q.time = Math.min(q.time, p.time);
+      q.last = Math.max(q.last, p.last);
+      q.samples += p.samples;
+    } else list.push(p);
+  };
   const endRun = (c) => {
-    if (runs[c] >= 3) clips.push({ time: (at - runs[c]) / rate, samples: runs[c], channel: c });
+    if (runs[c] >= 3) {
+      const time = (at - runs[c]) / rate;
+      join(places, { time, last: time, samples: runs[c], channel: c });
+    }
     runs[c] = 0;
   };
   const flat = (c, v) => {
@@ -82,10 +98,12 @@ function clipFinder(channels, rate) {
       flat(0, NaN);
       flat(1, NaN);
       const top = Math.max(...peaks.slice(0, channels));
-      for (const f of flats) if (f.samples >= 4 && f.value >= 0.97 * top) clips.push(f);
-      // A clip on both channels at once is one place.
-      clips.sort((a, b) => a.time - b.time);
-      return clips.filter((c, i) => i === 0 || c.time - clips[i - 1].time > 0.005);
+      // The flat tops at the track's peak join the places; a clip on both
+      // channels at once is one place.
+      const all = [...places, ...flats.filter((f) => f.samples >= 4 && f.value >= 0.97 * top).map((f) => ({ ...f, last: f.time }))].sort((a, b) => a.time - b.time);
+      const out = [];
+      for (const p of all) join(out, { ...p });
+      return out.map(({ last, ...p }) => p);
     },
   };
 }

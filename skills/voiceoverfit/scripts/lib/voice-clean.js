@@ -131,7 +131,9 @@ async function cleanVoice(input, options) {
   const st = settings(a, { skip });
   const out = stage(plan);
   try {
-    const long = a.duration > 600;
+    // Past two minutes the take goes through the work folder at each step,
+    // so it is never held whole, as a fit does with a long timeline.
+    const long = a.duration > 120;
     const named = stepNames(st);
     log(`Cleaning: ${named.length ? named.join(", ") : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });

@@ -324,3 +324,17 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });
   assert.equal(fit.status, 0, fit.stderr);
 });
+
+test("a take past two minutes goes through the work folder at each step, so clean never holds it whole", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const file = take("four-minutes.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]), noise: 0.004 });
+  const preload = path.join(__dirname, "fixtures", "maxrss.js");
+  // Cut, sped up and leveled: each step a copy of the take, were it held.
+  const r = spawnSync(process.execPath, ["--require", preload, CLI, "clean", file, "--length", "200", "--out", path.join(dir, "clean-four")], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 0, r.stderr);
+  const kb = Number(/maxrss (\d+)/.exec(r.stderr)[1]);
+  // Held whole it took about 380 MB; through the work folder about 120.
+  assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);
+  assert.ok(Math.abs(probe(path.join(dir, "clean-four", "voice.wav")).duration - 200) < 0.01);
+});

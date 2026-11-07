@@ -37,11 +37,13 @@ function measure(audio) {
 }
 
 // Cut down to the speech with HEAD and TAIL around it, and faded at both
-// ends so no edge clicks.
-function trim(audio, span) {
+// ends so no edge clicks. With `copy` off the line is a view of `audio`,
+// faded in place: the lines of one take do not overlap, so the take is
+// held once, in them, rather than once more in copies.
+function trim(audio, span, { copy = true } = {}) {
   const a = Math.max(0, Math.round((span.from - HEAD) * RATE));
   const b = Math.min(audio.length, Math.round((span.to + TAIL) * RATE));
-  const out = Float32Array.from(audio.subarray(a, b));
+  const out = copy ? Float32Array.from(audio.subarray(a, b)) : audio.subarray(a, b);
   const f = Math.min(Math.round(0.005 * RATE), Math.floor(out.length / 2));
   for (let i = 0; i < f; i++) {
     out[i] *= i / f;

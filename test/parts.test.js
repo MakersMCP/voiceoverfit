@@ -470,3 +470,19 @@ test("captions are as few and as even as the words allow, so none is left with a
   // A run without spaces is still split into its words.
   assert.ok(wordTimes("これはペンです。", 0, 1).length > 1);
 });
+
+test("a recording clipped all the way through is held as one clipped place, not a run for every clipped wave", () => {
+  const { clipFinder } = require(path.join(lib, "scan"));
+  const finder = clipFinder(1, 48000);
+  if (global.gc) global.gc();
+  const before = process.memoryUsage().heapUsed;
+  // Ten minutes of a 1 kHz tone turned up past full scale: each half wave
+  // clipped flat, a run every 0.5 ms.
+  for (let i = 0; i < 48000 * 600; i++) finder.frame(Math.max(-1, Math.min(1, 3 * Math.sin((2 * Math.PI * 1000 * i) / 48000))), 0);
+  const grown = process.memoryUsage().heapUsed - before;
+  const places = finder.done();
+  assert.equal(places.length, 1);
+  assert.ok(places[0].time < 0.001, JSON.stringify(places[0]));
+  // A run kept for each of the 1.2 million half waves took over 60 MB more.
+  assert.ok(grown < 40e6, `${Math.round(grown / 1e6)} MB`);
+});

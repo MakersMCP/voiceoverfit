@@ -188,8 +188,12 @@ async function fitVoice(inputs, options) {
   let splitAt = [];
   let splitBy = "files";
   const splitNotes = [];
+  let roomAfter = null;
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0] });
+    // The room after cleaning, measured before the lines are cut from the
+    // take and faded at their edges in place.
+    if (clean) roomAfter = await roomOf(take);
     // The video's own sound in another file, taken out of it or cleaned
     // from it, its pauses cut or not, is the same narration: its stretches
     // of speech are found in the video's sound one after another. Left in
@@ -249,7 +253,7 @@ async function fitVoice(inputs, options) {
       const audio = take.audio.subarray(Math.round(from * RATE), Math.round(to * RATE));
       const m = measure(audio);
       if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) holds no speech`);
-      const t = trim(audio, m);
+      const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
       lines[i].source = { file: path.basename(files[0]), from: r3(from + Math.max(0, m.from - HEAD)), to: r3(from + Math.min(m.to + TAIL, audio.length / RATE)), at: from + Math.max(0, m.from - HEAD) };
     });
@@ -288,7 +292,6 @@ async function fitVoice(inputs, options) {
 
   // What the report and the picture need of the take, before its sound is
   // let go: a long take is held once, in its lines.
-  const roomAfter = take && clean ? await roomOf(take) : null;
   const takePeaks = take ? take.a.scan.peak : concatPeaks(lines);
   const takeSeconds = take ? take.a.duration : lines.reduce((s, l) => s + l.audio.length / RATE + 0.25, 0);
   if (take) take.audio = take.raw = take.levels = null;
@@ -297,6 +300,9 @@ async function fitVoice(inputs, options) {
   try {
     log(`Placing ${lines.length} ${lines.length === 1 ? "line" : "lines"} on ${cueSet.kind === "steps" ? "the steps" : cueSet.kind === "timeline" ? "the film's clips" : "the cues"}`);
     const placed = await place(lines, { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, end: length || null, tighten: !skip.includes("pauses") });
+    // The lines as cut from the take go now: a line that had to be fitted
+    // holds its own sound, so when every line was, the take goes too.
+    for (const l of lines) l.audio = null;
     const lastEnd = placed.reduce((m, l) => Math.max(m, l.end), 0);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);

@@ -373,7 +373,8 @@ async function run(a, st, { file = null } = {}) {
   const body = `apad=pad_len=${delay},${chain(st)},atrim=start_sample=${lead + delay}:end_sample=${lead + delay + total},asetpts=PTS-STARTPTS[o]`;
   const graph = labels.length > 1 ? `${parts.join(";")};${joined}${body}` : `${parts[0].replace(/\[m\]$/, "")},${body}`;
   args.push("-filter_complex", graph, "-map", "[o]", "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
-  const sink = new Sink({ file, channels: 1 });
+  // As long as the take, known now: filled in one array, not joined from pieces.
+  const sink = new Sink({ file, channels: 1, expected: file ? 0 : total });
   const levels = [];
   let acc = 0;
   let count = 0;
