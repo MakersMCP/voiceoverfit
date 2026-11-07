@@ -31,7 +31,7 @@ voiceoverfit-demo/
 - The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
 - One take is split at its pauses. Between the lines of a script a reader pauses, and each line takes about its share of the time by its share of the letters; the split picks the pauses that suit both. Word times from a speech-to-text model (`--words`) split it by the words instead. One file per line works too, each brought to the same loudness first.
 - Each line starts 0.2 s after its cue (`--lead`) and ends at least 0.3 s before the next one (`--gap`). A line too long for that starts on its cue and may end 0.1 s before the next; then its pauses are tightened down to 0.15 s, then it plays faster with the pitch kept, by up to 10 % (`--max-speed`). If it still does not fit, it runs on and the lines after it move along, and VOICE.md says by how much.
-- The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from the quietest stretch, de-essing when the esses are sharp, and gentle compression.
+- The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from a quiet stretch of the take, de-essing when the esses are sharp, and gentle compression.
 - Loudness is measured with ffmpeg's EBU R128 meter and set with one gain; a true-peak limiter holds the peaks under -1 dBTP only when that gain would push them over.
 - The captions come from the script and where each line landed, so no speech recognition is needed. A line is broken into phrases at its punctuation, each phrase gets the stretch of speech between the pauses that suit it, and each caption holds at most two lines of 42 characters.
 - With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay.
@@ -64,7 +64,7 @@ npx voiceoverfit@latest clean take.wav
 - `--length 30` fits the take to 30 seconds: shorter pauses first, then a faster tempo, then silence added to the end.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers, and cuts each um, uh and erm out at its edges.
 - Given a video, its sound is cleaned without cutting anything, so it stays in step with the picture, and `clean.mp4` is the video with the clean sound.
-- It reads a long recording in chunks: 58 minutes of speech took 98 seconds here, in under 200 MB of memory.
+- It reads a long recording in chunks: 58 minutes of speech took 90 seconds here, in under 200 MB of memory.
 
 ## Check a voice track
 

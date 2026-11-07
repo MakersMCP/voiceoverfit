@@ -1,10 +1,11 @@
 "use strict";
 
-// Cleaning a voice with classic filters, each one only when the reading of
-// the take says it is needed: a high-pass at 80 Hz, a notch on each line of
-// mains hum, noise reduction set from the quietest stretch, de-essing,
-// gentle compression. ffmpeg runs the chain in one pass; the result comes
-// back as raw floats on the take's own timeline, to the sample.
+// Cleaning a voice with classic filters: a high-pass at 80 Hz, a notch on
+// each line of mains hum, noise reduction learned from a quiet stretch,
+// de-essing and gentle compression. The notches, the noise reduction and
+// the de-essing run only when the reading of the take calls for them.
+// ffmpeg runs the chain in one pass; the result comes back as raw floats on
+// the take's own timeline, to the sample.
 
 const path = require("node:path");
 const { RATE, ffmpeg, floatReader, probe, readError, loudness } = require("./ffmpeg");

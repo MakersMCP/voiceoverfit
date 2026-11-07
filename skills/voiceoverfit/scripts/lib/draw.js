@@ -279,6 +279,9 @@ function cleanWave({ name, before, after, cuts, title, info }) {
   strip(c, y1, "BEFORE");
   const inCut = (t) => cuts.some((x) => t >= x.from && t < x.to);
   wave(c, y1, before.peaks, before.seconds, scale, (t) => (inCut(t) ? INK.cut : INK.wave));
+  // Every cut also as a tick under the strip, since a short one is narrower
+  // than a column of a long take.
+  for (const x of cuts) c.vline(PAD + x.from * scale, y1 + STRIP - 12, y1 + STRIP, INK.cut);
   levelLine(c, y1, before.room, before.seconds, scale, INK.room, `ROOM ${Number.isFinite(before.room) ? Math.round(before.room) : ""}`);
   ruler(c, y1 + STRIP + 4, seconds, scale);
   const y2 = y1 + STRIP + 34 + 30;
