@@ -92,9 +92,12 @@ async function planFit(inputs, options) {
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
   if (options.music && !fs.existsSync(options.music)) throw new ArgumentError(`Cannot read ${options.music}: no such file`);
+  // What can be told of musicfit only once npx has fetched it, which a dry
+  // run leaves for later.
+  let musicLater = null;
   if (options.music) {
     commands(options.musicfit);
-    await musicfitRuns();
+    musicLater = await musicfitRuns(options.musicfit, { fetch: !options.dryRun });
   }
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
@@ -172,7 +175,7 @@ async function planFit(inputs, options) {
   // An earlier fit there of another voice or on other cues is replaced, and
   // the summary says whose.
   const replacesFit = earlierFit(dir, { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, replacesFit, warnings };
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, replacesFit, musicLater, warnings };
 }
 
 // The name a fit's folder takes without --out, as voiceoverfit-<name>: the

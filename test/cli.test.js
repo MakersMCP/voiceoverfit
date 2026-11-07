@@ -611,11 +611,11 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   assert.equal(r.status, 1);
   assert.match(r.stderr, /refusing-ffprobe \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
   assert.doesNotMatch(r.stderr, /damaged/);
-  // musicfit cannot run on such an ffmpeg: --music is refused before any
-  // sound is read, in the run and the dry run.
+  // musicfit 0.1.2 and older cannot run on such an ffmpeg: --music with one
+  // is refused before any sound is read, in the run and the dry run.
   const track = path.join(dir, "old-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  const refusedMusic = /--music runs musicfit, and musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer/;
+  const refusedMusic = /--music runs musicfit 0\.1\.2 \(node \S*fake-musicfit\.js\), and that musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer \(FFMPEG_PATH picks it\) or a musicfit newer than 0\.1\.2/;
   for (const extra of [[], ["--dry-run"]]) {
     const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, ...extra, "--out", path.join(dir, "old-music")], { env });
     assert.equal(music.status, 2, music.stderr);
@@ -623,6 +623,24 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
     assert.doesNotMatch(music.stderr, /Reading|Placing|Loudness/);
   }
   assert.ok(!fs.existsSync(path.join(dir, "old-music")));
+  // A newer musicfit asks the meter for nothing such an ffmpeg lacks, and runs.
+  const newer = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "old-music-newer")], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.2.0" } });
+  assert.equal(newer.status, 0, newer.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "old-music-newer", "music", "mix.wav")));
+  // So does one whose own lib/audio.js asks for framelog=verbose, and one
+  // whose lib/audio.js asks for quiet is refused, whatever it says it is.
+  for (const [meter, status] of [["verbose", 0], ["quiet", 2]]) {
+    const copy = path.join(dir, `musicfit-${meter}`, "scripts");
+    fs.mkdirSync(path.join(copy, "lib"), { recursive: true });
+    fs.copyFileSync(FAKE_MUSICFIT, path.join(copy, "musicfit.js"));
+    fs.writeFileSync(path.join(copy, "lib", "audio.js"), `const METER = "ebur128=peak=true:framelog=${meter}";\n`);
+    const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(copy, "musicfit.js"), "--out", path.join(dir, `old-music-${meter}`)], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.1.0" } });
+    assert.equal(r.status, status, `${meter}: ${r.stderr}`);
+  }
+  // The dry run of musicfit through npx leaves that for once npx has fetched it.
+  const npxDry = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { env: { ...env, VOICEOVERFIT_MUSICFIT: "npx -y musicfit@latest" } });
+  assert.equal(npxDry.status, 0, npxDry.stderr);
+  assert.match(npxDry.stdout, /later     whether the musicfit that npx -y musicfit@latest fetches runs on this ffmpeg, which has no framelog=quiet, once it is fetched/);
 });
 
 test("mistakes that need no sound to find exit with 2, and the dry run finds them as the run does", () => {

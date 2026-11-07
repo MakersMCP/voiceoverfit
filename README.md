@@ -114,7 +114,8 @@ npx voiceoverfit@latest check <voice> [options]
   --cues <cues>       steps.json, film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or 0,4.5,9
   --script <file>     one line per cue; [n] at a line's start puts it on cue n
   --video <file>      the video the voice goes on (default: the one the cues file goes with); writes mix.wav and mix.mp4
-  --music <file>      a track for musicfit to fit to the video and duck under the voice (needs ffmpeg 6 or newer)
+  --music <file>      a track for musicfit to fit to the video and duck under the voice (musicfit 0.1.2 and
+                      older need ffmpeg 6 or newer)
   --musicfit <cmd>    the musicfit to run (default: VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx musicfit@latest)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     fit: how long voice.wav is when there is no video (default: the length the cues file
@@ -158,7 +159,7 @@ npx voiceoverfit@latest clean interview.mp4
 
 Installed globally (`npm install -g voiceoverfit`), the command is `voiceoverfit`. npx keeps the copy an earlier run fetched, so `npx voiceoverfit@latest` is how you get a newer version.
 
-It needs Node 22 or newer and ffmpeg 4.4 or newer with ffprobe (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`); the tests run on ffmpeg 4.4.2 and 6.1 (Ubuntu 22.04's and 24.04's) and on 8.0. Set `FFMPEG_PATH` to pick the ffmpeg. In one run, the noise reduction of ffmpeg 4.4 takes out a third as much as that of ffmpeg 8, or less, so with 4.4 it runs up to three times over its own output, as many times as bring the room nearest the reduction ffmpeg 8 makes, while the speech keeps its level; VOICE.md says how far the room came down, and in how many runs. There are no npm dependencies, no speech model and nothing leaves your machine. With `--music` it runs musicfit, from your PATH or through npx, or the one `--musicfit` or `VOICEOVERFIT_MUSICFIT` names. musicfit 0.1.2 asks the loudness meter for framelog=quiet, which FFmpeg added in 6.0, so `--music` needs ffmpeg 6 or newer for now; with an older one, such as Ubuntu 22.04's 4.4 or Debian 12's 5.1, a run with `--music` is refused before any work.
+It needs Node 22 or newer and ffmpeg 4.4 or newer with ffprobe (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`); the tests run on ffmpeg 4.4.2 and 6.1 (Ubuntu 22.04's and 24.04's) and on 8.0. Set `FFMPEG_PATH` to pick the ffmpeg. In one run, the noise reduction of ffmpeg 4.4 takes out a third as much as that of ffmpeg 8, or less, so with 4.4 it runs up to three times over its own output, as many times as bring the room nearest the reduction ffmpeg 8 makes, while the speech keeps its level; VOICE.md says how far the room came down, and in how many runs. There are no npm dependencies, no speech model and nothing leaves your machine. With `--music` it runs musicfit, from your PATH or through npx, or the one `--musicfit` or `VOICEOVERFIT_MUSICFIT` names. musicfit 0.1.2 and older ask the loudness meter for framelog=quiet, which FFmpeg added in 6.0, so with them `--music` needs ffmpeg 6 or newer; with an older ffmpeg, such as Ubuntu 22.04's 4.4 or Debian 12's 5.1, voiceoverfit asks the musicfit that would run which it is, by its files or its version (npx fetches it for that), and refuses a run with such a musicfit before any work. A newer musicfit runs on ffmpeg 4.4.
 
 ## How it works
 

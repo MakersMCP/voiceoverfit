@@ -31,7 +31,7 @@ with music, mix.wav and music/.
                       cues file goes with); writes mix.wav and mix.mp4
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
-                      (needs ffmpeg 6 or newer)
+                      (musicfit 0.1.2 and older need ffmpeg 6 or newer)
   --musicfit <cmd>    the musicfit to run for --music: a command, or the
                       path of its scripts/musicfit.js (default:
                       VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
@@ -112,10 +112,11 @@ exits with 1 when a check fails:
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05. Any file ffmpeg reads works, a video's
 sound included. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or
-newer with --music); set FFMPEG_PATH to pick it. Exits with 1 when the
-run fails or a check fails, and with 2 when an argument is wrong: a file
-that is not there or that ffmpeg cannot read, an --out it cannot write to,
-or one that does not suit the run, like --length next to a video.`;
+newer for --music with musicfit 0.1.2 or older); set FFMPEG_PATH to pick
+it. Exits with 1 when the run fails or a check fails, and with 2 when an
+argument is wrong: a file that is not there or that ffmpeg cannot read,
+an --out it cannot write to, or one that does not suit the run, like
+--length next to a video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
@@ -288,7 +289,8 @@ async function dryRun(o) {
     if (o.music) {
       const { commands, musicfitRuns } = require("./lib/musicfit");
       commands(o.musicfit);
-      await musicfitRuns();
+      const music = await musicfitRuns(o.musicfit, { fetch: false });
+      if (music) later.push(music);
     }
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
@@ -320,18 +322,19 @@ async function dryRun(o) {
     writes = describe(p.writes);
     notes.push(...p.warnings);
     if (p.replacesFit) notes.push(`It replaces the fit of ${p.replacesFit} that is in ${p.dir}.`);
+    if (p.musicLater && !later.includes(p.musicLater)) later.push(p.musicLater);
     // Without a video or a length, the timeline ends where the lines do.
-    if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end");
+    if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
   } else {
     out = o.out || `voiceoverfit-${require("./lib/voice-fit").defaultName(isTimes(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`;
     const captions = Boolean(o.script) || noted;
     const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
     writes = describe(names);
     if (o.hit !== undefined && o.length === undefined) {
-      if (video) later.push(`--hit against the length of ${path.basename(video)}`);
+      if (video) later.push(`--hit against the length of ${path.basename(video)}, once it is read`);
       else if (stated) {
         if (typeof o.hit === "number" && o.hit > stated - 0.5) throw new ArgumentError(`--hit lands at ${o.hit} s and has to leave at least half a second before the end (${stated} s)`);
-      } else later.push("--hit against the end of the timeline, where the lines end");
+      } else later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
     }
     if (missingNamed) notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
     // The folder as the run would find it, refused now as it would be then.
@@ -375,7 +378,7 @@ function dryRunText(d) {
   lines.push(`  writes    ${d.writes.join(", ")}`);
   const s = Object.entries(d.settings).map(([k, v]) => (k === "clean" ? "--no-clean" : `${FLAGS[k] || k} ${Array.isArray(v) ? v.join(",") : v}`));
   if (s.length) lines.push(`  settings  ${s.join(" ")}`);
-  if (d.later.length) lines.push(`  later     ${d.later.join("; ")}, once the sound is read`);
+  if (d.later.length) lines.push(`  later     ${d.later.join("; ")}`);
   for (const n of d.notes || []) lines.push(`  note      ${n}`);
   lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "No sound was read; the arguments are good as far as they can be told without the sound." : "No sound was read; the arguments are good.");
   return lines.join("\n");

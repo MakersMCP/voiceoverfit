@@ -3,16 +3,22 @@
 
 // Stands in for musicfit in the tests: takes the same arguments, writes the
 // same files and no others (a quiet 220 Hz tone as the "music", the voice
-// over it, and the arguments it was given on FIT.md's second line), and
-// fails on purpose when FAKE_MUSICFIT_FAIL is set: with "usage", as
-// musicfit does for a wrong argument, its error and then its usage. With
-// FAKE_MUSICFIT_WAIT (milliseconds) it waits that long before the work.
+// over it, and the arguments it was given on FIT.md's second line), gives
+// its version, and fails on purpose when FAKE_MUSICFIT_FAIL is set: with
+// "usage", as musicfit does for a wrong argument, its error and then its
+// usage. With FAKE_MUSICFIT_WAIT (milliseconds) it waits that long before
+// the work.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const args = process.argv.slice(2);
+// Its version, as musicfit gives it: 0.1.2 unless FAKE_MUSICFIT_VERSION says.
+if (args.includes("--version")) {
+  process.stdout.write(`${process.env.FAKE_MUSICFIT_VERSION || "0.1.2"}\n`);
+  process.exit(0);
+}
 const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;

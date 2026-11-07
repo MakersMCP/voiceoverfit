@@ -128,8 +128,9 @@ function signalOf(code, signal) {
 }
 
 // Whether the ffmpeg in use has framelog=quiet for its loudness meter,
-// which musicfit 0.1 asks for: FFmpeg added it in 6.0, so 4.4 (Ubuntu
-// 22.04's) and 5 (Debian 12's) have none.
+// which musicfit 0.1.2 and older ask for: FFmpeg added it in 6.0, so 4.4
+// (Ubuntu 22.04's) and 5 (Debian 12's) have none. A newer musicfit asks for
+// framelog=verbose, which they have.
 const quiet = new Map();
 async function meterTakesQuiet() {
   const { ffmpeg, ffmpegPath } = require("./ffmpeg");
@@ -145,22 +146,75 @@ async function meterTakesQuiet() {
   return quiet.get(program);
 }
 
-const QUIET = "musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6.0 (4.4 and 5 have none)";
+const QUIET = "asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6.0 (4.4 and 5 have none)";
 
-// Refused before any work when the ffmpeg in use cannot run musicfit.
-async function musicfitRuns() {
-  if (await meterTakesQuiet()) return;
+// The script a musicfit command runs, when it can be told: the .js file it
+// names, or the one its program is a link to (npm's link to musicfit.js).
+function scriptOf(cmd) {
+  const named = cmd.find((part, i) => i > 0 && SCRIPT.test(part) && fs.existsSync(part));
+  if (named) return named;
+  try {
+    const real = fs.realpathSync(cmd[0]);
+    return SCRIPT.test(real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether the musicfit a command runs asks the meter for framelog=quiet, as
+// musicfit 0.1.2 and older do: by the lib/audio.js next to its script, else
+// by the version it gives, which npx gives only once it has fetched it, and
+// which `fetch` lets it. { needs: true, false, or null when it cannot be
+// told; version }.
+function needsQuiet(cmd, { fetch = true } = {}) {
+  const script = scriptOf(cmd);
+  if (script) {
+    try {
+      return { needs: /framelog=quiet/.test(fs.readFileSync(path.join(path.dirname(script), "lib", "audio.js"), "utf8")), version: null };
+    } catch {
+      // Not musicfit's own folder: its version says.
+    }
+  }
+  const npx = cmd.some((part) => /^musicfit@/.test(part));
+  if (npx && !fetch) return { needs: null, version: null };
+  const { spawnSync } = require("node:child_process");
+  const args = [...cmd.slice(1), "--version"];
+  let said = "";
+  try {
+    const r = WINDOWS && BATCH.test(cmd[0]) ? spawnSync([cmd[0], ...args].map(quoted).join(" "), { shell: true, encoding: "utf8", timeout: npx ? 300000 : 30000 }) : spawnSync(cmd[0], args, { encoding: "utf8", timeout: npx ? 300000 : 30000 });
+    said = r.status === 0 ? String(r.stdout || "") : "";
+  } catch {
+    said = "";
+  }
+  const m = /^\s*v?(\d+)\.(\d+)\.(\d+)/m.exec(said);
+  if (!m) return { needs: null, version: null };
+  const [a, b, c] = m.slice(1).map(Number);
+  return { needs: a === 0 && (b === 0 || (b === 1 && c <= 2)), version: `${a}.${b}.${c}` };
+}
+
+// Refused before any work when the musicfit that would run asks the ffmpeg
+// in use for what it does not have. The ffmpeg is asked first: one of 6.0
+// or newer runs any musicfit. Returns what can be told only once npx has
+// fetched musicfit, which a dry run (`fetch` off) leaves for later, or null.
+async function musicfitRuns(given = "", { fetch = true } = {}) {
+  if (await meterTakesQuiet()) return null;
+  const [cmd] = commands(given);
+  const { needs, version } = needsQuiet(cmd, { fetch });
+  if (needs === false) return null;
+  if (needs === null) return fetch ? null : `whether the musicfit that ${describe(cmd)} fetches runs on this ffmpeg, which has no framelog=quiet, once it is fetched`;
   const { ffmpegPath, versionOf } = require("./ffmpeg");
-  const version = versionOf(ffmpegPath());
-  throw new ArgumentError(`--music runs musicfit, and ${QUIET}: this ffmpeg${version ? ` (${version})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it), or leave it out and put the music under the video afterwards.`);
+  const ff = versionOf(ffmpegPath());
+  throw new ArgumentError(`--music runs musicfit${version ? ` ${version}` : ""} (${describe(cmd)}), and that musicfit ${QUIET}: this ffmpeg${ff ? ` (${ff})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it) or a musicfit newer than 0.1.2 (--musicfit picks it), or leave it out and put the music under the video afterwards.`);
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
+// A musicfit that fails on an ffmpeg with no framelog=quiet, and that was
+// not found to need none, may have failed on that, and is said to.
 async function runMusicfit(track, options) {
   try {
     return await fitMusic(track, options);
   } catch (err) {
-    if (err.musicfit && !(await meterTakesQuiet())) err.message += `. ${QUIET[0].toUpperCase()}${QUIET.slice(1)}, so --music needs ffmpeg 6 or newer for now.`;
+    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(commands(options.command)[0], { fetch: false }).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
     throw err;
   }
 }
