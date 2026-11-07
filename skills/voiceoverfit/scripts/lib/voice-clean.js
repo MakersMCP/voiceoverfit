@@ -290,9 +290,17 @@ async function cleanVoice(input, options) {
     const pictureEnd = isVideo ? info.video.end || info.duration : null;
     const beyond = isVideo && a.duration > pictureEnd + Math.max(0.1, frame) ? pictureEnd : null;
     if (beyond !== null) notes.push(`The picture ends at ${sec(beyond)} and the sound runs on to ${sec(a.duration)}: clean.mp4 ends with the picture, and voice.wav has all of the sound.`);
+    // A still's chapters mark times in the recording: once something is cut
+    // before the end, or the tempo is raised, they no longer hold, and
+    // clean.mp4 leaves them out. A video's sound keeps its timeline, and
+    // its chapters with it.
+    const cutBefore = cuts.some((c) => c.kind !== "tail");
+    const faster = tempoFactor > 1.0005;
+    const chapters = !(still && info.chapters > 0 && (cutBefore || faster));
+    if (!chapters) notes.push(`clean.mp4 leaves out ${name}'s ${info.chapters === 1 ? "chapter, since" : `${info.chapters} chapters, since`} ${cutBefore && faster ? "the cuts and the faster tempo" : cutBefore ? "the cuts" : "the faster tempo"} moved what ${info.chapters === 1 ? "it marks" : "they mark"}.`);
     if (info.video) {
       log("Putting the clean sound back under the picture");
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1 });
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters });
     }
     // The room tone after, at the level it was brought to.
     const roomAfter = roomFloor === null ? null : roomFloor + level.gain;

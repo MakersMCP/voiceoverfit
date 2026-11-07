@@ -464,9 +464,14 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   const file = take("podcast-sound.wav", { noise: 0.004 });
   const cover = path.join(dir, "cover.png");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
-  // An MP4 made from a cover and a recording, without -loop: one frame.
+  // An MP4 made from a cover and a recording, without -loop: one frame,
+  // with two chapters.
+  const marks = path.join(dir, "podcast-chapters.txt");
+  fs.writeFileSync(marks, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=Two\n");
   const podcast = path.join(dir, "podcast.mp4");
-  ffmpeg(["-i", cover, "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", podcast]);
+  ffmpeg(["-i", cover, "-i", file, "-i", marks, "-map", "0:v", "-map", "1:a", "-map_chapters", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", podcast]);
+  const chapters = (f) => JSON.parse(require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "chapter=id", "-of", "json", f], { encoding: "utf8" }).stdout).chapters.length;
+  assert.equal(chapters(podcast), 2);
   const out = path.join(dir, "clean-podcast");
   const r = run(["clean", podcast, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
@@ -479,11 +484,17 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.ok(Math.abs(Number(mp4.audio.duration) - voice) < 0.05 && Math.abs(mp4.duration - voice) < 0.05, `clean.mp4 is ${mp4.duration} s, voice.wav ${voice} s`);
   assert.match(r.stdout, /Video   clean\.mp4, the still picture of podcast\.mp4 over the clean sound, copied as it was/);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /`clean\.mp4` is the still picture of podcast\.mp4 with this sound under it, as long as voice\.wav/);
+  // Its chapters marked times the cut pauses moved: they are left out, and
+  // that is said.
+  assert.equal(chapters(path.join(out, "clean.mp4")), 0);
+  assert.match(r.stdout, /Note    clean\.mp4 leaves out podcast\.mp4's 2 chapters, since the cuts moved what they mark\./);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\.mp4 leaves out podcast\.mp4's 2 chapters/);
   // A length to fit is a recording's, so it is taken too.
   assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
-  // A picture of 6 s over 12 s of sound.
+  // A picture of 6 s over 12 s of sound, with the same chapters: a video's
+  // sound keeps its timeline, and clean.mp4 its chapters, up to its end.
   const short = path.join(dir, "short-picture.mp4");
-  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", short]);
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", file, "-i", marks, "-map", "0:v", "-map", "1:a", "-map_chapters", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", short]);
   const s = run(["clean", short, "--out", path.join(dir, "clean-short-picture")]);
   assert.equal(s.status, 0, s.stderr);
   const sc = read(path.join(dir, "clean-short-picture", "clean.json"));
@@ -491,6 +502,8 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.ok(Math.abs(probe(path.join(dir, "clean-short-picture", "clean.mp4")).duration - 6) < 0.05);
   assert.ok(sc.length.after > 11.9, JSON.stringify(sc.length));
   assert.match(s.stdout, /Video   clean\.mp4, its picture copied as it was, ending with the picture at 6\.00 s/);
+  assert.ok(chapters(path.join(dir, "clean-short-picture", "clean.mp4")) >= 1);
+  assert.doesNotMatch(s.stdout, /chapter/);
   assert.match(s.stdout, /Note    The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
   assert.match(fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8"), /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s, while voice\.wav has all of the sound/);
 });

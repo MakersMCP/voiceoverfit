@@ -147,11 +147,12 @@ function mixDown(voice, beds) {
 // with `ceiling` (dBTP) the MP4's sound is measured, and encoded again that
 // much lower (the picture copied from the first MP4) while it passes it.
 // Returns how the picture went in ("copied" or the encoder) and how many dB
-// the sound was lowered.
-async function mux(video, wav, out, { seconds, comment = "", ceiling = null }) {
+// the sound was lowered. ffmpeg copies the video's chapters, which hold on
+// its timeline; with `chapters` off they are left out.
+async function mux(video, wav, out, { seconds, comment = "", ceiling = null, chapters = true }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${path.basename(video)} has no length to put the sound under`);
-  const head = (from) => ["-v", "error", "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const head = (from) => ["-v", "error", "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   let picture = null;
   try {

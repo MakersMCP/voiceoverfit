@@ -212,7 +212,7 @@ async function probe(file) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic", "-of", "json", file], {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", file], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
@@ -227,6 +227,9 @@ async function probe(file) {
   // many subtitle streams, is said where a run leaves the others out.
   const sounds = streams.filter((s) => s.codec_type === "audio").length;
   const subtitles = streams.filter((s) => s.codec_type === "subtitle").length;
+  // An MP4 written under the picture keeps its chapters (ffmpeg copies
+  // them), which hold only while the sound keeps the file's timeline.
+  const chapters = (raw.chapters || []).length;
   // A cover picture in an MP3 or M4A is not a video.
   const video = streams.find((s) => s.codec_type === "video" && !(s.disposition && s.disposition.attached_pic));
   const ratio = (r) => {
@@ -278,6 +281,7 @@ async function probe(file) {
       ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: audioSeconds || duration, offset: soundAt, streams: sounds }
       : null,
     subtitles,
+    chapters,
     video: video
       ? {
           codec: video.codec_name || "",
