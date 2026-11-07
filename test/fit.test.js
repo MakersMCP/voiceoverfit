@@ -401,6 +401,22 @@ test("a still picture given as the video is refused before any sound is read", (
   assert.match(named.stderr, /still-steps\.json names poster\.png as its video, and it is a still picture/);
 });
 
+test("line files are reported at the loudness they were given at, before cleaning", () => {
+  const folder = path.join(dir, "loud-lines");
+  fs.mkdirSync(folder, { recursive: true });
+  const files = [take(path.join("loud-lines", "1.wav"), { seconds: 2.5, spans: [[0.3, 2.1]], peak: 0.6, seed: 1 }), take(path.join("loud-lines", "2.wav"), { seconds: 2.5, spans: [[0.2, 2.2]], peak: 0.05, seed: 2 })];
+  const out = path.join(dir, "fit-loud-lines");
+  const r = run([folder, "--cues", "0,3", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const given = files.map((f) => {
+    const m = require("node:child_process").spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128=dualmono=true:framelog=quiet", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+    return Number(/I:\s*(-?[\d.]+)\s*LUFS/.exec(m.slice(m.lastIndexOf("Integrated loudness:")))[1]);
+  });
+  const c = read(path.join(out, "cues.json"));
+  assert.ok(Math.abs(c.before.loudness[0] - Math.min(...given)) < 0.6 && Math.abs(c.before.loudness[1] - Math.max(...given)) < 0.6, `${c.before.loudness} against ${given}`);
+  assert.ok(c.before.loudness[1] - c.before.loudness[0] > 15, "the spread the files have");
+});
+
 test("--hit past the end of the lines is refused once they are placed, before musicfit runs, and musicfit's own error is passed on once", () => {
   const voice = take("hit-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "hit-track.wav");
@@ -468,4 +484,37 @@ test("a run stopped while musicfit runs under an npx of its own stops musicfit t
   }
   assert.deepEqual(left, [], "musicfit still runs");
   assert.ok(!fs.existsSync(out));
+});
+
+test("the video's own sound taken out of it, or cleaned from it, is known as the voice and left out of the mix", () => {
+  const narration = take("narration.wav", { seconds: 20, spans: [[0.5, 3.2], [4, 7.1], [8, 9.5], [10.6, 13.9], [15, 16.2], [17, 19.4]], seed: 21, noise: 0.003 });
+  const film = path.join(dir, "narrated.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=22", "-i", narration, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", film]);
+  const extracted = path.join(dir, "narrated.wav");
+  ffmpeg(["-i", film, "-vn", extracted]);
+  const cleaned = path.join(dir, "narrated-clean");
+  assert.equal(run(["clean", film, "--out", cleaned]).status, 0);
+  const script = "One.\nTwo.\nThree.\nFour.\nFive.\nSix.";
+  for (const [name, voice] of [["extracted", extracted], ["cleaned", path.join(cleaned, "voice.wav")]]) {
+    const out = path.join(dir, `fit-narrated-${name}`);
+    const r = run([voice, "--cues", "0,4,8,10.6,15,17", "--script", script, "--video", film, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(out, "cues.json"));
+    assert.deepEqual(c.videoSound, { left: true, why: "voice" }, name);
+    assert.equal(c.source.fromVideoBy, "sound", name);
+    assert.match(r.stdout, /Mix     without narrated\.mp4's own sound, since the voice comes from it/);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is narrated\.mp4's own sound \(their loudness over time matches\)/);
+  }
+  // Another take on the same video keeps the video's sound under it, unwarned.
+  const other = take("narration-other.wav", { seconds: 20, spans: [[0.4, 2.9], [3.6, 7.5], [8.4, 10.1], [11, 13.2], [14.5, 17.8], [18.2, 19.6]], seed: 22, noise: 0.003 });
+  const out = path.join(dir, "fit-narrated-other");
+  const r = run([other, "--cues", "0,4,8,10.6,15,17", "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.videoSound.duck, 10);
+  assert.doesNotMatch(c.warnings.join(" "), /may be narrated\.mp4's own sound/);
+  // --video-sound duck keeps it, as asked.
+  const kept = run([extracted, "--cues", "0,4,8,10.6,15,17", "--video", film, "--video-sound", "duck", "--out", path.join(dir, "fit-narrated-kept")]);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(read(path.join(dir, "fit-narrated-kept", "cues.json")).videoSound.duck, 10);
 });

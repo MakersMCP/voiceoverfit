@@ -142,8 +142,8 @@ async function fitVoice(inputs, options) {
   if (files.length > 1 && held > MAX_SECONDS + 1) throw new Error(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
-  const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
-  const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
+  let fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
+  let fromVideoBy = fromVideo ? "file" : null;
   const name = videoInfo ? slug(videoFile) : slug(folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
@@ -162,6 +162,18 @@ async function fitVoice(inputs, options) {
   const splitNotes = [];
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0] });
+    // The video's own sound in another file, taken out of it or cleaned
+    // from it, is the same narration: its loudness over time matches the
+    // video's sound at one shift. Left in the mix it would be heard twice,
+    // out of step with the lines placed again.
+    if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
+      const { envelope, match } = require("./same");
+      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video) }), await envelope(videoFile, { timeline: true }));
+      if (m.r >= 0.8) {
+        fromVideo = true;
+        fromVideoBy = "sound";
+      } else if (m.r >= 0.5) warnings.push(`The voice may be ${path.basename(videoFile)}'s own sound: their loudness over time matches in part. That sound stays in the mix, ducked ${options.duck} dB under each line; if it is the same narration, --video-sound drop leaves it out.`);
+    }
     let parts = null;
     if (lines.length === 1) {
       const m = measure(take.audio);
@@ -237,7 +249,9 @@ async function fitVoice(inputs, options) {
       }
       lines[i].audio = trimmed.audio;
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
-      lines[i].take = { a: t.a, st: t.st, loudness: level.integrated };
+      // The file's loudness as given goes in the report; the cleaned one only
+      // sets the gain that evens the lines out.
+      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null };
       at += trimmed.audio.length / RATE + 0.25;
     }
   }
@@ -316,6 +330,7 @@ async function fitVoice(inputs, options) {
           base = fixed;
         }
       } else base = mixDown(voiceOut, []);
+      const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
         const own = await videoSound(videoFile, videoInfo, seconds);
         const ownLevel = await loudness(own, { channels: 2 });
@@ -373,6 +388,7 @@ async function fitVoice(inputs, options) {
         videoFile: videoFile ? path.basename(videoFile) : null,
         videoFound,
         fromVideo,
+        ...(fromVideoBy ? { fromVideoBy } : {}),
       },
       lines: placed.map((l) => ({
         n: l.n,
