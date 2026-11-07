@@ -144,7 +144,9 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   assert.equal(c.frames, 400);
   assert.equal(c.lines[1].startFrame, Math.round(c.lines[1].start * 25));
   assert.match(r.stdout, /\(16\.00 s, 25 fps\)/);
-  const missing = /film\.timeline\.json names film\.mp4 as its video, and it is not next to film\.timeline\.json: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./;
+  // The timeline names no film; launch-film writes it beside the film it
+  // is named after.
+  const missing = /film\.timeline\.json is the timeline of film\.mp4, which is not next to it: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./;
   assert.match(r.stdout, missing);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), missing);
   const dry = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--dry-run"]);

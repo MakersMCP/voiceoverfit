@@ -132,7 +132,7 @@ async function planFit(inputs, options) {
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
   const warnings = [];
-  if (missingVideo) warnings.push(`${path.basename(first.file)} names ${path.basename(missingVideo)} as its video, and it is not next to ${path.basename(first.file)}: without it there is ${options.music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${options.music ? "it" : "them"}.`);
+  if (missingVideo) warnings.push(missingVideoNote(first, missingVideo, Boolean(options.music)));
   if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = asked !== undefined ? asked : videoInfo ? picture : cueSet.length;
   if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length is the one used.`);
@@ -557,4 +557,14 @@ function cleanSummary(takes) {
   return { steps: [...done], hum, room: takes.length === 1 ? r1(takes[0].a.noise) : null };
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, NAMES };
+// What a fit says of a video its cues file goes with that is not next to
+// it: steps.json and a fit's cues.json name theirs; launch-film writes
+// film.timeline.json beside film.mp4, which it is named after.
+function missingVideoNote(cueSet, video, music) {
+  const cues = path.basename(cueSet.file);
+  const name = path.basename(video);
+  const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}`;
+  return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
+}
+
+module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, NAMES };

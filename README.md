@@ -113,7 +113,7 @@ npx voiceoverfit@latest check <voice> [options]
 
   --cues <cues>       steps.json, film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or 0,4.5,9
   --script <file>     one line per cue; [n] at a line's start puts it on cue n
-  --video <file>      the video the voice goes on (default: the one the cues file names); writes mix.wav and mix.mp4
+  --video <file>      the video the voice goes on (default: the one the cues file goes with); writes mix.wav and mix.mp4
   --music <file>      a track for musicfit to fit to the video and duck under the voice (needs ffmpeg 6 or newer)
   --musicfit <cmd>    the musicfit to run (default: VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx musicfit@latest)
   --hit <time>        with --music: where the music's drop lands

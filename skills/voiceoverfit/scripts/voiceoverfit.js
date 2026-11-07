@@ -28,7 +28,7 @@ with music, mix.wav and music/.
                       [n] goes with cue n (default: the notes in steps.json).
                       Text with a line break in it is read as the script
   --video <file>      the video the voice goes on (default: the video the
-                      cues file names); writes mix.wav and mix.mp4
+                      cues file goes with); writes mix.wav and mix.mp4
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (needs ffmpeg 6 or newer)
@@ -326,7 +326,7 @@ async function dryRun(o) {
         if (typeof o.hit === "number" && o.hit > stated - 0.5) throw new ArgumentError(`--hit lands at ${o.hit} s and has to leave at least half a second before the end (${stated} s)`);
       } else later.push("--hit against the end of the timeline, where the lines end");
     }
-    if (missingNamed) notes.push(`${path.basename(cueSet.file)} names ${path.basename(missingNamed)} as its video, and it is not next to ${path.basename(cueSet.file)}: without it there is no mix.mp4. Give the video with --video to have it.`);
+    if (missingNamed) notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
     // The folder as the run would find it, refused now as it would be then.
     claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
