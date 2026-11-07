@@ -35,6 +35,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(help.stdout, /Usage: voiceoverfit <voice> --cues <cues>/);
   assert.match(help.stdout, /voiceoverfit clean <voice>/);
   assert.match(help.stdout, /voiceoverfit check <voice>/);
+  // Wrapped for a terminal of 80 columns, every paragraph of it.
+  for (const line of help.stdout.split("\n")) assert.ok(line.length <= 78, `${line.length}: ${line}`);
   const cases = [
     [[], /Give the voice/],
     [["take.wav"], /Give --cues/],
