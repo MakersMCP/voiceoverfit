@@ -69,8 +69,31 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   const c = run(["clean", file, "--out", tooShort, "--length", "4"]);
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, /Warning It does not fit in 4 s/);
+  assert.match(c.stdout, /Warning It does not fit in 4 s: .* Cut words from the script, or allow more with --max-speed \(up to 1\.25\)\./);
   assert.match(c.stdout, /Warning voice\.wav was cut at 4 s, so its last .* s are missing/);
   assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /## Warnings\n\n- It does not fit in 4 s/);
+  // At --max-speed 1.25 there is no more to allow.
+  const most = run(["clean", file, "--out", path.join(dir, "clean-tooshort-most"), "--length", "4", "--max-speed", "1.25"]);
+  assert.equal(most.status, 0, most.stderr);
+  assert.match(most.stdout, /Warning It does not fit in 4 s: with every pause at a quarter of a second and the tempo up by 25 %, it is [\d.]+ s\. Cut words from the script\.\n/);
+  assert.doesNotMatch(most.stdout, /allow more/);
+});
+
+test("a take that fits once it is faster, but comes out of the tempo step a moment long, loses only silence after its last word, with no warning", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const file = take("long-tempo.wav", { seconds: 12 });
+  const preload = path.join(__dirname, "fixtures", "long-tempo.js");
+  const out = path.join(dir, "clean-long-tempo");
+  const r = spawnSync(process.execPath, ["--require", preload, CLI, "clean", file, "--length", "8.5", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.ok(c.fit.tempo > 1 && c.fit.tempo < 1.1, JSON.stringify(c.fit));
+  assert.ok(c.fit.trimmed >= 0.015, JSON.stringify(c.fit));
+  assert.deepEqual(c.warnings, []);
+  assert.doesNotMatch(r.stdout, /was cut at/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Cut 0\.0\d s of the silence after the last word, so it is exactly 8\.50 s\./);
+  assert.ok(Math.abs(probe(path.join(out, "voice.wav")).duration - 8.5) < 0.005);
 });
 
 test("fillers in a words file are cut at their edges, and a file without any says so", () => {

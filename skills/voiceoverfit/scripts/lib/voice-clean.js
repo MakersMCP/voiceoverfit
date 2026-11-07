@@ -10,7 +10,7 @@ const path = require("node:path");
 const { RATE, MARK, probe, writeWav } = require("./ffmpeg");
 const { analyse, settings, run, denoised } = require("./clean");
 const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
-const { applyCuts, collect, tempo, tighten } = require("./edit");
+const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, isEnglish } = require("./words");
@@ -167,7 +167,10 @@ async function cleanVoice(input, options) {
     let cuts = [];
     let fillers = [];
     let tempoFactor = 1;
+    // Whether the tempo stopped at --max-speed short of the length asked.
+    let held = false;
     let padded = 0;
+    let trimmed = 0;
     // What --length brought the pauses down to, under --max-pause.
     let fitPauses = null;
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
@@ -214,7 +217,11 @@ async function cleanVoice(input, options) {
         if (length > options.length + 0.005) {
           const want = length / options.length;
           tempoFactor = Math.min(options.maxSpeed || 1.1, want);
-          if (want > tempoFactor + 0.001) warnings.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script, or allow more with --max-speed (up to 1.25).`);
+          if (want > tempoFactor + 0.001) {
+            held = true;
+            const more = tempoFactor < 1.25 - 1e-9 ? ", or allow more with --max-speed (up to 1.25)" : "";
+            warnings.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script${more}.`);
+          }
         }
       }
     }
@@ -253,7 +260,11 @@ async function cleanVoice(input, options) {
           if (at >= want) break;
         }
         raw = next(sink.close(), raw);
-        warnings.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2((have - want) / RATE)} s are missing.`);
+        trimmed = (have - want) / RATE;
+        // Speech past the length is lost; the silence kept after the last
+        // word, or the few milliseconds atempo's length is off by, is not.
+        const lastWord = sp.spans.length ? mapper(cuts)(sp.spans[sp.spans.length - 1].to) / tempoFactor : 0;
+        if (held || lastWord > options.length + 0.005) warnings.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2(trimmed)} s are missing.`);
       }
     }
     log(`Loudness to ${options.lufs} LUFS`);
@@ -325,7 +336,7 @@ async function cleanVoice(input, options) {
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
-      fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded) } : null,
+      fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
       warnings,
       notes,
