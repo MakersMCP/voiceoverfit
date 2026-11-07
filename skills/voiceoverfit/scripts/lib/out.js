@@ -179,8 +179,9 @@ function musicOwner(folder) {
 // What a run will do to its folder, worked out before any work: it throws
 // when the run has to be refused. kind is fit, clean or check; music is
 // whether the run puts musicfit's fit in music/; inputs are the files it
-// reads; writes, the names it writes (by default every name of its kind).
-function claim(dir, { kind, music = false, inputs = [], writes = null }) {
+// reads; writes, the names it writes (by default every name of its kind);
+// read, the inputs it has read whole already, which it may write over.
+function claim(dir, { kind, music = false, inputs = [], writes = null, read = [] }) {
   writable(dir);
   const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
@@ -228,10 +229,11 @@ function claim(dir, { kind, music = false, inputs = [], writes = null }) {
   // No input may be a file this run writes or removes, by any path.
   const touched = [...new Set([...names, ...plan.earlier])].filter((n) => n !== MUSIC);
   const musicTouched = musicThere && (music || plan.earlier.has(MUSIC));
+  const readIds = new Set(read.filter(Boolean).map(identity).filter(Boolean));
   for (const input of inputs.filter(Boolean)) {
     const id = identity(input);
     if (!id) continue;
-    for (const name of touched) {
+    for (const name of readIds.has(id) ? [] : touched) {
       if (identity(path.join(target, name)) === id) throw new ArgumentError(`${input} is a file this run writes in ${dir} (${name}). Copy it elsewhere first, or pick another folder with --out.`);
     }
     if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Copy it elsewhere first, or pick another folder with --out.`);

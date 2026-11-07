@@ -132,7 +132,8 @@ test("steps.json with notes gives the script, and the mix goes under a 29.97 fps
 
 test("launch-film's timeline places lines on its clips, and [n] skips a clip; without its film next to it, the run says so and counts frames at launch-film's 25 a second", () => {
   const voice = take("film-take.wav", { seconds: 8, spans: SPANS });
-  const timeline = path.join(dir, "film.timeline.json");
+  fs.mkdirSync(path.join(dir, "launch-film-acme.com"), { recursive: true });
+  const timeline = path.join(dir, "launch-film-acme.com", "film.timeline.json");
   fs.writeFileSync(timeline, JSON.stringify({ film: "film.json", seconds: 16, look: "launch", clips: [{ index: 1, kind: "scene", type: "opener", start: 0, seconds: 4 }, { index: 2, kind: "screen", start: 4, seconds: 4 }, { index: 3, kind: "scene", type: "headline", start: 8, seconds: 4 }, { index: 4, kind: "logo", start: 12, seconds: 4 }] }));
   const out = path.join(dir, "fit-film");
   const r = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--out", out]);
@@ -155,7 +156,8 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   const dry = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, missing);
-  assert.match(dry.stdout, /voiceoverfit-film\n/);
+  // Named after launch-film's folder: every film is film.mp4.
+  assert.match(dry.stdout, /voiceoverfit-acme\.com\n/);
   const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
   // A script that does not suit the cues is a wrong argument.
   assert.equal(bad.status, 2);
@@ -185,10 +187,46 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   const withVideo = run([again, "--cues", path.join(earlier, "cues.json"), "--out", path.join(dir, "fit-refit-video")]);
   assert.equal(withVideo.status, 0, withVideo.stderr);
   assert.equal(read(path.join(dir, "fit-refit-video", "cues.json")).video, "mix.mp4");
-  // Into the earlier fit's own folder, its cues.json is an input it would write over.
+  // Into the earlier fit's own folder: its cues.json, read whole before any
+  // work, is replaced with the new one, on the same cues, and the summary
+  // says whose fit it replaced.
   const same = run([again, "--cues", path.join(earlier, "cues.json"), "--out", earlier]);
-  assert.equal(same.status, 2);
-  assert.match(same.stderr, /cues\.json is a file this run writes in/);
+  assert.equal(same.status, 0, same.stderr);
+  assert.match(same.stdout, /Replaced the fit of refit-first\.wav on the cues given, which was in \S*fit-refit-first\n/);
+  const now = read(path.join(earlier, "cues.json"));
+  assert.deepEqual(now.source.voice, ["refit-again.wav"]);
+  assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
+});
+
+test("two demos fitted from one folder each get a folder of their own, named after easyscreenshotkit's, and a new take on a fit's cues.json goes in without --out", () => {
+  const voice = take("pair-demo-take.wav", { seconds: 8, spans: SPANS });
+  const steps = (site) => {
+    const folder = path.join(dir, "pair", `easyscreenshotkit-demo-${site}`);
+    fs.mkdirSync(folder, { recursive: true });
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(folder, "demo.mp4")]);
+    fs.writeFileSync(path.join(folder, "steps.json"), JSON.stringify({ kind: "demo", video: { file: "demo.mp4", fps: 25, duration: 9 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 3.5, note: "Drag it to done." }, { n: 3, start: 6.5, note: "That is the whole loop." }] }));
+    return path.join(folder, "steps.json");
+  };
+  const cwd = path.join(dir, "pair");
+  const a = run([voice, "--cues", steps("acme.com")], { cwd });
+  const b = run([voice, "--cues", steps("example.org")], { cwd });
+  assert.equal(a.status, 0, a.stderr);
+  assert.equal(b.status, 0, b.stderr);
+  assert.match(a.stdout, /in voiceoverfit-demo-acme\.com /);
+  assert.match(b.stdout, /in voiceoverfit-demo-example\.org /);
+  assert.doesNotMatch(b.stdout, /Replaced/);
+  assert.match(read(path.join(cwd, "voiceoverfit-demo-acme.com", "cues.json")).source.cues, /^steps\.json$/);
+  // A new take on that fit's cues.json, no --out: a folder after the take.
+  const again = take("pair-demo-again.wav", { seconds: 8, spans: SPANS, seed: 29 });
+  const refit = run([again, "--cues", path.join("voiceoverfit-demo-acme.com", "cues.json")], { cwd });
+  assert.equal(refit.status, 0, refit.stderr);
+  assert.match(refit.stdout, /in voiceoverfit-pair-demo-again /);
+  // The same take again on its own fit's cues.json: that fit's folder, replaced.
+  const first = run([again, "--cues", "0,3,6"], { cwd });
+  assert.equal(first.status, 0, first.stderr);
+  const own = run([again, "--cues", path.join("voiceoverfit-pair-demo-again", "cues.json"), "--dry-run"], { cwd });
+  assert.equal(own.status, 0, own.stderr);
+  assert.match(own.stdout, /note      It replaces the fit of pair-demo-again\.wav on the cues given that is in /);
 });
 
 test("a folder of line files is read in name order, each brought to the same loudness", () => {
@@ -889,7 +927,7 @@ test("a short take of another voice over a video of speech keeps that video's so
   }
 });
 
-test("a steps.json whose video is not next to it says so, in the run and the dry run, and the folder is named after that video", () => {
+test("a steps.json whose video is not next to it says so, in the run and the dry run, and the folder is named after the folder steps.json is in", () => {
   const voice = take("moved-take.wav", { seconds: 8, spans: SPANS });
   const moved = path.join(dir, "moved");
   fs.mkdirSync(moved, { recursive: true });
@@ -897,14 +935,14 @@ test("a steps.json whose video is not next to it says so, in the run and the dry
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "demo.mp4", fps: 30, duration: 9 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 3.5, note: "Drag it to done." }, { n: 3, start: 6.5, note: "That is the whole loop." }] }));
   const dry = run([voice, "--cues", steps, "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
-  assert.match(dry.stdout, /voiceoverfit-demo\n/);
+  assert.match(dry.stdout, /voiceoverfit-moved\n/);
   assert.match(dry.stdout, /note      steps\.json names demo\.mp4 as its video, and it is not next to steps\.json: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./);
   const r = run([voice, "--cues", steps]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /in voiceoverfit-demo /);
+  assert.match(r.stdout, /in voiceoverfit-moved /);
   assert.match(r.stdout, /Warning  steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
-  assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-demo", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
-  assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo", "mix.mp4")));
+  assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-moved", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
+  assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-moved", "mix.mp4")));
 });
 
 test("mix.mp4 says when its picture had to be encoded again, and its AAC sound keeps its true peak under -1 dBTP", () => {

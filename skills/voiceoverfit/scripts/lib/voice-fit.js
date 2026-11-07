@@ -161,12 +161,52 @@ async function planFit(inputs, options) {
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
-  const name = videoInfo ? slug(videoFile) : slug(missingVideo || folder || files[0]);
+  const name = defaultName(cueSet.file, cueSet.kind, folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
   const writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(videoInfo || options.music ? ["mix.wav"] : []), ...(videoInfo ? ["mix.mp4"] : []), ...(plan.lines.some((l) => l.text) ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(options.music ? ["music"] : [])];
-  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words] });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, warnings };
+  // The cues file is read whole by now, so an earlier fit's cues.json in
+  // the folder this fit writes to (a new take on that fit's cues) is one it
+  // may write over.
+  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
+  // An earlier fit there of another voice or on other cues is replaced, and
+  // the summary says whose.
+  const replacesFit = earlierFit(dir, { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" });
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, replacesFit, warnings };
+}
+
+// The name a fit's folder takes without --out, as voiceoverfit-<name>: the
+// folder easyscreenshotkit or launch-film wrote the cues file in, which is
+// that job's own (a demo is always demo.mp4, a film film.mp4), without the
+// tool's name, so voiceoverfit-demo-acme.com for
+// easyscreenshotkit-demo-acme.com/steps.json; else the voice. A cues file
+// not read yet (a dry run of files that are not there) is taken for one of
+// theirs by its name.
+function defaultName(cuesFile, kind, voice) {
+  const theirs = cuesFile && (kind ? kind === "steps" || kind === "timeline" : /(^|[\\/])steps\.json$|\.timeline\.json$/i.test(String(cuesFile)));
+  if (theirs) {
+    const folder = path.basename(path.dirname(path.resolve(String(cuesFile)))).replace(/^(easyscreenshotkit|launch-film)-(?=.)/i, "");
+    const name = folder.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 60).replace(/[-.]+$/, "");
+    if (name) return name;
+  }
+  return slug(voice);
+}
+
+// What an earlier fit in `dir` was of and on, when it was of another voice
+// or on other cues than this one, else null: "es take.wav on steps.json".
+function earlierFit(dir, { voice, cues }) {
+  let earlier = null;
+  try {
+    earlier = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  if (!earlier || !earlier.voiceoverfit || earlier.kind !== "fit" || !earlier.source) return null;
+  const was = earlier.source.voice;
+  const same = JSON.stringify(was) === JSON.stringify(voice) && earlier.source.cues === cues;
+  if (same) return null;
+  const of = Array.isArray(was) ? (was.length === 1 ? was[0] : `${was.length} line files`) : `${was}/`;
+  return `${of} on ${earlier.source.cues === "--cues" ? "the cues given" : earlier.source.cues}`;
 }
 
 async function fitVoice(inputs, options) {
@@ -538,7 +578,7 @@ async function fitVoice(inputs, options) {
       }),
     );
     const folderChanges = out.finish();
-    return { dir: out.dir, result, folder: folderChanges };
+    return { dir: out.dir, result, folder: p.replacesFit ? { ...folderChanges, replacedFitOf: p.replacesFit } : folderChanges };
   } catch (err) {
     out.abort();
     throw err;
@@ -596,4 +636,4 @@ function missingVideoNote(cueSet, video, music) {
   return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, defaultName, NAMES };

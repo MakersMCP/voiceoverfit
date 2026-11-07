@@ -143,12 +143,13 @@ test("a dry run reads nothing, takes every number at its bounds, and lists what 
   }
   for (const extra of [["--max-pause", "0"], ["--max-pause", "10"], ["--lufs", "-40"], ["--max-speed", "1.25"]]) assert.equal(run(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
   for (const extra of [["--lufs", "-5"], ["--max-pause", "10"]]) assert.equal(run(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
-  const json = run(["no-voice.wav", "--cues", "steps.json", "--video", "demo.mp4", "--dry-run", "--json"]);
+  const json = run(["no-voice.wav", "--cues", "easyscreenshotkit-demo-acme.com/steps.json", "--video", "demo.mp4", "--dry-run", "--json"]);
   const d = JSON.parse(json.stdout);
   assert.equal(d.dryRun, true);
-  assert.deepEqual(d.missing, ["no-voice.wav", "steps.json", "demo.mp4"]);
-  assert.match(d.out, /voiceoverfit-demo$/);
-  assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo")));
+  assert.deepEqual(d.missing, ["no-voice.wav", "easyscreenshotkit-demo-acme.com/steps.json", "demo.mp4"]);
+  // Named after easyscreenshotkit's folder, as a run would name it.
+  assert.match(d.out, /voiceoverfit-demo-acme\.com$/);
+  assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-demo-acme.com")));
   assert.equal(run(["no-voice.wav", "--cues", "0,4", "--lufs", "-41", "--dry-run"]).status, 2);
 });
 
@@ -500,13 +501,16 @@ test("clean, fit and check each keep to a folder of their own, and another tool'
 
 test("mistakes found once the files are read exit with 2, and the ones that can be told early come before any sound", () => {
   const voice = take("early-take.wav");
-  const film = path.join(dir, "early.mp4");
+  // easyscreenshotkit's folder, with its steps.json and the video it names.
+  const site = path.join(dir, "easyscreenshotkit-demo-early.test");
+  fs.mkdirSync(site, { recursive: true });
+  const film = path.join(site, "early.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
-  const steps = path.join(dir, "early-steps.json");
+  const steps = path.join(site, "steps.json");
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "early.mp4", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }, { n: 3, start: 6, note: "Three." }, { n: 4, start: 9, note: "Four." }] }));
-  // The dry run names the folder after the video steps.json names, as the run does.
+  // The dry run names the folder after easyscreenshotkit's, as the run does.
   const dry = JSON.parse(run([voice, "--cues", steps, "--dry-run", "--json"]).stdout);
-  assert.match(dry.out, /voiceoverfit-early$/);
+  assert.match(dry.out, /voiceoverfit-demo-early\.test$/);
   assert.ok(dry.inputs.some((i) => i.role === "video" && i.exists));
   assert.ok(dry.writes.includes("mix.wav and mix.mp4"));
   assert.ok(!JSON.parse(run([voice, "--cues", "0,3", "--dry-run", "--json"]).stdout).writes.some((w) => /mix/.test(w)));

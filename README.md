@@ -15,7 +15,7 @@ The voice can be your own recording or come from any text-to-speech model, and [
 ## What you get
 
 ```
-voiceoverfit-demo/
+voiceoverfit-demo-acme.com/
   voice.wav      the voice on the video's timeline, 48 kHz, at -16 LUFS
   mix.wav        with a video or music: the voice over the video's own sound or the music, ducked under it
   mix.mp4        with a video: the video with that mix, its picture copied as it was when an MP4 can hold it
@@ -28,7 +28,7 @@ voiceoverfit-demo/
   music/         with --music: musicfit's fit of the track, ducked under the voice
 ```
 
-- The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), an earlier fit's `cues.json` (each line's cue and words, to place a new take on the same cues), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
+- The cues come from easyscreenshotkit's `steps.json` (each step's start, and the note written on a step for whoever narrates it), launch-film's `film.timeline.json` (each clip's start), an earlier fit's `cues.json` (each line's cue and words, to place a new take on the same cues, also into that fit's own folder, whose fit it then replaces), a JSON list of seconds, or seconds typed in. The step notes are the script unless you give one.
 - One take is split at its pauses. Between the lines of a script a reader pauses, and each line takes about its share of the time by its share of the letters; the split picks the pauses that suit both. Word times from a speech-to-text model (`--words`) split it by the words instead. One file per line works too, each brought to the same loudness first.
 - Each line starts 0.2 s after its cue (`--lead`) and ends at least 0.3 s before the next one (`--gap`). A line too long for that starts on its cue and may end 0.1 s before the next; then its pauses are tightened down to 0.15 s, then it plays faster with the pitch kept, by up to 10 % (`--max-speed`). If it still does not fit, it runs on and the lines after it move along, and VOICE.md says by how much.
 - The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from a quiet stretch of the take, de-essing when the esses are sharp, and gentle compression.
@@ -134,15 +134,16 @@ npx voiceoverfit@latest check <voice> [options]
                       check: the longest pause before a warning (default: 2)
   --skip <steps>      leave out highpass, hum, denoise, deess, compress or pauses
   --no-clean          place the lines as they are
-  --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit, ./voiceoverfit-clean-<name>
-                      for clean, check-<name>/ next to the file for check)
+  --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit, after the folder easyscreenshotkit
+                      or launch-film wrote the cues file in, else after the voice; ./voiceoverfit-clean-<name>
+                      for clean; check-<name>/ next to the file for check)
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done, reading no sound
 ```
 
 Times are seconds unless they end in `f`, which counts frames at `--fps` in a fit (by default the video's rate; `clean --length` takes no frames), or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong: a file that is not there, an `--out` it cannot write to, or one that does not suit the run, like `--length` next to a video, a script with more lines than cues, a cues file that is not JSON, or a file ffmpeg cannot read, or one with no sound or with samples that are not numbers, also when that shows only once the files are read. `--dry-run` finds the same mistakes, reading the files' headers and no sound.
 
-An output folder that is there already keeps what is not voiceoverfit's. A run replaces only the files an earlier voiceoverfit run wrote there (that run's `cues.json`, `clean.json` or `check.json` lists them), and removes the ones of those it does not write again; the summary names what it removed. `music/` only ever loses musicfit's own files, and one that is a link is left alone. A run is refused before any work when a file it would write is there already and no such report lists it, such as your own `captions.srt` or launch-film's `wave.png`; when it would write over one of its inputs, replace another tool's report, write through a `music/` link, or put musicfit's files into a `music/` folder that holds other files; and when it would mix a check with a fit in one folder. The new files go in only once the ones they replace are moved aside, so a file another program holds open stops the run and leaves the folder as it was.
+An output folder that is there already keeps what is not voiceoverfit's. A run replaces only the files an earlier voiceoverfit run wrote there (that run's `cues.json`, `clean.json` or `check.json` lists them), and removes the ones of those it does not write again; the summary names what it removed. `music/` only ever loses musicfit's own files, and one that is a link is left alone. A run is refused before any work when a file it would write is there already and no such report lists it, such as your own `captions.srt` or launch-film's `wave.png`; when it would write over one of its inputs (an earlier fit's `cues.json` given as `--cues` is read whole first, and may be replaced), replace another tool's report, write through a `music/` link, or put musicfit's files into a `music/` folder that holds other files; and when it would mix a check with a fit in one folder. The new files go in only once the ones they replace are moved aside, so a file another program holds open stops the run and leaves the folder as it was.
 
 Some runs:
 

@@ -64,7 +64,10 @@ with music, mix.wav and music/.
                       keeps its pauses and is only played faster)
   --no-clean          place the lines as they are, without cleaning them
   --out <dir>         where to save (default: ./voiceoverfit-<name>, after
-                      the video, else the voice)
+                      the folder easyscreenshotkit or launch-film wrote the
+                      cues file in, as voiceoverfit-demo-acme.com for
+                      easyscreenshotkit-demo-acme.com/steps.json, else after
+                      the voice)
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
 which is put back under the picture as clean.mp4:
@@ -313,10 +316,11 @@ async function dryRun(o) {
     out = p.dir;
     writes = describe(p.writes);
     notes.push(...p.warnings);
+    if (p.replacesFit) notes.push(`It replaces the fit of ${p.replacesFit} that is in ${p.dir}.`);
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end");
   } else {
-    out = o.out || `voiceoverfit-${slug(video || missingNamed || o.inputs[0])}`;
+    out = o.out || `voiceoverfit-${require("./lib/voice-fit").defaultName(isTimes(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`;
     const captions = Boolean(o.script) || noted;
     const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
     writes = describe(names);
@@ -381,6 +385,7 @@ function folderLines(dir, folder, width = 8) {
   const at = row(width);
   const lines = [];
   if (folder && folder.replacedCheckOf) lines.push(`  Replaced the check of ${folder.replacedCheckOf}, which was in ${dir}`);
+  if (folder && folder.replacedFitOf) lines.push(`  Replaced the fit of ${folder.replacedFitOf}, which was in ${dir}`);
   if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
   if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   if (folder && folder.kept && folder.kept.length) {
