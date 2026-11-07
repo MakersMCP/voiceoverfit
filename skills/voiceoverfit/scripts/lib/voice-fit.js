@@ -166,16 +166,18 @@ async function fitVoice(inputs, options) {
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0] });
     // The video's own sound in another file, taken out of it or cleaned
-    // from it, is the same narration: its loudness over time matches the
-    // video's sound at one shift. Left in the mix it would be heard twice,
-    // out of step with the lines placed again.
+    // from it, its pauses cut or not, is the same narration: its stretches
+    // of speech are found in the video's sound one after another. Left in
+    // the mix it would be heard twice, out of step with the lines placed
+    // again. The video's sound is read only as far as the picture goes, and
+    // the ten seconds a stretch may be looked for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match } = require("./same");
-      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video) }), await envelope(videoFile, { timeline: true }));
-      if (m.r >= 0.8) {
+      const m = match(await envelope(files[0], { timeline: Boolean(infos[0].video) }), await envelope(videoFile, { timeline: true, until: picture + 10 }));
+      if (m.share >= 0.6) {
         fromVideo = true;
         fromVideoBy = "sound";
-      } else if (m.r >= 0.5) warnings.push(`The voice may be ${path.basename(videoFile)}'s own sound: their loudness over time matches in part. That sound stays in the mix, ducked ${options.duck} dB under each line; if it is the same narration, --video-sound drop leaves it out.`);
+      } else if (m.share >= 0.25) warnings.push(`The voice may be ${path.basename(videoFile)}'s own sound: ${Math.round(m.share * 100)} % of its speech matches that sound's loudness over time. That sound stays in the mix, ducked ${options.duck} dB under each line; if it is the same narration, --video-sound drop leaves it out.`);
     }
     let parts = null;
     if (lines.length === 1) {

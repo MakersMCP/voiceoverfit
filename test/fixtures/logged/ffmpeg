@@ -1,0 +1,5 @@
+#!/bin/sh
+# The ffmpeg on PATH, with each command line written to $FFMPEG_LOG first,
+# one per line, so a test can see what a run asked of it.
+printf '%s\n' "$*" >> "$FFMPEG_LOG"
+exec ffmpeg "$@"

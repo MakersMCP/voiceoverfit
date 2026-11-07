@@ -529,8 +529,14 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=8000:duration=600", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_u8", longSound]);
   const preload = path.join(__dirname, "fixtures", "maxrss.js");
   const { CLI } = require("./helpers");
-  const measured = require("node:child_process").spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,4,8", "--video", longSound, "--out", path.join(dir, "fit-long-sound")], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  const log = path.join(dir, "long-sound.log");
+  const measured = require("node:child_process").spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,4,8", "--video", longSound, "--out", path.join(dir, "fit-long-sound")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
   assert.equal(measured.status, 0, measured.stderr);
+  // Every read of its sound stops at the picture's end, or (to look for the
+  // take in it) ten seconds past it.
+  const reads = fs.readFileSync(log, "utf8").split("\n").filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f f32le pipe:1/.test(l));
+  assert.ok(reads.length >= 2, reads.join("\n"));
+  for (const l of reads) assert.match(l, / -t (12|22)\.0+ /, l);
   const kb = Number(/maxrss (\d+)/.exec(measured.stderr)[1]);
   // Holding the 600 s whole would take over 400 MB.
   assert.ok(kb < 250000, `${Math.round(kb / 1024)} MB`);
@@ -638,4 +644,42 @@ test("a WebM written as it records, which states no length anywhere, is taken fo
     const after = probe(path.join(cleaned, "clean.mp4"));
     assert.ok(after.video && Math.abs(after.duration - 12) < 0.05, JSON.stringify(after));
   });
+});
+
+test("narration taken out of a screen recording with long waits and cleaned with its pauses cut is known as the video's own sound, and a take that holds part of it is warned of", () => {
+  const { spawnSync } = require("node:child_process");
+  // Waits of 1.8 to 2.6 s between the lines, as a screen recording has them.
+  const spans = [[0.5, 3.2], [5.2, 8.1], [10.2, 11.7], [14.3, 17.2], [19.0, 20.4], [22.8, 25.0]];
+  const narration = take("waits.wav", { seconds: 26, spans, seed: 31, noise: 0.003 });
+  const film = path.join(dir, "waits.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=26", "-i", narration, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", film]);
+  const extracted = path.join(dir, "waits-sound.wav");
+  ffmpeg(["-i", film, "-vn", extracted]);
+  const cleaned = path.join(dir, "waits-clean");
+  assert.equal(run(["clean", extracted, "--out", cleaned]).status, 0);
+  const c = read(path.join(cleaned, "clean.json"));
+  assert.ok(c.cuts.filter((x) => x.kind === "pause").length >= 4, "its waits were cut");
+  const cues = "0,4,8,12,16,20";
+  const out = path.join(dir, "fit-waits");
+  const r = run([path.join(cleaned, "voice.wav"), "--cues", cues, "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const fit = read(path.join(out, "cues.json"));
+  assert.deepEqual(fit.videoSound, { left: true, why: "voice" });
+  assert.equal(fit.source.fromVideoBy, "sound");
+  assert.deepEqual(fit.warnings, []);
+  // Where no line speaks the mix is silent: the narration is not heard twice.
+  const m = decode(path.join(out, "mix.wav"));
+  const gaps = fit.lines.slice(1).map((l, i) => [fit.lines[i].end + 0.3, l.start - 0.3]).filter(([a, b]) => b - a > 0.3);
+  assert.ok(gaps.length >= 2);
+  for (const [a, b] of gaps) assert.ok(rms(m, a, b) < -60, `${rms(m, a, b)} dB between ${a} and ${b}`);
+  // Half of the narration and half other speech: it stays, with a warning.
+  const other = take("waits-other.wav", { seconds: 12, spans: [[0.4, 2.9], [4.1, 6.5], [8.0, 11.4]], seed: 32, noise: 0.003 });
+  const half = path.join(dir, "waits-half.wav");
+  const cut = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(cleaned, "voice.wav"), "-i", other, "-filter_complex", "[0:a]atrim=0:7.5,aformat=channel_layouts=mono[a];[1:a]aformat=channel_layouts=mono,aresample=48000[b];[a][b]concat=n=2:v=0:a=1", half], { encoding: "utf8" });
+  assert.equal(cut.status, 0, cut.stderr);
+  const w = run([half, "--cues", cues, "--video", film, "--out", path.join(dir, "fit-waits-half")]);
+  assert.equal(w.status, 0, w.stderr);
+  const wf = read(path.join(dir, "fit-waits-half", "cues.json"));
+  assert.equal(wf.videoSound.duck, 10);
+  assert.match(wf.warnings.join(" "), /The voice may be waits\.mp4's own sound: \d+ % of its speech matches that sound's loudness over time/);
 });
