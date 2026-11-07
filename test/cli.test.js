@@ -61,7 +61,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
 test("one reading of a time for the command line and the cues files, and clean takes no frames", () => {
   const { isTimes, parseTime } = require("../skills/voiceoverfit/scripts/lib/cues");
   // What reads as a list of times is what each time in it reads as.
-  for (const item of ["0", "4.5", "12.5s", "375f", "1:05", "1:05.5", "0:04s", "0:04f", "1:123", "4.5.6", "f", "1:5"]) {
+  for (const item of ["0", "4.5", "12.5s", "375f", "1:05", "1:05.5", "0:04s", "0:04f", "1:123", "4.5.6", "f", "1:5", "1:59.5", "1:60", "1:99", "0:75"]) {
     let read = true;
     try {
       parseTime("--cues", item, 30);
@@ -75,15 +75,24 @@ test("one reading of a time for the command line and the cues files, and clean t
   fs.writeFileSync(list, JSON.stringify(["0", "0:04s", "0:08"]));
   const typed = run(["no.wav", "--cues", "0,0:04s,0:08", "--dry-run"]);
   assert.equal(typed.status, 0, typed.stderr);
-  for (const wrong of ["0,0:04f", "0,1:123"]) {
+  // A minute holds 60 seconds: 1:99 and 0:75 are mistyped, not 159 and 75 s.
+  for (const [wrong, item] of [["0,0:04f", "0:04f"], ["0,1:123", "1:123"], ["1:99,200", "1:99"], ["0,0:75", "0:75"]]) {
     const r = run(["no.wav", "--cues", wrong, "--dry-run"]);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f or 1:05, not ${wrong.split(",")[1]}`));
+    assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f or 1:05, not ${item}\n`));
   }
   const frames = run(["clean", "no.wav", "--length", "300f", "--dry-run"]);
   assert.equal(frames.status, 2);
   assert.match(frames.stderr, /clean's --length takes seconds, like 30, or minutes, like 1:05, not frames \(300f\)/);
   assert.equal(parse(["clean", "a.wav", "--length", "1:05"]).length, 65);
+  for (const args of [["clean", "a.wav", "--length", "1:99"], ["a.wav", "--cues", "0,4", "--length", "0:75"], ["a.wav", "--cues", "0,4", "--music", "m.mp3", "--hit", "1:60"]]) {
+    assert.throws(() => parse(args), /takes a time such as 12, 12\.5s, 375f or 1:05, not (1:99|0:75|1:60)/, args.join(" "));
+  }
+  const cuesFile = path.join(dir, "mistyped-minutes.json");
+  fs.writeFileSync(cuesFile, JSON.stringify(["0", "1:99"]));
+  const typo = run(["no.wav", "--cues", cuesFile, "--dry-run"]);
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /--cues takes a time such as 12, 12\.5s, 375f or 1:05, not 1:99/);
 });
 
 test("times in seconds, frames and minutes, and options in both spellings", () => {
