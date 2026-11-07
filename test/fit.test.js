@@ -127,7 +127,7 @@ test("steps.json with notes gives the script, and the mix goes under a 29.97 fps
   assert.ok(caps.some((k) => k.text === "Drag it to done."), "Markdown is taken out of the notes");
 });
 
-test("launch-film's timeline places lines on its clips, and [n] skips a clip", () => {
+test("launch-film's timeline places lines on its clips, and [n] skips a clip; without its film next to it, the run says so and counts frames at launch-film's 25 a second", () => {
   const voice = take("film-take.wav", { seconds: 8, spans: SPANS });
   const timeline = path.join(dir, "film.timeline.json");
   fs.writeFileSync(timeline, JSON.stringify({ film: "film.json", seconds: 16, look: "launch", clips: [{ index: 1, kind: "scene", type: "opener", start: 0, seconds: 4 }, { index: 2, kind: "screen", start: 4, seconds: 4 }, { index: 3, kind: "scene", type: "headline", start: 8, seconds: 4 }, { index: 4, kind: "logo", start: 12, seconds: 4 }] }));
@@ -139,6 +139,18 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip", (
   assert.equal(c.length, 16);
   assert.equal(c.mix, null, "no video next to the timeline, so no mix");
   assert.ok(Math.abs(c.lines[1].start - 8.2) < 0.03);
+  // launch-film renders at 25 frames a second; its timeline does not say so.
+  assert.equal(c.fps, 25);
+  assert.equal(c.frames, 400);
+  assert.equal(c.lines[1].startFrame, Math.round(c.lines[1].start * 25));
+  assert.match(r.stdout, /\(16\.00 s, 25 fps\)/);
+  const missing = /film\.timeline\.json names film\.mp4 as its video, and it is not next to film\.timeline\.json: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./;
+  assert.match(r.stdout, missing);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), missing);
+  const dry = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, missing);
+  assert.match(dry.stdout, /voiceoverfit-film\n/);
   const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
   // A script that does not suit the cues is a wrong argument.
   assert.equal(bad.status, 2);

@@ -54,7 +54,7 @@ with music, mix.wav and music/.
                       (JSON, SRT or VTT), to split it by its words
   --fps <n>           frame rate for frame numbers in cues.json and for
                       times in frames (default: the video's, else the
-                      steps', else 30)
+                      steps', 25 on a launch-film timeline, else 30)
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16;
                       -14 for social video)
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
@@ -178,8 +178,9 @@ function parse(argv) {
   // clean has no frame rate to count frames at.
   if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, or minutes, like 1:05, not frames (${raw.length})`);
   // Frames count at --fps. Without it, a fit counts them at the video's
-  // rate (else the steps', else 30), known once the cues and the video are
-  // read, so a time in frames is kept as written until then.
+  // rate (else the steps', 25 on a launch-film timeline, else 30), known
+  // once the cues and the video are read, so a time in frames is kept as
+  // written until then.
   const later = command === "fit" && !options.fps;
   const time = (name, value) => (later && inFrames(value) ? String(value).trim() : parseTime(name, value, options.fps || 30));
   options.lufs = raw.lufs !== undefined ? number("--lufs", raw.lufs, -40, -5) : command === "check" ? undefined : -16;

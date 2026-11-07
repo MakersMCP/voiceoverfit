@@ -126,7 +126,8 @@ npx voiceoverfit@latest check <voice> [options]
   --video-sound <how> duck or drop the video's own sound (default: duck; drop with --music, or when the voice is that sound)
   --words <file>      fit: word times from speech-to-text to split the take by (JSON, SRT or VTT);
                       clean: a JSON file with a time for each word that keeps the fillers
-  --fps <n>           frame rate for frame numbers and times in frames (default: the video's, else the steps', else 30)
+  --fps <n>           frame rate for frame numbers and times in frames (default: the video's, else the steps',
+                      25 on a launch-film timeline, else 30)
   --lufs <n>          fit and clean: loudness target, -40 to -5 (default: -16; -14 for social video);
                       check: the loudness the track should have (default: none, only reported)
   --max-pause <s>     clean: pauses longer than this are cut to it (default: 1; 0 keeps them all);

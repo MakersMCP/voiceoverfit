@@ -93,9 +93,10 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       end: Number(c.start) + (Number(c.seconds) || 0),
       label: [c.kind, c.type].filter(Boolean).join(" ") || `clip ${i + 1}`,
     }));
-    // launch-film writes film.timeline.json next to film.mp4.
-    const guess = path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4"));
-    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, video: /\.timeline\.json$/i.test(file) && fs.existsSync(guess) ? guess : null, tool: "launch-film" });
+    // launch-film writes film.timeline.json next to film.mp4, and renders
+    // every film at 25 frames a second, which the timeline does not state.
+    const named = /\.timeline\.json$/i.test(file) ? path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4")) : null;
+    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, fps: Number(json.fps) > 0 ? Number(json.fps) : 25, video: named && fs.existsSync(named) ? named : null, named, tool: "launch-film" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
