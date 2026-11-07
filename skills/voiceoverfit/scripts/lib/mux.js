@@ -38,6 +38,22 @@ function ducking(spans, depth) {
   };
 }
 
+// Takes a sound out from `from` to `to` (seconds), fading it out over the
+// 50 ms before and in over the 50 ms after. As fill(from, out): it scales
+// the gains of the frames from `from` on that `out` holds.
+function muting({ from, to }) {
+  const a = Math.round(from * RATE);
+  const b = Math.round(to * RATE);
+  const fade = Math.round(0.05 * RATE);
+  return (at, out) => {
+    if (at >= b + fade || at + out.length <= a - fade) return;
+    for (let i = 0; i < out.length; i++) {
+      const k = at + i;
+      out[i] *= k < a - fade || k >= b + fade ? 1 : k < a ? (a - k) / fade : k >= b ? (k - b) / fade : 0;
+    }
+  };
+}
+
 // Lowers interleaved stereo by `depth` dB wherever the voice speaks.
 function duck(stereo, spans, depth) {
   const fill = ducking(spans, depth);
@@ -62,12 +78,18 @@ function videoLoudness(file, seconds, start = 0) {
 // Adds the video's own sound, read on the video's timeline (`start` is the
 // start of its clock) as stereo at 48 kHz, into `bed` (a Raw of interleaved
 // stereo, in memory or in a file, `seconds` long) as it is read: at `gain`,
-// and ducked `depth` dB under the voice's `spans`. A sound that starts after
-// the picture, or stops before it ends, is silence there; one longer than
-// the timeline is read no further. Nothing of it is held whole.
-async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10 }) {
+// ducked `depth` dB under the voice's `spans`, and left out over `mute`
+// ({ from, to } in seconds), where the voice comes from it. A sound that
+// starts after the picture, or stops before it ends, is silence there; one
+// longer than the timeline is read no further. Nothing of it is held whole.
+async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10, mute = null }) {
   const frames = bed.frames;
-  const fill = ducking(spans, depth);
+  const ducked = ducking(spans, depth);
+  const muted = mute ? muting(mute) : null;
+  const fill = (at, out) => {
+    ducked(at, out);
+    if (muted) muted(at, out);
+  };
   const fd = bed.data ? null : fs.openSync(bed.file, "r+");
   let at = 0;
   let g = new Float32Array(0);
@@ -187,4 +209,4 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
   return { picture, lowered: Math.round(lowered * 10) / 10 };
 }
 
-module.exports = { ducking, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux };
+module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux };

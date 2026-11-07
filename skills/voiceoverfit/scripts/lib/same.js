@@ -164,17 +164,20 @@ function alike(a, b, from, to, lag) {
 // stretches that each match by loudness at 0.5 or more and then sample by
 // sample at 0.5 or more, at shifts that never go back by more than 0.1 s;
 // `covers`, the part of the video's own stretches of sound, up to `within`
-// seconds (the picture's end), that those found stretches fall on. Up to
-// `most` stretches, spread over the take, are looked for, so a long take is
-// quick; then the video's sound between two found stretches that follow
-// each other in that spread counts as found too.
+// seconds (the picture's end), that those found stretches fall on. `from`
+// and `to` are where in the video's sound (seconds) the first of them
+// starts and the last ends, and `inside` the part of the video's own
+// stretches that falls between those two and is not found. Up to `most`
+// stretches, spread over the take, are looked for, so a long take is quick;
+// then the video's sound between two found stretches that follow each
+// other in that spread counts as found too.
 function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after = 10, within = Infinity } = {}) {
   const la = a.levels;
   const lb = b.levels;
   const all = stretches(la);
   const every = Math.max(1, Math.ceil(all.length / most));
   const picked = all.filter((_, i) => i % every === 0).map((w, k) => ({ ...w, k }));
-  if (!picked.length || !lb.length) return { share: 0, covers: 0, stretches: 0, matched: 0, found: 0 };
+  if (!picked.length || !lb.length) return { share: 0, covers: 0, from: null, to: null, inside: 0, stretches: 0, matched: 0, found: 0 };
   const s = new Float64Array(lb.length + 1);
   const q = new Float64Array(lb.length + 1);
   for (let i = 0; i < lb.length; i++) {
@@ -210,15 +213,28 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
     .filter((w) => w.from < upto)
     .map((w) => ({ from: w.from, to: Math.min(w.to, upto) }));
   const spoken = own.reduce((sum, w) => sum + w.to - w.from, 0);
+  let first = Infinity;
+  let last = -Infinity;
+  for (const [x, y] of spans) {
+    first = Math.min(first, x);
+    last = Math.max(last, y);
+  }
   let fell = 0;
+  let inside = 0;
   for (const w of own) {
     const on = new Uint8Array(w.to - w.from);
     for (const [x, y] of spans) for (let i = Math.max(w.from, x); i < Math.min(w.to, y); i++) on[i - w.from] = 1;
-    for (const v of on) fell += v;
+    for (let i = 0; i < on.length; i++) {
+      if (on[i]) fell++;
+      else if (w.from + i >= first && w.from + i < last) inside++;
+    }
   }
   return {
     share: end >= 0 ? chain[end] / total : 0,
     covers: spoken ? fell / spoken : 0,
+    from: spans.length ? Math.max(0, first) * STEP : null,
+    to: spans.length ? Math.min(lb.length, last) * STEP : null,
+    inside: spoken ? inside / spoken : 0,
     stretches: found.length,
     // Found by loudness, and of those, sample by sample too.
     matched: loudAlike.length,

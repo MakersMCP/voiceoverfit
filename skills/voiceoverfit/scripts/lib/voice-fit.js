@@ -178,6 +178,9 @@ async function fitVoice(inputs, options) {
   // sound, which is known once it is read.
   let fromVideo = p.fromVideo;
   let fromVideoBy = fromVideo ? "file" : null;
+  // Where the voice is found in the video's own sound, which holds more
+  // than the voice: left out of the mix there alone.
+  let narration = null;
   const clean = options.clean !== false;
   const skip = options.skip || [];
 
@@ -199,18 +202,26 @@ async function fitVoice(inputs, options) {
     // from it, its pauses cut or not, is the same narration: its stretches
     // of speech are found in the video's sound one after another. Left in
     // the mix it would be heard twice, out of step with the lines placed
-    // again. It is left out when most of what is heard in the video's sound
-    // is found in the voice, so nothing of it is lost: a sound that holds
-    // more (other lines, music) stays, with a warning, as it does when only
-    // part of the voice comes from it. The video's sound is read only as
-    // far as the picture goes, and the ten seconds a stretch may be looked
-    // for past it.
+    // again. It is left out whole when nearly all that is heard in the
+    // video's sound is found in the voice, so nothing else of it is lost.
+    // When most of it is, the sound holds more (an intro, music under part
+    // of it): it stays, and is left out only from where the voice is first
+    // found in it to where it is last found, with a warning that says so. A
+    // sound that holds more still stays whole, with a warning, as it does
+    // when only part of the voice comes from it. The video's sound is read
+    // only as far as the picture goes, and the ten seconds a stretch may be
+    // looked for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match } = require("./same");
       const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10 }), { within: picture });
-      if (m.covers >= 0.7) {
+      const name = path.basename(videoFile);
+      const pct = (x) => Math.max(1, Math.round(x * 100));
+      if (m.covers >= 0.95) {
         fromVideo = true;
         fromVideoBy = "sound";
+      } else if (m.covers >= 0.7 && m.from !== null) {
+        narration = { from: r2(m.from), to: r2(Math.min(picture, m.to)) };
+        warnings.push(`The voice comes from ${name}'s own sound, which holds more than the voice: ${pct(1 - m.covers)} % of what is heard in it is not in the voice. That sound is left out of the mix from ${narration.from.toFixed(2)} s to ${narration.to.toFixed(2)} s, where the voice is found in it, so the voice is not heard twice${m.inside >= 0.02 ? `, and ${pct(m.inside)} % of what is heard in it, which is not in the voice but falls in that stretch, goes with it` : ""}; before and after that it stays, ducked ${options.duck} dB under each line. --video-sound duck keeps all of that sound, and --video-sound drop none of it.`);
       } else if (m.share >= 0.25 || m.covers >= 0.25) {
         const part = m.share >= 0.95 ? "The voice comes" : `${Math.max(1, Math.round(m.share * 100))} % of the voice's speech comes`;
         warnings.push(`${part} from ${path.basename(videoFile)}'s own sound, which holds more than the voice: ${Math.round((1 - m.covers) * 100)} % of what is heard in it is not in the voice. That sound stays in the mix, ducked ${options.duck} dB under each line, so what the two share is heard twice; --video-sound drop leaves it out.`);
@@ -394,8 +405,8 @@ async function fitVoice(inputs, options) {
         // Never louder than the voice's target; a quiet one stays quiet.
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
-        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck });
-        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck };
+        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration });
+        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}) };
       } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
       // The voice is at the loudness asked for already. The video's own
       // sound under it can bring the mix a little over that, and the mix is

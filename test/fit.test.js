@@ -810,6 +810,42 @@ test("narration taken out of a screen recording with long waits and cleaned with
   assert.ok(rms(heard, 19.1, 20.3) > -45, `the video's fifth line is in the mix at ${rms(heard, 19.1, 20.3)} dB`);
 });
 
+test("a video whose own sound is a jingle and then the narration the voice comes from keeps the jingle in the mix, and leaves out the narration only where the voice is found in it, with a warning", () => {
+  const synth = require("./synth");
+  // Three seconds of a chord, then fifteen of narration.
+  const narration = synth.voice(15, [[0.5, 2.2], [3.4, 5.1], [6.3, 8.2], [9.4, 11.0], [12.3, 14.4]], { seed: 41 });
+  synth.addNoise(narration, { level: 0.002 });
+  const take = path.join(dir, "jingle-narration.wav");
+  synth.wav(take, [narration]);
+  const sound = new Float32Array(18 * 48000);
+  for (let i = 0; i < 3 * 48000; i++) {
+    const t = i / 48000;
+    sound[i] = 0.08 * Math.min(1, t * 10, (3 - t) * 10) * (Math.sin(2 * Math.PI * 262 * t) + Math.sin(2 * Math.PI * 330 * t) + Math.sin(2 * Math.PI * 392 * t));
+  }
+  sound.set(narration, 3 * 48000);
+  const soundFile = path.join(dir, "jingle-sound.wav");
+  synth.wav(soundFile, [sound]);
+  const film = path.join(dir, "jingle.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=18", "-i", soundFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
+  const out = path.join(dir, "fit-jingle");
+  const r = run([take, "--cues", "3,6,9,12,15", "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.source.fromVideo, false);
+  const left = c.videoSound.leftOut;
+  assert.ok(left && Math.abs(left.from - 3.5) < 0.3 && Math.abs(left.to - 17.4) < 0.3, JSON.stringify(c.videoSound));
+  assert.match(c.warnings.join(" "), /The voice comes from jingle\.mp4's own sound, which holds more than the voice: \d+ % of what is heard in it is not in the voice\. That sound is left out of the mix from \d+\.\d+ s to \d+\.\d+ s, where the voice is found in it, so the voice is not heard twice; before and after that it stays, ducked 10 dB under each line\./);
+  assert.match(r.stdout, /Mix      jingle\.mp4's own sound left out from \d+\.\d+ s to \d+\.\d+ s, where the voice comes from it/);
+  // The jingle is in the mix as it is in the video.
+  const m = decode(path.join(out, "mix.wav"));
+  const v = decode(film);
+  assert.ok(Math.abs(rms(m, 0.3, 2.7) - (rms(v, 0.3, 2.7) - c.videoSound.turnedDown)) < 1, `the jingle is at ${rms(m, 0.3, 2.7)} dB in the mix and ${rms(v, 0.3, 2.7)} in the video`);
+  // Where no line speaks after it, nothing: the narration is not heard twice.
+  const gaps = c.lines.slice(1).map((l, i) => [c.lines[i].end + 0.3, l.start - 0.3]).filter(([a, b]) => b - a > 0.2 && a > left.from && b < left.to);
+  assert.ok(gaps.length >= 2, JSON.stringify(c.lines));
+  for (const [a, b] of gaps) assert.ok(rms(m, a, b) < -60, `${rms(m, a, b)} dB between ${a} and ${b}`);
+});
+
 test("a short take of another voice over a video of speech keeps that video's sound, however alike their loudness rises and falls", async () => {
   const synth = require("./synth");
   const { envelope, match } = require("../skills/voiceoverfit/scripts/lib/same");
