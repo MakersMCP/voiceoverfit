@@ -380,7 +380,7 @@ function dryRunText(d) {
   if (s.length) lines.push(`  settings  ${s.join(" ")}`);
   if (d.later.length) lines.push(`  later     ${d.later.join("; ")}`);
   for (const n of d.notes || []) lines.push(`  note      ${n}`);
-  lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : d.later.length ? "No sound was read; the arguments are good as far as they can be told without the sound." : "No sound was read; the arguments are good.");
+  lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : "No sound was read; the arguments are good as far as they can be told without the sound.");
   return lines.join("\n");
 }
 

@@ -571,6 +571,10 @@ test("a float take with samples that are not numbers is refused with where the f
   const file = path.join(dir, "not-numbers.wav");
   synth.wav(file, [x], { float: true });
   for (const args of [["clean", file], [file, "--cues", "0,3,6,9"]]) {
+    // The dry run reads no sound, and says it cannot tell all from the headers.
+    const dry = run([...args, "--out", path.join(dir, "not-numbers"), "--dry-run"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /No sound was read; the arguments are good as far as they can be told without the sound\.\n$/);
     const r = run([...args, "--out", path.join(dir, "not-numbers")]);
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /not-numbers\.wav holds 22 samples that are not numbers \(NaN or infinite\), the first at 2\.08 s/);
