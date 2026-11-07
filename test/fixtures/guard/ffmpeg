@@ -2,7 +2,9 @@
 # Stands in for the ffmpeg a hosted MakersMCP kit runs, its guard: each input
 # may only be a file or a pipe, read by one of these demuxers, none of which
 # opens anything but its input. lavfi is not one of them, so a sound made by
-# a lavfi source is refused, as it is there.
+# a lavfi source is refused, as it is there. An input named with % in it or
+# ending in .y is refused before ffmpeg starts, as there: image2 would read
+# other files for such a name.
 
 protocols=file,pipe,fd
 formats=\
@@ -32,10 +34,21 @@ vbn_pipe,vc1,vc1test,vidc,vividas,vivo,vmd,voc,vpk,vplayer,vqf,vvc,w64,wady,wav,
 wavarc,wc3movie,webm,webp_pipe,webvtt,wsaud,wsd,wsvqa,wtv,wv,wve,xa,xbin,xbm_pipe,xmd,\
 xmv,xpm_pipe,xvag,xwd_pipe,xwma,yop,yuv4mpegpipe
 
+input=
 for arg do
   shift
+  if [ -n "$input" ]; then
+    input=
+    case $arg in
+      *%*|*.[yY])
+        echo "kits ffmpeg: $arg: an input named with % or ending in .y is not opened" >&2
+        exit 1
+        ;;
+    esac
+  fi
   if [ "$arg" = "-i" ]; then
     set -- "$@" -protocol_whitelist "$protocols" -format_whitelist "$formats" -i
+    input=1
   else
     set -- "$@" "$arg"
   fi

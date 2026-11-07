@@ -647,6 +647,37 @@ test("a WebM written as it records, which states no length anywhere, is taken fo
   });
 });
 
+test("where a video's sound starts is read the same through the hosted worker's guard, which refuses any argument with % in it", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe: inspect } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  const guard = path.join(__dirname, "fixtures", "guard", "ffmpeg");
+  // The guard's ffprobe holds every argument to its name rule.
+  const refused = spawnSync(path.join(__dirname, "fixtures", "guard", "ffprobe"), ["-v", "error", "-read_intervals", "%+#1", "-show_frames", path.join(dir, "none.webm")], { encoding: "utf8" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /%\+#1: an input named with % or ending in \.y is not opened/);
+  // Opus starts a few milliseconds into its stream, by its priming; and a
+  // sound that starts 1.5 s after the picture.
+  const sound = take("opus-sound.wav", { seconds: 6, spans: [[0.3, 5.5]] });
+  const files = [];
+  for (const [name, late] of [["opus-start.webm", 0], ["opus-late.webm", 1.5]]) {
+    const file = path.join(dir, name);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", ...(late ? ["-itsoffset", String(late)] : []), "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libvpx", "-b:v", "200k", "-c:a", "libopus", file]);
+    files.push(file);
+  }
+  const plain = [];
+  for (const f of files) plain.push((await inspect(f)).audio.offset);
+  assert.ok(plain[0] > 0.003 && plain[0] < 0.02, `Opus starts at ${plain[0]} s`);
+  assert.ok(Math.abs(plain[1] - 1.5) < 0.02, `the late sound starts at ${plain[1]} s`);
+  const before = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = guard;
+  try {
+    for (const [i, f] of files.entries()) assert.equal((await inspect(f)).audio.offset, plain[i], path.basename(f));
+  } finally {
+    if (before === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = before;
+  }
+});
+
 test("narration taken out of a screen recording with long waits and cleaned with its pauses cut is known as the video's own sound, and a take that holds part of it is warned of", () => {
   const { spawnSync } = require("node:child_process");
   // Waits of 1.8 to 2.6 s between the lines, as a screen recording has them.

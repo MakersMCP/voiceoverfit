@@ -234,18 +234,12 @@ async function probe(file) {
   const zero = Number(format.start_time) || 0;
   const offset = (s) => (s && Number.isFinite(Number(s.start_time)) ? Math.max(0, Number(s.start_time) - zero) : 0);
   // Where a video's sound starts: its first decoded frame, which is where
-  // a decode's first sample is once any priming the file marks is skipped.
+  // a decode's first sample is once any priming the file marks is skipped,
+  // as ffmpeg sees it on the file's timeline when it decodes the sound.
+  // ffmpeg is asked, with no % in any argument, which the hosted worker's
+  // guard refuses (ffprobe's -read_intervals %+#1 has one).
   let soundAt = offset(audio);
-  if (audio && video && !(video.disposition && video.disposition.attached_pic)) {
-    try {
-      const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-read_intervals", "%+#1", "-show_frames", "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "json", file]);
-      const f = (JSON.parse(stdout.toString("utf8") || "{}").frames || [])[0] || {};
-      const t = Number(f.pts_time !== undefined ? f.pts_time : f.best_effort_timestamp_time);
-      if (Number.isFinite(t)) soundAt = Math.max(0, t - zero);
-    } catch {
-      // The stream's start time stands.
-    }
-  }
+  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(file, soundAt);
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
   // taken for as long as the sound.
@@ -295,6 +289,21 @@ async function probe(file) {
         }
       : null,
   };
+}
+
+// Where the first decoded frame of a file's first sound stream starts on
+// the file's timeline, in seconds, else `fallback`: ffmpeg decodes that one
+// frame, and ashowinfo says its time.
+async function firstSound(file, fallback) {
+  try {
+    const { stderr } = await ffmpeg(["-v", "info", "-nostats", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-af", "ashowinfo", "-f", "null", "-"]);
+    const m = /\bpts_time:\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)/i.exec(stderr);
+    const t = m ? Number(m[1]) : NaN;
+    return Number.isFinite(t) ? Math.max(0, t) : fallback;
+  } catch {
+    // The stream's start time stands.
+    return fallback;
+  }
 }
 
 // Where a stream's last packet ends on the file's timeline (0 is the

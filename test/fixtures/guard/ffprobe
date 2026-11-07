@@ -1,5 +1,7 @@
 #!/bin/sh
 # The guard's ffprobe, with the same demuxers as its ffmpeg (see ffmpeg).
+# ffprobe takes its one input wherever it comes, so every argument is held
+# to the name rule, as there: none may have % in it or end in .y.
 
 protocols=file,pipe,fd
 formats=\
@@ -28,5 +30,14 @@ truehd,tta,tty,txd,ty,u16be,u16le,u24be,u24le,u32be,u32le,u8,usm,v210,v210x,vag,
 vbn_pipe,vc1,vc1test,vidc,vividas,vivo,vmd,voc,vpk,vplayer,vqf,vvc,w64,wady,wav,\
 wavarc,wc3movie,webm,webp_pipe,webvtt,wsaud,wsd,wsvqa,wtv,wv,wve,xa,xbin,xbm_pipe,xmd,\
 xmv,xpm_pipe,xvag,xwd_pipe,xwma,yop,yuv4mpegpipe
+
+for arg do
+  case $arg in
+    *%*|*.[yY])
+      echo "kits ffprobe: $arg: an input named with % or ending in .y is not opened" >&2
+      exit 1
+      ;;
+  esac
+done
 
 exec ffprobe -protocol_whitelist "$protocols" -format_whitelist "$formats" "$@"
