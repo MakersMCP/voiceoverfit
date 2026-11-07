@@ -548,7 +548,7 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
     assert.deepEqual(c.videoSound, { left: true, why: "voice" }, name);
     assert.equal(c.source.fromVideoBy, "sound", name);
     assert.match(r.stdout, /Mix      without narrated\.mp4's own sound, since the voice comes from it/);
-    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is narrated\.mp4's own sound \(their loudness over time matches\)/);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is narrated\.mp4's own sound \(the same recording is found in both\)/);
   }
   // Another take on the same video keeps the video's sound under it, unwarned.
   const other = take("narration-other.wav", { seconds: 20, spans: [[0.4, 2.9], [3.6, 7.5], [8.4, 10.1], [11, 13.2], [14.5, 17.8], [18.2, 19.6]], seed: 22, noise: 0.003 });
@@ -557,7 +557,7 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
   assert.equal(c.videoSound.duck, 10);
-  assert.doesNotMatch(c.warnings.join(" "), /may be narrated\.mp4's own sound/);
+  assert.doesNotMatch(c.warnings.join(" "), /narrated\.mp4's own sound/);
   // --video-sound duck keeps it, as asked.
   const kept = run([extracted, "--cues", "0,4,8,10.6,15,17", "--video", film, "--video-sound", "duck", "--out", path.join(dir, "fit-narrated-kept")]);
   assert.equal(kept.status, 0, kept.stderr);
