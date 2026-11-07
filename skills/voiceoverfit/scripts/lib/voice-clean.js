@@ -91,6 +91,12 @@ function snap(levels, t, dir) {
   return Math.max(0, (best + (dir > 0 ? 1 : 0)) * STEP);
 }
 
+// `frames` of silence, then the sound.
+async function* afterSilence(raw, frames) {
+  yield new Float32Array(frames * raw.channels);
+  yield* raw.chunks();
+}
+
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
   const file = path.resolve(input);
@@ -195,11 +201,16 @@ async function cleanVoice(input, options) {
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
     raw = level.raw;
-    await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true });
+    // A video's sound that starts after its picture starts that late in
+    // voice.wav too, so the two line up as the video has them.
+    const lead = isVideo ? Math.round(a.offset * RATE) : 0;
+    if (lead) notes.push(`The sound starts ${r2(a.offset)} s after the picture, so voice.wav starts with ${r2(a.offset)} s of silence and lines up with it.`);
+    await writeWav(lead ? afterSilence(raw, lead) : raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true });
     let picture = null;
     if (isVideo) {
       log("Putting the clean sound back under the picture");
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: raw.frames / RATE });
+      // As long as the picture, whatever the length of its sound.
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: info.video.end || info.duration });
     }
     // The room tone after, in the same quiet stretches it was measured in
     // before, at the level the take was brought to.
@@ -215,7 +226,7 @@ async function cleanVoice(input, options) {
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     const spAfter = speech(after.levels);
-    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room), raw.frames / RATE) : null;
+    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room), raw.frames / RATE, { offset: lead / RATE }) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
     const result = {
       voiceoverfit: version,

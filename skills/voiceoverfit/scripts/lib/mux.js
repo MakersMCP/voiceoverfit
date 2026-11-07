@@ -8,10 +8,12 @@
 const path = require("node:path");
 const { RATE, ffmpeg, decodeAll } = require("./ffmpeg");
 
-// The video's own sound as stereo floats at 48 kHz, `seconds` long.
+// The video's own sound as stereo floats at 48 kHz on the video's
+// timeline, `seconds` long: silence before a sound that starts after the
+// picture, and after one that stops before it ends.
 async function videoSound(file, info, seconds) {
   if (!info.audio) return null;
-  const x = await decodeAll(file, { channels: 2 });
+  const x = await decodeAll(file, { channels: 2, timeline: true });
   const n = Math.round(seconds * RATE) * 2;
   if (x.length === n) return x;
   const out = new Float32Array(n);
@@ -59,10 +61,12 @@ function mixDown(voice, beds) {
 }
 
 // Puts `wav` under the picture of `video` as AAC in an MP4, exactly
-// `seconds` long. Returns how the picture went in: "copied" or the encoder.
+// `seconds` long, the sound padded with silence when it is shorter. The
+// sound starts where the video's timeline does. Returns how the picture went
+// in: "copied" or the encoder.
 async function mux(video, wav, out, { seconds }) {
   const common = ["-v", "error", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-t", seconds.toFixed(3)];
-  const sound = ["-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
+  const sound = ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   try {
     await ffmpeg([...common, "-c:v", "copy", ...sound]);
     return "copied";

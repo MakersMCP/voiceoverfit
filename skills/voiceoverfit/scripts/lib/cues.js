@@ -44,7 +44,10 @@ const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.ti
 
 // The cues as [{ n, time, end, label, note, text }], in time order, with
 // what else the source says: the video's length, frame rate and file.
-function readCues(value, { fps = null } = {}) {
+// Frames count at `fps`, else 30; with `ordered` off the order is not held
+// against them, for a first reading made before the frame rate is known.
+function readCues(value, { fps = null, ordered = true } = {}) {
+  const check = (c) => checked(c, ordered);
   if (isTimes(value)) {
     const items = String(value).split(",").map((s) => s.trim());
     const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: `${item}` }));
@@ -109,11 +112,11 @@ function readCues(value, { fps = null } = {}) {
   throw new Error(`${path.basename(file)} holds no cues; ${WHAT}`);
 }
 
-function check(c) {
+function checked(c, ordered = true) {
   const where = c.file ? path.basename(c.file) : "--cues";
   if (!c.cues.length) throw new Error(`${where} has no cues`);
   for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new Error(`${where}: cue ${cue.n} has no start time`);
-  for (let i = 1; i < c.cues.length; i++) {
+  for (let i = 1; ordered && i < c.cues.length; i++) {
     if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new Error(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
   }
   return { pages: [], length: null, fps: null, video: null, ...c };

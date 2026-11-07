@@ -248,8 +248,10 @@ function quietRuns(levels, room, { min = 0.25 } = {}) {
 
 // Mains hum: the averaged spectrum of the quiet stretches, searched for
 // peaks at whole multiples of 50 or 60 Hz that stand out from the bins
-// around them. Also gives the broadband noise floor without the hum.
-async function hum(file, map, runs, duration) {
+// around them. Also gives the broadband noise floor without the hum. Times
+// are the sound's own; `offset` is where the sound starts in the file (a
+// video's sound can start late), so the seeks land where they should.
+async function hum(file, map, runs, duration, { offset = 0 } = {}) {
   const picked = [];
   let total = 0;
   for (const r of runs) {
@@ -271,7 +273,7 @@ async function hum(file, map, runs, duration) {
   }
   const pieces = [];
   for (const p of picked) {
-    pieces.push(await decodeAll(file, { channels: 1, seek: p.from, length: p.to - p.from, filter: map.pan || "" }));
+    pieces.push(await decodeAll(file, { channels: 1, seek: p.from + offset, length: p.to - p.from, filter: map.pan || "" }));
   }
   const seconds = pieces.reduce((s, p) => s + p.length, 0) / RATE;
   const size = seconds >= 1.4 ? 32768 : seconds >= 0.7 ? 16384 : 8192;

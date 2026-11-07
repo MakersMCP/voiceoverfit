@@ -250,6 +250,43 @@ test("clean, fit and check each keep to a folder of their own, and another tool'
   assert.match(swapped.stdout, /Removed cues\.json, which an earlier run wrote/);
 });
 
+test("mistakes found once the files are read exit with 2, and the ones that can be told early come before any sound", () => {
+  const voice = take("early-take.wav");
+  const film = path.join(dir, "early.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const steps = path.join(dir, "early-steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "early.mp4", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }, { n: 3, start: 6, note: "Three." }, { n: 4, start: 9, note: "Four." }] }));
+  // The dry run names the folder after the video steps.json names, as the run does.
+  const dry = JSON.parse(run([voice, "--cues", steps, "--dry-run", "--json"]).stdout);
+  assert.match(dry.out, /voiceoverfit-early$/);
+  assert.ok(dry.inputs.some((i) => i.role === "video" && i.exists));
+  assert.ok(dry.writes.includes("mix.wav and mix.mp4"));
+  assert.ok(!JSON.parse(run([voice, "--cues", "0,3", "--dry-run", "--json"]).stdout).writes.some((w) => /mix/.test(w)));
+  for (const args of [[voice, "--cues", steps, "--length", "20", "--dry-run"], [voice, "--cues", steps, "--length", "20"]]) {
+    const r = run(args);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /when a video is given or named by the cues file; leave out --length/);
+  }
+  const far = run([voice, "--cues", "0,3,6,7200"]);
+  assert.equal(far.status, 2);
+  assert.match(far.stderr, /--cues reach 7200 s/);
+  const farFile = path.join(dir, "far.json");
+  fs.writeFileSync(farFile, JSON.stringify([0, 3, 6, 7200]));
+  const farJson = run([voice, "--cues", farFile, "--out", path.join(dir, "far")]);
+  assert.equal(farJson.status, 2);
+  assert.match(farJson.stderr, /Cue 4 is at 7200 s/);
+  assert.doesNotMatch(farJson.stderr, /Reading/);
+  const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js")]);
+  assert.equal(noMusicfit.status, 1);
+  assert.match(noMusicfit.stderr, /--musicfit .*musicfit\.js: no such file/);
+  assert.doesNotMatch(noMusicfit.stderr, /Reading/);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 1);
+  const noWords = run([voice, "--cues", "0,3,6,9", "--script", "A.\nB.\nC.\nD.", "--words", path.join(dir, "nope.json")]);
+  assert.equal(noWords.status, 1);
+  assert.match(noWords.stderr, /Cannot read .*nope\.json: no such file/);
+  assert.doesNotMatch(noWords.stderr, /Reading/);
+});
+
 test("a run stopped by a signal leaves no work folder and no ffmpeg behind", async () => {
   const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");

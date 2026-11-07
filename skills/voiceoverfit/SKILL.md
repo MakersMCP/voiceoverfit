@@ -18,7 +18,7 @@ node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme
 - The voice is one take, which is split at its pauses into the script's lines, or one file per line: several files in the order given, or a folder of them in name order (2 before 10).
 - `--cues` is easyscreenshotkit's steps.json (its step notes are the script unless you give one), launch-film's film.timeline.json, a JSON list of seconds, or seconds like `0,4.5,9`.
 - `--script script.md` has one line per cue. A line that starts with `[3]` goes on step 3 (or clip 3), so steps without narration can be skipped. Headings, comments and blank lines are not lines. Markdown emphasis, images, SSML tags and directions in square brackets like `[pause]` or `[laughs]` are taken out of a line, and a link keeps its text; other bracketed words like `[Save]` stay.
-- `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there.
+- `--video demo.mp4` also writes mix.wav and mix.mp4. The video steps.json or the timeline names is used when it is there, and voice.wav is then as long as it (`--length` is refused).
 - `--music track.mp3` runs musicfit on the track with `--voice voice.wav`: it fits the track to the video and ducks it under the voice. The video's own sound is then left out, unless `--video-sound duck`.
 - `--out` can be a folder that is there already: a run replaces only its own files, keeps everything else, and is refused before any work when the folder's `music/` holds files that are not musicfit's (with `--music`) or when an input would be written over.
 - `--lufs -14` for social video; the default -16 suits podcasts and most video.

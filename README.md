@@ -34,7 +34,7 @@ voiceoverfit-demo/
 - The cleaning is classic filtering, set from a reading of the take: a high-pass at 80 Hz, a notch on each line of 50 or 60 Hz hum, noise reduction learned from a quiet stretch of the take, de-essing when the esses are sharp, and gentle compression.
 - Loudness is measured with ffmpeg's EBU R128 meter and set with one gain; a true-peak limiter holds the peaks under -1 dBTP only when that gain would push them over.
 - The captions come from the script and where each line landed, so no speech recognition is needed. A line is broken into phrases where a sentence ends (after a period, colon and the like with a space after it, so 2.5, 10:30 and acme.example stay whole), each phrase gets the stretch of speech between the pauses that suit it, and each caption holds at most two lines of 42 characters. Markdown, SSML tags and directions in square brackets like `[pause]` or `[laughs]` are taken out of the words; other bracketed words like `[Save]` stay.
-- With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay. A picture an MP4 cannot hold, like ProRes, is encoded to H.264 instead.
+- With a video, the voice is mixed over the video's own sound, which dips 10 dB (`--duck`) under each line, and the mix goes under the picture, which is copied as it is: its frames, frame rate and rotation stay. The video's own sound keeps its place against the picture, also when it starts after the picture or stops before it ends. A picture an MP4 cannot hold, like ProRes, is encoded to H.264 instead.
 - With `--music`, the original track goes to [musicfit](https://github.com/EminBudak/musicfit) with `--voice voice.wav`, so the track is fitted to the video once and the ducking stays in musicfit. The video's own sound is then left out of the mix, unless `--video-sound duck`.
 
 `cues.json` has each line where it landed, in seconds and as frames at the video's frame rate:
@@ -135,7 +135,7 @@ npx voiceoverfit@latest check <voice> [options]
   --dry-run           check the arguments and say what would be done, reading no sound
 ```
 
-Times are seconds unless they end in `f`, which counts frames at `--fps`, or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong, also when that shows only once the files are read, like `--length` next to a video.
+Times are seconds unless they end in `f`, which counts frames at `--fps` (by default the video's rate), or are written as minutes like `1:05`. The voice can be any file ffmpeg reads, a video's sound included. The exit code is 0 when the run worked, 1 when it failed (or a check failed) and 2 when an argument is wrong, also when that shows only once the files are read, like `--length` next to a video.
 
 An output folder that is there already keeps what is not voiceoverfit's. A run replaces the files it writes, and removes a file an earlier run wrote there that it does not write again (the earlier run's `cues.json`, `clean.json` or `check.json` lists them); the summary names any it replaced or removed. `music/` only ever loses musicfit's own files. A run is refused before any work when it would write over one of its inputs, replace another tool's report, put musicfit's files into a `music/` folder that holds other files, or mix a check with a fit in one folder.
 

@@ -26,7 +26,10 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   const sp = speech(map.levels);
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
   const runs = silent ? [] : quietRuns(map.levels, sp.room);
-  const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration);
+  // A video's sound can start after its picture: the reading is in the
+  // sound's own time, and a seek into the file adds where it starts.
+  const offset = info.video && info.audio.offset > 0 ? info.audio.offset : 0;
+  const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration, { offset });
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   // The room tone without the hum: measured in the pauses when there are
@@ -49,6 +52,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
     roomKnown,
     silent,
     duration: s.duration,
+    offset,
   };
 }
 
@@ -162,8 +166,11 @@ async function delayOf(st) {
 // after it: the denoiser learns the room from it, and when there is hum it
 // ends a whole number of hum cycles from the take's start, so the narrow
 // notches, which ring when a hum starts or a voice stops suddenly, have
-// settled and meet the take's first sample in the same phase.
+// settled and meet the take's first sample in the same phase. The seeks
+// add where the sound starts in the file, since the take's times are the
+// sound's own.
 async function run(a, st, { file = null } = {}) {
+  const at = (t) => (t + (a.offset || 0)).toFixed(4);
   const delay = await delayOf(st);
   const total = a.scan.samples;
   const pre = front(st);
@@ -182,22 +189,22 @@ async function run(a, st, { file = null } = {}) {
   const same = sample && preroll && sample.from < preroll.to && sample.to > preroll.from;
   if (sample && !same) {
     const n = Math.round((sample.to - sample.from) * RATE);
-    args.push("-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[q]`);
+    args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
     learn = { from: Math.min(0.1, (n - HOP) / RATE / 2), to: (n - HOP) / RATE };
     lead += n;
   }
   if (preroll && preroll.to - preroll.from >= 0.2) {
     const n = Math.round((preroll.to - preroll.from) * RATE);
-    args.push("-ss", preroll.from.toFixed(4), "-t", (preroll.to - preroll.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[p]`);
+    args.push("-ss", at(preroll.from), "-t", (preroll.to - preroll.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[p]`);
     // The same stretch teaches the denoiser, once the notches have settled.
     if (same) learn = { from: lead / RATE + Math.min(0.15, (n - HOP) / RATE / 2), to: (lead + n - HOP) / RATE };
     lead += n;
   } else if (same) {
     const n = Math.round((sample.to - sample.from) * RATE);
-    args.push("-ss", sample.from.toFixed(4), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
-    parts.push(`[${input++}:a:0]${pre},atrim=end_sample=${n}[q]`);
+    args.push("-ss", at(sample.from), "-t", (sample.to - sample.from + 0.5).toFixed(4), "-i", a.file);
+    parts.push(`[${input++}:a:0]${pre},apad=whole_len=${n},atrim=end_sample=${n}[q]`);
     learn = { from: 0, to: (n - HOP) / RATE };
     lead += n;
   }

@@ -166,3 +166,26 @@ test("a take with no pause to learn the room from is not denoised, and says so",
   assert.equal(c.room.before, null);
   assert.match(c.notes.join(" "), /no pause in the take is long enough to learn its sound from/);
 });
+
+test("a video whose sound starts late is cleaned in step with its picture, and clean.mp4 is as long as the picture", () => {
+  const voice = take("late-video-voice.wav", { seconds: 6, spans: [[0.5, 2.5], [3.5, 5.5]], noise: 0.003 });
+  const picture = path.join(dir, "late-video-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const film = path.join(dir, "late-video.mp4");
+  ffmpeg(["-i", picture, "-itsoffset", "1", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", film]);
+  const out = path.join(dir, "clean-late-video");
+  const r = run(["clean", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const after = probe(path.join(out, "clean.mp4"));
+  assert.ok(Math.abs(after.duration - 9) < 0.05, `clean.mp4 is ${after.duration} s`);
+  const frames = Number(require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path.join(out, "clean.mp4")], { encoding: "utf8" }).stdout.trim());
+  assert.equal(frames, 225);
+  // The first word: 0.5 s into the sound, 1.5 s into the picture.
+  const b = decode(path.join(out, "clean.mp4"));
+  let first = -1;
+  for (let k = 0; k * 480 < b.length && first < 0; k++) if (rms(b, k * 0.01, k * 0.01 + 0.01) > -40) first = k * 0.01;
+  assert.ok(Math.abs(first - 1.5) < 0.06, `the voice starts at ${first} s`);
+  // About a second: the AAC encoder's priming moves where the sound starts by a few hundredths.
+  assert.match(read(path.join(out, "clean.json")).notes.join(" "), /The sound starts (0\.9\d|1(\.0\d)?) s after the picture/);
+});
+

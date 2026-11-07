@@ -204,10 +204,10 @@ test("word times split a take whose lines run together, and a cue past the video
   const film = path.join(dir, "short.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
   const withLength = run([file, "--cues", "0,2", "--video", film, "--length", "5", "--out", path.join(dir, "fit-length")]);
-  assert.equal(withLength.status, 1);
-  assert.match(withLength.stderr, /as long as short\.mp4 \(3 s\) when a video is given; leave out --length/);
+  assert.equal(withLength.status, 2);
+  assert.match(withLength.stderr, /as long as short\.mp4 \(3 s\) when a video is given or named by the cues file; leave out --length/);
   const past = run([file, "--cues", "0,4", "--video", film, "--out", path.join(dir, "fit-past")]);
-  assert.equal(past.status, 1);
+  assert.equal(past.status, 2);
   assert.match(past.stderr, /Cue 2 starts at 4 s, past the end of the video \(3 s\)/);
 });
 
@@ -237,4 +237,61 @@ test("lines whose steps start together share that moment, and a variable frame r
   assert.equal(c.fps, 30);
   assert.match(c.warnings.join(" "), /changes its frame rate as it plays/);
   assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - probe(vfr).duration) < 0.05);
+});
+
+test("frames count at the video's rate, or the steps', in --hit, --length and a cues file as when typed", () => {
+  const voice = take("frames-take.wav", { seconds: 8, spans: SPANS });
+  const film = path.join(dir, "film25.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const list = path.join(dir, "frames.json");
+  fs.writeFileSync(list, JSON.stringify(["0f", "75f", "150f"]));
+  const track = path.join(dir, "frames-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const fromFile = run([voice, "--cues", list, "--video", film, "--music", track, "--hit", "250f", "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "fit-frames-file")]);
+  assert.equal(fromFile.status, 0, fromFile.stderr);
+  const typed = run([voice, "--cues", "0f,75f,150f", "--video", film, "--out", path.join(dir, "fit-frames-typed")]);
+  assert.equal(typed.status, 0, typed.stderr);
+  for (const name of ["fit-frames-file", "fit-frames-typed"]) {
+    const c = read(path.join(dir, name, "cues.json"));
+    assert.equal(c.fps, 25);
+    assert.deepEqual(c.lines.map((l) => [l.cueTime, l.cueFrame]), [[0, 0], [3, 75], [6, 150]], name);
+  }
+  const args = JSON.parse(fs.readFileSync(path.join(dir, "fit-frames-file", "music", "FIT.md"), "utf8").split("\n")[1]);
+  assert.equal(args[args.indexOf("--hit") + 1], "10.000");
+  // No video: the steps' rate.
+  const steps = path.join(dir, "steps25.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "none.mp4", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 4, note: "Drag it to done." }, { n: 3, start: 8, note: "That is the whole loop." }] }));
+  const long = run([voice, "--cues", steps, "--length", "500f", "--out", path.join(dir, "fit-frames-steps")]);
+  assert.equal(long.status, 0, long.stderr);
+  const cs = read(path.join(dir, "fit-frames-steps", "cues.json"));
+  assert.deepEqual([cs.fps, cs.length, cs.frames], [25, 20, 500]);
+});
+
+test("a video whose sound starts late and stops early keeps its own sound in step under the voice", () => {
+  // A click 1 s into a 6 s sound that starts 1 s into a 10 s picture.
+  const sound = path.join(dir, "late-sound.wav");
+  ffmpeg(["-f", "lavfi", "-i", "aevalsrc='0.5*between(t\\,1\\,1.02)*sin(2*PI*1000*t)':s=48000:d=6", sound]);
+  const picture = path.join(dir, "late-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const film = path.join(dir, "late.mp4");
+  ffmpeg(["-i", picture, "-itsoffset", "1", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", film]);
+  const voice = take("late-voice.wav", { seconds: 2, spans: [[0.2, 1.6]] });
+  const out = path.join(dir, "fit-late");
+  const r = run([voice, "--cues", "6", "--video", film, "--duck", "0", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const m = decode(path.join(out, "mix.mp4"));
+  let loudest = 0;
+  for (let i = 0; i < Math.round(5 * 48000); i++) if (Math.abs(m[i]) > Math.abs(m[loudest])) loudest = i;
+  assert.ok(Math.abs(loudest / 48000 - 2.01) < 0.05, `the click is at ${loudest / 48000} s`);
+  assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - 10) < 0.05);
+});
+
+test("line files that hold more than 30 minutes between them are refused before any is cleaned", () => {
+  const folder = path.join(dir, "long-lines");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const n of [1, 2]) ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "960", "-c:a", "pcm_u8", path.join(folder, `${n}.wav`)]);
+  const r = run([folder, "--cues", "0,900", "--out", path.join(dir, "fit-long-lines")]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /The 2 line files hold 32 minutes of sound; voiceoverfit places up to 30 minutes of voice/);
+  assert.doesNotMatch(r.stderr, /Line 1/);
 });

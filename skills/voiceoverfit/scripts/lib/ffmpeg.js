@@ -11,6 +11,10 @@ const { spawn } = require("node:child_process");
 const { track } = require("./children");
 
 const RATE = 48000;
+// A video's sound read on the video's own timeline: silence where the sound
+// starts after the picture, or has a gap, so that a second into the sound is
+// a second into the picture.
+const TIMELINE = "aresample=async=1:first_pts=0";
 const HOW = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
 
 function ffmpegPath() {
@@ -114,13 +118,15 @@ function readError(file, said) {
 }
 
 // What a file holds: its length, its first sound stream and its first
-// picture stream (with the frame rate and any rotation).
+// picture stream (with the frame rate and any rotation). The times are on
+// the file's own timeline, where 0 is the earliest start of any stream: a
+// video's sound can start after its picture, and stop before it ends.
 async function probe(file) {
   if (!fs.existsSync(file)) throw new Error(`Cannot read ${file}: no such file`);
   if (fs.statSync(file).isDirectory()) throw new Error(`${file} is a folder, not a file`);
   let raw;
   try {
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_disposition=attached_pic", "-of", "json", file], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
@@ -139,12 +145,28 @@ async function probe(file) {
   };
   const rotation = video && Array.isArray(video.side_data_list) ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) || 0 : 0;
   const duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
+  const zero = Number(format.start_time) || 0;
+  const offset = (s) => (s && Number.isFinite(Number(s.start_time)) ? Math.max(0, Number(s.start_time) - zero) : 0);
+  // Where a video's sound starts: its first decoded frame, which is where
+  // a decode's first sample is once any priming the file marks is skipped.
+  let soundAt = offset(audio);
+  if (audio && video && !(video.disposition && video.disposition.attached_pic)) {
+    try {
+      const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-read_intervals", "%+#1", "-show_frames", "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "json", file]);
+      const f = (JSON.parse(stdout.toString("utf8") || "{}").frames || [])[0] || {};
+      const t = Number(f.pts_time !== undefined ? f.pts_time : f.best_effort_timestamp_time);
+      if (Number.isFinite(t)) soundAt = Math.max(0, t - zero);
+    } catch {
+      // The stream's start time stands.
+    }
+  }
+  const videoSeconds = video && Number(video.duration) > 0 ? Number(video.duration) : null;
   return {
     file,
     duration,
     format: format.format_name || "",
     audio: audio
-      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: Number(audio.duration) || duration }
+      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: Number(audio.duration) || duration, offset: soundAt }
       : null,
     video: video
       ? {
@@ -155,7 +177,10 @@ async function probe(file) {
           baseFps: ratio(video.r_frame_rate),
           frames: Number(video.nb_frames) || 0,
           rotation,
-          duration: Number(video.duration) || duration,
+          duration: videoSeconds || duration,
+          offset: offset(video),
+          // Where the picture ends on the file's timeline.
+          end: videoSeconds ? Math.min(duration || Infinity, offset(video) + videoSeconds) : duration,
         }
       : null,
   };
@@ -180,13 +205,16 @@ function floatReader(channels, onFrames) {
 
 // Decodes the first sound stream of any file ffmpeg reads into interleaved
 // floats at `rate`, chunk by chunk. `filter` is an audio filter chain run on
-// the way; `seek` and `length` (seconds) read a stretch of it.
-async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, onChunk }) {
+// the way; `seek` and `length` (seconds) read a stretch of it. With
+// `timeline` (for a video) the sound is read on the file's timeline, so its
+// times and the seeks agree with the picture's.
+async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, timeline = false, onChunk }) {
   const args = ["-v", "error"];
   if (seek !== null) args.push("-ss", String(seek));
   if (length !== null) args.push("-t", String(length));
   args.push("-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn");
-  if (filter) args.push("-af", filter);
+  const chain = [timeline ? TIMELINE : "", filter].filter(Boolean).join(",");
+  if (chain) args.push("-af", chain);
   args.push("-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
   try {
     await ffmpeg(args, { onData: floatReader(channels, onChunk) });
@@ -219,10 +247,11 @@ async function decodeAll(file, options = {}) {
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
 // raw interleaved floats (in memory or a raw file) or a media file. Mono is
 // measured as it sounds from two speakers when `dualMono` is set.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "" } = {}) {
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false } = {}) {
   const raw = typeof source !== "string" || source.endsWith(".f32");
   const input = raw ? ["-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0"] : ["-i", source];
-  const filter = `${before ? `${before},` : ""}ebur128=peak=true+sample:framelog=quiet${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
+  const head = [!raw && timeline ? TIMELINE : "", before].filter(Boolean).join(",");
+  const filter = `${head ? `${head},` : ""}ebur128=peak=true+sample:framelog=quiet${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
   const { stderr } = await ffmpeg(["-v", "info", "-nostats", ...input, "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { input: raw && typeof source !== "string" ? source : null });
   const summary = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
   const read = (re) => {
@@ -250,4 +279,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, TIMELINE, HOW, ffmpeg, ffmpegPath, ffprobePath, probe, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
