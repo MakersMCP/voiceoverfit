@@ -31,7 +31,7 @@ test("hum and room noise come out, the loudness is set and the peaks stay under 
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(md, /Notched out the 60 Hz hum/);
   assert.match(md, /What classic filters cannot remove/);
-  assert.doesNotMatch(md, /—|–/, "no dashes in the report");
+  assert.doesNotMatch(md, /\u2014|\u2013/, "no dashes in the report");
 });
 
 test("long pauses are cut to --max-pause, and the silence at the ends to a moment", () => {

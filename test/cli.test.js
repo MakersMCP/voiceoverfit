@@ -72,6 +72,8 @@ test("times in seconds, frames and minutes, and options in both spellings", () =
   assert.equal(parse(["a.wav", "--cues", "0"]).lufs, -16);
   assert.equal(parse(["check", "a.wav"]).lufs, undefined);
   assert.deepEqual(parse(["clean", "a.wav", "--skip", "Hum,deess"]).skip, ["hum", "deess"]);
+  // makersmcp passes the musicfit it has with every call, music or not.
+  assert.equal(parse(["a.wav", "--cues", "0", "--musicfit", "/opt/musicfit/scripts/musicfit.js"]).musicfit, "/opt/musicfit/scripts/musicfit.js");
 });
 
 test("a dry run reads nothing, takes every number at its bounds, and lists what is missing", () => {

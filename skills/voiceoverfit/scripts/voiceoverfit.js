@@ -28,9 +28,10 @@ With a video it also writes mix.wav and mix.mp4.
                       cues file names); writes mix.wav and mix.mp4
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
-  --musicfit <cmd>    the musicfit to run: a command, or the path of its
-                      scripts/musicfit.js (default: VOICEOVERFIT_MUSICFIT,
-                      musicfit on PATH, else npx musicfit@latest)
+  --musicfit <cmd>    the musicfit to run for --music: a command, or the
+                      path of its scripts/musicfit.js (default:
+                      VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
+                      musicfit@latest)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is (default: the video's length,
                       else the end of the last line), e.g. 30, 900f, 1:05
@@ -187,7 +188,6 @@ function parse(argv) {
       if (raw.music === undefined) throw new Error("--hit places the music's drop; give the music with --music");
       options.hit = parseTime("--hit", raw.hit, fps);
     }
-    if (raw.musicfit !== undefined && raw.music === undefined) throw new Error("--musicfit runs musicfit for the music; give the music with --music");
     if (options.length !== undefined && options.hit !== undefined && options.hit > options.length - 0.5) throw new Error("--hit has to leave at least half a second before --length");
     options.lead = raw.lead !== undefined ? number("--lead", raw.lead, 0, 2, " seconds") : 0.2;
     options.gap = raw.gap !== undefined ? number("--gap", raw.gap, 0, 2, " seconds") : 0.3;
