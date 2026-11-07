@@ -31,6 +31,7 @@ with music, mix.wav and music/.
                       cues file names); writes mix.wav and mix.mp4
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
+                      (needs ffmpeg 6 or newer)
   --musicfit <cmd>    the musicfit to run for --music: a command, or the
                       path of its scripts/musicfit.js (default:
                       VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
@@ -107,8 +108,8 @@ exits with 1 when a check fails:
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05. Any file ffmpeg reads works, a video's
-sound included. Needs Node 22 or newer and ffmpeg 4.4 or newer; set
-FFMPEG_PATH to pick it. Exits with 1 when the run fails or a check fails,
+sound included. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or
+newer with --music); set FFMPEG_PATH to pick it. Exits with 1 when the run fails or a check fails,
 and with 2 when an argument is wrong: a file that is not there, an --out
 it cannot write to, or one that does not suit the run, like --length next
 to a video.`;
@@ -280,8 +281,9 @@ async function dryRun(o) {
     add("music", o.music);
     add("words", o.words);
     if (o.music) {
-      const { commands } = require("./lib/musicfit");
+      const { commands, musicfitRuns } = require("./lib/musicfit");
       commands(o.musicfit);
+      await musicfitRuns();
     }
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;

@@ -465,4 +465,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

@@ -536,12 +536,18 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   assert.equal(r.status, 1);
   assert.match(r.stderr, /refusing-ffprobe \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
   assert.doesNotMatch(r.stderr, /damaged/);
-  // musicfit failing on such an ffmpeg is told why it may have.
+  // musicfit cannot run on such an ffmpeg: --music is refused before any
+  // sound is read, in the run and the dry run.
   const track = path.join(dir, "old-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "old-music")], { env: { ...env, FAKE_MUSICFIT_FAIL: "1" } });
-  assert.equal(music.status, 1);
-  assert.match(music.stderr, /musicfit failed: the track is too quiet to fit\. musicfit asks ffmpeg's loudness meter for framelog=quiet, which this ffmpeg does not have/);
+  const refusedMusic = /--music runs musicfit, and musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer/;
+  for (const extra of [[], ["--dry-run"]]) {
+    const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, ...extra, "--out", path.join(dir, "old-music")], { env });
+    assert.equal(music.status, 2, music.stderr);
+    assert.match(music.stderr, refusedMusic);
+    assert.doesNotMatch(music.stderr, /Reading|Placing|Loudness/);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "old-music")));
 });
 
 test("mistakes that need no sound to find exit with 2, and the dry run finds them as the run does", () => {

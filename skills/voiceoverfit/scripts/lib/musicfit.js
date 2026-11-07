@@ -125,15 +125,31 @@ function signalOf(code, signal) {
 }
 
 // Whether the ffmpeg in use has framelog=quiet for its loudness meter,
-// which musicfit 0.1 asks for and ffmpeg 4.4 does not have.
+// which musicfit 0.1 asks for: FFmpeg added it in 6.0, so 4.4 (Ubuntu
+// 22.04's) and 5 (Debian 12's) have none.
+const quiet = new Map();
 async function meterTakesQuiet() {
-  try {
-    const { ffmpeg } = require("./ffmpeg");
-    const { stdout } = await ffmpeg(["-h", "filter=ebur128"]);
-    return /^\s*quiet\s/m.test(stdout.toString("utf8"));
-  } catch {
-    return true;
+  const { ffmpeg, ffmpegPath } = require("./ffmpeg");
+  const program = ffmpegPath();
+  if (!quiet.has(program)) {
+    try {
+      const { stdout } = await ffmpeg(["-h", "filter=ebur128"]);
+      quiet.set(program, /^\s*quiet\s/m.test(stdout.toString("utf8")));
+    } catch {
+      return true;
+    }
   }
+  return quiet.get(program);
+}
+
+const QUIET = "musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6.0 (4.4 and 5 have none)";
+
+// Refused before any work when the ffmpeg in use cannot run musicfit.
+async function musicfitRuns() {
+  if (await meterTakesQuiet()) return;
+  const { ffmpegPath, versionOf } = require("./ffmpeg");
+  const version = versionOf(ffmpegPath());
+  throw new ArgumentError(`--music runs musicfit, and ${QUIET}: this ffmpeg${version ? ` (${version})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it), or leave it out and put the music under the video afterwards.`);
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
@@ -141,7 +157,7 @@ async function runMusicfit(track, options) {
   try {
     return await fitMusic(track, options);
   } catch (err) {
-    if (err.musicfit && !(await meterTakesQuiet())) err.message += `. musicfit asks ffmpeg's loudness meter for framelog=quiet, which this ffmpeg does not have (ffmpeg 4.4 has none), so --music needs a newer ffmpeg for now.`;
+    if (err.musicfit && !(await meterTakesQuiet())) err.message += `. ${QUIET[0].toUpperCase()}${QUIET.slice(1)}, so --music needs ffmpeg 6 or newer for now.`;
     throw err;
   }
 }
@@ -200,4 +216,4 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
   return { dir, cues, command: describe(cmd) };
 }
 
-module.exports = { runMusicfit, commands, describe, scriptBehind };
+module.exports = { runMusicfit, musicfitRuns, commands, describe, scriptBehind };

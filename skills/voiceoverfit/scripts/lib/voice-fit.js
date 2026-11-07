@@ -21,7 +21,7 @@ const { normalize } = require("./level");
 const { Raw } = require("./raw");
 const { speech, hum } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
-const { runMusicfit, commands } = require("./musicfit");
+const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -92,7 +92,10 @@ async function planFit(inputs, options) {
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
   if (options.music && !fs.existsSync(options.music)) throw new ArgumentError(`Cannot read ${options.music}: no such file`);
-  if (options.music) commands(options.musicfit);
+  if (options.music) {
+    commands(options.musicfit);
+    await musicfitRuns();
+  }
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
   // frames count at. This first reading is made before that rate is known.
