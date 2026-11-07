@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { dir, MUSIC, run, take, ffmpeg, read } = require("./helpers");
+const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
 
 test("a clean voice at the asked loudness passes, and a check that fails exits with 1 and still writes its report", () => {
   const file = take("check-clean.wav");
@@ -151,9 +152,10 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     assert.match(md, /It is a fit's mix \(the fit's cues\.json is next to it\)/);
     assert.match(md, /Run the fit again with `--lufs -14`/);
     assert.doesNotMatch(md, /voiceoverfit clean/, "no cleaning of a mix: the music is not noise");
-    // The fit's other files are named through the folder the mix was given in.
-    assert.ok(md.includes(`\`voiceoverfit check ${path.join(folder, "voice.wav")}\` checks the voice alone`), md);
-    if (folder === withSound) assert.ok(md.includes(`\`npx launch-film@latest check ${path.join(folder, "mix.mp4")}\` the finished video's sound and picture`), md);
+    // The fit's other files are named through the folder the mix was given
+    // in, quoted as a shell needs them (the folder may have a space in it).
+    assert.ok(md.includes(`\`voiceoverfit check ${shellArg(path.join(folder, "voice.wav"))}\` checks the voice alone`), md);
+    if (folder === withSound) assert.ok(md.includes(`\`npx launch-film@latest check ${shellArg(path.join(folder, "mix.mp4"))}\` the finished video's sound and picture`), md);
     else assert.doesNotMatch(md, /npx launch-film@latest check/);
   }
   // Given from where the check runs, the commands run there as typed.
@@ -172,7 +174,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   run(["check", path.join(away, "final.mp4"), "--lufs", "-14", "--out", path.join(dir, "checked-away")]);
   const awayMd = fs.readFileSync(path.join(dir, "checked-away", "CHECK.md"), "utf8");
   assert.match(awayMd, /It is a fit's mix \(the mark voiceoverfit wrote on the file says so\)/);
-  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${path.join(away, "final.mp4")}\` measures the finished video's sound and picture.`), awayMd);
+  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture.`), awayMd);
   assert.doesNotMatch(awayMd, /voiceoverfit check /);
 });
 
@@ -280,8 +282,10 @@ test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next che
   const loudMd = fs.readFileSync(path.join(dir, "check-marked-loud", "CHECK.md"), "utf8");
   const fix = /or `(voiceoverfit clean [^`]+)`, which changes only its level and keeps its timing/.exec(loudMd);
   assert.ok(fix, loudMd);
-  assert.equal(fix[1], `voiceoverfit clean ${path.join(fit, "voice.wav")} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -12`);
-  const leveled = run([...fix[1].split(" ").slice(1), "--out", path.join(dir, "marked-leveled")]);
+  assert.equal(fix[1], `voiceoverfit clean ${shellArg(path.join(fit, "voice.wav"))} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -12`);
+  // Typed as written: a name in double quotes is one word.
+  const typed = fix[1].match(/"[^"]*"|\S+/g).slice(1).map((w) => w.replace(/^"|"$/g, ""));
+  const leveled = run([...typed, "--out", path.join(dir, "marked-leveled")]);
   assert.equal(leveled.status, 0, leveled.stderr);
   const lc = read(path.join(dir, "marked-leveled", "clean.json"));
   assert.deepEqual(lc.steps.filter((x) => !/^Set the loudness/.test(x)), []);
