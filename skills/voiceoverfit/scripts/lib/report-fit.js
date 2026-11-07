@@ -57,6 +57,10 @@ function shortOf(c) {
   return out;
 }
 
+// The script and the cues as VOICE.md names them: a file by its name, and
+// what was given as text, as that.
+const scriptName = (c) => (c.source.script === "--script" ? "the script given as text" : c.source.script);
+
 function fitMarkdown(c) {
   const lines = [];
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
@@ -81,7 +85,7 @@ function fitMarkdown(c) {
       intro.push(why || "The video's own sound was left out (--video-sound drop).");
     }
   }
-  if (c.captions) intro.push(`The captions, from ${c.source.script}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
+  if (c.captions) intro.push(`The captions, from ${scriptName(c)}, are in \`captions.srt\` and \`captions.vtt\` (${plural(c.captions.count, "caption", "captions")}), and \`phrases.json\` has each phrase's time.`);
   else intro.push(NO_CAPTIONS);
   lines.push(intro.join(" "), "");
   for (const short of shortOf(c)) lines.push(`${short}.`, "");
@@ -112,7 +116,8 @@ function fitMarkdown(c) {
   else if (c.source.split === "one line") steps.push(`Took ${voice[0]} as one line.`);
   else steps.push(`Split ${voice[0]} into ${plural(c.lines.length, "line", "lines")} ${c.source.split === "words" ? "by its word times" : c.source.split === "pauses" ? "at its longest pauses" : "at the pauses that best match the script's lines"}.`);
   const by = { notes: "the steps they were written for", "cue texts": "the cues they were written for", tags: "the [n] each line starts with", "the steps with notes": "the steps that have notes", "the steps": "the steps (a step that starts with the one before it counts as one)", "the pages": "the pages the demo shows", moments: "the steps (a step that starts with the one before it counts as one)", cues: `the ${unit}s` }[c.source.lines] || c.source.lines;
-  steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${c.source.script}` : ""} to ${by} in ${c.source.cues}.`);
+  const given = c.source.cues === "--cues";
+  steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${scriptName(c)}` : ""} to ${by}${given ? (by === "the cues" ? " given" : " in the cues given") : ` in ${c.source.cues}`}.`);
   if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
   // --max-speed 1 plays no line faster, and --skip pauses tightens none.

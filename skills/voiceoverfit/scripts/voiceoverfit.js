@@ -15,10 +15,10 @@ the script's lines, or one file per line (several files, or a folder of
 them in name order). Each line is cleaned, placed on its step or scene so
 it ends before the next one, tightened at its pauses or sped up a little
 when it is too long, and the voice is written on the video's timeline as
-voice.wav, with captions.srt, captions.vtt and phrases.json from the
-script, cues.json (where each line landed, in seconds and frames),
-wave.png and VOICE.md. With a video it also writes mix.wav and mix.mp4;
-with music, mix.wav and music/.
+voice.wav, with cues.json (where each line landed, in seconds and
+frames), wave.png and VOICE.md, and with a script or step notes
+captions.srt, captions.vtt and phrases.json. With a video it also writes
+mix.wav and mix.mp4; with music, mix.wav and music/.
 
   --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
                       launch-film's film.timeline.json, an earlier fit's
@@ -412,11 +412,13 @@ function fitSummary({ dir, result: c, folder }) {
   const of = Array.isArray(v) ? `of ${v.length === 1 ? v[0] : `${v.length} line files`}` : `from ${v}/`;
   const on = c.source.cues === "--cues" ? "the cues given" : c.source.cues;
   const lines = [`Placed ${c.lines.length} ${c.lines.length === 1 ? "line" : "lines"} ${of} on ${on} in ${dir} (${sec(c.length)}, ${c.fps} fps)`];
+  // Each line's cue by the cues' own word, as VOICE.md's table has it.
+  const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
   for (const l of c.lines) {
     const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
     // A line the one before pushed past its cue starts late, fitting or not.
     const late = l.pushed > 0.005 ? `, starts ${sec(l.pushed)} late` : "";
-    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  cue ${l.cue}  ${how}${late}`);
+    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  ${unit} ${l.cue}  ${how}${late}`);
   }
   // Labels as wide as the widest, Captions, and a space.
   const at = row(9);

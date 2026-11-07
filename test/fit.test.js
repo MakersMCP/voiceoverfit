@@ -1082,3 +1082,25 @@ test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summa
   const c = run(["check", left, "--out", path.join(dir, "check-summary-left")]);
   assert.match(c.stdout, /warn  channels: Only the left channel carries the voice \(the right one is \d+ dB quieter\) \(asked for the voice on both channels\)\n/);
 });
+
+test("VOICE.md names a script and cues given as text as that, the summary gives each line's cue by the cues' own word", () => {
+  const voice = take("words-take.wav", { seconds: 8, spans: SPANS });
+  const film = path.join(dir, "words-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const out = path.join(dir, "fit-words");
+  const r = run([voice, "--cues", "0,3.5,6.5", "--script", SCRIPT, "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /The captions, from the script given as text, are in/);
+  assert.match(md, /\d\. Matched the lines of the script given as text to the cues given\./);
+  assert.doesNotMatch(md, /from --script|of --script|in --cues/);
+  assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
+  // On steps, each line is on its step.
+  const site = path.join(dir, "easyscreenshotkit-demo-words.test");
+  fs.mkdirSync(site, { recursive: true });
+  fs.writeFileSync(path.join(site, "steps.json"), JSON.stringify({ kind: "demo", video: { file: "demo.mp4", fps: 25, duration: 9 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 3.5, note: "Drag it to done." }, { n: 3, start: 6.5, note: "That is the whole loop." }] }));
+  const s = run([voice, "--cues", path.join(site, "steps.json"), "--out", path.join(dir, "fit-words-steps")]);
+  assert.equal(s.status, 0, s.stderr);
+  assert.match(s.stdout, /\n {3}2 .* step 2 {2}/);
+  assert.doesNotMatch(s.stdout, / cue \d+ {2}/);
+});

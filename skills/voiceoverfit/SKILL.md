@@ -13,7 +13,7 @@ A voiceover rarely lands where the video needs it. Text-to-speech reads a line f
 node <skill>/scripts/voiceoverfit.js take.wav --cues easyscreenshotkit-demo-acme.com/steps.json --out audio/vo
 ```
 
-`<skill>` is this skill's folder. The script needs Node 22 or newer and ffmpeg 4.4 or newer on the machine (6 or newer with `--music` and musicfit 0.1.2 or older), and no API key. It installs nothing, unless `--music` has to fetch musicfit through npx. A run takes a few seconds.
+`<skill>` is this skill's folder. The script needs Node 22 or newer and ffmpeg 4.4 or newer on the machine (6 or newer with `--music` and musicfit 0.1.2 or older), and no API key. It installs nothing, unless `--music` has to fetch musicfit through npx. A run takes a few seconds for a short take, and minutes for a long one.
 
 - The voice is one take, which is split at its pauses into the script's lines, or one file per line: several files in the order given, or a folder of them in name order (2 before 10).
 - `--cues` is easyscreenshotkit's steps.json (its step notes are the script unless you give one), launch-film's film.timeline.json, an earlier fit's cues.json (to place a new take on the same cues, with that fit's words; `--out` may be that fit's own folder, and the new fit replaces it there), a JSON list of seconds, or seconds like `0,4.5,9`.
