@@ -196,7 +196,7 @@ async function probe(file) {
     return a > 0 && b > 0 ? a / b : 0;
   };
   const rotation = video && Array.isArray(video.side_data_list) ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) || 0 : 0;
-  const duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
+  let duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
   const zero = Number(format.start_time) || 0;
   const offset = (s) => (s && Number.isFinite(Number(s.start_time)) ? Math.max(0, Number(s.start_time) - zero) : 0);
   // Where a video's sound starts: its first decoded frame, which is where
@@ -221,7 +221,19 @@ async function probe(file) {
     const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(String((s.tags && (s.tags.DURATION || s.tags.duration)) || "").trim());
     return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   };
-  const videoSeconds = own(video);
+  // A file written as it records (a browser's WebM screen recording, say)
+  // states no length at all: each stream's end then comes from its last
+  // packet, and the picture's frames are counted on the way.
+  const ends = {};
+  if (!(Number(format.duration) > 0)) {
+    for (const [key, s] of [["video", video], ["audio", audio]]) {
+      if (s && !own(s)) ends[key] = await packetEnd(file, s.index, zero);
+    }
+    duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
+  }
+  const fromPackets = (key, s) => (ends[key] && ends[key].end !== null ? Math.max(0, ends[key].end - offset(s)) : null);
+  const videoSeconds = own(video) || fromPackets("video", video);
+  const audioSeconds = own(audio) || fromPackets("audio", audio);
   const tags = format.tags || {};
   return {
     file,
@@ -231,7 +243,7 @@ async function probe(file) {
     // What a voiceoverfit run wrote on the file: where it sits (see MARK).
     comment: typeof (tags.comment || tags.COMMENT) === "string" ? tags.comment || tags.COMMENT : "",
     audio: audio
-      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: own(audio) || duration, offset: soundAt }
+      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: audioSeconds || duration, offset: soundAt }
       : null,
     video: video
       ? {
@@ -240,7 +252,7 @@ async function probe(file) {
           height: Number(video.height) || 0,
           fps: ratio(video.avg_frame_rate) || ratio(video.r_frame_rate),
           baseFps: ratio(video.r_frame_rate),
-          frames: Number(video.nb_frames) || 0,
+          frames: Number(video.nb_frames) || (ends.video ? ends.video.count : 0),
           rotation,
           duration: videoSeconds || duration,
           offset: offset(video),
@@ -249,6 +261,22 @@ async function probe(file) {
         }
       : null,
   };
+}
+
+// Where a stream's last packet ends on the file's timeline (0 is the
+// earliest start, `zero` on the file's own clock), and how many packets it
+// has: for a file that states no length.
+async function packetEnd(file, index, zero) {
+  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  let end = null;
+  let count = 0;
+  for (const line of stdout.toString("utf8").split("\n")) {
+    const [at, length] = line.split(",").map(Number);
+    if (!Number.isFinite(at)) continue;
+    count++;
+    end = Math.max(end === null ? -Infinity : end, at - zero + (Number.isFinite(length) ? length : 0));
+  }
+  return { end, count };
 }
 
 // Where a video's file has no sound on its timeline: before its sound

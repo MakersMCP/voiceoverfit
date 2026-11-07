@@ -610,3 +610,32 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
   assert.doesNotMatch(await said, /musicfit failed: Reading the track/);
   assert.ok(!fs.existsSync(alone));
 });
+
+test("a WebM written as it records, which states no length anywhere, is taken for as long as its packets run, in a fit and in clean", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("rec-take.wav", { seconds: 12, noise: 0.003 });
+  // Written to a pipe, as a browser's MediaRecorder writes it: no duration in
+  // the header and no DURATION tags.
+  const made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=12", "-i", voice, "-c:v", "libvpx", "-b:v", "200k", "-c:a", "libopus", "-shortest", "-f", "webm", "pipe:1"], { maxBuffer: 1 << 28 });
+  assert.equal(made.status, 0, String(made.stderr));
+  const rec = path.join(dir, "rec.webm");
+  fs.writeFileSync(rec, made.stdout);
+  assert.ok(!(probe(rec).duration > 0), "the file states no length");
+  const { probe: inspect } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  return inspect(rec).then((info) => {
+    assert.ok(Math.abs(info.video.duration - 12) < 0.05 && Math.abs(info.duration - 12) < 0.05, JSON.stringify(info));
+    // VP8 can carry a hidden frame in a packet of its own.
+    assert.ok(info.video.frames >= 300 && info.video.frames <= 302, String(info.video.frames));
+    const other = take("rec-other.wav", { seconds: 12, spans: [[0.4, 2.5], [3.5, 5.2], [6.4, 8.8], [9.5, 11.2]], seed: 9 });
+    const out = path.join(dir, "fit-rec");
+    const r = run([other, "--cues", "0,3,6,9", "--video", rec, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Math.abs(probe(path.join(out, "mix.mp4")).duration - 12) < 0.05);
+    assert.equal(read(path.join(out, "cues.json")).length, Math.round(info.video.end * 1000) / 1000);
+    const cleaned = path.join(dir, "clean-rec");
+    const c = run(["clean", rec, "--out", cleaned]);
+    assert.equal(c.status, 0, c.stderr);
+    const after = probe(path.join(cleaned, "clean.mp4"));
+    assert.ok(after.video && Math.abs(after.duration - 12) < 0.05, JSON.stringify(after));
+  });
+});
