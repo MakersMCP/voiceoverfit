@@ -1246,6 +1246,57 @@ test("a video whose own sound is the narration with music under all of it is war
   assert.deepEqual(q.warnings, []);
 });
 
+test("a fit of a take with music under the voice says that sound is cut at each line's edges, why no noise was taken out and no hum looked for, and gives no room tone, and line files' notes name their files", () => {
+  const synth = require("./synth");
+  // The narration over music of clean's test: notes of a quarter second,
+  // soft for two seconds and twice as loud for two, with rests.
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
+  const x = synth.voice(30, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const rests = [[11.3, 11.7], [23.4, 23.8]];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (rests.some(([a, b]) => t >= a && t < b)) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += 0.009 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  const file = path.join(dir, "fit-over-music.wav");
+  synth.wav(file, [x]);
+  const out = path.join(dir, "fit-over-music");
+  const r = run([file, "--cues", "0,4.1,8.3,11.9,16,19.7,23.9,27.8", "--length", "31", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const warning = "fit-over-music.wav has music or another sound under the voice: its quiet moments between the words are not at one level, as a room's are. The fit cuts that sound at the edges of each line and leaves voice.wav silent between the lines, so what fits is the voice without it. Fit the voice alone where you have it, and give the music with --music.";
+  assert.ok(c.warnings.includes(warning), c.warnings.join("\n"));
+  assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\. Nor was a hum looked for in them/);
+  assert.equal(c.before.room, null);
+  assert.equal(c.before.hum, null);
+  assert.ok(c.before.bed > 6, JSON.stringify(c.before));
+  assert.ok(!c.clean.steps.some((s) => /room noise|hum/.test(s)), c.clean.steps.join(" "));
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.doesNotMatch(md, /\| Room tone/);
+  assert.match(md, /The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured\./);
+  assert.match(md, /## Notes\n\n- The quiet moments between the words are not at one level/);
+  assert.match(r.stdout, /Warning  fit-over-music\.wav has music or another sound under the voice/);
+  // Line files: a note of one file's cleaning names it.
+  const lines = path.join(dir, "fit-notes-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  synth.wav(path.join(lines, "01.wav"), [synth.voice(4, [[0.5, 3.5]], { seed: 3 })]);
+  // Speech with no pause long enough to hear the room in, in a noisy room.
+  const busy = synth.voice(3, [[0.05, 2.95]], { seed: 4 });
+  synth.addNoise(busy, { level: 0.006, seed: 5 });
+  synth.wav(path.join(lines, "02.wav"), [busy]);
+  const l = run([lines, "--cues", "0,5", "--out", path.join(dir, "fit-notes-out")]);
+  assert.equal(l.status, 0, l.stderr);
+  const ln = read(path.join(dir, "fit-notes-out", "cues.json"));
+  assert.ok(ln.notes.includes("Line file 02.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take with a second of silence at its start can be cleaned of any noise."), ln.notes.join("\n"));
+  // --no-clean cleans nothing, and says nothing of what cleaning left out.
+  const raw = run([lines, "--cues", "0,5", "--no-clean", "--out", path.join(dir, "fit-notes-raw")]);
+  assert.equal(raw.status, 0, raw.stderr);
+  assert.doesNotMatch(read(path.join(dir, "fit-notes-raw", "cues.json")).notes.join(" "), /noise reduction/);
+});
+
 test("a narration with short words between its stretches, as real speech has, cleaned of a white or pink room by voiceoverfit clean and placed back on its video, is not warned of as music under it", () => {
   const synth = require("./synth");
   // A short word between each two stretches: too short to be a stretch of

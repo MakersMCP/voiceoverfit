@@ -370,6 +370,11 @@ async function fitVoice(inputs, options) {
       at += trimmed.audio.length / RATE + 0.25;
     }
   }
+  // Each take as cleaned, and the name of its file.
+  const takes = take ? [take] : lines.map((l) => l.take);
+  const takeNames = files.map((f) => path.basename(f));
+  const under = bedWarning(takes, takeNames);
+  if (under) warnings.push(under);
 
   // What the report and the picture need of the take, before its sound is
   // let go: a long take is held once, in its lines.
@@ -626,7 +631,7 @@ async function fitVoice(inputs, options) {
       videoSound: videoSoundUsed,
       music,
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
-      notes: [...p.notes, ...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : []), ...streamNotes],
+      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...streamNotes],
       warnings,
     };
     fs.writeFileSync(out.file("cues.json"), JSON.stringify(result, null, 2) + "\n");
@@ -699,6 +704,31 @@ function cleanSummary(takes) {
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
   return { steps: [...done], skipped: [...skipped], hum, room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null };
+}
+
+// What each take's reading and cleaning say they left out, and why (see
+// settings), with the channel its voice was taken from: once for one take,
+// and for line files each note once, naming the files it is about. A fit
+// given --no-clean cleaned nothing, and says nothing of its cleaning.
+function takeNotes(takes, names, clean) {
+  const by = new Map();
+  takes.forEach((t, i) => {
+    for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes : [])]) by.set(n, [...(by.get(n) || []), names[i]]);
+  });
+  if (takes.length === 1) return [...by.keys()];
+  return [...by].map(([n, of]) => `${of.length === 1 ? `Line file ${of[0]}` : `Line files ${list(of)}`}: ${n[0].toLowerCase()}${n.slice(1)}`);
+}
+
+// A take with music or another sound under the voice (see analyse): the
+// fit cuts each line out of it, so that sound is cut at each line's edges
+// and voice.wav is silent between the lines. The voice without it is what
+// fits, and the warning says so. Null when no take has such a sound.
+function bedWarning(takes, names) {
+  const of = takes.map((t, i) => (t.a.bed ? names[i] : null)).filter(Boolean);
+  if (!of.length) return null;
+  const one = takes.length === 1;
+  const subject = one ? `${of[0]} has` : of.length === 1 ? `Line file ${of[0]} has` : `Line files ${list(of)} have`;
+  return `${subject} music or another sound under the voice: ${of.length === 1 ? "its" : "their"} quiet moments between the words are not at one level, as a room's are. The fit cuts that sound at the edges of ${one ? "each line" : of.length === 1 ? "that line" : "those lines"} and leaves voice.wav silent between the lines, so what fits is the voice without it. Fit the voice alone where you have it, and give the music with --music.`;
 }
 
 // What a fit says of a video its cues file goes with that is not next to
