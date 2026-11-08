@@ -76,10 +76,12 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
 // at the room tone, within 3 dB, and two others more than 6 dB under it,
 // they are taken for such a sound: { below } (dB, how far the quietest is
 // under the room tone), else null. One alone may be a pause a recorder
-// gated. The stretches at the very start and end of the take and those at
-// -90 dBFS or under (digital silence, or near it, as an editor or a gate
-// leaves) are left out, since a room is no quieter there. Steady music,
-// its soft passages all at one level, reads as a room.
+// gated. The stretches at the very start and end of the take are left
+// out, and each stretch is measured over its frames above -90 dBFS alone:
+// digital silence, or near it, as an editor or a gate leaves it, or as a
+// fit lays it between two lines, is no quieter room. A stretch with under
+// 0.2 s of such frames is left out. Steady music, its soft passages all at
+// one level, reads as a room.
 function soundUnder(levels, runs, room, duration) {
   const at = [];
   for (const r of runs) {
@@ -87,11 +89,11 @@ function soundUnder(levels, runs, room, duration) {
     let e = 0;
     let n = 0;
     for (let i = Math.round((r.from * RATE) / HOP); i < Math.min(levels.length, Math.round((r.to * RATE) / HOP)); i++) {
+      if (!(levels[i] > -90)) continue;
       e += 10 ** (levels[i] / 10);
       n++;
     }
-    const level = 10 * Math.log10(e / Math.max(1, n) + 1e-30);
-    if (n && level > -90) at.push(level);
+    if (n * HOP >= 0.2 * RATE) at.push(10 * Math.log10(e / n + 1e-30));
   }
   if (!at.some((l) => Math.abs(l - room) <= 3) || at.filter((l) => l < room - 6).length < 2) return null;
   return { below: Math.round((room - Math.min(...at)) * 10) / 10 };
@@ -551,4 +553,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, chain, run, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
+module.exports = { STEPS, analyse, settings, soundUnder, chain, run, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };

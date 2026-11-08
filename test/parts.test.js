@@ -548,6 +548,27 @@ test("a hum is lines that hold through the pauses on one fundamental within 1 % 
   assert.equal(notes.found, false, JSON.stringify(notes));
 });
 
+test("quiet stretches are taken for music under the voice by their sound, not by the digital silence an editor or a fit leaves in them", () => {
+  const { soundUnder } = require(path.join(lib, "clean"));
+  const STEP = 0.01;
+  // A take of 30 s at a room of -60 dB, with quiet stretches at it.
+  const levels = new Float32Array(3000).fill(-20);
+  const runs = [];
+  const quiet = (from, to, at) => {
+    for (let i = Math.round(from / STEP); i < Math.round(to / STEP); i++) levels[i] = at(i * STEP - from);
+    runs.push({ from, to });
+  };
+  for (const t of [2, 6, 10]) quiet(t, t + 0.6, () => -60);
+  // Two gaps a fit laid between lines: a line's tail and the next one's
+  // head, at the room, around a second of digital silence.
+  for (const t of [14, 20]) quiet(t, t + 1.2, (u) => (u < 0.08 || u > 1.12 ? -61 : -120));
+  assert.equal(soundUnder(levels, runs, -60, 30), null);
+  // Music under the voice: stretches between its notes well under the room
+  // tone of its soft passages, which no silence makes.
+  for (const t of [24, 26]) quiet(t, t + 0.5, () => -72);
+  assert.deepEqual(soundUnder(levels, runs, -60, 30), { below: 12 });
+});
+
 test("the loudness of a file whose sample rate changes part way is measured over all of it, not over the part after the change alone", async () => {
   const { loudness } = require(path.join(lib, "ffmpeg"));
   const { spawnSync } = require("node:child_process");

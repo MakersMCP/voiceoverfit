@@ -525,6 +525,32 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   assert.ok(read(path.join(proj, "out", "cl", "clean.json")).denoise, "cleaned again with its noise reduction");
 });
 
+test("a fit's voice.wav of line files laid 1.3 s apart has its room measured: the silence the fit lays between lines, and the tail and head of a line around it, are no music", () => {
+  const lines = path.join(dir, "gapped-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  const synth = require("./synth");
+  // Three takes of 30 s in one noisy room, each with pauses of its own, so
+  // the silence between the lines is a small part of voice.wav.
+  const spans = Array.from({ length: 9 }, (_, k) => [0.5 + k * 3.2, 3.0 + k * 3.2]);
+  for (const [i, seed] of [[1, 51], [2, 52], [3, 53]]) {
+    const x = synth.voice(30, spans, { seed });
+    synth.addNoise(x, { level: 0.002, seed: seed + 10 });
+    synth.wav(path.join(lines, `0${i}.wav`), [x]);
+  }
+  const fit = path.join(dir, "gapped-fit");
+  const r = run([lines, "--cues", "0,29.4,58.8", "--length", "88", "--out", fit]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(fit, "cues.json"));
+  // Each gap between two lines is about 1.3 s of digital silence.
+  for (let i = 1; i < 3; i++) assert.ok(Math.abs(c.lines[i].start - c.lines[i - 1].end - 1.3) < 0.3, JSON.stringify(c.lines));
+  run(["check", path.join(fit, "voice.wav"), "--out", path.join(dir, "check-gapped")]);
+  const k = read(path.join(dir, "check-gapped", "check.json"));
+  const room = k.checks.find((x) => x.key === "room");
+  assert.equal(room.bed, undefined, room.found);
+  assert.doesNotMatch(room.found, /not measured|music/);
+  assert.ok(k.audio.room !== null, JSON.stringify(k.audio));
+});
+
 test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {
   // Speech from start to end, as a text-to-speech line trimmed tight.
   const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });
