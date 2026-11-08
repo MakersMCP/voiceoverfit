@@ -399,7 +399,19 @@ async function fitVoice(inputs, options) {
     }
     // The lines are on the timeline now; their own sound is let go.
     for (const l of [...placed, ...lines]) l.audio = null;
-    if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${videoInfo ? "video" : "timeline"} and were cut there. Hold the last scene longer, or shorten the line.`);
+    // A line that starts at the end of the timeline or after it is not
+    // heard: voice.wav, the mix and the captions end before it. The last one
+    // heard may be cut at the end.
+    const lost = placed.filter((l) => l.start >= seconds - 0.0005);
+    const heard = placed.filter((l) => !lost.includes(l));
+    const lastHeard = heard.length ? heard[heard.length - 1] : null;
+    const timeline = videoInfo ? "video" : "timeline";
+    if (lost.length) {
+      const which = lost.length === 1 ? `Line ${lost[0].n} starts` : `Lines ${lost[0].n} ${lost.length === 2 ? "and" : "to"} ${lost[lost.length - 1].n} start`;
+      const heardIn = ["voice.wav", ...(videoInfo || options.music ? ["the mix"] : []), ...(lost.some((l) => l.text) ? ["the captions"] : [])];
+      const cut = lastHeard && lastHeard.end > seconds + 0.005 ? ` Line ${lastHeard.n}, the last one heard, is cut there, ${r2(lastHeard.end - seconds)} s before its words end.` : "";
+      warnings.push(`${which} after the end of the ${timeline}, at ${r2(seconds)} s, and ${lost.length === 1 ? "is" : "are"} not heard: ${list(heardIn)} ${heardIn.length === 1 ? "ends" : "end"} before ${lost.length === 1 ? "it" : "them"}.${cut} Hold the last scenes longer, or shorten the lines before ${lost.length === 1 ? "it" : "them"}.`);
+    } else if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${timeline} and were cut there. Hold the last scene longer, or shorten the line.`);
     log(`Loudness to ${options.lufs} LUFS`);
     // A long timeline is leveled into the work folder, so the voice is not
     // held twice; the mix likewise.
@@ -571,6 +583,9 @@ async function fitVoice(inputs, options) {
         fromVideo,
         ...(fromVideoBy ? { fromVideoBy } : {}),
       },
+      // A line that starts after the end is not on the timeline: its fit is
+      // lost, and it has no start or end there. The last line heard may be
+      // cut at the end, by `cut` seconds.
       lines: placed.map((l) => ({
         n: l.n,
         cue: l.cue,
@@ -578,13 +593,14 @@ async function fitVoice(inputs, options) {
         text: l.text || null,
         cueTime: r3(l.time),
         cueFrame: frame(l.time),
-        start: r3(l.start),
-        end: r3(l.end),
-        startFrame: frame(l.start),
-        endFrame: frame(l.end),
+        start: lost.includes(l) ? null : r3(l.start),
+        end: lost.includes(l) ? null : r3(l.end),
+        startFrame: lost.includes(l) ? null : frame(l.start),
+        endFrame: lost.includes(l) ? null : frame(l.end),
         length: r3(l.end - l.start),
         slot: { start: r3(l.slot.start), end: l.slot.end === null ? null : r3(l.slot.end) },
-        fit: l.fit,
+        fit: lost.includes(l) ? "lost" : l.fit,
+        ...(!lost.includes(l) && l.end > seconds + 0.0005 ? { cut: r3(l.end - seconds) } : {}),
         tightened: r3(l.tightened),
         speed: Math.round(l.speed * 1000) / 1000,
         over: r3(l.over),
@@ -609,9 +625,9 @@ async function fitVoice(inputs, options) {
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
     const voicePeaks = peaksOf(voiceOut);
-    const counts = { fits: 0, tightened: 0, faster: 0, over: 0 };
-    for (const l of placed) counts[l.fit]++;
-    const info = `${placed.length} LINES ON ${cueSet.cues.length} ${cueSet.kind === "steps" ? "STEPS" : cueSet.kind === "timeline" ? "CLIPS" : "CUES"}   ${counts.fits} FIT${counts.tightened ? `   ${counts.tightened} TIGHTENED` : ""}${counts.faster ? `   ${counts.faster} SPED UP` : ""}${counts.over ? `   ${counts.over} OVER` : ""}   ${result.loudness.estimated ? "ABOUT " : ""}${result.loudness.integrated} LUFS`;
+    const counts = { fits: 0, tightened: 0, faster: 0, over: 0, lost: 0 };
+    for (const l of result.lines) counts[l.fit]++;
+    const info = `${placed.length} LINES ON ${cueSet.cues.length} ${cueSet.kind === "steps" ? "STEPS" : cueSet.kind === "timeline" ? "CLIPS" : "CUES"}   ${counts.fits} FIT${counts.tightened ? `   ${counts.tightened} TIGHTENED` : ""}${counts.faster ? `   ${counts.faster} SPED UP` : ""}${counts.over ? `   ${counts.over} OVER` : ""}${counts.lost ? `   ${counts.lost} PAST THE END` : ""}   ${result.loudness.estimated ? "ABOUT " : ""}${result.loudness.integrated} LUFS`;
     fs.writeFileSync(
       out.file("wave.png"),
       fitWave({

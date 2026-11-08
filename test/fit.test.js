@@ -637,6 +637,29 @@ test("a last line cut at the end of the timeline ends there in phrases.json too,
   assert.ok(last.words.length < 5, "a word that is not heard is left out");
 });
 
+test("a line pushed to start after the end of the timeline is not heard, and cues.json, VOICE.md, the summary and the warning say so, and where the last line heard is cut", () => {
+  const file = take("past-take.wav");
+  const out = path.join(dir, "fit-past-end");
+  const script = "One two three four five.\nSix seven eight nine ten.\nEleven twelve thirteen.\nFourteen fifteen sixteen seventeen.";
+  const r = run([file, "--cues", "0,1,2,3", "--script", script, "--length", "5", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const lost = c.lines.filter((l) => l.fit === "lost");
+  assert.deepEqual(lost.map((l) => l.n), [4], JSON.stringify(c.lines));
+  assert.deepEqual([lost[0].start, lost[0].end, lost[0].startFrame, lost[0].endFrame], [null, null, null, null]);
+  const cut = c.lines[2];
+  assert.ok(cut.start < 5 && cut.end > 5 && Math.abs(cut.cut - (cut.end - 5)) < 0.002, JSON.stringify(cut));
+  const said = c.warnings.join(" ");
+  assert.match(said, /Line 4 starts after the end of the timeline, at 5 s, and is not heard: voice\.wav and the captions end before it\. Line 3, the last one heard, is cut there, \d+(\.\d+)? s before its words end\. Hold the last scenes longer, or shorten the lines before it\./);
+  assert.doesNotMatch(said, /The last line's words run/);
+  assert.match(r.stdout, /\n {3}4 {2}after the end {9}cue 4 {2}not heard, runs \d+\.\d+ s over/);
+  assert.match(r.stdout, / 3 .* its last \d+\.\d+ s cut at the end\n/);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /\| 4 \| 4 at 3\.00 s \| after the end \| after the end \| Fourteen fifteen sixteen seventeen\. \| not heard: /);
+  assert.match(md, /a line whose fit is lost starts after the end of the timeline and has no start or end there/);
+  assert.doesNotMatch(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /Fourteen/);
+});
+
 test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
   const file = take("srt-split.wav", { seconds: 6, spans: [[0.5, 4.5]], seed: 5 });
   const one = path.join(dir, "srt-one.srt");

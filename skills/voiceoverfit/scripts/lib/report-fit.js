@@ -10,15 +10,17 @@ const STATUS = {
   tightened: "pauses tightened",
   faster: "sped up",
   over: "does not fit",
+  lost: "not heard",
 };
 
 function what(l) {
   const parts = [];
   if (l.tightened > 0.005) parts.push(`pauses ${sec(l.tightened)} shorter`);
   if (l.speed > 1.0005) parts.push(`${((l.speed - 1) * 100).toFixed(1)} % faster`);
-  if (l.fit === "over") parts.push(`runs ${sec(l.over)} over`);
+  if (l.fit === "over" || (l.fit === "lost" && l.over > 0.005)) parts.push(`runs ${sec(l.over)} over`);
   if (l.pushed > 0.005) parts.push(`starts ${sec(l.pushed)} late, after the line before`);
-  else if (l.start < l.slot.start - 0.005) parts.push("starts on its cue");
+  else if (l.start !== null && l.start < l.slot.start - 0.005) parts.push("starts on its cue");
+  if (l.cut > 0.005) parts.push(`its last ${sec(l.cut)} cut at the end`);
   return parts.length ? parts.join(", ") : "fits as it is";
 }
 
@@ -102,7 +104,9 @@ function fitMarkdown(fit) {
 
   lines.push("## Where each line landed", "", `| # | ${unit[0].toUpperCase() + unit.slice(1)} | Starts | Ends | Text | What was done |`, "| --- | --- | --- | --- | --- | --- |");
   for (const l of c.lines) {
-    lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${sec(l.start)} (frame ${l.startFrame}) | ${sec(l.end)} (frame ${l.endFrame}) | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
+    // A line past the end is on no frame of the timeline.
+    const at = (t, f) => (l.fit === "lost" ? "after the end" : `${sec(t)} (frame ${f})`);
+    lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${at(l.start, l.startFrame)} | ${at(l.end, l.endFrame)} | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
   }
   lines.push("", "Starts and ends are where the first word starts and the last one ends.", "");
 
@@ -157,7 +161,7 @@ function fitMarkdown(fit) {
   }
   lines.push("## Using it", "");
   lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
-  lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted.`);
+  lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
   if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
   // launch-film's own --lufs stays after the command, which runs as it is.
   // A mix left under the loudness asked for, over a quiet sound of the

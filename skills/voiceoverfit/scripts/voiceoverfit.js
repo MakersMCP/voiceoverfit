@@ -431,10 +431,13 @@ function fitSummary({ dir, result: c, folder }) {
   // Each line's cue by the cues' own word, as VOICE.md's table has it.
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
   for (const l of c.lines) {
-    const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over` }[l.fit];
+    const how = { fits: "fits", tightened: `pauses ${sec(l.tightened)} shorter`, faster: `${((l.speed - 1) * 100).toFixed(1)} % faster${l.tightened > 0.005 ? `, pauses ${sec(l.tightened)} shorter` : ""}`, over: `runs ${sec(l.over)} over`, lost: `not heard, runs ${sec(l.over)} over` }[l.fit];
     // A line the one before pushed past its cue starts late, fitting or not.
     const late = l.pushed > 0.005 ? `, starts ${sec(l.pushed)} late` : "";
-    lines.push(`  ${String(l.n).padStart(2)}  ${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}  ${unit} ${l.cue}  ${how}${late}`);
+    // The last line heard may be cut at the end; one past it is on no time.
+    const cut = l.cut > 0.005 ? `, its last ${sec(l.cut)} cut at the end` : "";
+    const when = l.fit === "lost" ? "after the end".padEnd(20) : `${sec(l.start).padStart(8)} to ${sec(l.end).padStart(8)}`;
+    lines.push(`  ${String(l.n).padStart(2)}  ${when}  ${unit} ${l.cue}  ${how}${late}${cut}`);
   }
   // Labels as wide as the widest, Captions, and a space.
   const at = row(9);
