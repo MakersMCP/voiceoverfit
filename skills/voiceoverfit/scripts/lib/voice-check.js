@@ -8,7 +8,9 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { probe, loudness, MARK } = require("./ffmpeg");
+const { probe, loudness, decodeAll, MARK } = require("./ffmpeg");
+const { powerLoudness } = require("./level");
+const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
 const { analyse } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
@@ -199,6 +201,15 @@ async function checkVoice(input, options = {}) {
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
   const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
+  // Under 0.4 s of sound the meter gives no integrated loudness: the power
+  // of its loud part stands in, heard as the meter would hear it, as clean
+  // and a fit level such a track by it.
+  let byPower = null;
+  if (!Number.isFinite(level.integrated) && !a.silent && a.duration < 0.4) {
+    const channels = mono ? 1 : 2;
+    const power = await powerLoudness(new Raw({ data: await decodeAll(file, { channels }), channels }));
+    if (Number.isFinite(power)) byPower = power;
+  }
   const target = options.lufs !== undefined ? options.lufs : null;
   const maxPause = options.maxPause !== undefined && options.maxPause > 0 ? options.maxPause : RULES.pause;
   const sp = a.speech;
@@ -210,10 +221,13 @@ async function checkVoice(input, options = {}) {
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
-  // Under 0.4 s of sound the meter gives no integrated loudness.
-  const lufs = (x) => (!Number.isFinite(x) && !a.silent && a.duration < 0.4 ? "too short for an integrated loudness" : lufsOf(x));
-  if (target !== null) add("loudness", "loudness", Number.isFinite(I) && Math.abs(I - target) <= RULES.lufs ? "pass" : "fail", `${target} LUFS, give or take ${RULES.lufs}`, lufs(I), { range: r1(level.range) });
-  else add("loudness", "loudness", "info", "", `${lufs(I)}${Number.isFinite(I) ? " (podcasts ask for -16, social video for -14)" : ""}`, { range: r1(level.range) });
+  // The loudness heard: measured, or for a track too short for that, by its
+  // power, which is about as much.
+  const heard = Number.isFinite(I) ? I : byPower !== null ? byPower : I;
+  const shown = Number.isFinite(I) ? lufsOf(I) : byPower !== null ? `about ${lufsOf(byPower)} by its power, too short for an integrated loudness` : !a.silent && a.duration < 0.4 ? "too short for an integrated loudness" : lufsOf(I);
+  const extra = { range: r1(level.range), ...(byPower !== null ? { byPower: true } : {}) };
+  if (target !== null) add("loudness", "loudness", Number.isFinite(heard) && Math.abs(heard - target) <= RULES.lufs ? "pass" : "fail", `${target} LUFS, give or take ${RULES.lufs}`, shown, extra);
+  else add("loudness", "loudness", "info", "", `${shown}${Number.isFinite(heard) ? " (podcasts ask for -16, social video for -14)" : ""}`, extra);
   const tp = level.truePeak;
   add("truePeak", "true peak", !Number.isFinite(tp) || tp <= RULES.truePeak ? "pass" : tp <= 0 ? "warn" : "fail", `${RULES.truePeak} dBTP or lower`, dbtp(tp));
   const clips = a.scan.clips;
@@ -261,7 +275,9 @@ async function checkVoice(input, options = {}) {
       channels: info.audio.channels,
       codec: info.audio.codec,
       video: Boolean(info.video),
-      integrated: r1(I),
+      // A track too short for an integrated loudness has it by its power.
+      integrated: r1(heard),
+      ...(byPower !== null ? { estimated: true } : {}),
       range: r1(level.range),
       truePeak: r1(tp),
       samplePeak: r1(level.samplePeak),
@@ -286,7 +302,7 @@ async function checkVoice(input, options = {}) {
       out.file("wave.png"),
       checkWave({
         name,
-        info: `${lufs(I).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        info: `${(byPower !== null ? `about ${lufsOf(byPower)} by its power` : shown).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
         peaks: a.scan.peak,
         seconds: a.duration,
         spans: sp.spans,
@@ -435,7 +451,7 @@ function checkMarkdown(r) {
     lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${name}`))}: ${one ? "its name holds" : "their names hold"} characters that cmd.exe, PowerShell and bash each read in their own way, quoted or not, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
-  lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.`);
+  lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
   lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails.`);
   lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");

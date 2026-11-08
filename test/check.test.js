@@ -470,3 +470,29 @@ test("a track with no pause long enough to hear the room in gets no room fix, as
   assert.match(after, /\| room tone \| info \| {2}\| not measured: no pause is long enough to hear the room in \|/);
   assert.doesNotMatch(after, /The room tone is (audible|loud) under the voice/);
 });
+
+test("a track under 0.4 s is measured by its power, as clean levels it, so clean's level of it passes, and the fix CHECK.md gives for another loudness passes too", () => {
+  const short = take("short-line.wav", { seconds: 0.35, spans: [[0.02, 0.33]] });
+  const cleaned = path.join(dir, "short-clean");
+  const c = run(["clean", short, "--out", cleaned]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /too short for an integrated loudness; leveled by its power to about -16 LUFS/);
+  const pass = run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-16", "--out", path.join(dir, "check-short")]);
+  assert.equal(pass.status, 0, pass.stdout);
+  const j = read(path.join(dir, "check-short", "check.json"));
+  assert.equal(j.audio.estimated, true);
+  assert.ok(Math.abs(j.audio.integrated + 16) <= 1, String(j.audio.integrated));
+  assert.match(j.checks.find((x) => x.key === "loudness").found, /^about -1\d\.\d LUFS by its power, too short for an integrated loudness$/);
+  // Asked for another loudness it fails, and the fix CHECK.md gives, run
+  // where the check was run, makes one that passes.
+  const fail = run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-20")]);
+  assert.equal(fail.status, 1);
+  assert.match(fail.stdout, /fail {2}loudness: about -1\d\.\d LUFS by its power, too short for an integrated loudness \(asked for -20 LUFS, give or take 1\)/);
+  const md = fs.readFileSync(path.join(dir, "check-short-20", "CHECK.md"), "utf8");
+  const typed = md.match(/`voiceoverfit clean [^`]*`/)[0].slice(1, -1).match(/"[^"]*"|'[^']*'|\S+/g).slice(1).map((w) => w.replace(/^["']|["']$/g, ""));
+  const fixed = run(typed);
+  assert.equal(fixed.status, 0, fixed.stderr);
+  const into = /^Cleaned .+ into (.+)$/m.exec(fixed.stdout)[1];
+  const again = run(["check", path.join(path.resolve(dir, into), "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-again")]);
+  assert.equal(again.status, 0, again.stdout);
+});
