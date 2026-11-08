@@ -1244,6 +1244,23 @@ test("a video whose own sound is the narration with music under all of it is war
   const q = read(path.join(dir, "fit-room", "cues.json"));
   assert.deepEqual(q.videoSound, { left: true, why: "voice" });
   assert.deepEqual(q.warnings, []);
+  // The same narration through a noise gate, which leaves its pauses
+  // digital silence and the room under its words, as OBS's gate does: the
+  // steady room the video's sound holds in those pauses is what the gate
+  // took out, and is not warned of either.
+  const gated = Float32Array.from(noisy);
+  for (let i = 0; i < gated.length; i++) {
+    const t = i / 48000;
+    if (!spans.some(([a, b]) => t >= a - 0.03 && t < b + 0.1)) gated[i] = 0;
+  }
+  const gatedFile = path.join(dir, "room-gated.wav");
+  synth.wav(gatedFile, [gated]);
+  const gate = run([gatedFile, "--cues", cues, "--video", roomFilm, "--out", path.join(dir, "fit-gated")]);
+  assert.equal(gate.status, 0, gate.stderr);
+  const g = read(path.join(dir, "fit-gated", "cues.json"));
+  assert.equal(g.source.fromVideoBy, "sound");
+  assert.deepEqual(g.videoSound, { left: true, why: "voice" });
+  assert.doesNotMatch(g.warnings.join(" "), /under all of the voice/);
 });
 
 test("a fit of a take with music under the voice says that sound is cut at each line's edges, why no noise was taken out and no hum looked for, and gives no room tone, and line files' notes name their files", () => {

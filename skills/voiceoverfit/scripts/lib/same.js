@@ -348,15 +348,16 @@ function under(la, all, lb, hits, upto) {
 // than voiceoverfit clean takes a room down (24 dB at most), and within 30
 // dB of the voice; and never for a take voiceoverfit clean made (`cleaned`)
 // that took a room down or notched out a hum, which its notches take down
-// by more than that: the steady sound the video's sound holds there and the
-// take does not is what that clean took out. { level, under, take, silent,
-// steady } or null.
+// by more than that, nor for a take whose own pauses are digital silence,
+// as a noise gate leaves them: the steady sound the video's sound holds
+// there and the take does not is what that clean or that gate took out.
+// { level, under, take, silent, steady } or null.
 function bedUnder(bed, { cleaned = false } = {}) {
   if (!bed) return null;
   const over = bed.take - bed.under;
   const steady = bed.spread < 3.5;
   if (over < 10 || bed.under > 40) return null;
-  if (steady && (cleaned || over < 30 || bed.under > 30)) return null;
+  if (steady && (cleaned || bed.silent || over < 30 || bed.under > 30)) return null;
   return { level: bed.level, under: bed.under, take: bed.take, silent: bed.silent, steady };
 }
 
