@@ -95,7 +95,10 @@ as a recording's:
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
                       unless --length needs it)
-  --out <dir>         where to save (default: ./voiceoverfit-clean-<name>)
+  --out <dir>         where to save (default: ./voiceoverfit-clean-<name>,
+                      with the file's folder for voice.wav, mix.wav,
+                      mix.mp4, clean.mp4, demo.mp4 and film.mp4, the names
+                      the kits give every file of their kind)
 
 Check a voice track and change nothing (voiceoverfit check <voice>); it
 exits with 1 when a check fails:
@@ -259,7 +262,7 @@ const { sec } = require("./lib/report");
 // refused now. With a file missing, what can be told without it is.
 async function dryRun(o) {
   const path = require("node:path");
-  const { slug, claim } = require("./lib/out");
+  const { claim } = require("./lib/out");
   const exists = (p) => (p ? fs.existsSync(p) : false);
   const inputs = [];
   const add = (role, p) => p && inputs.push({ role, path: p, exists: exists(p) });
@@ -314,8 +317,9 @@ async function dryRun(o) {
       const p = await require("./lib/voice-clean").planClean(o.inputs[0], o);
       out = p.dir;
       writes = p.writes;
+      notes.push(...replacesNote(p.replaces, p.dir));
     } else {
-      out = o.out || `voiceoverfit-clean-${slug(o.inputs[0])}`;
+      out = o.out || `voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`;
       claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
     }
@@ -325,7 +329,7 @@ async function dryRun(o) {
     out = p.dir;
     writes = describe(p.writes);
     notes.push(...p.warnings);
-    if (p.replacesFit) notes.push(`It replaces the fit of ${p.replacesFit} that is in ${p.dir}.`);
+    notes.push(...replacesNote(p.replaces, p.dir));
     if (p.musicLater && !later.includes(p.musicLater)) later.push(p.musicLater);
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
@@ -367,6 +371,12 @@ async function dryRun(o) {
   return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, notes, missing };
 }
 
+// What a dry run says of an earlier run of another job it would replace.
+function replacesNote(replaces, dir) {
+  if (!replaces) return [];
+  return [replaces.fit ? `It replaces the fit of ${replaces.fit} that is in ${dir}.` : `It replaces the clean of ${replaces.clean} that is in ${dir}.`];
+}
+
 // The settings as the flags that give them.
 const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause" };
 
@@ -398,6 +408,7 @@ function folderLines(dir, folder, width = 8) {
   const lines = [];
   if (folder && folder.replacedCheckOf) lines.push(`  Replaced the check of ${folder.replacedCheckOf}, which was in ${dir}`);
   if (folder && folder.replacedFitOf) lines.push(`  Replaced the fit of ${folder.replacedFitOf}, which was in ${dir}`);
+  if (folder && folder.replacedCleanOf) lines.push(`  Replaced the clean of ${folder.replacedCleanOf}, which was in ${dir}`);
   if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
   if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   if (folder && folder.kept && folder.kept.length) {
@@ -476,7 +487,7 @@ function checkSummary({ dir, result: r, folder }) {
 }
 
 // The report as JSON, with what was found in a folder that was there.
-const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length || r.folder.replacedCheckOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
+const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
 
 async function main() {
   let options;

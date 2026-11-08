@@ -22,7 +22,7 @@ const { Raw } = require("./raw");
 const { speech, hum, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { slug, claim, stage, identity, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, identity, jobOf, earlierRun, replacedBy, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
@@ -172,10 +172,12 @@ async function planFit(inputs, options) {
   // the folder this fit writes to (a new take on that fit's cues) is one it
   // may write over.
   const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
-  // An earlier fit there of another voice or on other cues is replaced, and
+  // The job: the voice and the cues, where they are, or the cue times typed
+  // in. An earlier fit there of another job, or a clean, is replaced, and
   // the summary says whose.
-  const replacesFit = earlierFit(dir, { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, replacesFit, musicLater, warnings };
+  const job = { voice: jobOf(folder ? [folder] : files), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))]) };
+  const replaces = earlierRun(dir, { kind: "fit", job, names: { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" } });
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, replaces, musicLater, warnings };
 }
 
 // The name a fit's folder takes without --out, as voiceoverfit-<name>: the
@@ -193,23 +195,6 @@ function defaultName(cuesFile, kind, voice) {
     if (name) return name;
   }
   return slug(voice);
-}
-
-// What an earlier fit in `dir` was of and on, when it was of another voice
-// or on other cues than this one, else null: "es take.wav on steps.json".
-function earlierFit(dir, { voice, cues }) {
-  let earlier = null;
-  try {
-    earlier = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
-  } catch {
-    return null;
-  }
-  if (!earlier || !earlier.voiceoverfit || earlier.kind !== "fit" || !earlier.source) return null;
-  const was = earlier.source.voice;
-  const same = JSON.stringify(was) === JSON.stringify(voice) && earlier.source.cues === cues;
-  if (same) return null;
-  const of = Array.isArray(was) ? (was.length === 1 ? was[0] : `${was.length} line files`) : `${was}/`;
-  return `${of} on ${earlier.source.cues === "--cues" ? "the cues given" : earlier.source.cues}`;
 }
 
 async function fitVoice(inputs, options) {
@@ -543,6 +528,9 @@ async function fitVoice(inputs, options) {
         voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)),
         split: files.length === 1 ? splitBy : "one file per line",
         cues: cueSet.file ? path.basename(cueSet.file) : "--cues",
+        // Where the voice and the cues are, as a hash (see jobOf): a later
+        // fit in this folder tells by it whether it is of the same job.
+        job: p.job,
         cueKind: cueSet.kind,
         lines: plan.by,
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,
@@ -610,7 +598,7 @@ async function fitVoice(inputs, options) {
       }),
     );
     const folderChanges = out.finish();
-    return { dir: out.dir, result, folder: p.replacesFit ? { ...folderChanges, replacedFitOf: p.replacesFit } : folderChanges };
+    return { dir: out.dir, result, folder: replacedBy(folderChanges, p.replaces) };
   } catch (err) {
     out.abort();
     throw err;

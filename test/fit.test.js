@@ -212,6 +212,34 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
 });
 
+test("a fit says whose fit or clean it replaced, also a take of the same name from another folder or on other cues typed in, in the summary and in --json, and a clean says the same", () => {
+  const cwd = path.join(dir, "replaced");
+  for (const [lang, seed] of [["en", 11], ["es", 12]]) {
+    fs.mkdirSync(path.join(cwd, lang), { recursive: true });
+    take(path.join("replaced", lang, "take.wav"), { seconds: 8, spans: SPANS, seed });
+  }
+  const json = (r) => JSON.parse(r.stdout);
+  assert.equal(run(["en/take.wav", "--cues", "0,3,6"], { cwd }).status, 0);
+  const es = run(["es/take.wav", "--cues", "0,3,6"], { cwd });
+  assert.equal(es.status, 0, es.stderr);
+  assert.match(es.stdout, /\n {2}Replaced the fit of another take\.wav on the cues given, which was in voiceoverfit-take\n/);
+  const moved = run(["es/take.wav", "--cues", "0,4,8", "--json"], { cwd });
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.equal(json(moved).folder.replacedFitOf, "take.wav on other cues given");
+  // The same job again replaces no one's.
+  const again = run(["es/take.wav", "--cues", "0,4,8", "--json"], { cwd });
+  assert.equal("folder" in json(again), false);
+  assert.equal(run(["es/take.wav", "--cues", "0,4,8"], { cwd }).stdout.includes("Replaced the"), false);
+  // A clean where the fit was, and a fit where the clean was.
+  const cleaned = run(["clean", "es/take.wav", "--out", "voiceoverfit-take"], { cwd });
+  assert.equal(cleaned.status, 0, cleaned.stderr);
+  assert.match(cleaned.stdout, /\n {2}Replaced the fit of take\.wav on the cues given, which was in voiceoverfit-take\n/);
+  const refit = run(["en/take.wav", "--cues", "0,3,6", "--out", "voiceoverfit-take", "--json"], { cwd });
+  assert.equal(refit.status, 0, refit.stderr);
+  assert.equal(json(refit).folder.replacedCleanOf, "take.wav");
+  assert.match(run(["clean", "es/take.wav", "--out", "voiceoverfit-take", "--json"], { cwd }).stdout, /"replacedFitOf": "take\.wav on the cues given"/);
+});
+
 test("two demos fitted from one folder each get a folder of their own, named after easyscreenshotkit's, and a new take on a fit's cues.json goes in without --out", () => {
   const voice = take("pair-demo-take.wav", { seconds: 8, spans: SPANS });
   const steps = (site) => {

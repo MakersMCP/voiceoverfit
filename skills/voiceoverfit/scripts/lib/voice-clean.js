@@ -15,7 +15,7 @@ const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
-const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, jobOf, earlierRun, replacedBy, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
@@ -118,16 +118,44 @@ async function planClean(input, options) {
   const isVideo = Boolean(info.video) && !still;
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
-  const dir = options.out || `voiceoverfit-clean-${slug(file)}`;
+  const dir = options.out || `voiceoverfit-clean-${cleanName(file)}`;
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
   const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
-  return { file, name, info, isVideo, still, dir, writes, plan, words };
+  // The job: the recording, where it is. A clean there of another one, or
+  // a fit, is replaced, and the summary says whose.
+  const job = { input: jobOf([file]) };
+  const replaces = earlierRun(dir, { kind: "clean", job, names: { input: name } });
+  return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces };
+}
+
+// Names the kits give every file of one kind: a fit's voice.wav, mix.wav and
+// mix.mp4, clean's voice.wav and clean.mp4, easyscreenshotkit's demo.mp4 and
+// launch-film's film.mp4.
+const WRITTEN = new Set(["voice.wav", "mix.wav", "mix.mp4", "clean.mp4", "demo.mp4", "film.mp4"]);
+
+// The name clean's folder takes without --out, as voiceoverfit-clean-<name>:
+// the file's name, and for one of those names, the folder it is in before
+// it, without the tool's name, so the cleans of two fits' voice.wav go apart:
+// voiceoverfit-clean-demo-acme.com-voice for voiceoverfit-demo-acme.com/voice.wav.
+function cleanName(file) {
+  const own = slug(file);
+  if (!WRITTEN.has(path.basename(String(file)).toLowerCase())) return own;
+  const folder = path
+    .basename(path.dirname(path.resolve(String(file))))
+    .replace(/^(voiceoverfit-clean|voiceoverfit|easyscreenshotkit|launch-film)-(?=.)/i, "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}.]+/gu, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 60)
+    .replace(/[-.]+$/, "");
+  return folder ? `${folder}-${own}` : own;
 }
 
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, isVideo, still, plan, words } = await planClean(input, options);
+  const { file, name, info, isVideo, still, plan, words, job, replaces } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   const a = await analyse(file, { log, info });
@@ -322,6 +350,9 @@ async function cleanVoice(input, options) {
       voiceoverfit: version,
       kind: "clean",
       input: name,
+      // Where the recording is, as a hash (see jobOf): a later clean in this
+      // folder tells by it whether it is of the same recording.
+      job,
       file: "voice.wav",
       files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])],
       video: info.video ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered, ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
@@ -380,11 +411,11 @@ async function cleanVoice(input, options) {
       }),
     );
     const folder = out.finish();
-    return { dir: out.dir, result, folder };
+    return { dir: out.dir, result, folder: replacedBy(folder, replaces) };
   } catch (err) {
     out.abort();
     throw err;
   }
 }
 
-module.exports = { cleanVoice, planClean, measureRaw, merge, pauseCutsTo, stepNames, NAMES };
+module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, NAMES };

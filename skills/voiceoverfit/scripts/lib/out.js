@@ -247,6 +247,59 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
   return plan;
 }
 
+// What a run is of, as a hash of where its inputs are (each one's real
+// path) and of any cue times typed in: two runs of one job give the same,
+// and the paths are not written down in its report.
+function jobOf(parts) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const named = parts.map((p) => (typeof p === "string" ? real(p) : p));
+  return crypto.createHash("sha256").update(JSON.stringify(named)).digest("hex").slice(0, 16);
+}
+
+// The run of another job whose files a run of `kind` (fit or clean)
+// replaces in `dir`, in words, or null: { fit: "es take.wav on steps.json" }
+// or { clean: "take.wav" }. `job` is what this run is of: for a fit, { voice,
+// cues }, for a clean, { input }, each a jobOf, and `names` the names its
+// report gives them. A run of the other kind there (a clean where a fit
+// writes, or a fit where a clean writes) is always another job's. One of a
+// name this run's has, of another file, is named as another of that name;
+// a report from before voiceoverfit wrote its job is told by its names.
+function earlierRun(dir, { kind, job, names }) {
+  const differs = (was, key, name) => (was.job && was.job[key] ? was.job[key] !== job[key] : JSON.stringify(name) !== JSON.stringify(names[key]));
+  const fit = readJson(path.join(dir, "cues.json"));
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.source) {
+    const was = fit.source;
+    const voice = differs(was, "voice", was.voice);
+    const cues = differs(was, "cues", was.cues);
+    if (kind === "fit" && !voice && !cues) return null;
+    const called = Array.isArray(was.voice) ? (was.voice.length === 1 ? was.voice[0] : `${was.voice.length} line files`) : `${was.voice}/`;
+    const twin = (key, name) => kind === "fit" && JSON.stringify(name) === JSON.stringify(names[key]);
+    const of = voice && twin("voice", was.voice) ? `another ${called}` : called;
+    const on = was.cues === "--cues" ? (cues && twin("cues", was.cues) ? "other cues given" : "the cues given") : cues && twin("cues", was.cues) ? `another ${was.cues}` : was.cues;
+    return { fit: `${of} on ${on}` };
+  }
+  const clean = readJson(path.join(dir, "clean.json"));
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && typeof clean.input === "string") {
+    const other = differs(clean, "input", clean.input);
+    if (kind === "clean" && !other) return null;
+    return { clean: kind === "clean" && clean.input === names.input ? `another ${clean.input}` : clean.input };
+  }
+  return null;
+}
+
+// What a run found in its folder (see finish), with the earlier run of
+// another job it replaced there, if any (see earlierRun).
+function replacedBy(folder, replaces) {
+  if (!replaces) return folder;
+  return { ...folder, ...(replaces.fit ? { replacedFitOf: replaces.fit } : {}), ...(replaces.clean ? { replacedCleanOf: replaces.clean } : {}) };
+}
+
 function remove(dir) {
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -518,4 +571,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, jobOf, earlierRun, replacedBy, NAMES, MUSIC, MUSICFIT };

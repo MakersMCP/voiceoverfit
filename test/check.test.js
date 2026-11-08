@@ -496,3 +496,37 @@ test("a track under 0.4 s is measured by its power, as clean levels it, so clean
   const again = run(["check", path.join(path.resolve(dir, into), "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-again")]);
   assert.equal(again.status, 0, again.stdout);
 });
+
+test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, clean into folders of their own, and a clean into another's folder says whose it replaced", () => {
+  const cwd = path.join(dir, "two-fits");
+  fs.mkdirSync(cwd, { recursive: true });
+  const a = take(path.join("two-fits", "a.wav"), { seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 7.6]], seed: 13 });
+  const b = take(path.join("two-fits", "b.wav"), { seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 7.6]], seed: 14 });
+  assert.equal(run([a, "--cues", "0,3,6", "--length", "10", "--out", "fitA"], { cwd }).status, 0);
+  assert.equal(run([b, "--cues", "0,4,8", "--length", "12", "--out", "fitB"], { cwd }).status, 0);
+  const into = [];
+  for (const fit of ["fitA", "fitB"]) {
+    run(["check", path.join(fit, "voice.wav"), "--lufs", "-14"], { cwd });
+    const md = fs.readFileSync(path.join(cwd, fit, "check-voice", "CHECK.md"), "utf8");
+    const command = md.match(/`voiceoverfit clean [^`]*--skip highpass,hum,denoise,deess,compress --lufs -14`/);
+    assert.ok(command, md);
+    const typed = command[0].slice(1, -1).match(/"[^"]*"|'[^']*'|\S+/g).slice(1).map((w) => w.replace(/^["']|["']$/g, ""));
+    const r = run(typed, { cwd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /Replaced/);
+    into.push(/^Cleaned voice\.wav into (.+)$/m.exec(r.stdout)[1]);
+  }
+  assert.deepEqual(into, ["voiceoverfit-clean-fita-voice", "voiceoverfit-clean-fitb-voice"]);
+  // Each kept its fit's length: the first is not lost to the second.
+  assert.equal(read(path.join(cwd, into[0], "clean.json")).length.after, 10);
+  assert.equal(read(path.join(cwd, into[1], "clean.json")).length.after, 12);
+  // Given one folder, the second clean says it replaced the first's.
+  const same = run(["clean", path.join("fitB", "voice.wav"), "--max-pause", "0", "--out", into[0]], { cwd });
+  assert.equal(same.status, 0, same.stderr);
+  assert.match(same.stdout, /\n {2}Replaced the clean of another voice\.wav, which was in voiceoverfit-clean-fita-voice\n/);
+  // Any other name keeps its own folder's name, and a kit's file its folder's.
+  const { cleanName } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
+  assert.equal(cleanName("talks/episode.wav"), "episode");
+  assert.equal(cleanName("easyscreenshotkit-demo-acme.com/demo.mp4"), "demo-acme.com-demo");
+  assert.equal(cleanName("voiceoverfit-demo-acme.com/mix.mp4"), "demo-acme.com-mix");
+});
