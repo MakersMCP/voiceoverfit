@@ -62,11 +62,16 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   const ca = read(path.join(shorter, "clean.json"));
   assert.ok(Math.abs(probe(path.join(shorter, "voice.wav")).duration - 8.5) < 0.005);
   assert.ok(ca.fit.tempo >= 1 && ca.fit.tempo <= 1.1, JSON.stringify(ca.fit));
+  // The summary says what made it that long, the tempo with the cuts.
+  const how = [`${ca.cuts.length} ${ca.cuts.length === 1 ? "cut" : "cuts"}`, ...(ca.fit.tempo > 1.0005 ? [`${((ca.fit.tempo - 1) * 100).toFixed(1)} % faster`] : []), ...(ca.fit.padded > 0.005 ? [`${ca.fit.padded.toFixed(2)} s of silence added`] : []), ...(ca.fit.trimmed > 0.005 ? [`${ca.fit.trimmed.toFixed(2)} s cut from its end`] : [])].join(", ");
+  assert.ok(a.stdout.includes(`\n  Length  12.00 s to 8.50 s (${how})\n`), a.stdout);
+  assert.ok(ca.fit.tempo > 1.0005, "the take needed a faster tempo, which the summary names");
   const longer = path.join(dir, "clean-pad");
   const b = run(["clean", file, "--out", longer, "--length", "15"]);
   assert.equal(b.status, 0, b.stderr);
   const cb = read(path.join(longer, "clean.json"));
   assert.ok(cb.fit.padded > 3, JSON.stringify(cb.fit));
+  assert.ok(b.stdout.includes(`\n  Length  12.00 s to 15.00 s (${cb.cuts.length} ${cb.cuts.length === 1 ? "cut" : "cuts"}, ${cb.fit.padded.toFixed(2)} s of silence added)\n`), b.stdout);
   assert.ok(Math.abs(probe(path.join(longer, "voice.wav")).duration - 15) < 0.005);
   const tooShort = path.join(dir, "clean-tooshort");
   const c = run(["clean", file, "--out", tooShort, "--length", "4"]);

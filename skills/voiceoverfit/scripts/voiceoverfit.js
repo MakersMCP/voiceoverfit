@@ -440,7 +440,13 @@ function fitSummary({ dir, result: c, folder }) {
 
 function cleanSummary({ dir, result: c, folder }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
-  lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${c.cuts.length ? ` (${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"})` : ""}`);
+  // What made it that long: the cuts, and with --length the tempo, the
+  // silence added and what was cut from its end.
+  const how = [...(c.cuts.length ? [`${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"}`] : [])];
+  if (c.fit && c.fit.tempo > 1.0005) how.push(`${((c.fit.tempo - 1) * 100).toFixed(1)} % faster`);
+  if (c.fit && c.fit.padded > 0.005) how.push(`${sec(c.fit.padded)} of silence added`);
+  if (c.fit && c.fit.trimmed > 0.005) how.push(`${sec(c.fit.trimmed)} cut from its end`);
+  lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${how.length ? ` (${how.join(", ")})` : ""}`);
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
