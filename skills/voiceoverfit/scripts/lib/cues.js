@@ -3,9 +3,10 @@
 // Where the lines go. The cues come from easyscreenshotkit's steps.json
 // (each step's start, and the notes written for the narration), from
 // launch-film's timeline (each clip's start), from an earlier fit's
-// cues.json (each line's cue and words), from a JSON list of seconds, or
-// from seconds typed in. The script has one line per cue; a line can
-// start with [n] to go with cue n.
+// cues.json (each line's cue and words), from a JSON list of seconds, from
+// a file of cuts in frames at its own rate ({ fps, cuts }, as reframekit
+// takes them), or from seconds typed in. The script has one line per cue;
+// a line can start with [n] to go with cue n.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -94,7 +95,7 @@ function sumOf(file) {
   }
 }
 
-const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or seconds like 0,4.5,9";
+const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
 const FPS_LOW = 1;

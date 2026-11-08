@@ -22,8 +22,9 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
 
   --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
                       launch-film's film.timeline.json, an earlier fit's
-                      cues.json, a JSON list of seconds, or seconds like
-                      0,4.5,9 (frames like 120f)
+                      cues.json, a JSON list of seconds, a JSON file of cuts
+                      in frames like {"fps": 30, "cuts": [96, 225]}, or
+                      seconds like 0,4.5,9 (frames like 120f)
   --script <file>     the words, one line per cue; a line that starts with
                       [n] goes with cue n (default: the notes in steps.json).
                       Text with a line break in it is read as the script
