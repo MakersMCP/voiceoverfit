@@ -731,6 +731,18 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
     }
   }
   assert.ok(!fs.existsSync(path.join(dir, "early-music")));
+  // A track whose name starts with a dash is read as a file, in the dry run
+  // and the run: ffprobe gets the whole path, so -report is no option of
+  // its, which would write a log file where the command runs.
+  const dashed = path.join(dir, "dashed-music");
+  fs.mkdirSync(dashed, { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=14", "-ac", "2", "-f", "wav", path.join(dashed, "-report")]);
+  for (const dry of [["--dry-run"], []]) {
+    const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", "-report", "--musicfit", fake, "--out", "fit", ...dry], { cwd: dashed });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readdirSync(dashed).filter((f) => /\.log$/.test(f)), []);
+  }
+  assert.ok(fs.existsSync(path.join(dashed, "fit", "music", "mix.wav")));
   const noWords = run([voice, "--cues", "0,3,6,9", "--script", "A.\nB.\nC.\nD.", "--words", path.join(dir, "nope.json")]);
   assert.equal(noWords.status, 2);
   assert.match(noWords.stderr, /Cannot read .*nope\.json: no such file/);

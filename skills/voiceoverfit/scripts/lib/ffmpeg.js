@@ -312,12 +312,16 @@ async function probe(file) {
   // there is a wrong argument.
   if (!fs.existsSync(file)) throw new ArgumentError(`Cannot read ${file}: no such file`);
   if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
+  // ffprobe takes its input as a bare argument, and a name that starts with
+  // a dash as one of its options (-report writes a log file): it is given
+  // the whole path, which never does.
+  const at = path.resolve(file);
   let raw;
   try {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", file], {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     });
     raw = JSON.parse(stdout.toString("utf8") || "{}");
@@ -351,7 +355,7 @@ async function probe(file) {
   // ffmpeg is asked, with no % in any argument, which the hosted worker's
   // guard refuses (ffprobe's -read_intervals %+#1 has one).
   let soundAt = offset(audio);
-  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(file, soundAt, zero);
+  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(at, soundAt, zero);
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
   // taken for as long as the sound.
@@ -367,7 +371,7 @@ async function probe(file) {
   const ends = {};
   if (!(Number(format.duration) > 0)) {
     for (const [key, s] of [["video", video], ["audio", audio]]) {
-      if (s && !own(s)) ends[key] = await packetEnd(file, s.index, zero);
+      if (s && !own(s)) ends[key] = await packetEnd(at, s.index, zero);
     }
     duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
   }
@@ -451,7 +455,7 @@ async function soundGaps(file, info) {
   const gaps = [];
   if (!info.audio || !info.video) return gaps;
   if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);
