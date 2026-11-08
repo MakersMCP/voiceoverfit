@@ -49,6 +49,21 @@ function readJson(file, what) {
 
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or seconds like 0,4.5,9";
 
+// The frame rates voiceoverfit counts frames at, as --fps takes them.
+const FPS_LOW = 1;
+const FPS_HIGH = 240;
+const counts = (fps) => Number.isFinite(fps) && fps >= FPS_LOW && fps <= FPS_HIGH;
+
+// A frame rate a cues file states only to say what frames count at (a
+// steps.json's, a timeline's, an earlier fit's cues.json's): { fps } when
+// voiceoverfit counts frames at it, else { fps: null } and the rate stated
+// as `fpsStated`, for the fit to count at the video's rate or 30 and say so.
+function stated(value) {
+  const fps = Number(value);
+  if (value === undefined || value === null || !Number.isFinite(fps) || fps <= 0) return { fps: null };
+  return counts(fps) ? { fps } : { fps: null, fpsStated: fps };
+}
+
 // The cues as [{ n, time, end, label, note, text }], in time order, with
 // what else the source says: the video's length, frame rate and file
 // (`video` when it is there, `named` as the file names it either way). Every
@@ -81,7 +96,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       cues,
       pages,
       length: Number(json.video && json.video.duration) || null,
-      fps: Number(json.video && json.video.fps) || null,
+      ...stated(json.video && json.video.fps),
       video: video && fs.existsSync(video) ? video : null,
       named: video,
       tool: json.tool || "easyscreenshotkit",
@@ -97,7 +112,8 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // launch-film writes film.timeline.json next to film.mp4, and renders
     // every film at 25 frames a second, which the timeline does not state.
     const named = /\.timeline\.json$/i.test(file) ? path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4")) : null;
-    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, fps: Number(json.fps) > 0 ? Number(json.fps) : 25, video: named && fs.existsSync(named) ? named : null, named, tool: "launch-film" });
+    const rate = stated(json.fps);
+    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, ...rate, fps: rate.fps || 25, video: named && fs.existsSync(named) ? named : null, named, tool: "launch-film" });
   }
   // An earlier fit's cues.json: each line's cue, its number and its words,
   // the timeline's length and frame rate, and the video it was on, so a new
@@ -112,7 +128,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // Its video by name, next to it, and never the fit's own mix.mp4.
     const was = json.source && typeof json.source.videoFile === "string" ? path.basename(json.source.videoFile) : null;
     const named = was && was !== "mix.mp4" ? path.join(dir, was) : null;
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, fps: Number(json.fps) || null, video: named && fs.existsSync(named) ? named : null, named, tool: "voiceoverfit" });
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video: named && fs.existsSync(named) ? named : null, named, tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
@@ -121,8 +137,12 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   else if (json && Array.isArray(json.cuts) && Number(json.fps) > 0) framed = json;
   else if (json && Array.isArray(json.cues)) list = json.cues;
   if (framed) {
-    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: Number(f) / Number(framed.fps), label: `${f}f` }));
-    return check({ kind: "seconds", file, cues, fps: Number(framed.fps) });
+    // Its cuts are frames, counted at its own rate: one voiceoverfit does
+    // not count at is no rate to read them by.
+    const rate = Number(framed.fps);
+    if (!counts(rate)) throw new ArgumentError(`${path.basename(file)} gives its frame rate as ${rate}; voiceoverfit counts frames at ${FPS_LOW} to ${FPS_HIGH} fps, as --fps takes them`);
+    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: Number(f) / rate, label: `${f}f` }));
+    return check({ kind: "seconds", file, cues, fps: rate });
   }
   if (list) {
     const cues = list.map((item, i) => {
@@ -141,8 +161,6 @@ function readCues(value, { fps = null, ordered = true } = {}) {
 function checked(c, ordered = true) {
   const where = c.file ? path.basename(c.file) : "--cues";
   if (!c.cues.length) throw new ArgumentError(`${where} has no cues`);
-  // A frame rate the file gives is held to what --fps takes.
-  if (c.fps !== undefined && c.fps !== null && !(c.fps >= 1 && c.fps <= 240)) throw new ArgumentError(`${where} gives its frame rate as ${c.fps}; voiceoverfit counts frames at 1 to 240 fps, as --fps takes them`);
   for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new ArgumentError(`${where}: cue ${cue.n} has no start time`);
   for (let i = 1; ordered && i < c.cues.length; i++) {
     if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new ArgumentError(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
@@ -302,4 +320,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, TIMES };
+module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, TIMES, FPS_LOW, FPS_HIGH };

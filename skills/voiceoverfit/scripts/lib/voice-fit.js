@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, run, denoised, STEPS } = require("./clean");
-const { readCues, readScript, assign, parseTime } = require("./cues");
+const { readCues, readScript, assign, parseTime, counts, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, trim, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -118,7 +118,12 @@ async function planFit(inputs, options) {
   // at its nominal rate, the one an editor conforms it to.
   const vfr = videoInfo && videoInfo.video.baseFps && videoInfo.video.fps && Math.abs(videoInfo.video.baseFps - videoInfo.video.fps) / videoInfo.video.baseFps > 0.01;
   const videoFps = videoInfo ? (vfr ? videoInfo.video.baseFps : videoInfo.video.fps) : null;
-  const fps = fps0 || (videoFps ? Math.round(videoFps * 1000) / 1000 : null) || first.fps || 30;
+  // Frames count at the video's rate when voiceoverfit counts frames at it:
+  // a slide show of a frame every few seconds, or a rate past 240, counts
+  // at the cues file's rate, else 30, and is said to, so every cues.json a
+  // fit writes reads back as cues, as --fps takes them.
+  const videoRate = videoFps ? Math.round(videoFps * 1000) / 1000 : null;
+  const fps = fps0 || (counts(videoRate) ? videoRate : null) || first.fps || 30;
   // Every time written in frames counts at that rate: the cues (a file of
   // cuts with its own rate keeps it), --length and --hit.
   const cueSet = readCues(options.cues, { fps });
@@ -135,8 +140,9 @@ async function planFit(inputs, options) {
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
   const warnings = [];
+  const notes = [];
   if (missingVideo) warnings.push(missingVideoNote(first, missingVideo, Boolean(options.music)));
-  if (vfr && !fps0) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
+  if (vfr && !fps0 && counts(videoRate)) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = asked !== undefined ? asked : videoInfo ? picture : cueSet.length;
   if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length is the one used.`);
   if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${span(length)} long; voiceoverfit places voice on up to ${BOUND} of video`);
@@ -148,6 +154,11 @@ async function planFit(inputs, options) {
   if (hit !== undefined && length && hit > length - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end (${r2(length)} s)`);
   const script = options.script ? readScript(options.script) : null;
   const plan = assign(script, cueSet, { voices: files.length > 1 ? files.length : null });
+  // A rate frames do not count at, and the one they count at instead.
+  const bounds = `the ${FPS_LOW} to ${FPS_HIGH} fps voiceoverfit counts frames at`;
+  const counted = `so the frame numbers in cues.json${plan.lines.some((l) => l.text) ? " and phrases.json" : ""} count at ${fps} fps. The seconds are exact.`;
+  if (!fps0 && videoRate && !counts(videoRate)) notes.push(`${path.basename(videoFile)} shows ${videoRate < FPS_LOW ? `a frame every ${r2(1 / videoRate)} s` : `${r2(videoRate)} frames a second`}, ${videoRate < FPS_LOW ? "slower" : "faster"} than ${bounds}, ${counted}`);
+  else if (!fps0 && !videoRate && cueSet.fpsStated) notes.push(`${path.basename(cueSet.file)} gives its frame rate as ${cueSet.fpsStated}, outside ${bounds}, ${counted}`);
   if (options.words && files.length === 1 && plan.lines.length > 1 && !plan.lines.every((l) => l.text)) throw new ArgumentError("--words splits the take by the script's words, and there is no script: give --script, or step notes in steps.json");
   // Each file's length before any is read; line files hold up to 30
   // minutes of voice between them.
@@ -177,7 +188,7 @@ async function planFit(inputs, options) {
   // replaced, and the summary says whose.
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
   const replaces = earlierRun(dir, { kind: "fit", job, names: { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" } });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, replaces, musicLater, warnings };
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, replaces, musicLater, warnings, notes };
 }
 
 // The name a fit's folder takes without --out, as voiceoverfit-<name>: the
@@ -573,7 +584,7 @@ async function fitVoice(inputs, options) {
       videoSound: videoSoundUsed,
       music,
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
-      notes: [...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : []), ...streamNotes],
+      notes: [...p.notes, ...splitNotes, ...(take && take.a.map.note ? [take.a.map.note] : []), ...streamNotes],
       warnings,
     };
     fs.writeFileSync(out.file("cues.json"), JSON.stringify(result, null, 2) + "\n");

@@ -318,7 +318,7 @@ test("a folder of line files is read in name order, each brought to the same lou
   assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
 });
 
-test("musicfit is given only what it takes: no frame rate for a video slower than a frame a second, and at least a second of music for a shorter timeline; a cues file's frame rate is held to --fps's bounds", () => {
+test("a slide show slower than a frame a second counts its frames at 30, which musicfit takes and a new take on its cues.json reads back, a cues file whose rate is past --fps's bounds counts at the video's or 30 but a file of cuts is refused, and a timeline under a second gets a second of music", () => {
   const track = path.join(dir, "bounds-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const voice = take("bounds-take.wav", { seconds: 12, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]] });
@@ -329,9 +329,28 @@ test("musicfit is given only what it takes: no frame rate for a video slower tha
   const r = run([voice, "--cues", "0,3,6,9", "--video", slides, "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
-  assert.equal(c.fps, 0.5);
+  // Its frames count at 30, as --fps could, and the run says so.
+  assert.equal(c.fps, 30);
+  assert.match(r.stdout, /Note {5}slides\.mp4 shows a frame every 2 s, slower than the 1 to 240 fps voiceoverfit counts frames at, so the frame numbers in cues\.json count at 30 fps\. The seconds are exact\./);
   const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
-  assert.equal(args.includes("--fps"), false, JSON.stringify(args));
+  assert.equal(args[args.indexOf("--fps") + 1], "30", JSON.stringify(args));
+  // A new take on that fit's cues.json, with --fps, with the video, into
+  // its own folder and in the dry run; and a cues.json or a steps.json that
+  // gives its rate as 0.5, as an earlier fit could: that rate only says what
+  // frames count at, so it gives way to the video's, else 30.
+  const halved = { ...c, fps: 0.5 };
+  const slowCues = path.join(dir, "slow-fit", "cues.json");
+  fs.mkdirSync(path.dirname(slowCues), { recursive: true });
+  fs.writeFileSync(slowCues, JSON.stringify(halved));
+  const slowSteps = path.join(dir, "slow-steps.json");
+  fs.writeFileSync(slowSteps, JSON.stringify({ kind: "demo", video: { file: "nowhere.mp4", fps: 0.5, duration: 14 }, steps: [0, 3, 6, 9].map((start, i) => ({ n: i + 1, start })) }));
+  for (const [cues, extra, rate] of [[path.join(out, "cues.json"), [], 30], [path.join(out, "cues.json"), ["--fps", "25"], 25], [path.join(out, "cues.json"), ["--video", slides], 30], [slowCues, [], 30], [slowSteps, [], 30], [path.join(out, "cues.json"), ["--dry-run"], null], [path.join(out, "cues.json"), ["--out", out], 30]]) {
+    const again = run([voice, "--cues", cues, ...extra, ...(extra.includes("--out") ? [] : ["--out", path.join(dir, "fit-slides-again")])]);
+    assert.equal(again.status, 0, `${cues} ${extra.join(" ")}: ${again.stderr}`);
+    if (rate !== null) assert.equal(read(path.join(extra.includes("--out") ? out : path.join(dir, "fit-slides-again"), "cues.json")).fps, rate, `${cues} ${extra.join(" ")}`);
+  }
+  // A cues file that gives no rate in range says what frames count at.
+  assert.match(run([voice, "--cues", slowSteps, "--out", path.join(dir, "fit-slides-again")]).stdout, /Note {5}slow-steps\.json gives its frame rate as 0\.5, outside the 1 to 240 fps voiceoverfit counts frames at, so the frame numbers in cues\.json count at 30 fps\./);
   // A line of under a second on its own, with no video or --length.
   const line = take("bounds-line.wav", { seconds: 0.6, spans: [[0.05, 0.4]] });
   const short = path.join(dir, "fit-short-music");

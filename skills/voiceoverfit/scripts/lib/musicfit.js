@@ -240,9 +240,9 @@ async function runMusicfit(track, options) {
 async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, command, log = () => {} }) {
   const [cmd] = commands(command);
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
-  // numbers at, and fits a track to 1 second or more: a slower video's rate
-  // is left to its default, and a timeline under a second gets a second of
-  // music, which the mix cuts to the timeline.
+  // numbers at, as a fit does (any other is left to musicfit's default), and
+  // fits a track to 1 second or more: a timeline under a second gets a
+  // second of music, which the mix cuts to the timeline.
   const args = [path.resolve(track), "--length", Math.max(1, length).toFixed(3), "--voice", voice, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", dir];
   if (hit !== undefined && hit !== null) args.push("--hit", hit.toFixed(3));
   log(`Fitting the music with ${describe(cmd)}`);
