@@ -565,3 +565,13 @@ test("splitting by the words of a 30 minute script, 4,500 of them against as man
   // The table of costs and moves took 190 MB here; a byte for each pair, 20.
   assert.ok(got.grew < 80 * 1024, `${Math.round(got.grew / 1024)} MB`);
 });
+
+test("a time reads the same wherever it is given, in two places or rounded by r2", () => {
+  const { sec, r2 } = require(path.join(lib, "report"));
+  assert.equal(sec(0.245), "0.25 s");
+  assert.equal(`${r2(0.245)} s`, "0.25 s");
+  for (let k = 0; k < 2000; k++) {
+    const t = k / 1000 + 0.005;
+    assert.equal(sec(t), `${r2(t).toFixed(2)} s`, String(t));
+  }
+});

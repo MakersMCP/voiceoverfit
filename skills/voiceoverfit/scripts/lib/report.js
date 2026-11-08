@@ -6,7 +6,12 @@
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
-const sec = (t) => `${Number(t).toFixed(2)} s`;
+// Seconds as r2 rounds them, so a time reads the same here as where r2 gives
+// it: toFixed alone reads 0.245 as 0.24, and r2 as 0.25.
+const sec = (t) => {
+  const x = Number(t);
+  return `${(Number.isFinite(x) ? Math.round(x * 100) / 100 : x).toFixed(2)} s`;
+};
 const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "silent" : `${x.toFixed(1)} LUFS`);
 const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
 const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);

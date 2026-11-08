@@ -249,7 +249,7 @@ function parse(argv) {
   return options;
 }
 
-const sec = (t) => `${Number(t).toFixed(2)} s`;
+const { sec } = require("./lib/report");
 
 // What a run would read and write, without reading any sound. With every
 // file there, the run's own plan is made (voice-fit's planFit, clean's and
