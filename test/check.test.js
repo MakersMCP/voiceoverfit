@@ -486,6 +486,26 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     for (const command of vmd.match(/`voiceoverfit clean [^`]*`/g)) assert.ok(command.includes("made-film.mp4") || command.includes("--skip highpass,hum,denoise,deess,compress"), `${name}: ${command}`);
     assert.match(vmd, /after `voiceoverfit clean` took it down/, name);
   }
+  // The video in a folder of its own, cleaned with its noise reduction left
+  // out into another, and the check run from a third: CHECK.md says that a
+  // command naming the video runs where it is, and each runs as it says.
+  const proj = path.join(dir, "made-proj");
+  fs.mkdirSync(path.join(proj, "vids"), { recursive: true });
+  fs.copyFileSync(film, path.join(proj, "vids", "my room.mp4"));
+  assert.equal(run(["clean", path.join("vids", "my room.mp4"), "--skip", "denoise", "--out", path.join("out", "cl")], { cwd: proj }).status, 0);
+  for (const name of ["voice.wav", "clean.mp4"]) {
+    const where = path.join(proj, "out", "cl", `check-${name.replace(".", "-")}`);
+    run(["check", path.join("out", "cl", name), "--lufs", "-14", "--out", where], { cwd: proj });
+    const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
+    assert.ok(vmd.includes(`${name} is the ${name === "clean.mp4" ? "video" : "sound"} \`voiceoverfit clean\` made of my room.mp4 (the clean.json next to it says so). A command that cleans my room.mp4 again runs where it is, with the settings that clean had, and puts what it makes in place of what that clean made; one that names out/cl/${name} runs where the check was run.`), vmd);
+    assert.doesNotMatch(vmd, /Run these where the check was run/);
+    assert.ok(vmd.includes('`voiceoverfit clean "my room.mp4" --lufs -14 --out ../out/cl` cleans my room.mp4 again with it'), vmd);
+  }
+  // Run where the video is, the room's command cleans it again into the
+  // same folder, with its noise reduction.
+  const again = run(["clean", "my room.mp4", "--lufs", "-14", "--out", "../out/cl"], { cwd: path.join(proj, "vids") });
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(read(path.join(proj, "out", "cl", "clean.json")).denoise, "cleaned again with its noise reduction");
 });
 
 test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {

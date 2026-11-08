@@ -564,13 +564,16 @@ function checkMarkdown(r) {
   if (fixes.length) {
     lines.push("## What to fix", "");
     // The file is named as the check was given it: from where it was run.
-    // A command that cleans the take a voice.wav was made from again is run
-    // where that take is.
+    // A command that cleans the take a voice.wav was made from again, or the
+    // video a video's cleaned sound was, is run where that take or video is.
     const all = fixes.join(" ");
-    const ofTake = Boolean(take) && all.includes(`\`voiceoverfit clean ${take}`);
+    const from = takeName || video;
+    const fromTyped = takeName ? take : video ? (quoted(video) === null ? "<video>" : quoted(video)) : null;
+    const ofSource = Boolean(fromTyped) && all.includes(`\`voiceoverfit clean ${fromTyped}`);
     const ofFile = all.includes(`\`voiceoverfit clean ${given}`);
     const here = ofFile && r.path && !path.isAbsolute(r.path);
-    if (ofTake) lines.push(`${prose(r.file)} is what \`voiceoverfit clean\` made of ${prose(takeName)} (the clean.json next to it says so). A command that cleans ${prose(takeName)} again runs where it is, with the settings that clean had, and ${into}${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
+    const what = takeName ? "what `voiceoverfit clean` made" : `${r.audio.video ? "the video" : "the sound"} \`voiceoverfit clean\` made`;
+    if (ofSource) lines.push(`${prose(r.file)} is ${what} of ${prose(from)} (the clean.json next to it says so). A command that cleans ${prose(from)} again runs where it is, with the settings that clean had, and ${into}${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
     else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${prose(r.path)}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
