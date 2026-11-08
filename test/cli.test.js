@@ -481,6 +481,20 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
+test("on Windows a rename refused for a moment, as a virus scanner holds a file just written, is tried again, into a new folder and into one that is there", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("busy-take.wav");
+  const preload = path.join(__dirname, "fixtures", "busymove.js");
+  const folder = path.join(dir, "busy");
+  for (const step of ["new", "there"]) {
+    const r = spawnSync(process.execPath, ["--require", preload, CLI, "clean", voice, "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000 });
+    assert.equal(r.status, 0, `${step}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(folder, "clean.json")) && fs.existsSync(path.join(folder, "voice.wav")), step);
+  }
+  assert.deepEqual(fs.readdirSync(dir).filter((e) => /^\.voiceoverfit-/.test(e)), []);
+});
+
 test("clean, fit and check each keep to a folder of their own, and another tool's report is never replaced", () => {
   const voice = take("own-take.wav");
   const cleaned = run(["clean", voice]);

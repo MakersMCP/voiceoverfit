@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, decode, loudness } = require("./ffmpeg");
 const { Raw, Sink } = require("./raw");
+const { rename } = require("./out");
 
 const sCurve = (u) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
 
@@ -211,7 +212,7 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     if (!(peak > ceiling)) break;
     lowered += peak - ceiling + 0.1;
     const first = `${out}.first.mp4`;
-    fs.renameSync(out, first);
+    rename(out, first);
     try {
       await ffmpeg([...head(first), "-c:v", "copy", ...sound(-lowered)]);
     } finally {

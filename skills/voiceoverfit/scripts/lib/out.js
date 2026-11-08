@@ -300,6 +300,21 @@ function replacedBy(folder, replaces) {
   return { ...folder, ...(replaces.fit ? { replacedFitOf: replaces.fit } : {}), ...(replaces.clean ? { replacedCleanOf: replaces.clean } : {}) };
 }
 
+// Windows can refuse a rename for a moment while a virus scanner or a sync
+// client reads a file or a folder that was just written, so it is tried
+// again for up to two seconds there, as the sibling kits do. Synchronous,
+// like the moves it is part of.
+function rename(from, to) {
+  for (let waited = 0; ; waited += 50) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (err) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err.code) || waited >= 2000) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 function remove(dir) {
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -333,7 +348,7 @@ function keepAside(work, stuck) {
     // The folder is kept all the same.
   }
   try {
-    fs.renameSync(work, to);
+    rename(work, to);
     return to;
   } catch {
     return work;
@@ -463,7 +478,7 @@ function stage(plan) {
     finish() {
       fs.rmSync(temp, { recursive: true, force: true });
       if (!fs.existsSync(target)) {
-        fs.renameSync(work, target);
+        rename(work, target);
         live.delete(state);
         return { replaced: [], removed: [], ...also };
       }
@@ -475,7 +490,7 @@ function stage(plan) {
       const done = [];
       const move = (from, to, file) => {
         try {
-          fs.renameSync(from, to);
+          rename(from, to);
         } catch (err) {
           throw Object.assign(err, { file });
         }
@@ -528,7 +543,7 @@ function stage(plan) {
         const stuck = [];
         for (const [from, to] of done.reverse()) {
           try {
-            fs.renameSync(to, from);
+            rename(to, from);
           } catch {
             stuck.push(to);
           }
@@ -571,4 +586,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, jobOf, earlierRun, replacedBy, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, jobOf, earlierRun, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
