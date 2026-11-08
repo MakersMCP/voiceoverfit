@@ -92,34 +92,55 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   const file = path.resolve(String(value));
   const json = readJson(file, WHAT);
   const dir = path.dirname(file);
+  const where = path.basename(file);
+  // A time a cues file gives: a number of seconds, or text as --cues takes
+  // it; anything else (null, true, an object) is no time.
+  const timeOf = (v) => {
+    if (typeof v === "number") return Number.isFinite(v) ? v : NaN;
+    if (typeof v !== "string") return NaN;
+    try {
+      return parseTime(where, v, fps || 30);
+    } catch {
+      return NaN;
+    }
+  };
+  const textOf = (...values) => values.find((v) => typeof v === "string" && v.trim()) || null;
+  // Every item of a list in a cues file has to be an object of its kind.
+  const each = (items, what) =>
+    items.map((item, i) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new ArgumentError(`${where}: ${what} ${i + 1} is not a ${what}`);
+      return item;
+    });
   if (json && json.kind === "demo" && Array.isArray(json.steps)) {
-    const video = json.video && json.video.file ? path.join(dir, json.video.file) : null;
-    const cues = json.steps.map((s, i) => ({
+    // Its video by name, next to it, as easyscreenshotkit writes it.
+    const given = json.video && typeof json.video === "object" ? json.video : {};
+    const video = textOf(given.file) ? path.join(dir, path.basename(given.file.trim())) : null;
+    const cues = each(json.steps, "step").map((s, i) => ({
       n: Number.isInteger(s.n) ? s.n : i + 1,
-      time: Number(s.start),
-      end: Number(s.end),
-      label: String(s.label || s.action || `step ${i + 1}`),
-      note: typeof s.note === "string" && s.note.trim() ? s.note.trim() : null,
+      time: timeOf(s.start),
+      end: timeOf(s.end),
+      label: textOf(s.label, s.action) || `step ${i + 1}`,
+      note: textOf(s.note) ? s.note.trim() : null,
     }));
-    const pages = Array.isArray(json.pages) ? json.pages.map((p, i) => ({ n: i + 1, time: Number(p.start), end: Number(p.end), label: String(p.title || p.url || `page ${i + 1}`) })) : [];
+    const pages = Array.isArray(json.pages) ? each(json.pages, "page").map((p, i) => ({ n: i + 1, time: timeOf(p.start), end: timeOf(p.end), label: textOf(p.title, p.url) || `page ${i + 1}` })) : [];
     return check({
       kind: "steps",
       file,
       cues,
       pages,
-      length: Number(json.video && json.video.duration) || null,
-      ...stated(json.video && json.video.fps),
-      video: video && fs.existsSync(video) ? video : null,
+      length: timeOf(given.duration) > 0 ? timeOf(given.duration) : null,
+      ...stated(given.fps),
+      video: video && isFile(video) ? video : null,
       named: video,
-      tool: json.tool || "easyscreenshotkit",
+      tool: textOf(json.tool) || "easyscreenshotkit",
     });
   }
-  if (json && Array.isArray(json.clips) && json.clips.every((c) => c && Number.isFinite(Number(c.start)))) {
+  if (json && Array.isArray(json.clips) && json.clips.every((c) => c && typeof c === "object" && Number.isFinite(timeOf(c.start)))) {
     const cues = json.clips.map((c, i) => ({
       n: Number.isInteger(c.index) ? c.index : i + 1,
-      time: Number(c.start),
-      end: Number(c.start) + (Number(c.seconds) || 0),
-      label: [c.kind, c.type].filter(Boolean).join(" ") || `clip ${i + 1}`,
+      time: timeOf(c.start),
+      end: timeOf(c.start) + (Number.isFinite(timeOf(c.seconds)) ? timeOf(c.seconds) : 0),
+      label: [c.kind, c.type].filter((x) => typeof x === "string" && x).join(" ") || `clip ${i + 1}`,
     }));
     // launch-film writes film.timeline.json next to film.mp4, and renders
     // every film at 25 frames a second, which the timeline does not state.
@@ -131,11 +152,11 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   // the timeline's length and frame rate, and the video it was on, so a new
   // take goes on the same cues. A cue no line was placed on is not in it.
   if (json && json.voiceoverfit && json.kind === "fit" && Array.isArray(json.lines)) {
-    const cues = json.lines.map((l, i) => ({
-      n: Number.isInteger(l && l.cue) ? l.cue : i + 1,
-      time: Number(l && l.cueTime),
-      label: String((l && l.label) || `cue ${i + 1}`),
-      text: l && typeof l.text === "string" && l.text.trim() ? l.text.trim() : null,
+    const cues = each(json.lines, "line").map((l, i) => ({
+      n: Number.isInteger(l.cue) ? l.cue : i + 1,
+      time: timeOf(l.cueTime),
+      label: textOf(l.label) || `cue ${i + 1}`,
+      text: textOf(l.text) ? l.text.trim() : null,
     }));
     // Its video by name next to it, else where it was from the fit's folder
     // when that fit ran (a fit on a steps.json or a timeline never has its
@@ -180,7 +201,8 @@ function readCues(value, { fps = null, ordered = true } = {}) {
 function checked(c, ordered = true) {
   const where = c.file ? path.basename(c.file) : "--cues";
   if (!c.cues.length) throw new ArgumentError(`${where} has no cues`);
-  for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new ArgumentError(`${where}: cue ${cue.n} has no start time`);
+  const unit = c.kind === "steps" ? "step" : c.kind === "timeline" ? "clip" : "cue";
+  for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new ArgumentError(`${where}: ${unit} ${cue.n} has no start time`);
   for (let i = 1; ordered && i < c.cues.length; i++) {
     if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new ArgumentError(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
   }

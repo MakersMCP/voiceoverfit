@@ -775,6 +775,30 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
     assert.equal(three.status, 2, three.stderr);
     assert.match(three.stderr, /3 lines in the script, and --cues has 2 cues/);
     assert.doesNotMatch(three.stderr, /Reading/);
+    // A steps.json with a step or a page that is not one, or a start that
+    // is not a time, is a wrong argument, said in words.
+    for (const [shape, said] of [
+      [{ kind: "demo", steps: [{ start: 0 }, null] }, "odd-steps.json: step 2 is not a step"],
+      [{ kind: "demo", steps: [{ start: 0 }], pages: [null] }, "odd-steps.json: page 1 is not a page"],
+      [{ kind: "demo", steps: [{ start: 0 }, { start: null }] }, "odd-steps.json: step 2 has no start time"],
+      [{ kind: "demo", steps: [{ start: 0 }, { start: true }] }, "odd-steps.json: step 2 has no start time"],
+    ]) {
+      const odd = path.join(dir, "odd-steps.json");
+      fs.writeFileSync(odd, JSON.stringify(shape));
+      const r = run([voice, "--cues", odd, ...extra, "--out", path.join(dir, "dry-odd")]);
+      assert.equal(r.status, 2, `${JSON.stringify(shape)}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(`voiceoverfit: ${said}\n`), r.stderr);
+    }
+    // A video file that is not a name, or one in another folder: by its
+    // name next to steps.json, or none; a start given as minutes is read.
+    const odd = path.join(dir, "odd-steps.json");
+    fs.writeFileSync(odd, JSON.stringify({ kind: "demo", video: { file: 5 }, steps: [{ start: 0 }, { start: "0:03" }] }));
+    const numbered = run([voice, "--cues", odd, ...extra, "--out", path.join(dir, "dry-odd")]);
+    assert.equal(numbered.status, 0, numbered.stderr);
+    fs.writeFileSync(odd, JSON.stringify({ kind: "demo", video: { file: "../../elsewhere/demo.mp4" }, steps: [{ start: 0 }, { start: 3 }] }));
+    const elsewhere = run([voice, "--cues", odd, ...extra, "--out", path.join(dir, "dry-odd")]);
+    assert.equal(elsewhere.status, 0, elsewhere.stderr);
+    assert.match(elsewhere.stdout, /odd-steps\.json names demo\.mp4 as its video, and it is not next to odd-steps\.json/);
   }
   // No sound stream: a picture, a video without sound.
   const poster = path.join(dir, "dry-poster.png");
