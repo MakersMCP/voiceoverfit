@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg } = require("./helpers");
+const { dir, run, take, ffmpeg, read } = require("./helpers");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -536,6 +536,32 @@ test("on Windows a rename refused for a moment, as a virus scanner holds a file 
     assert.ok(fs.existsSync(path.join(folder, "clean.json")) && fs.existsSync(path.join(folder, "voice.wav")), step);
   }
   assert.deepEqual(fs.readdirSync(dir).filter((e) => /^\.voiceoverfit-/.test(e)), []);
+});
+
+test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("busyrm-take.wav");
+  const preload = path.join(__dirname, "fixtures", "busyrm.js");
+  const folder = path.join(dir, "busyrm");
+  for (const [step, held, lufs] of [["new", "temp", "-16"], ["there", "work", "-14"], ["there again", "temp", "-18"]]) {
+    const r = spawnSync(process.execPath, ["--require", preload, CLI, "clean", voice, "--out", folder, "--lufs", lufs], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, BUSY_RM: held } });
+    assert.equal(r.status, 0, `${step}: ${r.stderr}`);
+    assert.equal(read(path.join(folder, "clean.json")).loudness.target, Number(lufs), step);
+    assert.equal(fs.existsSync(path.join(folder, ".work")), false, step);
+  }
+  // What was left goes with a later run, once its own run is gone and
+  // nothing in it has changed for 15 minutes.
+  const left = fs.readdirSync(folder).filter((e) => /^\.voiceoverfit-/.test(e));
+  assert.ok(left.length >= 1, fs.readdirSync(folder).join(", "));
+  const then = new Date(Date.now() - 20 * 60 * 1000);
+  const walk = (at) => {
+    if (fs.lstatSync(at).isDirectory()) for (const e of fs.readdirSync(at)) walk(path.join(at, e));
+    fs.utimesSync(at, then, then);
+  };
+  for (const e of left) walk(path.join(folder, e));
+  assert.equal(run(["clean", voice, "--out", folder]).status, 0);
+  assert.deepEqual(fs.readdirSync(folder).filter((e) => /^\.voiceoverfit-/.test(e)), []);
 });
 
 test("clean, fit and check each keep to a folder of their own, and another tool's report is never replaced", () => {

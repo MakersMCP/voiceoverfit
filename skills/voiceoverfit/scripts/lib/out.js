@@ -517,11 +517,20 @@ function stage(plan) {
     file: (name) => path.join(work, name),
     tempFile: (name) => path.join(temp, name),
     finish() {
-      fs.rmSync(temp, { recursive: true, force: true });
+      // Removed with retries, and left when a file in it is still held (on
+      // Windows): the next run in this place sweeps it.
+      remove(temp);
+      // A folder the run makes is the work folder renamed, unless what it
+      // could not remove would go along: then the files go in one by one.
+      let madeHere = false;
       if (!fs.existsSync(target)) {
-        rename(work, target);
-        live.delete(state);
-        return { replaced: [], removed: [], ...also };
+        if (!fs.existsSync(temp)) {
+          rename(work, target);
+          live.delete(state);
+          return { replaced: [], removed: [], ...also };
+        }
+        fs.mkdirSync(target);
+        madeHere = true;
       }
       // What the new files replace, and what an earlier run wrote that this
       // one does not, is moved aside first; then the new files go in. Any
@@ -595,6 +604,13 @@ function stage(plan) {
           state.keep = true;
           keptAt = keepAside(work, stuck);
         }
+        if (madeHere) {
+          try {
+            fs.rmdirSync(target);
+          } catch {
+            // Something is in it: it stays.
+          }
+        }
         throw moveError(err, plan, keptAt);
       }
       if (emptied) {
@@ -604,7 +620,11 @@ function stage(plan) {
           // Files of the user's own stay in it, and so does the folder.
         }
       }
-      fs.rmSync(work, { recursive: true, force: true });
+      // The earlier files moved aside go with the work folder. Every new
+      // file is in by now, so a file in it still held open (on Windows)
+      // leaves the folder behind, for the next run here to sweep, rather
+      // than fail a run that has done its work.
+      remove(work);
       live.delete(state);
       return { replaced, removed, ...also };
     },
