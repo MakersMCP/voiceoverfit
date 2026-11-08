@@ -598,6 +598,24 @@ test("a fit's voice.wav of a noisy, humming take fitted with --skip denoise,hum 
   assert.match(md, /Mains hum is in the track, and the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
 });
 
+test("a hum heard at its fundamental alone in the pauses, 60 Hz with no line over it, is warned of by check and notched out by clean", () => {
+  const synth = require("./synth");
+  const x = synth.voice(14, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4], [12, 13.5]], { seed: 9 });
+  synth.addNoise(x, { level: 0.0005 });
+  synth.addHum(x, { base: 60, level: 0.01, lines: [1] });
+  const file = path.join(dir, "lone-hum.wav");
+  synth.wav(file, [x]);
+  const r = run(["check", file, "--out", path.join(dir, "check-lone-hum")]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /warn {2}hum: 60 Hz hum with 1 line \(60 Hz\), at -4\d dBFS/);
+  const c = run(["clean", file, "--out", path.join(dir, "clean-lone-hum")]);
+  assert.equal(c.status, 0, c.stderr);
+  const j = read(path.join(dir, "clean-lone-hum", "clean.json"));
+  assert.equal(j.hum.notched.length, 1);
+  assert.ok(Math.abs(j.hum.notched[0] - 60) < 0.6, JSON.stringify(j.hum));
+  assert.ok(j.steps.includes("Notched out the 60 Hz hum."), j.steps.join(" "));
+});
+
 test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {
   // Speech from start to end, as a text-to-speech line trimmed tight.
   const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });

@@ -450,7 +450,7 @@ function gapsBetween(lines, frames) {
 // little off them in its own way, and come and go. So the lines kept are
 // those that hold from one quiet stretch to the next (see steady) and sit
 // on one fundamental within 1 % of 50 or 60 Hz (see onOne), and a hum needs
-// two of them at least.
+// two of them at least, or the fundamental alone standing out clearly.
 async function hum(file, map, runs, duration, { timeline = false } = {}) {
   const picked = [];
   let total = 0;
@@ -532,8 +532,13 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
   const first = best.harmonics.find((h) => h.k === 1);
   // Heard in pauses, two lines on one fundamental are hum when two of them,
   // or the fundamental, stand out clearly, or when there are four; under
-  // speech only two clear lines are, since a voice has lines of its own.
-  const clear = best.harmonics.length >= 2 && (fromPauses ? best.strong >= 2 || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2);
+  // speech only two clear lines are, since a voice has lines of its own. A
+  // hum heard at its fundamental alone is one too, in the pauses: that line
+  // on 50 or 60 Hz itself, within 1 %, 15 dB or more over the sound around
+  // it, holding through four parts of the pauses or more. No note of music
+  // sits that near (G1 is 49.0 Hz, A#1 58.3 Hz and B1 61.7 Hz).
+  const lone = fromPauses && parts.length >= 4 && best.harmonics.length === 1 && Boolean(first) && first.rise >= 15;
+  const clear = lone || (best.harmonics.length >= 2 && (fromPauses ? best.strong >= 2 || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2));
   const humPowerAll = best.harmonics.reduce((s, h) => s + h.power, 0);
   const found = Boolean(clear) && db(humPowerAll / 3) > -80;
   // The broadband floor: everything from 100 Hz up, without the hum's lines.

@@ -514,7 +514,7 @@ test("the hum's step gives its notches in whole hertz, and does not name a singl
   assert.equal(step(50.004, [1, 2, 3, 4, 5]), "Notched out the 50 Hz hum (5 lines from 50 to 250 Hz).");
 });
 
-test("a hum is lines that hold through the pauses on one fundamental within 1 % of 50 or 60 Hz, so the tones of music near its multiples are none, and a real one is found whole also in short pauses", async () => {
+test("a hum is lines that hold through the pauses on one fundamental within 1 % of 50 or 60 Hz, or that fundamental alone standing out clearly, so the tones of music near its multiples are none, and a real one is found whole also in short pauses", async () => {
   const { hum } = require(path.join(lib, "scan"));
   const synth = require("./synth");
   const RATE = 48000;
@@ -546,6 +546,14 @@ test("a hum is lines that hold through the pauses on one fundamental within 1 % 
   // and a low note near 50 Hz, each in some pauses and not in the rest.
   const notes = await pauses([[50.1, 0.01, [0, 3, 7]], [349.2, 0.01, [1, 2, 6]], [698.5, 0.006, [1, 4, 8]]]);
   assert.equal(notes.found, false, JSON.stringify(notes));
+  // A hum heard at its fundamental alone, through every pause.
+  const lone = await pauses([[60.1, 0.01]]);
+  assert.ok(lone.found, JSON.stringify(lone));
+  assert.equal(lone.base, 60);
+  assert.deepEqual(lone.harmonics.map((h) => h.k), [1]);
+  // A note as low held through every pause, G1, sits 2 % off 50 Hz.
+  const low = await pauses([[49.0, 0.01]]);
+  assert.equal(low.found, false, JSON.stringify(low));
 });
 
 test("quiet stretches are taken for music under the voice by their sound, not by the digital silence an editor or a fit leaves in them", () => {
