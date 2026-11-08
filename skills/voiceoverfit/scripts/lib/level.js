@@ -205,7 +205,7 @@ async function powerLoudness(raw) {
 // it stopped the sound short of `lufs`: a fit's mix is never lifted past
 // the voice's own loudness to make up for a quiet sound under it.
 async function normalize(raw, { lufs, peak = -1, file = null, most = Infinity }) {
-  const opts = { channels: raw.channels, dualMono: raw.channels === 1 };
+  const opts = { channels: raw.channels, dualMono: raw.channels === 1, raw: true };
   const before = await loudness(raw.data ? raw.data : raw.file, opts);
   // Too short to measure: leveled by its power instead, and said so.
   const heard = Number.isFinite(before.integrated) ? before.integrated : await powerLoudness(raw);

@@ -616,6 +616,20 @@ test("a hum heard at its fundamental alone in the pauses, 60 Hz with no line ove
   assert.ok(j.steps.includes("Notched out the 60 Hz hum."), j.steps.join(" "));
 });
 
+test("a recording whose name ends in .f32, as the run's own raw files do, is measured by what is in it, by check and by clean", () => {
+  const file = take("named-raw.wav", { noise: 0.002 });
+  const raw = path.join(dir, "named-raw.f32");
+  fs.copyFileSync(file, raw);
+  for (const f of [file, raw]) assert.equal(run(["check", f, "--out", path.join(dir, `check-${path.basename(f)}`)]).status, 0);
+  const wav = read(path.join(dir, "check-named-raw.wav", "check.json"));
+  const f32 = read(path.join(dir, "check-named-raw.f32", "check.json"));
+  assert.equal(f32.audio.integrated, wav.audio.integrated);
+  assert.equal(f32.audio.truePeak, wav.audio.truePeak);
+  const c = run(["clean", raw, "--out", path.join(dir, "clean-named-raw")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.equal(read(path.join(dir, "clean-named-raw", "clean.json")).loudness.before.integrated, wav.audio.integrated);
+});
+
 test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {
   // Speech from start to end, as a text-to-speech line trimmed tight.
   const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });

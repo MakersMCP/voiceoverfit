@@ -542,7 +542,8 @@ async function decodeAll(file, options = {}) {
 
 // EBU R128 as ffmpeg's ebur128 meter reads it: integrated loudness (LUFS),
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
-// raw interleaved floats (in memory or a raw file) or a media file. Mono is
+// raw interleaved floats in memory, a raw file of them (with `raw`, as the
+// run's own work files are), or a media file, whatever its name. Mono is
 // measured as it sounds from two speakers when `dualMono` is set.
 // A media file's sound is read as soundFrom says, on the timeline with
 // `timeline` (a video's, the start of its clock). The meter is one filter
@@ -550,8 +551,8 @@ async function decodeAll(file, options = {}) {
 // sample rate or channels part way: each graph's meter then sums up only
 // its own part, so such a file is measured again through two ffmpegs, the
 // second of which sees one steady sound.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, steady = false } = {}) {
-  const raw = typeof source !== "string" || source.endsWith(".f32");
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, steady = false, raw: rawFile = false } = {}) {
+  const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
   // verbose.
