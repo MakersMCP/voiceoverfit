@@ -129,4 +129,42 @@ function pngText(file) {
   return out;
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText };
+// A PNG's pixels, as the kit writes them (8-bit RGB): { width, height,
+// at(x, y) } with at giving [r, g, b]. Every row's filter is undone.
+function pngPixels(file) {
+  const zlib = require("node:zlib");
+  const buf = fs.readFileSync(file);
+  let width = 0;
+  let height = 0;
+  const data = [];
+  for (let at = 8; at + 8 <= buf.length; ) {
+    const length = buf.readUInt32BE(at);
+    const type = buf.toString("latin1", at + 4, at + 8);
+    if (type === "IHDR") {
+      width = buf.readUInt32BE(at + 8);
+      height = buf.readUInt32BE(at + 12);
+      assert.equal(buf[at + 16], 8);
+      assert.equal(buf[at + 17], 2);
+    }
+    if (type === "IDAT") data.push(buf.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(data));
+  const stride = width * 3;
+  const px = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[y * (stride + 1) + 1 + x];
+      const a = x >= 3 ? px[y * stride + x - 3] : 0;
+      const b = y > 0 ? px[(y - 1) * stride + x] : 0;
+      const c = x >= 3 && y > 0 ? px[(y - 1) * stride + x - 3] : 0;
+      const p = a + b - c;
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+      px[y * stride + x] = (v + [0, a, b, (a + b) >> 1, paeth][filter]) & 0xff;
+    }
+  }
+  return { width, height, at: (x, y) => [px[y * stride + x * 3], px[y * stride + x * 3 + 1], px[y * stride + x * 3 + 2]] };
+}
+
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels };

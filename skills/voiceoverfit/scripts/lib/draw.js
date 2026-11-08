@@ -340,7 +340,15 @@ function fitWave({ name, take, voice, lines, cues, info, split, video = true }) 
     c.rect(x + 2, y2 - 24, c.textWidth(label) + 6, 16, INK.ground);
     c.text(x + 5, y2 - 22, label, INK.cue, 2);
   });
-  for (const l of lines) if (l.over > 0) c.rect(PAD + l.slot.end * vs, y2 + STRIP - 6, Math.max(2, (l.end - l.slot.end) * vs), 6, INK.over);
+  // How far each line runs over, from where it had to end, as far as the
+  // timeline goes: a last line cut at the end runs over up to there, and a
+  // line that starts after the end is not on it at all.
+  for (const l of lines) {
+    if (!(l.over > 0) || l.start >= voice.seconds - 0.0005) continue;
+    const x0 = PAD + (l.end - l.over) * vs;
+    const x1 = PAD + Math.min(l.end, voice.seconds) * vs;
+    if (x1 > x0) c.rect(x0, y2 + STRIP - 6, Math.min(PAD + INNER - x0, Math.max(2, x1 - x0)), 6, INK.over);
+  }
   label(c, y2, video ? "ON THE VIDEO" : "ON THE TIMELINE");
   ruler(c, y2 + STRIP + 4, voice.seconds, vs);
   legend(c, H - 34, [[INK.fits, "FITS"], [INK.tightened, "PAUSES TIGHTENED"], [INK.faster, "SPED UP"], [INK.over, "DOES NOT FIT"]], "WHITE LINES: CUES");

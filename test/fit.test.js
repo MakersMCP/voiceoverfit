@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read } = require("./helpers");
+const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels } = require("./helpers");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -711,6 +711,16 @@ test("a line pushed to start after the end of the timeline is not heard, and cue
   assert.match(md, /\| 4 \| 4 at 3\.00 s \| after the end \| after the end \| Fourteen fifteen sixteen seventeen\. \| not heard: /);
   assert.match(md, /a line whose fit is lost starts after the end of the timeline and has no start or end there/);
   assert.doesNotMatch(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /Fourteen/);
+  // wave.png marks how far a line runs over only on the timeline's strip:
+  // the last line heard up to the end, the line after the end not at all,
+  // and nothing in the margin to the right of the strip.
+  const png = pngPixels(path.join(out, "wave.png"));
+  const over = (x, y) => png.at(x, y).join() === "255,77,109";
+  // The lower strip's bottom rows, where the bars are, 32 px in from either side.
+  const rows = [464, 465, 466, 467, 468, 469];
+  const right = png.width - 32;
+  assert.ok(rows.some((y) => Array.from({ length: right - 32 }, (_, i) => i + 32).some((x) => over(x, y))), "a bar on the strip");
+  for (const y of rows) for (let x = right; x < png.width; x++) assert.ok(!over(x, y), `${x}, ${y}`);
 });
 
 test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it", () => {
