@@ -267,6 +267,14 @@ test("CHECK.md quotes a name for the shell it is typed in: in double quotes on W
   for (const name of ["take$(whoami).wav", "voice `$env:USERNAME.wav", "50%PATH%.wav", "wow!.wav", "\\\\server\\share\\take.wav", "end\\"]) assert.equal(shellArg(name, { platform: "win32" }), null, name);
   assert.equal(shellArg("Emin's take (2).wav", { platform: "win32" }), '"Emin\'s take (2).wav"');
   assert.equal(shellArg("Q&A #3.wav", { platform: "win32" }), '"Q&A #3.wav"');
+  // PowerShell splats a bare word that starts with @ and makes a list at a
+  // bare comma: those are quoted.
+  assert.equal(shellArg("@take.wav", { platform: "win32" }), '"@take.wav"');
+  assert.equal(shellArg("take,final.wav", { platform: "win32" }), '"take,final.wav"');
+  // In double quotes the three shells keep all else as it is.
+  for (const name of ["Emin\u2019s take.wav", "Interview \u2013 final.wav", "take;2.wav", "take^2.wav", "take {final}.wav", "take \u{1f3a4}.wav", "caf\u00e9 take.wav"]) assert.equal(shellArg(name, { platform: "win32" }), `"${name}"`, name);
+  // PowerShell's curly double quotes end a quoted name, as " does.
+  for (const name of ["say \u201chi\u201d.wav", "a\"b.wav", "line\nbreak.wav"]) assert.equal(shellArg(name, { platform: "win32" }), null, name);
 });
 
 test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag in its commands and names it in words, and takes from clean.json only a plain name for the take", () => {
@@ -278,7 +286,7 @@ test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag 
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
   const md = fs.readFileSync(path.join(dir, "check-win-odd", "CHECK.md"), "utf8");
   assert.match(md, /`voiceoverfit clean <file> --lufs -14`/);
-  assert.ok(md.includes(`In the commands here, <file> stands for ${odd}: its name holds characters that cmd.exe, PowerShell and bash each read in their own way`), md);
+  assert.ok(md.includes(`In the commands here, <file> stands for ${odd}: its name holds a character that cmd.exe, PowerShell or bash reads even in double quotes, so type it in the way your shell keeps it as it is.`), md);
   for (const command of md.match(/`[^`]*`/g)) assert.doesNotMatch(command, /\$\(|whoami/, command);
   // A clean.json from elsewhere whose take has a quote in its name: the
   // fixes name the file checked, and nothing of that name gets into one.
@@ -294,7 +302,8 @@ test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag 
     assert.doesNotMatch(kmd, /calc\.exe/);
     assert.equal(read(path.join(out, "check.json")).cleanedFrom, undefined);
     // Cleaned already, it has its level set with the filters left out.
-    assert.match(kmd, /Set the loudness with `voiceoverfit clean \S+ --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14`, which changes only its level/);
+    // The path as CHECK.md quotes it, which a TMPDIR with a space in it needs.
+    assert.ok(kmd.includes(`Set the loudness with \`voiceoverfit clean ${shellArg(path.join(inj, "voice.wav"), { platform: platform.length ? "win32" : process.platform })} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14\`, which changes only its level`), kmd);
   }
 });
 

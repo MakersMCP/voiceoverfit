@@ -167,15 +167,18 @@ function checkDir(file) {
 // unless it comes before one that does, else in single quotes. On Windows a
 // command is typed in cmd.exe, in PowerShell (as Codex does) or in Git Bash
 // (as Claude Code does), and only double quotes hold in all three (cmd.exe
-// passes single quotes on as part of the name), for a name none of them
-// reads anything in so quoted: letters, digits, spaces, _.,@+=:()'&#[]~-
-// and the path separators, no backslash doubled or last. In double quotes
-// PowerShell and bash read $ and `, and cmd.exe % and !: a name with any
-// other character gives null, and is named in words.
+// passes single quotes on as part of the name). Bare, a name keeps to
+// letters, digits and _+=:./- and starts with no dash: PowerShell splats a
+// bare word that starts with @, and makes a list at a bare comma. In double
+// quotes it may hold anything but what one of them reads there: ", $ and a
+// backtick (PowerShell and bash), % and ! (cmd.exe), PowerShell's curly
+// double quotes, a control character, and a backslash doubled or last,
+// which bash reads. A name with any of those gives null, and is named in
+// words.
 function shellArg(name, { platform = process.platform } = {}) {
   if (platform === "win32") {
-    if (/^[\p{L}\p{N}_@+=:,./-]+$/u.test(name)) return name;
-    return /^[\p{L}\p{N} _@+=:,.()'&#[\]~/\\-]+$/u.test(name) && !/\\\\|\\$/.test(name) ? `"${name}"` : null;
+    if (/^[\p{L}\p{N}_+=:./-]+$/u.test(name) && !name.startsWith("-")) return name;
+    return !/["$`%!\u201c\u201d\u201e\u2028\u2029\p{Cc}]/u.test(name) && !/\\\\|\\$/.test(name) ? `"${name}"` : null;
   }
   if (/^[\p{L}\p{N}_@%+=:,./-]+$/u.test(name)) return name;
   if (!/["$`!]/.test(name) && !/\\(?=[\\$`"\n]|$)/.test(name)) return `"${name}"`;
@@ -504,7 +507,7 @@ function checkMarkdown(r) {
   }
   if (stand.size) {
     const one = stand.size === 1;
-    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${name}`))}: ${one ? "its name holds" : "their names hold"} characters that cmd.exe, PowerShell and bash each read in their own way, quoted or not, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
+    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${name}`))}: ${one ? "its name holds" : "their names hold"} a character that cmd.exe, PowerShell or bash reads even in double quotes, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
