@@ -350,16 +350,36 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.equal(room.status, "info", room.found);
   assert.match(room.found, /^not measured: the quiet moments between the words are not at one level, as a room's are, but \d+ dB apart, as music or another sound under the voice has them$/);
   assert.equal(report.audio.room, null);
-  assert.doesNotMatch(fs.readFileSync(path.join(dir, "check-over-music", "CHECK.md"), "utf8"), /takes steady noise down/);
+  // Nor is a hum looked for there, where the music's tones would pass for
+  // its lines, and none is fixed.
+  const hum = report.checks.find((c) => c.key === "hum");
+  assert.equal(hum.status, "info", hum.found);
+  assert.equal(hum.found, "not measured: the quiet moments between the words, where it is looked for, hold music or another sound under the voice, whose own tones would pass for a hum's lines");
+  assert.equal(report.audio.hum, null);
+  const checkMd = fs.readFileSync(path.join(dir, "check-over-music", "CHECK.md"), "utf8");
+  assert.doesNotMatch(checkMd, /takes steady noise down|Mains hum is in the track/);
   const out = path.join(dir, "clean-over-music");
   const r = run(["clean", file, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
   assert.equal(c.denoise, null, JSON.stringify(c.steps));
-  assert.ok(!c.steps.some((s) => /room noise/.test(s)), c.steps.join(" "));
+  assert.ok(!c.steps.some((s) => /room noise|hum/.test(s)), c.steps.join(" "));
+  assert.equal(c.hum, null);
   assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out/);
+  assert.match(c.notes.join(" "), /Nor was a hum looked for in them, since that sound's own tones would pass for a hum's lines\./);
   assert.match(r.stdout, /Note    The quiet moments between the words are not at one level/);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\./);
+  // No room tone in the table, the summary or the picture, as check gives
+  // none: the music's soft passages are no room.
+  assert.equal(c.room.before, null);
+  assert.equal(c.room.recorded, null);
+  assert.ok(c.room.bed > 6, JSON.stringify(c.room));
+  assert.doesNotMatch(r.stdout, /Room|Hum/);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\./);
+  assert.doesNotMatch(md, /\| Room tone|Hz hum \|/);
+  assert.match(md, /The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured\./);
+  assert.match(pngText(path.join(out, "wave.png")).Description, /ROOM NOT MEASURED, A SOUND UNDER THE VOICE/);
+  assert.doesNotMatch(pngText(path.join(out, "wave.png")).Description, /HUM NOTCHED|DBFS/);
   // A room under the same narration is still one, and is taken down.
   const roomy = take("over-room.wav", { seconds: 30, spans, seed: 71, noise: 0.004 });
   const plain = run(["clean", roomy, "--out", path.join(dir, "clean-over-room")]);

@@ -50,6 +50,23 @@ test("clipping fails; hum, a long pause and one dead channel warn", () => {
   assert.deepEqual(rh.warnings.sort(), ["channels", "hum", "longest pause"].sort());
   assert.equal(rh.audio.hum.base, 50);
   assert.ok(Math.abs(rh.audio.longestPause.at - 3) < 0.1, JSON.stringify(rh.audio.longestPause));
+  // More than four lines are told as how many and from where to where, so
+  // no list reads as whole that is not; up to four are each named. A hum
+  // in digital silence has a line at every multiple, as its 16 bits round
+  // it alike in every cycle; in a room's noise only the lines it holds show.
+  const lines = rh.audio.hum.lines.map((l) => l.hz);
+  assert.ok(lines.length > 4, JSON.stringify(rh.audio.hum));
+  assert.equal(rh.checks.find((c) => c.key === "hum").found, `50 Hz hum with ${lines.length} lines from ${lines[0]} to ${lines[lines.length - 1]} Hz, at ${Math.round(rh.audio.hum.level)} dBFS`);
+  const synth = require("./synth");
+  const x = synth.voice(14, [[0.5, 3], [6, 9], [9.6, 12]], { seed: 11 });
+  synth.addNoise(x, { level: 0.002 });
+  synth.addHum(x, { level: 0.01, lines: [1, 3] });
+  const two = path.join(dir, "check-hum-two.wav");
+  synth.wav(two, [x]);
+  assert.equal(run(["check", two, "--out", path.join(dir, "check-hum-two")]).status, 0);
+  const rt = read(path.join(dir, "check-hum-two", "check.json"));
+  assert.deepEqual(rt.audio.hum.lines.map((l) => l.k), [1, 3]);
+  assert.equal(rt.checks.find((c) => c.key === "hum").found, `50 Hz hum with 2 lines (${rt.audio.hum.lines[0].hz} and ${rt.audio.hum.lines[1].hz} Hz), at ${Math.round(rt.audio.hum.level)} dBFS`);
 });
 
 test("a silent track fails, and --json prints check.json", () => {

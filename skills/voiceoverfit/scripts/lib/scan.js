@@ -386,6 +386,14 @@ function quietRuns(levels, room, { min = 0.25, absent = null } = {}) {
 // sound is a file, or one channel of raw floats at 48 kHz (a Raw), such as
 // a take once it is cleaned. With `timeline` (a video's sound, the start of
 // its clock) a file is read on the video's timeline, where the times are.
+//
+// A hum's lines are whole multiples of one frequency, the mains' own, to a
+// tenth of a percent, and they hold through every pause: the notes of
+// music, or a voice's own lines, found near such multiples sit each a
+// little off them in its own way, and come and go. So the lines kept are
+// those that hold from one quiet stretch to the next (see steady) and sit
+// on one fundamental within 1 % of 50 or 60 Hz (see onOne), and a hum needs
+// two of them at least.
 async function hum(file, map, runs, duration, { timeline = false } = {}) {
   const picked = [];
   let total = 0;
@@ -414,7 +422,12 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
     else pieces.push(await decodeAll(file, { channels: 1, seek: p.from, length: p.to - p.from, filter: (map && map.pan) || "", timeline }));
   }
   const seconds = pieces.reduce((s, p) => s + p.length, 0) / RATE;
-  const size = seconds >= 1.4 ? 32768 : seconds >= 0.7 ? 16384 : 8192;
+  // The longest window that pieces holding half of what was picked, or 1.4
+  // s of it, and two windows' length at least, are each as long as: a
+  // window laid over two pieces joined end to end would hear the join,
+  // which smears a hum's lines off their place.
+  const held = (n) => pieces.filter((p) => p.length >= n).reduce((s, p) => s + p.length, 0) / RATE;
+  const size = [32768, 16384, 8192].find((n) => held(n) >= Math.max((2 * n) / RATE, Math.min(1.4, seconds / 2))) || 8192;
   const usable = pieces.filter((p) => p.length >= size);
   const power = powerSpectrum(usable.length ? usable : [padTo(pieces, size)], size);
   if (!power) return { found: false, seconds, noise: null };
@@ -439,21 +452,31 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
     const shift = a - 2 * b + c !== 0 ? (0.5 * (a - c)) / (a - 2 * b + c) : 0;
     return { hz: (best + Math.max(-0.5, Math.min(0.5, shift))) * binHz, rise: db(peak) - db(floor), power: peak };
   };
+  // The pieces in parts of a quarter to half a second, to hear whether a
+  // line holds from one to the next.
+  const parts = [];
+  for (const p of pieces) {
+    const n = Math.max(1, Math.floor(p.length / (0.5 * RATE)));
+    const step = Math.floor(p.length / n);
+    for (let k = 0; k < n; k++) parts.push(p.subarray(k * step, (k + 1) * step));
+  }
   const tries = [50, 60].map((base) => {
-    const harmonics = [];
+    const lines = [];
     for (let k = 1; k * base <= 1000; k++) {
       const p = prominence(k * base);
-      if (p.rise >= 8) harmonics.push({ k, ...p });
+      if (p.rise >= 8 && steady(parts, p.hz)) lines.push({ k, ...p });
     }
+    const { harmonics, hz } = onOne(lines, base, binHz);
     const strong = harmonics.filter((h) => h.rise >= 12);
-    return { base, harmonics, score: harmonics.reduce((s, h) => s + h.rise, 0), strong: strong.length };
+    return { base, hz, harmonics, score: harmonics.reduce((s, h) => s + h.rise, 0), strong: strong.length };
   });
   tries.sort((a, b) => b.score - a.score);
   const best = tries[0];
   const first = best.harmonics.find((h) => h.k === 1);
-  // Heard in pauses, two clear lines or a clear fundamental are hum; under
+  // Heard in pauses, two lines on one fundamental are hum when two of them,
+  // or the fundamental, stand out clearly, or when there are four; under
   // speech only two clear lines are, since a voice has lines of its own.
-  const clear = fromPauses ? best.strong >= 2 || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2;
+  const clear = best.harmonics.length >= 2 && (fromPauses ? best.strong >= 2 || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2);
   const humPowerAll = best.harmonics.reduce((s, h) => s + h.power, 0);
   const found = Boolean(clear) && db(humPowerAll / 3) > -80;
   // The broadband floor: everything from 100 Hz up, without the hum's lines.
@@ -462,13 +485,11 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
   if (found) for (const h of best.harmonics) for (let k = at(h.hz) - 2; k <= at(h.hz) + 2; k++) skip.add(k);
   for (let k = at(100); k < power.length; k++) if (!skip.has(k)) broadband += power[k];
   const humPower = found ? humPowerAll : 0;
-  const strongest = found ? best.harmonics.reduce((m, h) => (h.rise > m.rise ? h : m), best.harmonics[0]) : null;
   return {
     found: Boolean(found),
     base: found ? best.base : null,
-    // The fundamental as this recording has it: each clear line divided by
-    // its number, the higher lines (whose error divides most) counting more.
-    hz: found ? Math.round(fundamental(best.harmonics.filter((h) => h.rise >= 12).length ? best.harmonics.filter((h) => h.rise >= 12) : [strongest]) * 1000) / 1000 : null,
+    // The fundamental as this recording has it, which its lines sit on.
+    hz: found ? Math.round(best.hz * 1000) / 1000 : null,
     harmonics: found ? best.harmonics.map((h) => ({ k: h.k, hz: Math.round(h.hz * 10) / 10, rise: Math.round(h.rise) })) : [],
     level: found ? Math.round(db(humPower / 3) * 10) / 10 : null,
     noise: Math.round(db(broadband / 3) * 10) / 10,
@@ -477,14 +498,75 @@ async function hum(file, map, runs, duration, { timeline = false } = {}) {
   };
 }
 
-function fundamental(lines) {
+// Whether a line at `hz` holds through the parts of the quiet stretches, as
+// a hum does: put in order of the line's power in each, the middle part has
+// a tenth of its mean power at least. A note of music sounds in some of
+// them and not in the rest, so the middle one has little of it. Four parts
+// at least are needed to tell; with fewer, every line holds.
+function steady(parts, hz) {
+  if (parts.length < 4) return true;
+  const power = parts.map((x) => tone(x, hz)).sort((a, b) => a - b);
+  const mean = power.reduce((s, v) => s + v, 0) / power.length;
+  return power[Math.floor(power.length / 2)] >= mean / 10;
+}
+
+// The power of a stretch at one frequency, through a Hann window, as
+// powerSpectrum scales it: the window and the tone turn by a rotation each
+// sample, so no sine is taken in the loop.
+function tone(x, hz) {
+  const n = x.length;
+  if (n < 2) return 0;
+  const w = (2 * Math.PI * hz) / RATE;
+  const v = (2 * Math.PI) / (n - 1);
+  const cw = Math.cos(w);
+  const sw = Math.sin(w);
+  const cv = Math.cos(v);
+  const sv = Math.sin(v);
+  let tc = 1;
+  let ts = 0;
+  let hc = 1;
+  let hs = 0;
+  let re = 0;
+  let im = 0;
   let sum = 0;
-  let weight = 0;
-  for (const h of lines) {
-    sum += (h.hz / h.k) * h.k;
-    weight += h.k;
+  for (let i = 0; i < n; i++) {
+    const win = 0.5 - 0.5 * hc;
+    sum += win;
+    re += x[i] * win * tc;
+    im -= x[i] * win * ts;
+    const t = tc * cw - ts * sw;
+    ts = ts * cw + tc * sw;
+    tc = t;
+    const h = hc * cv - hs * sv;
+    hs = hs * cv + hc * sv;
+    hc = h;
   }
-  return sum / weight;
+  return sum > 0 ? (4 * (re * re + im * im)) / (sum * sum) : 0;
+}
+
+// The lines found near whole multiples of `base` that sit on one
+// fundamental, and that fundamental: { harmonics, hz }. Each line's own
+// frequency divided by its number is a fundamental it would have; the one
+// most lines sit on (within 0.3 %, or half a hertz, or a tenth of a bin of
+// the spectrum, whichever is most) is taken, fitted to them by least
+// squares, and the lines on it kept. A fundamental more than 1 % off 50 or
+// 60 Hz is no mains frequency, and keeps none.
+function onOne(lines, base, binHz) {
+  const near = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.5, 0.003 * h.k * f, 0.1 * binHz);
+  const fit = (set) => set.reduce((s, h) => s + h.k * h.hz, 0) / set.reduce((s, h) => s + h.k * h.k, 0);
+  const rise = (set) => set.reduce((s, h) => s + h.rise, 0);
+  let best = [];
+  for (const h of lines) {
+    const set = lines.filter((x) => near(x, h.hz / h.k));
+    if (set.length > best.length || (set.length === best.length && rise(set) > rise(best))) best = set;
+  }
+  if (!best.length) return { harmonics: [], hz: null };
+  // Fitted to its lines, then the lines on that fitted fundamental.
+  let hz = fit(best);
+  const kept = lines.filter((x) => near(x, hz));
+  if (kept.length) hz = fit(kept);
+  if (!(Math.abs(hz - base) <= 0.01 * base)) return { harmonics: [], hz: null };
+  return { harmonics: kept.filter((x) => near(x, hz)), hz };
 }
 
 function padTo(pieces, size) {

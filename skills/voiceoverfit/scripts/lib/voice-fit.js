@@ -75,9 +75,10 @@ async function cleanTake(file, { clean, skip, log, info = null }) {
 }
 
 // The room tone of a cleaned take, measured as clean and check measure it,
-// in the quiet stretches it was measured in before.
+// in the quiet stretches it was measured in before. Stretches that hold
+// music or another sound under the voice are no room (see analyse).
 async function roomOf(t) {
-  if (!t.a.roomKnown) return null;
+  if (!t.a.roomKnown || t.a.bed) return null;
   const sp = speech(t.levels, { absent: t.a.absent });
   if (!t.a.runs.length) return sp.room;
   const h = await hum(t.raw, null, t.a.runs, t.a.duration);
@@ -548,7 +549,7 @@ async function fitVoice(inputs, options) {
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
     // The take before and voice.wav after, as clean reports them.
-    const roomBefore = take && take.a.roomKnown && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
+    const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
     // How far the denoiser took the take's room down, as measured.
     if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - (roomAfter + level.gain) : null);
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
@@ -618,7 +619,7 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null }
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}) }
         : { files: lines.length, loudness: fileLevels.length ? [r1(Math.min(...fileLevels)), r1(Math.max(...fileLevels))] : null },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
@@ -697,7 +698,7 @@ function cleanSummary(takes) {
     for (const k of t.st.skipped) skipped.add(k);
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
-  return { steps: [...done], skipped: [...skipped], hum, room: takes.length === 1 ? r1(takes[0].a.noise) : null };
+  return { steps: [...done], skipped: [...skipped], hum, room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null };
 }
 
 // What a fit says of a video its cues file goes with that is not next to

@@ -32,7 +32,11 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   // A video's sound is read on the video's timeline, where the times are:
   // `timeline` is the start of its clock (see soundFrom), else false.
   const timeline = clockOf(info);
-  const h = silent ? { found: false, noise: null, fromPauses: false } : await hum(file, map, runs, s.duration, { timeline });
+  // Music or another sound under the voice fills the quiet stretches the
+  // hum is looked for in, and its notes would pass for a hum's lines: no
+  // hum is looked for there (`under`), as no room tone is measured.
+  const bed = silent ? null : soundUnder(map.levels, runs, sp.room, s.duration);
+  const h = silent || bed ? { found: false, noise: null, fromPauses: false, ...(bed ? { under: true } : {}) } : await hum(file, map, runs, s.duration, { timeline });
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   // The room tone without the hum: measured in the pauses when there are
@@ -41,7 +45,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   // Without a quiet stretch the quietest moments are soft words, not the room.
   const roomKnown = runs.length > 0 || sp.room <= -100;
   return {
-    bed: silent ? null : soundUnder(map.levels, runs, sp.room, s.duration),
+    bed,
     file,
     name,
     info,
@@ -117,13 +121,17 @@ function settings(a, { skip = [] } = {}) {
   // is under them, the room included, by a few dB against the voice: the
   // noise is taken down when the room would end up under 45 dB from it.
   const lift = off.has("compress") ? 0 : 5;
+  const noisy = snr < 45 + lift && a.noise > -78;
+  // Music or another sound under the voice is no room to learn: noise
+  // reduction learned from one of its soft moments takes it down wherever
+  // it is that soft, and leaves it where it is loud. Nor is a hum looked
+  // for in it (see analyse).
+  if (a.bed) {
+    const noise = noisy && !off.has("denoise") ? " So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft. Nor was a hum looked for in them," : " So no hum was looked for in them,";
+    st.notes.push(`The quiet moments between the words are not at one level, as a room's are: the quietest of them is ${Math.round(a.bed.below)} dB under the room tone, as music or another sound under the voice has them.${noise} since that sound's own tones would pass for a hum's lines.`);
+  }
   if (off.has("denoise")) st.skipped.push("denoise");
-  else if (snr < 45 + lift && a.noise > -78 && a.bed) {
-    // Music or another sound under the voice is no room to learn: noise
-    // reduction learned from one of its soft moments takes it down wherever
-    // it is that soft, and leaves it where it is loud.
-    st.notes.push(`The quiet moments between the words are not at one level, as a room's are: the quietest of them is ${Math.round(a.bed.below)} dB under the room tone, as music or another sound under the voice has them. So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft.`);
-  } else if (snr < 45 + lift && a.noise > -78) {
+  else if (noisy && !a.bed) {
     const nr = Math.round(Math.max(6, Math.min(24, 52 - snr)));
     // The noise is learned from a quiet stretch, 0.2 to 2 s of it: the
     // first one of 0.6 s or more, else the longest. Without one, what the

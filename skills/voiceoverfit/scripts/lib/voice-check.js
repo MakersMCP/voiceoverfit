@@ -241,6 +241,14 @@ function shellArg(name, { platform = process.platform } = {}) {
   return `'${name.replace(/'/g, "'\\''")}'`;
 }
 
+// A hum's lines in words: each of them when there are four or fewer, else
+// how many and from where to where, as clean's step gives its notches.
+function humLines(lines) {
+  const hz = lines.map((h) => h.hz);
+  if (hz.length <= 4) return `${plural(hz.length, "line", "lines")} (${list(hz.map(String))} Hz)`;
+  return `${hz.length} lines from ${hz[0]} to ${hz[hz.length - 1]} Hz`;
+}
+
 // What check can tell before any sound is read: the track and the folder.
 // The dry run makes the same.
 async function planCheck(input, options = {}) {
@@ -319,7 +327,9 @@ async function checkVoice(input, options = {}) {
     // Music or another sound under the voice: its soft moments are no room.
     else if (a.bed) add("room", "room tone", "info", "", `not measured: the quiet moments between the words are not at one level, as a room's are, but ${Math.round(a.bed.below)} dB apart, as music or another sound under the voice has them`, { bed: a.bed.below });
     else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${gap} dB under the voice`);
-    if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
+    if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}`);
+    // The quiet moments it is looked for in hold music or another sound.
+    else if (a.hum.under) add("hum", "hum", "info", "", "not measured: the quiet moments between the words, where it is looked for, hold music or another sound under the voice, whose own tones would pass for a hum's lines");
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     const lp = longest ? longest.to - longest.from : 0;
@@ -586,7 +596,7 @@ function checkMarkdown(r) {
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
   lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
-  lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
+  lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, two of them at least. Where music or another sound under the voice fills the pauses, its own tones would pass for such lines, and no hum is looked for.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");
   lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");

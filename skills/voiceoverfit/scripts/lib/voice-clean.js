@@ -187,12 +187,15 @@ async function cleanVoice(input, options) {
     const sp = speech(cleaned.levels, { absent });
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, before anything is cut;
-    // it is brought to the new loudness once that is set.
+    // it is brought to the new loudness once that is set. Quiet stretches
+    // that hold music or another sound under the voice are no room, and no
+    // room tone is given, as check gives none.
+    const measured = a.roomKnown && !a.bed;
     let roomFloor = null;
-    if (a.roomKnown && a.runs.length) {
+    if (measured && a.runs.length) {
       const h = await hum(cleaned.raw, null, a.runs, a.duration);
       roomFloor = Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
-    } else if (a.roomKnown) roomFloor = sp.room;
+    } else if (measured) roomFloor = sp.room;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
     const next = (made, from) => {
@@ -350,7 +353,7 @@ async function cleanVoice(input, options) {
     const roomAfter = roomFloor === null ? null : roomFloor + level.gain;
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
-    const roomBefore = a.roomKnown ? (Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise + level.gain) : null;
+    const roomBefore = measured ? (Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise + level.gain) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
     st.done = denoised(st, roomDown);
     // The numbers after, read from what was written.
@@ -381,7 +384,9 @@ async function cleanVoice(input, options) {
       },
       // The room tone as recorded, and as it would sound at the new loudness
       // had nothing but the level changed, to compare with after.
-      room: a.roomKnown ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter) } : { recorded: null, before: null, after: null },
+      // With music or another sound under the voice, `bed` is how far (dB)
+      // the quietest of its quiet stretches is under the room tone.
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches } : null,
       sibilance: a.sibilance,
@@ -415,7 +420,7 @@ async function cleanVoice(input, options) {
     // The picture's header in the words the summary and VOICE.md use.
     const est = result.loudness.estimated && result.loudness.after.integrated === null ? result.loudness.estimated : null;
     const loudness = `${Number.isFinite(a.original.integrated) ? `${r1(a.original.integrated)}` : est ? "TOO SHORT TO MEASURE" : "SILENT"} -> ${est ? `ABOUT ${Math.round(est.after)} LUFS BY ITS POWER` : `${r1(level.after.integrated)} LUFS`}`;
-    const room = !(a.roomKnown && roomAfter !== null) ? "" : result.room.before <= -100 && roomAfter <= -100 ? "   ROOM DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
+    const room = !(measured && roomAfter !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 && roomAfter <= -100 ? "   ROOM DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
     const info1 = `${loudness}${room}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),
@@ -423,8 +428,8 @@ async function cleanVoice(input, options) {
         name,
         title: isVideo ? "SOUND CLEANED" : "CLEANED",
         info: info1,
-        before: { peaks: a.scan.peak, seconds: a.duration, room: a.roomKnown ? result.room.recorded : null },
-        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: a.roomKnown ? roomAfter : null, joints },
+        before: { peaks: a.scan.peak, seconds: a.duration, room: measured ? result.room.recorded : null },
+        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: measured ? roomAfter : null, joints },
         cuts,
       }),
     );

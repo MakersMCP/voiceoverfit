@@ -120,7 +120,10 @@ function fitMarkdown(fit) {
       if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : dbfs(b.roomAfter)} |`);
       if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${b.hum.notched ? "notched out" : "left in"} |`);
     }
-    lines.push("", b.files ? "Each line file was brought to the same loudness before the lines were placed." : "The room tone is the level of the quietest moments between the words, shown as it would be at the new loudness had only the level changed, so the two compare. The gaps between lines on the timeline are silence.", "");
+    // Why there is no room tone, when there is none: music or another sound
+    // under the voice, or no pause long enough to hear the room in.
+    const room = b.room !== null && b.room !== undefined ? "The room tone is the level of the quietest moments between the words, shown as it would be at the new loudness had only the level changed, so the two compare." : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
+    lines.push("", b.files ? "Each line file was brought to the same loudness before the lines were placed." : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 
   lines.push("## What was done", "");

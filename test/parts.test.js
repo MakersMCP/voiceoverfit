@@ -514,6 +514,40 @@ test("the hum's step gives its notches in whole hertz, and does not name a singl
   assert.equal(step(50.004, [1, 2, 3, 4, 5]), "Notched out the 50 Hz hum (5 lines from 50 to 250 Hz).");
 });
 
+test("a hum is lines that hold through the pauses on one fundamental within 1 % of 50 or 60 Hz, so the tones of music near its multiples are none, and a real one is found whole also in short pauses", async () => {
+  const { hum } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  const RATE = 48000;
+  // Ten pauses of 0.3 s, 0.5 s of louder room between them, and tones in
+  // them: each [hz, level, in which pauses] (every one when not given).
+  const pauses = async (tones) => {
+    const runs = [];
+    for (let k = 0; k < 10; k++) runs.push({ from: 0.5 + k * 0.8, to: 0.8 + k * 0.8 });
+    const x = new Float32Array(Math.round(8.5 * RATE));
+    synth.addNoise(x, { level: 0.002 });
+    for (const [hz, level, only] of tones) {
+      for (let k = 0; k < runs.length; k++) {
+        if (only && !only.includes(k)) continue;
+        for (let i = Math.round((runs[k].from - 0.05) * RATE); i < Math.round((runs[k].to + 0.05) * RATE); i++) x[i] += level * Math.sin((2 * Math.PI * hz * i) / RATE + hz);
+      }
+    }
+    return hum(new Raw({ data: x }), null, runs, 8.5);
+  };
+  // Mains hum a little off 50 Hz, its lines at 1, 2, 3, 5 and 7 times it.
+  const real = await pauses([1, 2, 3, 5, 7].map((k) => [50.2 * k, 0.01 / k]));
+  assert.ok(real.found, JSON.stringify(real));
+  assert.deepEqual(real.harmonics.map((h) => h.k), [1, 2, 3, 5, 7]);
+  assert.ok(Math.abs(real.hz - 50.2) < 0.1, String(real.hz));
+  // Steady tones near 50, 100 and 150 Hz that sit on no one fundamental, as
+  // a voice's or an instrument's would: each a little off in its own way.
+  const apart = await pauses([[47.6, 0.01], [101.4, 0.01], [152.9, 0.01]]);
+  assert.equal(apart.found, false, JSON.stringify(apart));
+  // Notes of music on one fundamental near 50 Hz, an F and the F above it
+  // and a low note near 50 Hz, each in some pauses and not in the rest.
+  const notes = await pauses([[50.1, 0.01, [0, 3, 7]], [349.2, 0.01, [1, 2, 6]], [698.5, 0.006, [1, 4, 8]]]);
+  assert.equal(notes.found, false, JSON.stringify(notes));
+});
+
 test("the loudness of a file whose sample rate changes part way is measured over all of it, not over the part after the change alone", async () => {
   const { loudness } = require(path.join(lib, "ffmpeg"));
   const { spawnSync } = require("node:child_process");
