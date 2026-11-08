@@ -110,6 +110,25 @@ function addNoise(x, { level = 0.003, seed = 3, rate = 48000 } = {}) {
   return x;
 }
 
+// Pink noise (as much in every octave), as a fan or a room's air gives,
+// added in: white noise through Paul Kellet's filter.
+function addPink(x, { level = 0.003, seed = 5 } = {}) {
+  const rnd = random(seed);
+  let [b0, b1, b2, b3, b4, b5, b6] = [0, 0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < x.length; i++) {
+    const w = rnd() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.969 * b2 + w * 0.153852;
+    b3 = 0.8665 * b3 + w * 0.3104856;
+    b4 = 0.55 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.016898;
+    x[i] += (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * level;
+    b6 = w * 0.115926;
+  }
+  return x;
+}
+
 function addHum(x, { base = 50, level = 0.01, lines = [1, 2, 3, 5], rate = 48000 } = {}) {
   for (let i = 0; i < x.length; i++) {
     const t = i / rate;
@@ -150,4 +169,4 @@ function wav(file, channels, { rate = 48000, float = false } = {}) {
   fs.writeFileSync(file, buf);
 }
 
-module.exports = { voice, addNoise, addHum, wav, random };
+module.exports = { voice, addNoise, addPink, addHum, wav, random };

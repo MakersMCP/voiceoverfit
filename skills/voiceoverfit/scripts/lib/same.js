@@ -244,69 +244,85 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
   };
 }
 
+// How much more than the take the video's sound has to hold in a frame of
+// the take's pauses, against the voice, for that frame to be the bed's.
+const BED = 6;
+
 // What the video's sound holds where the voice found in it pauses, against
 // what the take holds there. The stretches of speech count alike in both,
 // but what lies under all of them does not: music under the whole
 // narration, or a steady sound, is what the video's sound has between the
 // words. The pauses looked at are the take's, between two of its stretches
 // next to a stretch found in the video's sound, on each side of it: that
-// stretch's shift places the pause there, and a pause the take cut short
-// still falls inside the video's. `level` is the middle level (dB, as the
-// envelope's) of the video's sound in those pauses, `spread` how far its
-// middle half spreads (dB): a room's noise holds steady, music rises and
-// falls. `under` is how far `level` is under the video's voice (the loudest
-// tenth of the found stretches there), `take` how far the take's own pauses
-// are under its voice, and `silent` that they are digital silence. Null
-// when the pauses hold under half a second of the video's sound.
+// stretch's shift puts each frame of the pause with a frame of the video's
+// sound, and a pause the take cut short still falls inside the video's.
+// Those pauses also hold what the take holds as the video's sound does
+// (a word too short to be a stretch, a breath, the end of a word), so the
+// two are held against each other frame by frame there, the video's sound
+// brought to the take's level by how much louder it has the voice (the
+// middle of the difference over the found stretches): the bed is in the
+// frames where the video's sound holds BED dB more. `level` is the middle
+// level (dB, as the envelope's) of the video's sound in those frames,
+// `spread` how far its middle half spreads (dB): a room's noise holds
+// steady from frame to frame and pause to pause, music rises and falls.
+// `under` is how far `level` is under the video's voice (the loudest tenth
+// of the found stretches there), `take` how far the take is under its own
+// voice in those frames, and `silent` that it is digital silence there.
+// Null when the bed's frames make up under half a second.
 function under(la, all, lb, hits, upto) {
   const end = Math.min(lb.length, upto);
-  const clip = (i) => Math.max(0, Math.min(end, i));
   const at = new Map(all.map((w, i) => [w.from, i]));
-  const takeSaid = new Uint8Array(la.length);
-  const takePause = new Uint8Array(la.length);
-  const videoSaid = new Uint8Array(end);
-  const videoPause = new Uint8Array(end);
+  const said = [];
+  const voice = [];
+  const louder = [];
+  // Each frame of the take's pauses once, with the video's frame there.
+  const pauses = new Map();
   for (const w of hits) {
+    for (let f = w.from; f < w.to; f++) {
+      const g = f + w.lag;
+      if (g < 0 || g >= end) continue;
+      said.push(la[f]);
+      voice.push(lb[g]);
+      louder.push(lb[g] - la[f]);
+    }
+    const pause = (from, to) => {
+      for (let f = from; f < to; f++) {
+        const g = f + w.lag;
+        if (g >= 0 && g < end && !pauses.has(f)) pauses.set(f, g);
+      }
+    };
     const i = at.get(w.from);
-    takeSaid.fill(1, w.from, w.to);
-    videoSaid.fill(1, clip(w.from + w.lag), clip(w.to + w.lag));
-    if (i > 0) {
-      takePause.fill(1, all[i - 1].to, w.from);
-      videoPause.fill(1, clip(all[i - 1].to + w.lag), clip(w.from + w.lag));
-    }
-    if (i + 1 < all.length) {
-      takePause.fill(1, w.to, all[i + 1].from);
-      videoPause.fill(1, clip(w.to + w.lag), clip(all[i + 1].from + w.lag));
-    }
+    if (i > 0) pause(all[i - 1].to, w.from);
+    if (i + 1 < all.length) pause(w.to, all[i + 1].from);
   }
-  const pick = (levels, mask) => {
-    const out = [];
-    for (let i = 0; i < mask.length; i++) if (mask[i] && !Number.isNaN(levels[i])) out.push(levels[i]);
-    return out;
-  };
-  const said = pick(la, takeSaid);
-  const quiet = pick(la, takePause);
-  const voice = pick(lb, videoSaid);
-  const between = pick(lb, videoPause);
-  if (between.length < Math.round(0.5 / STEP) || !quiet.length || !said.length || !voice.length) return null;
-  const level = median(between);
-  const hush = median(quiet);
-  return { level, spread: percentile(between, 0.75) - percentile(between, 0.25), under: percentile(voice, 0.9) - level, take: percentile(said, 0.9) - hush, silent: hush <= -100, seconds: between.length * STEP };
+  if (!said.length) return null;
+  const gain = median(louder);
+  const bed = [];
+  const hush = [];
+  for (const [f, g] of pauses) {
+    if (lb[g] - la[f] - gain <= BED) continue;
+    bed.push(lb[g]);
+    hush.push(la[f]);
+  }
+  if (bed.length < Math.round(0.5 / STEP)) return null;
+  const level = median(bed);
+  const quiet = median(hush);
+  return { level, spread: percentile(bed, 0.75) - percentile(bed, 0.25), under: percentile(voice, 0.9) - level, take: percentile(said, 0.9) - quiet, silent: quiet <= -100, seconds: bed.length * STEP };
 }
 
 // Whether what match() found in the video's sound where the voice pauses
 // (its `bed`) is a sound of its own under all of the voice rather than the
 // room: in those pauses it stands 10 dB or more further over the take's own
 // pauses, against each one's voice, and within 40 dB of the video's voice.
-// Music rises and falls there (its middle half spreads 2.5 dB or more). A
-// steady sound counts only when it stands 30 dB or more over the take's
-// pauses, which is more than voiceoverfit clean takes a room down (24 dB at
-// most), and within 30 dB of the voice. { level, under, take, silent,
-// steady } or null.
+// Music rises and falls there (its middle half spreads 3.5 dB or more; a
+// room's noise, white, pink or brown, under 2.5). A steady sound counts
+// only when it stands 30 dB or more over the take's pauses, which is more
+// than voiceoverfit clean takes a room down (24 dB at most), and within 30
+// dB of the voice. { level, under, take, silent, steady } or null.
 function bedUnder(bed) {
   if (!bed) return null;
   const over = bed.take - bed.under;
-  const steady = bed.spread < 2.5;
+  const steady = bed.spread < 3.5;
   if (over < 10 || bed.under > 40) return null;
   if (steady && (over < 30 || bed.under > 30)) return null;
   return { level: bed.level, under: bed.under, take: bed.take, silent: bed.silent, steady };

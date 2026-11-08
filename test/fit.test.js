@@ -1049,6 +1049,35 @@ test("a video whose own sound is the narration with music under all of it is war
   assert.deepEqual(q.warnings, []);
 });
 
+test("a narration with short words between its stretches, as real speech has, cleaned of a white or pink room by voiceoverfit clean and placed back on its video, is not warned of as music under it", () => {
+  const synth = require("./synth");
+  // A short word between each two stretches: too short to be a stretch of
+  // its own, so it lies in the pause the two stretches have around it, as
+  // the take holds it too.
+  const spans = [[0.5, 3.2], [3.45, 3.8], [4.05, 7.1], [7.35, 7.7], [8, 9.5], [9.75, 10.15], [10.6, 13.9], [14.15, 14.55], [15, 16.2], [16.45, 16.8], [17.1, 19.4]];
+  const cues = "0,4,8,10.6,15,17";
+  for (const [room, add] of [["pink", (x) => synth.addPink(x, { level: 0.004 })], ["white", (x) => synth.addNoise(x, { level: 0.01 })]]) {
+    const recorded = Float32Array.from(synth.voice(20, spans, { seed: 21 }));
+    add(recorded);
+    const soundFile = path.join(dir, `words-${room}.wav`);
+    synth.wav(soundFile, [recorded]);
+    const film = path.join(dir, `words-${room}.mp4`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", soundFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", film]);
+    // The video's own sound cleaned, as a video: on its timeline.
+    const cleaned = path.join(dir, `words-${room}-clean`);
+    const c = run(["clean", film, "--out", cleaned]);
+    assert.equal(c.status, 0, c.stderr);
+    assert.ok(read(path.join(cleaned, "clean.json")).denoise.roomDown >= 10, `${room}: the room was taken down`);
+    const out = path.join(dir, `fit-words-${room}`);
+    const r = run([path.join(cleaned, "voice.wav"), "--cues", cues, "--video", film, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const f = read(path.join(out, "cues.json"));
+    assert.equal(f.source.fromVideoBy, "sound", room);
+    assert.deepEqual(f.videoSound, { left: true, why: "voice" }, room);
+    assert.doesNotMatch(r.stdout, /under all of the voice/, room);
+  }
+});
+
 test("a short take of another voice over a video of speech keeps that video's sound, however alike their loudness rises and falls", async () => {
   const synth = require("./synth");
   const { envelope, match } = require("../skills/voiceoverfit/scripts/lib/same");
