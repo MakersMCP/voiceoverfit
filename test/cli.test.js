@@ -553,6 +553,16 @@ test("a file another program writes into the output folder under a name the run 
     assert.deepEqual(fs.readdirSync(folder).sort(), [name, "notes.txt"].sort());
     assert.equal(fs.readFileSync(path.join(folder, name), "utf8"), "the user's own file");
   }
+  // musicfit's files in a music/ that came while a fit with music worked.
+  const track = path.join(dir, "came-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const withMusic = path.join(dir, "came-music");
+  fs.mkdirSync(withMusic, { recursive: true });
+  fs.writeFileSync(path.join(withMusic, "notes.txt"), "my notes");
+  const m = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"), "--out", withMusic], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: path.join("music", "mix.wav") } });
+  assert.equal(m.status, 1, m.stderr);
+  assert.ok(m.stderr.includes(`${path.join(withMusic, "music")}: musicfit's files came there while the run worked. ${withMusic} is as it was.`), m.stderr);
+  assert.deepEqual(fs.readdirSync(path.join(withMusic, "music")), ["mix.wav"]);
   // A folder an earlier run wrote: its files are put back as they were.
   const earlier = path.join(dir, "came-earlier");
   assert.equal(run(["clean", voice, "--out", earlier]).status, 0);

@@ -6,7 +6,8 @@
 // ending there first: the files of the finished run in CAME_FROM are put
 // into CAME_INTO as the run removes its .work folder. Else a file of the
 // user's own, under the name CAME_NAME (wave.png unless set), goes into
-// the output folder as the run makes the work folder's .old.
+// the output folder as the run makes the work folder's .old (music/mix.wav
+// makes music/ too).
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -27,7 +28,9 @@ if (process.env.CAME_FROM) {
     if (!done && path.basename(String(at)) === ".old") {
       done = true;
       const target = path.dirname(path.dirname(String(at)));
-      fs.writeFileSync(path.join(target, process.env.CAME_NAME || "wave.png"), "the user's own file");
+      const file = path.join(target, process.env.CAME_NAME || "wave.png");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "the user's own file");
     }
     return real.apply(this, arguments);
   };

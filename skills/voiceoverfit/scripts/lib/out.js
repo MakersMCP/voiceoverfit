@@ -577,7 +577,7 @@ function stage(plan) {
       // What came under a name this run writes while it worked and no
       // voiceoverfit report lists is the user's or another tool's, not this
       // run's to replace.
-      const came = (file) => Object.assign(new Error(`${file === MUSIC ? "musicfit's files came there" : "a file came there"} while the run worked`), { file });
+      const came = (file, what = "a file") => Object.assign(new Error(`${what} came there while the run worked`), { file });
       try {
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {
@@ -596,7 +596,7 @@ function stage(plan) {
             if (fresh && there && !into) throw came(MUSIC);
             if (into && (fresh || ours)) {
               const entries = musicfitEntries(to);
-              if (fresh && !ours && entries.length) throw came(MUSIC);
+              if (fresh && !ours && entries.length) throw came(MUSIC, "musicfit's files");
               const aside = path.join(old, MUSIC);
               fs.mkdirSync(aside);
               for (const entry of entries) move(path.join(to, entry), path.join(aside, entry), path.join(MUSIC, entry));
