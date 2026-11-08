@@ -556,6 +556,30 @@ test("a hum is lines that hold through the pauses on one fundamental within 1 % 
   assert.equal(low.found, false, JSON.stringify(low));
 });
 
+test("a words file of 150,000 words, as a recording of some 14 hours gives, is read, and so many pauses and quiet stretches are taken, where a list spread into one call stops at some 125,000", () => {
+  const { readWords } = require(path.join(lib, "words"));
+  const { tighten } = require(path.join(lib, "edit"));
+  const { soundUnder } = require(path.join(lib, "clean"));
+  const n = 150000;
+  const file = path.join(dir, "words-150k.json");
+  const segments = [];
+  for (let i = 0; i < n; i++) segments.push({ word: i % 7 ? "the" : "um", start: Math.round(i * 4) / 10, end: Math.round(i * 4 + 3) / 10 });
+  fs.writeFileSync(file, JSON.stringify({ language: "en", word_segments: segments }));
+  const read = readWords(file, { duration: n * 0.4 });
+  assert.equal(read.words.length, n);
+  assert.equal(read.words[n - 1].end, Math.round((n - 1) * 4 + 3) / 10);
+  const pauses = Array.from({ length: n }, (_, i) => ({ from: i, to: i + 0.5 + (i % 3) * 0.1 }));
+  assert.ok(tighten(pauses, 1000, { floor: 0.15 }).removed > 999);
+  // Quiet stretches of 0.3 s at the room tone and under it, one a second.
+  const levels = new Float32Array(n * 100).fill(-20);
+  const runs = [];
+  for (let k = 0; k < n; k++) {
+    for (let i = k * 100; i < k * 100 + 30; i++) levels[i] = k % 2 ? -72 : -60;
+    runs.push({ from: k, to: k + 0.3 });
+  }
+  assert.deepEqual(soundUnder(levels, runs, -60, n), { below: 12 });
+});
+
 test("quiet stretches are taken for music under the voice by their sound, not by the digital silence an editor or a fit leaves in them", () => {
   const { soundUnder } = require(path.join(lib, "clean"));
   const STEP = 0.01;

@@ -393,7 +393,7 @@ async function checkVoice(input, options = {}) {
       room: a.silent || !a.roomKnown || a.bed ? null : r1(a.noise),
       voice: a.silent ? null : r1(sp.voice),
       speechShare: a.silent ? 0 : r2(sp.share),
-      longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(Math.max(...sp.pauses.map((p) => p.to - p.from))) } : null,
+      longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(sp.pauses.reduce((m, p) => Math.max(m, p.to - p.from), 0)) } : null,
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },

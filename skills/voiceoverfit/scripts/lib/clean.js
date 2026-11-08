@@ -98,7 +98,7 @@ function soundUnder(levels, runs, room, duration) {
     if (n * HOP >= 0.2 * RATE) at.push(10 * Math.log10(e / n + 1e-30));
   }
   if (!at.some((l) => Math.abs(l - room) <= 3) || at.filter((l) => l < room - 6).length < 2) return null;
-  return { below: Math.round((room - Math.min(...at)) * 10) / 10 };
+  return { below: Math.round((room - at.reduce((m, l) => Math.min(m, l), Infinity)) * 10) / 10 };
 }
 
 // What lets a take with no pause long enough be cleaned of its room: the

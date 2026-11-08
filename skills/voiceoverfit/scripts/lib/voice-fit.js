@@ -642,7 +642,7 @@ async function fitVoice(inputs, options) {
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(Math.min(...fileLevels)), r1(Math.max(...fileLevels))] : null },
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,

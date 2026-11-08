@@ -81,6 +81,11 @@ function pauseCutsTo(sp, duration, { max, level = Infinity, head = 0.3, tail = 0
   return cuts;
 }
 
+// The longest of a take's pauses, in seconds, 0 when it has none: taken
+// one by one, as a long recording can have more of them than a spread into
+// one call takes.
+const longestOf = (pauses) => pauses.reduce((m, p) => Math.max(m, p.to - p.from), 0);
+
 // Overlapping cuts become one.
 function merge(cuts) {
   const sorted = cuts.filter((c) => c.to - c.from > 0.001).sort((a, b) => a.from - b.from);
@@ -401,7 +406,7 @@ async function cleanVoice(input, options) {
       denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : null,
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
-      pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(Math.max(0, ...sp.pauses.map((p) => p.to - p.from))), longestAfter: r2(Math.max(0, ...spAfter.pauses.map((p) => p.to - p.from))), removed: r2(removed) },
+      pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(sp.pauses)), longestAfter: r2(longestOf(spAfter.pauses)), removed: r2(removed) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },

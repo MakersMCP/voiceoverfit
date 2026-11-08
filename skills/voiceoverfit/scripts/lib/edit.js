@@ -75,7 +75,7 @@ function tighten(pauses, need, { floor = 0.2 } = {}) {
   const take = Math.min(need, spare);
   // The level every longer pause comes down to.
   let lo = floor;
-  let hi = Math.max(...lengths);
+  let hi = lengths.reduce((m, l) => Math.max(m, l), 0);
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
     const removed = lengths.reduce((s, l) => s + Math.max(0, l - mid), 0);

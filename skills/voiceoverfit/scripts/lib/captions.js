@@ -64,7 +64,7 @@ function unspaced(token) {
 function pieces(text) {
   const tokens = [];
   for (const token of text.match(/\s*\S+\s*/g) || []) {
-    if (segmenter && UNSPACED.test(token)) tokens.push(...unspaced(token));
+    if (segmenter && UNSPACED.test(token)) for (const w of unspaced(token)) tokens.push(w);
     else tokens.push(token);
   }
   const out = [];

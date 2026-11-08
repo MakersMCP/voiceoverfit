@@ -192,7 +192,7 @@ async function powerLoudness(raw) {
     }
   }
   if (n) energies.push(e / n);
-  const top = Math.max(0, ...energies);
+  const top = energies.reduce((m, v) => Math.max(m, v), 0);
   if (!(top > 0)) return -Infinity;
   const loud = energies.filter((v) => v >= top / 1000);
   const mean = loud.reduce((a, b) => a + b, 0) / loud.length;

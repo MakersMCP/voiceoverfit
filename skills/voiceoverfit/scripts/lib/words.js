@@ -63,7 +63,9 @@ function collect(json) {
       const words = node.map(asWord).filter(Boolean);
       if (words.length && words.length >= node.length / 2) {
         const g = groups.get(at) || [];
-        g.push(...words);
+        // One by one: spread into one call, a list of some 125,000 words
+        // or more passes what a call takes.
+        for (const w of words) g.push(w);
         groups.set(at, g);
       }
       node.forEach((item) => walk(item, `${at}[*]`, depth + 1));
@@ -184,8 +186,7 @@ function readWords(file, { duration = null, fillers = false } = {}) {
     if (!found) throw new ArgumentError(`${name} holds no words with times: ${takes} is needed`);
     words = found.words;
     source = found.at;
-    const ends = words.map((w) => w.end);
-    const max = Math.max(...ends);
+    const max = words.reduce((m, w) => Math.max(m, w.end), -Infinity);
     const keyed = words[0].startKey;
     const ms = keyed === "start_ms" || keyed === "offsets" || (duration ? max > duration * 3 && max / 1000 <= duration * 1.5 + 1 : words.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end)) && max > 1000);
     if (ms) for (const w of words) Object.assign(w, { start: w.start / 1000, end: w.end / 1000 });
