@@ -723,7 +723,7 @@ test("a line pushed to start after the end of the timeline is not heard, and cue
   for (const y of rows) for (let x = right; x < png.width; x++) assert.ok(!over(x, y), `${x}, ${y}`);
 });
 
-test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it, and three on one cue name the other two as lines", () => {
+test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it, while lines that share a moment the line before ran past have no share", () => {
   const file = take("share-take.wav", { seconds: 9, spans: [[0.5, 3.0], [3.7, 6.0], [6.8, 8.5]] });
   const out = path.join(dir, "fit-share");
   const r = run([file, "--cues", "0,0.05,2.5", "--script", "One two three four five six.\nSeven eight nine ten eleven.\nTwelve thirteen fourteen.", "--out", out]);
@@ -775,6 +775,28 @@ test("of two lines that share a moment too short for them, each has its share of
   assert.match(all, /that it shares with lines 3 and 4[,:]/);
   assert.match(all, /that it shares with lines 2 and 4[,:]/);
   assert.doesNotMatch(all, /shares with line \d+ and/);
+  // A moment the line before ran past has no room left to share: its lines
+  // play one after the other, with no share, each late from its cue and
+  // over from the moment's end, and no share ends before it starts.
+  const lines = path.join(dir, "share-gone");
+  fs.mkdirSync(lines, { recursive: true });
+  const synth = require("./synth");
+  synth.wav(path.join(lines, "01.wav"), [synth.voice(9, [[0.3, 8.7]], { seed: 21 })]);
+  for (const [i, seed] of [[2, 22], [3, 23], [4, 24]]) synth.wav(path.join(lines, `0${i}.wav`), [synth.voice(2.4, [[0.2, 2.2]], { seed })]);
+  const gone = run([lines, "--cues", "0,1,1,2", "--length", "20", "--out", path.join(dir, "fit-share-gone")]);
+  assert.equal(gone.status, 0, gone.stderr);
+  const gc = read(path.join(dir, "fit-share-gone", "cues.json"));
+  for (const l of gc.lines) if (l.share) assert.ok(l.share.end >= l.share.start, JSON.stringify(l));
+  const [g2, g3] = [gc.lines[1], gc.lines[2]];
+  assert.ok(g2.start > 2 && g3.start > g2.end, JSON.stringify(gc.lines));
+  for (const l of [g2, g3]) {
+    assert.equal(l.share, undefined, JSON.stringify(l));
+    assert.ok(Math.abs(l.start - l.pushed - 1.2) < 0.002, JSON.stringify(l));
+    assert.ok(Math.abs(l.end - l.over - 1.9) < 0.002, JSON.stringify(l));
+  }
+  const told2 = gc.warnings.join(" ");
+  assert.match(told2, /Line 3 starts \d+(\.\d+)? s late, after line 2, which runs over, and runs \d+(\.\d+)? s over\. Started on its cue, it would need \d+(\.\d+)? s and have 0\.\d+ s, its share of the time before cue 4 that it shares with line 2/);
+  assert.doesNotMatch(told2, /Started where its share begins/);
 });
 
 test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
