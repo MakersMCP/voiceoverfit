@@ -837,6 +837,16 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
     const elsewhere = run([voice, "--cues", odd, ...extra, "--out", path.join(dir, "dry-odd")]);
     assert.equal(elsewhere.status, 0, elsewhere.stderr);
     assert.match(elsewhere.stdout, /odd-steps\.json names demo\.mp4 as its video, and it is not next to odd-steps\.json/);
+    // JSON nested deeper than any list of words or cues sits, as a words
+    // file and as cues: no words, and no cue, each an argument's mistake.
+    const deep = path.join(dir, "deep.json");
+    fs.writeFileSync(deep, `${"[".repeat(100000)}${"]".repeat(100000)}`);
+    const words = run(["clean", voice, "--words", deep, ...extra, "--out", path.join(dir, "dry-deep")]);
+    assert.equal(words.status, 2, words.stderr);
+    assert.match(words.stderr, /^voiceoverfit: deep\.json holds no words with times/);
+    const cues = run([voice, "--cues", deep, ...extra, "--out", path.join(dir, "dry-deep")]);
+    assert.equal(cues.status, 2, cues.stderr);
+    assert.match(cues.stderr, /^voiceoverfit: deep\.json: cue 1 is not a cue\n/);
   }
   // No sound stream: a picture, a video without sound.
   const poster = path.join(dir, "dry-poster.png");

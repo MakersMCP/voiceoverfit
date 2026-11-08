@@ -47,11 +47,18 @@ function asWord(o) {
   return { text: text.trim(), start, end, key: tk, startKey: sk, event: o.type === "audio_event" };
 }
 
+// How deep in the JSON a list of words is looked for: Deepgram's, the
+// deepest a speech-to-text model writes, is at
+// results.channels[*].alternatives[*].words, six levels down.
+const DEPTH = 12;
+
 // Every list of word-like objects in the JSON, grouped by where it sits
-// (segments[*].words is one place), with the most words winning.
+// (segments[*].words is one place), with the most words winning. Nothing
+// deeper than DEPTH is walked, so JSON nested deeper still holds no words.
 function collect(json) {
   const groups = new Map();
-  const walk = (node, at) => {
+  const walk = (node, at, depth = 0) => {
+    if (depth > DEPTH) return;
     if (Array.isArray(node)) {
       const words = node.map(asWord).filter(Boolean);
       if (words.length && words.length >= node.length / 2) {
@@ -59,9 +66,9 @@ function collect(json) {
         g.push(...words);
         groups.set(at, g);
       }
-      node.forEach((item) => walk(item, `${at}[*]`));
+      node.forEach((item) => walk(item, `${at}[*]`, depth + 1));
     } else if (node && typeof node === "object") {
-      for (const [k, v] of Object.entries(node)) walk(v, `${at}.${k}`);
+      for (const [k, v] of Object.entries(node)) walk(v, `${at}.${k}`, depth + 1);
     }
   };
   walk(json, "$");
