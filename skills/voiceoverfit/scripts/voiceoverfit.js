@@ -513,8 +513,8 @@ async function main() {
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
   const log = options.json ? () => {} : (line) => process.stderr.write(`${line}\n`);
-  // A signal from here on stops the programs the run starts.
-  require("./lib/out").hook();
+  // A signal from here on stops the programs the run starts, and says so.
+  require("./lib/out").hook({ json: options.json });
   try {
     if (options.dryRun) {
       const d = await dryRun(options);

@@ -719,19 +719,40 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
   const voice = take("signal-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
   const out = path.join(dir, "signal", "out");
   for (const signal of ["SIGHUP", "SIGTERM"]) {
-    const child = spawn(process.execPath, [CLI, "clean", voice, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+    // With --json no progress is printed: the signal goes once the work
+    // folder is there, and the stop is said as a JSON line too.
+    const json = signal === "SIGTERM";
+    const child = spawn(process.execPath, [CLI, "clean", voice, "--out", out, ...(json ? ["--json"] : [])], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
     let said = "";
+    let printed = "";
     const code = await new Promise((resolve) => {
+      const go = () => {
+        if (child.signalled) return;
+        child.signalled = true;
+        child.kill(signal);
+      };
+      child.stdout.on("data", (d) => (printed += d));
       child.stderr.on("data", (d) => {
         said += d;
-        if (/Cleaning:/.test(said) && !child.signalled) {
-          child.signalled = true;
-          child.kill(signal);
-        }
+        if (/Cleaning:/.test(said)) go();
       });
-      child.on("exit", (c) => resolve(c));
+      const look = setInterval(() => {
+        let entries = [];
+        try {
+          entries = fs.readdirSync(path.join(dir, "signal"));
+        } catch {
+          // Not made yet.
+        }
+        if (json && entries.some((e) => e.startsWith(".voiceoverfit-"))) go();
+      }, 50);
+      child.on("exit", (c) => {
+        clearInterval(look);
+        resolve(c);
+      });
     });
     assert.equal(code, signal === "SIGHUP" ? 129 : 143, said);
+    assert.ok(said.endsWith(`voiceoverfit: stopped, so ${out} is as it was\n`), `${signal}: ${said}`);
+    assert.equal(printed, json ? `${JSON.stringify({ ok: false, error: `stopped, so ${out} is as it was` })}\n` : "", signal);
     assert.ok(!fs.existsSync(path.join(dir, "signal")), `${signal}: ${fs.existsSync(path.join(dir, "signal")) ? fs.readdirSync(path.join(dir, "signal")) : ""}`);
     // The ffmpeg it had started is stopped with it.
     const { spawnSync } = require("node:child_process");
@@ -953,6 +974,7 @@ test("a run stopped while it reads, before its work folder is made, stops its ff
   });
   // Stopped by its own handler, which stops what it started, not by the signal's default.
   assert.deepEqual(ended, { code: 143, signal: null }, said);
+  assert.ok(said.endsWith(`voiceoverfit: stopped, so ${path.join(dir, "early-stop")} is as it was\n`), said);
   let left = [];
   for (let i = 0; i < 20; i++) {
     left = spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /ffmpeg|ffprobe/.test(l) && l.includes(voice));

@@ -225,6 +225,7 @@ function musicOwner(folder) {
 // read, the inputs it has read whole already, which it may write over.
 function claim(dir, { kind, music = false, inputs = [], writes = null, read = [] }) {
   writable(dir);
+  claimed.add(String(dir));
   const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
   const plan = { kind, names, music, dir, target, earlier: new Set() };
@@ -413,16 +414,36 @@ function keepAside(work, stuck) {
 }
 
 const live = new Set();
+// The folders a run of this process claimed (see claim), as they were given.
+const claimed = new Set();
 let hooked = false;
-// The run's stop on a signal: its programs and its work folder go with it.
-// Put in place as a run starts, before any program is, so a run stopped
-// while it reads stops its ffmpeg too.
-function hook() {
+
+// Written at once, as the process ends next: a pipe can be asynchronous.
+function say(fd, text) {
+  try {
+    fs.writeSync(fd, text);
+  } catch {
+    // Nobody is reading.
+  }
+}
+
+// The run's stop on a signal: its programs and its work folder go with it,
+// and it says that its folder is as it was, on stderr, and with `json` as
+// the JSON line a failed run prints, as musicfit does. Put in place as a
+// run starts, before any program is, so a run stopped while it reads stops
+// its ffmpeg too.
+function hook({ json = false } = {}) {
   if (hooked) return;
   hooked = true;
   const stop = (code) => {
     children.stopAll();
+    // The folder of the run being made, else of the run planned.
+    const dirs = [...new Set(live.size ? [...live].map((s) => s.named) : claimed)];
     for (const s of [...live]) s.abort();
+    for (const message of dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : ["stopped"]) {
+      if (json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
+      say(2, `voiceoverfit: ${message}\n`);
+    }
     process.exit(code);
   };
   const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
@@ -532,6 +553,8 @@ function stage(plan) {
   fs.mkdirSync(temp);
   const state = {
     dir: target,
+    // The folder as it was given, which a stop names.
+    named: plan.dir,
     work,
     temp,
     keep: false,
