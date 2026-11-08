@@ -264,6 +264,18 @@ function parse(argv) {
 
 const { sec } = require("./lib/report");
 
+// A name like https://example.com/take.wav. voiceoverfit reads files, each
+// by its path, so an address that is no file is refused before any work,
+// in the dry run too, as musicfit refuses one: the voice, the cues file,
+// the video, the music, the words file and a script given as a file.
+const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
+function addresses(o) {
+  const named = o.command === "fit" ? [o.cues && !isTimes(o.cues) ? o.cues : null, o.video, o.music, o.script && !/\n/.test(String(o.script)) ? o.script : null] : [];
+  for (const name of [...o.inputs, ...named, o.words]) {
+    if (name && ADDRESS.test(String(name)) && !fs.existsSync(name)) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads files, not addresses, so download it first`);
+  }
+}
+
 // What a run would read and write, without reading any sound. With every
 // file there, the run's own plan is made (voice-fit's planFit, clean's and
 // check's): the files are probed, the script is matched to the cues, the
@@ -527,6 +539,7 @@ async function main() {
   // A signal from here on stops the programs the run starts, and says so.
   require("./lib/out").hook({ json: options.json });
   try {
+    addresses(options);
     if (options.dryRun) {
       const d = await dryRun(options);
       process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : dryRunText(d) + "\n");

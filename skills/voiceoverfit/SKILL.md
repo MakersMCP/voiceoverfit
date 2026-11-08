@@ -60,6 +60,7 @@ It measures loudness, true peak, clipping, the room tone, hum, the longest pause
 
 ## When it goes wrong
 
+- "reads files, not addresses" means an input was given as a web address: voiceoverfit reads files only, so download it first and give its path.
 - "too few to split it" means the take runs its lines together. Give one file per line, a take with a clear pause between lines, or word times from a speech-to-text model with `--words`.
 - A note that a line starts at a gap of only a few hundredths of a second means the split fell between two words. Listen at that line's start, and pass `--words` if it is off.
 - "N lines in the script, and steps.json has ..." means the counts differ. Start lines with `[n]` to say which step each goes on.

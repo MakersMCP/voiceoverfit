@@ -202,6 +202,28 @@ test("without ffmpeg it says how to get it", () => {
   assert.match(r.stderr, /needs (ffmpeg|ffprobe)/);
 });
 
+test("an address given for a file is refused before any work, in the dry run too, as musicfit refuses one: voiceoverfit reads files", () => {
+  const voice = take("address-take.wav");
+  const said = (name) => new RegExp(`^voiceoverfit: Cannot read ${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}: voiceoverfit reads files, not addresses, so download it first\n$`);
+  const web = "https://example.com/";
+  for (const [args, name] of [
+    [[`${web}take.wav`, "--cues", "0,3"], `${web}take.wav`],
+    [[voice, "--cues", `${web}steps.json`], `${web}steps.json`],
+    [[voice, "--cues", "0,3", "--video", `${web}cut.mp4`], `${web}cut.mp4`],
+    [[voice, "--cues", "0,3", "--music", `${web}track.mp3`], `${web}track.mp3`],
+    [[voice, "--cues", "0,3", "--script", `${web}script.md`, "--words", `${web}words.json`], `${web}script.md`],
+    [[voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", `${web}words.json`], `${web}words.json`],
+    [["clean", `${web}take.wav`], `${web}take.wav`],
+    [["check", `${web}take.wav`], `${web}take.wav`],
+  ]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run([...args, ...dry]);
+      assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+      assert.match(r.stderr, said(name));
+    }
+  }
+});
+
 test("a file that is not sound, a video with no sound and a missing file get a clear error", () => {
   const text = path.join(dir, "notes.txt");
   fs.writeFileSync(text, "not a recording\n");
