@@ -58,7 +58,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
     [["take.wav", "--cues", "0,4", "--max-speed", "1.3"], /--max-speed takes 1 to 1.25/],
     [["take.wav", "--cues", "0,4", "--hit", "3"], /give the music with --music/],
     [["take.wav", "--cues", "0,4", "--skip", "reverb"], /--skip takes any of/],
-    [["take.wav", "--cues", "0,4", "--video-sound", "keep"], /--video-sound takes duck or drop/],
+    [["take.wav", "--cues", "0,4", "--video-sound", "voice"], /--video-sound takes duck \(or keep, as musicfit says it\) or drop/],
     [["take.wav", "--cues", "0,4", "--wat"], /Unknown option: --wat/],
     [["clean"], /Give one recording/],
     [["clean", "a.wav", "--cues", "0"], /--cues is not an option of voiceoverfit clean/],
@@ -146,6 +146,8 @@ test("times in seconds, frames and minutes, and options in both spellings", () =
   // The video's own sound is decided once the voice and the video are known.
   assert.equal(o.videoSound, undefined);
   assert.equal(parse(["a.wav", "--cues", "0", "--video-sound", "Drop"]).videoSound, "drop");
+  // musicfit's word for its video's own sound staying is duck here.
+  assert.equal(parse(["a.wav", "--cues", "0", "--video-sound", "keep"]).videoSound, "duck");
   assert.equal(parse(["a.wav", "--cues", "0"]).lufs, -16);
   assert.equal(parse(["check", "a.wav"]).lufs, undefined);
   assert.deepEqual(parse(["clean", "a.wav", "--skip", "Hum,deess"]).skip, ["hum", "deess"]);

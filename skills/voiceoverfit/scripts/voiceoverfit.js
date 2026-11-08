@@ -51,9 +51,10 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
                       (default: 1.1)
   --duck <dB>         how far the video's own sound dips under the voice
                       (default: 10); passed to musicfit too
-  --video-sound <how> duck (the video's own sound stays, under the voice)
-                      or drop (left out); default: duck, or drop with
-                      --music or when the voice is the video's own sound
+  --video-sound <how> duck (the video's own sound stays, under the voice;
+                      keep, as musicfit says it, is the same) or drop
+                      (left out); default: duck, or drop with --music or
+                      when the voice is the video's own sound
   --words <file>      word times for the take from a speech-to-text model
                       (JSON, SRT or VTT), to split it by its words
   --fps <n>           frame rate for frame numbers in cues.json and for
@@ -249,7 +250,10 @@ function parse(argv) {
     // Left unset, it is worked out once the voice and the video are known.
     if (raw["video-sound"] !== undefined) {
       options.videoSound = String(raw["video-sound"]).toLowerCase();
-      if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck or drop");
+      // musicfit's word for its video's own sound staying; here it stays
+      // ducked under the voice.
+      if (options.videoSound === "keep") options.videoSound = "duck";
+      if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck (or keep, as musicfit says it) or drop");
     }
     if (options.words && rest.length > 1) throw new Error("--words splits one take; with one file per line there is nothing to split");
   } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);

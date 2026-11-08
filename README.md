@@ -126,7 +126,8 @@ npx voiceoverfit@latest check <voice> [options]
   --gap <s>           the least time between a line's end and the next cue (default: 0.3)
   --max-speed <n>     how much faster a line (or with clean --length, the take) may play, 1 to 1.25 (default: 1.1)
   --duck <dB>         how far the video's own sound dips under the voice (default: 10)
-  --video-sound <how> duck or drop the video's own sound (default: duck; drop with --music, or when the voice is that sound)
+  --video-sound <how> duck or drop the video's own sound; keep, as musicfit says it, is duck (default: duck;
+                      drop with --music, or when the voice is that sound)
   --words <file>      fit: word times from speech-to-text to split the take by (JSON, SRT or VTT);
                       clean: a JSON file with a time for each word that keeps the fillers
   --fps <n>           frame rate for frame numbers and times in frames, 1 to 240 (default: the video's when it
