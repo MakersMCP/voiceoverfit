@@ -12,7 +12,7 @@ const { probe, loudness, decodeAll, MARK } = require("./ffmpeg");
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
-const { analyse } = require("./clean");
+const { analyse, STEPS } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, list, clippingLine, times } = require("./report");
@@ -93,6 +93,19 @@ function cleanedFrom(file) {
   }
 }
 
+// The settings a clean.json says its clean was given, each held to what
+// clean takes, else null: clean.json may come from someone else, and
+// CHECK.md puts them in a command.
+function cleanSettings(s) {
+  if (!s || typeof s !== "object") return null;
+  const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
+  if (!num(s.lufs, -40, -5) || !num(s.maxPause, 0, 10) || !num(s.maxSpeed, 1, 1.25)) return null;
+  if (s.length !== null && !num(s.length, 1, 4 * 3600)) return null;
+  if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
+  if (s.words !== null && !(typeof s.words === "string" && sayable(s.words))) return null;
+  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words: s.words, skip: [...new Set(s.skip)] };
+}
+
 // What made a track, when a voiceoverfit run did and cleaned it, and what
 // that cleaning did: clean (its clean.json is next to the track), or a fit
 // (its cues.json), else what the mark on the file says, which says no more.
@@ -113,7 +126,7 @@ function madeBy(file, info = null) {
   const c = read("clean.json");
   if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name)) {
     const down = c.denoise && Number(c.denoise.roomDown);
-    return { by: "clean", source: plainName(c.input), skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null };
+    return { by: "clean", source: plainName(c.input), skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -275,6 +288,8 @@ async function checkVoice(input, options = {}) {
       channels: info.audio.channels,
       codec: info.audio.codec,
       video: Boolean(info.video),
+      // A still picture over a recording, which clean cuts as a recording.
+      ...(info.video && info.video.still ? { still: true } : {}),
       // A track too short for an integrated loudness has it by its power.
       integrated: r1(heard),
       ...(byPower !== null ? { estimated: true } : {}),
@@ -366,19 +381,47 @@ function checkMarkdown(r) {
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
   const level = asked ? ` --lufs ${asked}` : "";
   const given = typed(r.path || r.file, "<file>");
-  const take = r.cleanedFrom && !t ? typed(r.cleanedFrom, "<take>") : given;
-  const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${take}${level}`;
   // What cleaned the track already (a fit, unless it was given --no-clean,
-  // or clean). Its loudness and peaks are set again with every filter left
-  // out, so only its level changes, and nothing in time (clean cuts nothing
-  // from a video's sound, and --max-pause 0 nothing from a track's): a fit's
-  // voice.wav, its mix.mp4 with nothing under the voice, and what clean
-  // made, which a clean with its filters would compress twice.
+  // or clean), and what that clean was given, from its clean.json.
   const made = r.madeBy || null;
-  const levelOnly = made || (t && t.by === "fit") ? `voiceoverfit clean ${given}${r.audio.video ? "" : " --max-pause 0"} --skip highpass,hum,denoise,deess,compress${level}` : clean;
-  // The video clean made a video's cleaned sound from, by name, which its
-  // loudness fix cleans again where that video is.
+  const settings = made && made.by === "clean" ? made.settings || null : null;
+  // A video clean.json names: its sound's loudness fix cleans that video
+  // again where it is.
   const video = t && t.by === "clean" && made && made.source ? made.source : null;
+  // The take clean made a voice.wav (or a still picture's clean.mp4) from.
+  const takeName = r.cleanedFrom && !t ? r.cleanedFrom : null;
+  const take = takeName ? typed(takeName, "<take>") : null;
+  // clean cuts nothing from a video's sound, and --max-pause 0 nothing from
+  // a recording's, a still picture's included.
+  const keep = r.audio.video && !r.audio.still ? "" : " --max-pause 0";
+  const clean = t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? `voiceoverfit clean ${given} --max-pause 0${level}` : `voiceoverfit clean ${given}${level}`;
+  // What voiceoverfit cleaned already has its loudness and peaks set again
+  // with every filter left out, so only its level changes and nothing in
+  // time: a fit's voice.wav, its mix.mp4 with nothing under the voice, and
+  // what clean made, which a clean with its filters would compress twice.
+  // It keeps the cuts, the length and the fillers cut of the clean that
+  // made it, which a clean of its take with --lufs alone would not.
+  const levelOnly = made || (t && t.by === "fit") ? `voiceoverfit clean ${given}${keep} --skip highpass,hum,denoise,deess,compress${level}` : clean;
+  // The clean that made the track, again, of the take or the video it was
+  // given: with the settings it had (a video takes only --skip and --lufs),
+  // a step it left out put back (`back`) or every pause held to `pause`,
+  // and the loudness this check asked for. Without its settings it cannot
+  // be given as it was, and is not.
+  const againOf = (name, tag, { back = null, pause = null } = {}) => {
+    if (!settings || !name) return null;
+    const s = settings;
+    const flags = [];
+    const isVideo = tag === "<video>";
+    const maxPause = pause !== null ? pause : s.maxPause;
+    if (!isVideo && maxPause !== 1) flags.push(`--max-pause ${maxPause}`);
+    if (!isVideo && s.length !== null) flags.push(`--length ${s.length}`, ...(s.maxSpeed !== 1.1 ? [`--max-speed ${s.maxSpeed}`] : []));
+    if (!isVideo && s.words !== null) flags.push(`--words ${typed(s.words, "<words>")}`);
+    const skip = s.skip.filter((k) => k !== back && !(pause !== null && k === "pauses") && !(isVideo && k === "pauses"));
+    if (skip.length) flags.push(`--skip ${skip.join(",")}`);
+    const lufs = asked !== null ? asked : s.lufs !== -16 ? s.lufs : null;
+    if (lufs !== null) flags.push(`--lufs ${lufs}`);
+    return `voiceoverfit clean ${typed(name, tag)}${flags.map((f) => ` ${f}`).join("")}`;
+  };
   // With no voice found, cleaning has nothing to work on.
   const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
@@ -394,8 +437,10 @@ function checkMarkdown(r) {
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
       if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
-      else if (t && t.by === "clean") fixes.push(`${r.audio.video ? `${r.file} is a video, so the pauses and the length of its sound` : `${r.file} is a video's sound, so its pauses and its length`} have to stay. ${video ? `Run \`voiceoverfit clean ${typed(video, "<video>")} --lufs ${asked}\` again where ${video} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
-      else if (made && !r.cleanedFrom) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${r.file} is what voiceoverfit cleaned already.`);
+      else if (t && t.by === "clean") {
+        const redo = againOf(video, "<video>");
+        fixes.push(`${r.audio.video ? `${r.file} is a video, so the pauses and the length of its sound` : `${r.file} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${video} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${r.file} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${levelOnly}\` holds them under it.`);
@@ -404,10 +449,14 @@ function checkMarkdown(r) {
   if (clip) fixes.push(clip);
   // A track voiceoverfit cleaned already: its room, hum and esses are what
   // that cleaning left, and the same clean again does no more. Only a step
-  // --skip left out has a command, the run that made it without that skip.
+  // --skip left out has a command, the run that made it with that step.
   const who = made ? (made.by === "clean" ? "`voiceoverfit clean`" : "the fit") : null;
-  const source = made && made.by === "clean" ? (t && t.by === "clean" ? video : r.cleanedFrom || null) : null;
-  const redo = (step) => (made.by === "fit" ? "run the fit again without it" : source ? `\`voiceoverfit clean ${typed(source, t && t.by === "clean" ? "<video>" : "<take>")}${level}\` cleans ${source} again with it` : "clean what it was made from again without it");
+  const source = made && made.by === "clean" ? (t && t.by === "clean" ? video : takeName) : null;
+  const redo = (step) => {
+    if (made.by === "fit") return "run the fit again without it";
+    const command = againOf(source, t && t.by === "clean" ? "<video>" : "<take>", { back: step });
+    return command ? `\`${command}\` cleans ${source} again with it` : "clean what it was made from again without it";
+  };
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   const roomTone = by.room ? `The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice` : "";
   if (voiced) {
@@ -424,10 +473,13 @@ function checkMarkdown(r) {
       else if (made.skipped.includes("hum")) fixes.push(`Mains hum is in the track, and ${skippedStep("hum", "its notches")}.`);
       else fixes.push(`Mains hum is in the track after ${who} cleaned it: what is left needs the recording made again away from what hums.`);
     }
-    // What voiceoverfit cleaned, with no take of a plain name to clean again,
-    // has its pauses cut with every filter left out.
-    const unfiltered = made && !r.cleanedFrom ? " --skip highpass,hum,denoise,deess,compress" : "";
-    if (by.pause && by.pause.status === "warn") fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`voiceoverfit clean ${take} --max-pause ${r.rules.pause}${unfiltered}${level}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
+    // What clean made from a take of a plain name: that clean again, every
+    // pause held to the bound. What voiceoverfit cleaned without such a
+    // take: its pauses cut with every filter left out.
+    if (by.pause && by.pause.status === "warn") {
+      const shorter = againOf(takeName, "<take>", { pause: r.rules.pause }) || `voiceoverfit clean ${given} --max-pause ${r.rules.pause}${made ? " --skip highpass,hum,denoise,deess,compress" : ""}${level}`;
+      fixes.push(`A pause is longer than ${sec(r.rules.pause)}; \`${shorter}\` shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
+    }
     if (by.sibilance && by.sibilance.status === "warn") {
       if (!made) fixes.push(`The esses are sharp; \`${clean}\` softens them.`);
       else if (made.skipped.includes("deess")) fixes.push(`The esses are sharp, and ${skippedStep("deess", "its de-esser")}.`);
@@ -439,10 +491,14 @@ function checkMarkdown(r) {
   if (fixes.length) {
     lines.push("## What to fix", "");
     // The file is named as the check was given it: from where it was run.
-    // A voice.wav clean made is cleaned again from its take.
-    const cleaning = /`voiceoverfit clean /.test(fixes.join(" "));
-    if (cleaning && take !== given) lines.push(`${r.file} is what \`voiceoverfit clean\` made of ${r.cleanedFrom} (the clean.json next to it says so). Clean ${r.cleanedFrom} again, from where it is, rather than ${r.file}, which would be compressed twice.`, "");
-    else if (cleaning && r.path && !path.isAbsolute(r.path)) lines.push(`Run these where the check was run: they name the file as it was given, ${r.path}.`, "");
+    // A command that cleans the take a voice.wav was made from again is run
+    // where that take is.
+    const all = fixes.join(" ");
+    const ofTake = Boolean(take) && all.includes(`\`voiceoverfit clean ${take}`);
+    const ofFile = all.includes(`\`voiceoverfit clean ${given}`);
+    const here = ofFile && r.path && !path.isAbsolute(r.path);
+    if (ofTake) lines.push(`${r.file} is what \`voiceoverfit clean\` made of ${takeName} (the clean.json next to it says so). A command that cleans ${takeName} again runs where it is, with the settings that clean had${here ? `; one that names ${r.path} runs where the check was run` : ""}.`, "");
+    else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${r.path}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
   }

@@ -383,6 +383,9 @@ async function cleanVoice(input, options) {
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
+      // The run's settings, as its flags give them, so CHECK.md can give the
+      // same clean again with one step put back or one pause bound changed.
+      settings: { lufs: options.lufs, maxPause, length: options.length !== undefined ? options.length : null, maxSpeed: options.maxSpeed || 1.1, words: options.words ? path.basename(options.words) : null, skip: [...skip] },
       warnings,
       notes,
     };
