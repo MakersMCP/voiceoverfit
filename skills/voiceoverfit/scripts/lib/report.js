@@ -16,6 +16,9 @@ const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "sil
 const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
 const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// A name in VOICE.md's or CHECK.md's prose, with any backtick in it kept
+// from starting code there.
+const prose = (name) => String(name).replace(/`/g, "\\`");
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 // Up to `most` times as shown, each once: two clips in the same hundredth
 // of a second read as one time.
@@ -50,7 +53,9 @@ function clippingLine(clipping) {
   return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
 }
 
-function cleanMarkdown(c) {
+function cleanMarkdown(given) {
+  // The names in it as its prose writes them.
+  const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
   const lines = [];
   lines.push(`# ${c.input} cleaned`, "");
   const shorter = c.length.after < c.length.before - 0.01 ? ` (it was ${sec(c.length.before)})` : "";
@@ -117,4 +122,4 @@ function cleanMarkdown(c) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, list, times, LIMITS, clippingLine, streamsLine, cleanMarkdown };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, list, times, LIMITS, clippingLine, streamsLine, cleanMarkdown };

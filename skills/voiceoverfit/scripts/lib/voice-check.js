@@ -15,7 +15,7 @@ const { ArgumentError } = require("./errors");
 const { analyse, STEPS } = require("./clean");
 const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, list, clippingLine, times } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, times } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -53,7 +53,8 @@ function timelineOf(file, info = null) {
   };
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
-    const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [`${fit.source.videoFile}'s own sound`] : [])];
+    const own = fit.source && typeof fit.source.videoFile === "string" && sayable(fit.source.videoFile) ? `${fit.source.videoFile}'s own sound` : "the video's own sound";
+    const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [own] : [])];
     const quiet = name !== fit.file && Boolean(fit.loudness && fit.loudness.mix && fit.loudness.mix.quietVideoSound);
     return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}) };
   }
@@ -63,12 +64,27 @@ function timelineOf(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m) {
     const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
-    return { by: m[1], report: null, bed: bed ? bed[1] : null, video: !/ on the timeline of its cues$/.test(info.comment) };
+    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues$/.test(info.comment) };
   }
   // A still picture over a recording keeps no timeline.
   if (info && info.video && !info.video.still) return { by: "video", report: null };
   return null;
 }
+
+// What a fit's mark says is under the voice, as a fit writes it: the music,
+// a video's own sound, or both. A mark is in the file, which may come from
+// anyone, and CHECK.md puts what it says in its prose: anything else, or a
+// name that is not a plain one (see plainName and sayable), is another sound.
+function bedNamed(said) {
+  const m = /^(?:the music(?: and (.+)'s own sound)?|(.+)'s own sound)$/.exec(said);
+  if (!m) return "another sound";
+  const name = m[1] || m[2];
+  if (name !== undefined && !sayable(name)) return "another sound";
+  return said;
+}
+
+// A plain name that holds no backtick, which would start code in CHECK.md.
+const sayable = (name) => plainName(name) !== null && !name.includes("`");
 
 // A file's name as clean writes it in clean.json, a plain name in the
 // clean.json's own folder, else null: clean.json may come from someone else,
@@ -87,7 +103,7 @@ function cleanedFrom(file) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
     const still = Boolean(c && c.video && c.video.still);
-    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) ? plainName(c.input) : null;
+    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && sayable(c.input) ? c.input : null;
   } catch {
     return null;
   }
@@ -126,7 +142,7 @@ function madeBy(file, info = null) {
   const c = read("clean.json");
   if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name)) {
     const down = c.denoise && Number(c.denoise.roomDown);
-    return { by: "clean", source: plainName(c.input), skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, settings: cleanSettings(c.settings) };
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -140,7 +156,7 @@ function madeBy(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m && !/ the voice over /.test(info.comment)) {
     const of = /^voiceoverfit clean: the sound of (.+), on its timeline$/.exec(info.comment);
-    return { by: m[1], source: of ? plainName(of[1]) : null, skipped: [], denoised: null, roomDown: null };
+    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: [], denoised: null, roomDown: null };
   }
   return null;
 }
@@ -340,15 +356,16 @@ async function checkVoice(input, options = {}) {
 function checkMarkdown(r) {
   const lines = [];
   const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
-  lines.push(`# ${r.file}: ${verdict}`, "");
+  lines.push(`# ${prose(r.file)}: ${verdict}`, "");
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
   // Names as a shell takes them (see shellArg). A name no quoting holds in
-  // every shell here stands in a command as a tag, like <file>, and is named
-  // in words before the table.
+  // every shell here, or one with a backtick, which would end the code it is
+  // written in, stands in a command as a tag, like <file>, and is named in
+  // words before the table.
   const stand = new Map();
   const typed = (name, tag) => {
-    const quoted = shellArg(name);
+    const quoted = String(name).includes("`") ? null : shellArg(name);
     if (quoted !== null) return quoted;
     stand.set(tag, name);
     return tag;
@@ -365,14 +382,14 @@ function checkMarkdown(r) {
     const also = t.report
       ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture` : ""}`;
-    lines.push(`It is a fit's mix (${known}): the voice over ${t.bed}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.`, "");
+    lines.push(`It is a fit's mix (${known}): the voice over ${prose(t.bed)}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.`, "");
   }
   else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
   const table = lines.length;
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
-  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${String(c.found).replace(/\|/g, "\\|")} |`);
+  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found).replace(/\|/g, "\\|")} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
@@ -435,15 +452,15 @@ function checkMarkdown(r) {
     const failed = by.loudness && by.loudness.status === "fail";
     const quiet = failed && t.quiet && Number.isFinite(r.audio.integrated) && Number(asked) > r.audio.integrated;
     if (failed && !(quiet && Number(asked) === t.target)) fixes.push(`Run the fit again with \`--lufs ${asked}\`; it sets the mix's loudness with the voice's${quiet ? ", as far as the next point lets it" : ""}.`);
-    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${t.bed} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
+    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${prose(t.bed)} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again with a lower \`--lufs\`.`);
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
-      if (t && t.by === "fit") fixes.push(`${r.file} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      if (t && t.by === "fit") fixes.push(`${prose(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") {
         const redo = againOf(video, "<video>");
-        fixes.push(`${r.audio.video ? `${r.file} is a video, so the pauses and the length of its sound` : `${r.file} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${video} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
-      } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${r.file} is what voiceoverfit cleaned already.`);
+        fixes.push(`${r.audio.video ? `${prose(r.file)} is a video, so the pauses and the length of its sound` : `${prose(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${prose(video)} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${prose(r.file)} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${levelOnly}\` holds them under it.`);
@@ -458,7 +475,7 @@ function checkMarkdown(r) {
   const redo = (step) => {
     if (made.by === "fit") return "run the fit again without it";
     const command = againOf(source, t && t.by === "clean" ? "<video>" : "<take>", { back: step });
-    return command ? `\`${command}\` cleans ${source} again with it` : "clean what it was made from again without it";
+    return command ? `\`${command}\` cleans ${prose(source)} again with it` : "clean what it was made from again without it";
   };
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   const roomTone = by.room ? `The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice` : "";
@@ -500,14 +517,15 @@ function checkMarkdown(r) {
     const ofTake = Boolean(take) && all.includes(`\`voiceoverfit clean ${take}`);
     const ofFile = all.includes(`\`voiceoverfit clean ${given}`);
     const here = ofFile && r.path && !path.isAbsolute(r.path);
-    if (ofTake) lines.push(`${r.file} is what \`voiceoverfit clean\` made of ${takeName} (the clean.json next to it says so). A command that cleans ${takeName} again runs where it is, with the settings that clean had${here ? `; one that names ${r.path} runs where the check was run` : ""}.`, "");
-    else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${r.path}.`, "");
+    if (ofTake) lines.push(`${prose(r.file)} is what \`voiceoverfit clean\` made of ${prose(takeName)} (the clean.json next to it says so). A command that cleans ${prose(takeName)} again runs where it is, with the settings that clean had${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
+    else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${prose(r.path)}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
   }
   if (stand.size) {
     const one = stand.size === 1;
-    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${name}`))}: ${one ? "its name holds" : "their names hold"} a character that cmd.exe, PowerShell or bash reads even in double quotes, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
+    const why = process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here";
+    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${prose(name)}`))}: ${one ? "its name holds" : "their names hold"} ${why}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);

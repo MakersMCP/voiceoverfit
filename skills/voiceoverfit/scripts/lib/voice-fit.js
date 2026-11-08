@@ -26,7 +26,7 @@ const { slug, claim, stage, identity, jobOf, earlierRun, replacedBy, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list, streamsLine } = require("./report");
+const { r1, r2, r3, list, prose, streamsLine } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -650,8 +650,9 @@ function cleanSummary(takes) {
 // it: steps.json and a fit's cues.json name theirs; launch-film writes
 // film.timeline.json beside film.mp4, which it is named after.
 function missingVideoNote(cueSet, video, music) {
-  const cues = path.basename(cueSet.file);
-  const name = path.basename(video);
+  const cues = prose(path.basename(cueSet.file));
+  // The name the cues file gives, which may come from anyone.
+  const name = prose(path.basename(video));
   const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}`;
   return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
 }

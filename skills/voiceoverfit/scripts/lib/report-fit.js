@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, plural, list, LIMITS } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS } = require("./report");
 
 const STATUS = {
   fits: "fits",
@@ -61,7 +61,14 @@ function shortOf(c) {
 // what was given as text, as that.
 const scriptName = (c) => (c.source.script === "--script" ? "the script given as text" : c.source.script);
 
-function fitMarkdown(c) {
+function fitMarkdown(fit) {
+  // The names in it as its prose writes them.
+  const s = fit.source;
+  const c = {
+    ...fit,
+    source: { ...s, videoFile: s.videoFile ? prose(s.videoFile) : s.videoFile, voice: Array.isArray(s.voice) ? s.voice.map(prose) : prose(s.voice), cues: prose(s.cues), script: s.script ? prose(s.script) : s.script },
+    music: fit.music ? { ...fit.music, track: prose(fit.music.track), command: prose(fit.music.command) } : fit.music,
+  };
   const lines = [];
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
   const voiceName = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
