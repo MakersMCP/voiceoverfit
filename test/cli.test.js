@@ -78,6 +78,20 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   }
 });
 
+test("a number written in exponent form, as makersmcp writes one under a millionth, is taken inside its bounds, and refused outside them", () => {
+  const o = parse(["a.wav", "--cues", "0,4", "--lead", "1e-7", "--gap", "2E-7", "--duck", "1e-7"]);
+  assert.equal(o.lead, 1e-7);
+  assert.equal(o.gap, 2e-7);
+  assert.equal(o.duck, 1e-7);
+  assert.equal(parse(["clean", "a.wav", "--max-pause", "5e-7"]).maxPause, 5e-7);
+  assert.equal(run(["clean", "a.wav", "--max-pause", "5e-7", "--dry-run"]).status, 0);
+  for (const [args, said] of [[["a.wav", "--cues", "0,4", "--lead", "1e3"], /--lead takes 0 to 2 seconds, not 1e3/], [["a.wav", "--cues", "0,4", "--gap", "Infinity"], /--gap takes 0 to 2 seconds, not Infinity/], [["a.wav", "--cues", "0,4", "--lead", "0x1"], /--lead takes 0 to 2 seconds, not 0x1/]]) {
+    const r = run([...args, "--dry-run"]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, said);
+  }
+});
+
 test("the dry run gives the settings as the flags that set them, each only where it applies", () => {
   const voice = take("flags-take.wav");
   // With --no-clean nothing is cleaned, so of --skip only pauses applies.

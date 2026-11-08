@@ -151,9 +151,11 @@ const { parseTime, isTimes } = require("./lib/cues");
 
 const inFrames = (value) => /^\s*\d+(?:\.\d+)?f\s*$/i.test(String(value));
 
+// A number as JavaScript writes one: makersmcp gives a value under a
+// millionth as 1e-7, which is as good as 0.0000001.
 function number(name, value, min, max, unit = "") {
   const n = Number(String(value).trim());
-  if (!/^-?\d+(\.\d+)?$/.test(String(value).trim()) || !(n >= min && n <= max)) throw new Error(`${name} takes ${min} to ${max}${unit}, not ${value}`);
+  if (!/^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(String(value).trim()) || !(n >= min && n <= max)) throw new Error(`${name} takes ${min} to ${max}${unit}, not ${value}`);
   return n;
 }
 
