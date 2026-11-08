@@ -701,6 +701,19 @@ test("what an input names goes into VOICE.md and CHECK.md as prose, on one line 
   // A language that reads as one is taken.
   fs.writeFileSync(words, JSON.stringify({ language: "pt_BR", words: [{ word: "um", start: 0.6, end: 0.8 }] }));
   assert.match(run(["clean", voice, "--words", words, "--out", out]).stdout, /w`ords\.json says the take is in pt_BR, so no filler was cut/);
+  // A filler whose text holds line breaks, a code fence and a comment as
+  // well as its letters: named by the word it is, so VOICE.md keeps its
+  // sections, while clean.json keeps the text as it was.
+  const filler = "um\n\n```\n\n<!--";
+  fs.writeFileSync(words, JSON.stringify({ language: "en", words: [{ word: "So", start: 0.6, end: 1.0 }, { word: "this", start: 1.1, end: 2.4 }, { word: filler, start: 3.3, end: 3.7 }, { word: "is", start: 3.8, end: 5.3 }] }));
+  const cut = path.join(dir, "clean-prose-filler");
+  const fr = run(["clean", voice, "--words", words, "--out", cut]);
+  assert.equal(fr.status, 0, fr.stderr);
+  assert.equal(read(path.join(cut, "clean.json")).fillers.cut[0].text, filler);
+  const fmd = fs.readFileSync(path.join(cut, "VOICE.md"), "utf8");
+  assert.match(fmd, /\d\. Cut 1 filler out \(um\) at its edges, from the word times in w\\`ords\.json\./);
+  assert.doesNotMatch(fmd, /```|<!--/);
+  assert.match(fmd, /\n## Cuts\n/);
   // A fit: a warning that names a steps.json's video with a backtick in it,
   // a note that names the words file, escaped in VOICE.md alone.
   const steps = path.join(dir, "prose-steps.json");

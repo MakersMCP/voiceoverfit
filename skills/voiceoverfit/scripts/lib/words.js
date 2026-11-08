@@ -193,6 +193,10 @@ const bare = (text) =>
     .normalize("NFKC")
     .replace(/[^\p{L}\p{N}']+/gu, "");
 
-const isFiller = (w) => FILLERS.has(bare(w.text).replace(/'/g, ""));
+// A filler as it is known, one of FILLERS: what the words file has for it
+// may hold marks and line breaks around those letters.
+const fillerOf = (text) => bare(text).replace(/'/g, "");
 
-module.exports = { readWords, isFiller, isEnglish, bare, FILLERS };
+const isFiller = (w) => FILLERS.has(fillerOf(w.text));
+
+module.exports = { readWords, isFiller, fillerOf, isEnglish, bare, FILLERS };

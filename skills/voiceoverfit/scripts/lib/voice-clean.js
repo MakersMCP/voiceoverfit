@@ -13,7 +13,7 @@ const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
-const { readWords, isFiller, isEnglish } = require("./words");
+const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
@@ -237,7 +237,7 @@ async function cleanVoice(input, options) {
       // An SRT or VTT has a time for each caption, not each word: where a
       // filler is inside one is a guess, and cutting there cuts speech.
       const guessed = found.length && found.some((w) => w.estimated);
-      if (guessed) notes.push(`${path.basename(options.words)} is ${words.source === "vtt" ? "a VTT" : "an SRT"} file, which gives a time for each caption and not for each word, so where its ${found.length === 1 ? "filler" : `${found.length} fillers`} (${list([...new Set(found.map((w) => w.text.toLowerCase()))])}) ${found.length === 1 ? "falls" : "fall"} is not known and none was cut. A JSON words file with a start and an end for each word, from a speech-to-text model that keeps fillers, is needed for that.`);
+      if (guessed) notes.push(`${path.basename(options.words)} is ${words.source === "vtt" ? "a VTT" : "an SRT"} file, which gives a time for each caption and not for each word, so where its ${found.length === 1 ? "filler" : `${found.length} fillers`} (${list([...new Set(found.map((w) => fillerOf(w.text)))])}) ${found.length === 1 ? "falls" : "fall"} is not known and none was cut. A JSON words file with a start and an end for each word, from a speech-to-text model that keeps fillers, is needed for that.`);
       else fillers = found.map((w) => ({ from: snap(cleaned.levels, w.start, -1), to: snap(cleaned.levels, w.end, 1), kind: "filler", text: w.text }));
       if (!found.length) notes.push(`${path.basename(options.words)} has no um or uh in it, so no filler was cut. Many speech-to-text models leave them out; one that keeps them is needed.`);
     }

@@ -3,6 +3,8 @@
 // VOICE.md and CHECK.md: what was done and what was found, in words, for
 // people and coding agents.
 
+const { fillerOf } = require("./words");
+
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
@@ -92,7 +94,8 @@ function cleanMarkdown(given) {
   // To fit --length only when it brought them under --max-pause.
   if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.pauses !== null && c.fit.pauses !== undefined ? `${sec(c.fit.pauses)}, to fit ${sec(c.fit.asked)}` : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
   if (ends.length) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
-  if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => f.text.toLowerCase()))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
+  // Each filler by the word it is (see fillerOf), not the words file's text.
+  if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => fillerOf(f.text)))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
   if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);
   if (c.fit) {
     if (c.fit.tempo > 1.0005) steps.push(`Raised the tempo by ${((c.fit.tempo - 1) * 100).toFixed(1)} % (the pitch stays) to fit ${sec(c.fit.asked)}.`);
