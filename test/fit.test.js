@@ -172,6 +172,14 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   assert.match(dry.stdout, missing);
   // Named after launch-film's folder: every film is film.mp4.
   assert.match(dry.stdout, /voiceoverfit-acme\.com\n/);
+  // With the film next to it, VOICE.md says where the video was found: the
+  // timeline names no video.
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=16", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "launch-film-acme.com", "film.mp4")]);
+  const withFilm = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--out", path.join(dir, "fit-film-mp4")]);
+  assert.equal(withFilm.status, 0, withFilm.stderr);
+  const filmMd = fs.readFileSync(path.join(dir, "fit-film-mp4", "VOICE.md"), "utf8");
+  assert.match(filmMd, /`mix\.mp4` is film\.mp4 with that mix as its sound \(next to film\.timeline\.json, its timeline\), its picture copied as it was\./);
+  assert.doesNotMatch(filmMd, /the video film\.timeline\.json names/);
   const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
   // A script that does not suit the cues is a wrong argument.
   assert.equal(bad.status, 2);
@@ -209,6 +217,8 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.match(same.stdout, /Replaced the fit of refit-first\.wav on the cues given, which was in \S*fit-refit-first\n/);
   const now = read(path.join(earlier, "cues.json"));
   assert.deepEqual(now.source.voice, ["refit-again.wav"]);
+  // Its lines came with their cues: VOICE.md says each was taken from there.
+  assert.match(fs.readFileSync(path.join(earlier, "VOICE.md"), "utf8"), /\d\. Took each line's words and cue from cues\.json\./);
   assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
 });
 

@@ -82,7 +82,9 @@ function fitMarkdown(fit) {
     else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, since ${c.source.videoFile} has no sound of its own`}, at ${lufs(c.loudness.mix.integrated)}.`);
     if (c.video) {
       const picture = !c.picture || c.picture === "copied" ? "its picture copied as it was" : `its picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`;
-      intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${c.source.videoFound ? ` (the video ${c.source.cues} names)` : ""}, ${picture}.${c.mp4Lowered > 0 ? ` Its sound is ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}`);
+      // A launch-film timeline names no video: it sits next to the film.
+      const found = !c.source.videoFound ? "" : c.source.cueKind === "timeline" ? ` (next to ${c.source.cues}, its timeline)` : ` (the video ${c.source.cues} names)`;
+      intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${found}, ${picture}.${c.mp4Lowered > 0 ? ` Its sound is ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}`);
     }
     if (c.videoSound && c.videoSound.left) {
       const why = {
@@ -124,7 +126,11 @@ function fitMarkdown(fit) {
   else steps.push(`Split ${voice[0]} into ${plural(c.lines.length, "line", "lines")} ${c.source.split === "words" ? "by its word times" : c.source.split === "pauses" ? "at its longest pauses" : "at the pauses that best match the script's lines"}.`);
   const by = { notes: "the steps they were written for", "cue texts": "the cues they were written for", tags: "the [n] each line starts with", "the steps with notes": "the steps that have notes", "the steps": "the steps (a step that starts with the one before it counts as one)", "the pages": "the pages the demo shows", moments: "the steps (a step that starts with the one before it counts as one)", cues: `the ${unit}s` }[c.source.lines] || c.source.lines;
   const given = c.source.cues === "--cues";
-  steps.push(c.source.lines === "notes" ? `Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.` : `Matched the lines${c.source.script ? ` of ${scriptName(c)}` : ""} to ${by}${given ? (by === "the cues" ? " given" : " in the cues given") : ` in ${c.source.cues}`}.`);
+  // Lines that come with their cues, as an earlier fit's cues.json has them,
+  // are matched to nothing: each is taken with its cue.
+  if (c.source.lines === "notes") steps.push(`Took the step notes in ${c.source.cues} as the script, each line on the step it was written for.`);
+  else if (c.source.script === "the cues' text") steps.push(`Took each line's words and cue from ${given ? "the cues given" : c.source.cues}.`);
+  else steps.push(`Matched the lines${c.source.script ? ` of ${scriptName(c)}` : ""} to ${by}${given ? (by === "the cues" ? " given" : " in the cues given") : ` in ${c.source.cues}`}.`);
   if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
   // --max-speed 1 plays no line faster, and --skip pauses tightens none.
