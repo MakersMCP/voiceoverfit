@@ -407,13 +407,14 @@ function checkMarkdown(r) {
   lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
   // Names as a shell takes them (see shellArg). A name no quoting holds in
-  // every shell here, or one with a backtick, which would end the code it is
-  // written in, stands in a command as a tag, like <file>, and is named in
-  // words before the table.
+  // every shell here, one with a backtick, which would end the code it is
+  // written in, and one with a line break or another control character,
+  // which would start a line of the report's own, stands in a command as a
+  // tag, like <file>, and is named in words before the table.
   const stand = new Map();
+  const quoted = (name) => (/[`\p{Cc}\u2028\u2029]/u.test(String(name)) ? null : shellArg(name));
   const typed = (name, tag) => {
-    const quoted = String(name).includes("`") ? null : shellArg(name);
-    if (quoted !== null) return quoted;
+    if (quoted(name) !== null) return quoted(name);
     stand.set(tag, name);
     return tag;
   };
@@ -576,8 +577,8 @@ function checkMarkdown(r) {
   }
   if (stand.size) {
     const one = stand.size === 1;
-    const why = process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here";
-    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${prose(name)}`))}: ${one ? "its name holds" : "their names hold"} ${why}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
+    const why = [...new Set([...stand.values()].map((name) => (/[\p{Cc}\u2028\u2029]/u.test(name) ? "a line break or another control character, which would start a line of its own here" : process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here")))];
+    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${prose(name)}`))}: ${one ? "its name holds" : "their names hold"} ${list(why)}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
