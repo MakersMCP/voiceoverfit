@@ -643,6 +643,14 @@ test("--skip pauses keeps a long line's pauses and only plays it faster", () => 
   assert.equal(first.tightened, 0);
   assert.ok(first.speed > 1, JSON.stringify(first));
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /keeps its pauses \(--skip pauses\)/);
+  // The cleaning steps --skip leaves out are named, in VOICE.md and the
+  // summary, apart from what the take did not need.
+  const noisy = take("skip-steps.wav", { seconds: 8, spans: SPANS, noise: 0.004 });
+  const s = run([noisy, "--cues", "0,2.3,4.6", "--script", SCRIPT, "--skip", "denoise,compress", "--out", path.join(dir, "fit-skip-steps")]);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(read(path.join(dir, "fit-skip-steps", "cues.json")).clean.skipped, ["denoise", "compress"]);
+  assert.match(fs.readFileSync(path.join(dir, "fit-skip-steps", "VOICE.md"), "utf8"), /\n3\. Cleaned the voice: cut the rumble under 80 Hz; left out on request: denoise and compress\.\n/);
+  assert.match(s.stdout, /\n {2}Note {5}Left out of the cleaning on request: denoise and compress\.\n/);
 });
 
 test("a last line that ends just before the end loses only its decay, quietly, and no caption runs past the end", () => {

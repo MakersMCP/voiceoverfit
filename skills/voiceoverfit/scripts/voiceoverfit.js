@@ -498,6 +498,8 @@ function fitSummary({ dir, result: c, folder }) {
   if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));
   else lines.push(at("Captions", "none, since no line has its words; give the script with --script for them"));
   for (const short of require("./lib/report-fit").shortOf(c)) lines.push(at("Note", short));
+  // The cleaning steps --skip left out, as VOICE.md names them.
+  if (c.clean && c.clean.skipped && c.clean.skipped.length) lines.push(at("Note", `Left out of the cleaning on request: ${require("./lib/report").list(c.clean.skipped)}.`));
   for (const w of c.warnings) lines.push(at("Warning", w));
   for (const n of c.notes) lines.push(at("Note", n));
   lines.push(...folderLines(dir, folder, 9));
