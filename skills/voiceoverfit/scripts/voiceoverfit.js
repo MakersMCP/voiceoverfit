@@ -410,7 +410,6 @@ function folderLines(dir, folder, width = 8) {
   if (folder && folder.replacedCheckOf) lines.push(`  Replaced the check of ${folder.replacedCheckOf}, which was in ${dir}`);
   if (folder && folder.replacedFitOf) lines.push(`  Replaced the fit of ${folder.replacedFitOf}, which was in ${dir}`);
   if (folder && folder.replacedCleanOf) lines.push(`  Replaced the clean of ${folder.replacedCleanOf}, which was in ${dir}`);
-  if (folder && folder.replaced.length) lines.push(`  Replaced ${list(folder.replaced)}, which ${folder.replaced.length === 1 ? "was" : "were"} in ${dir} already`);
   if (folder && folder.removed.length) lines.push(`  Removed ${list(folder.removed.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   if (folder && folder.kept && folder.kept.length) {
     const kept = folder.kept.map((k) => path.relative(process.cwd(), k) || k);
@@ -488,7 +487,7 @@ function checkSummary({ dir, result: r, folder }) {
 }
 
 // The report as JSON, with what was found in a folder that was there.
-const asJson = (r) => JSON.stringify(r.folder && (r.folder.replaced.length || r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
+const asJson = (r) => JSON.stringify(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
 
 async function main() {
   let options;

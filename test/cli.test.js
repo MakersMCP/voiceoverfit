@@ -538,6 +538,33 @@ test("on Windows a rename refused for a moment, as a virus scanner holds a file 
   assert.deepEqual(fs.readdirSync(dir).filter((e) => /^\.voiceoverfit-/.test(e)), []);
 });
 
+test("a file another program writes into the output folder under a name the run writes, while the run works, stops the run and stays as it is, with the folder as it was", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("came-take.wav");
+  const preload = path.join(__dirname, "fixtures", "came.js");
+  for (const [command, name] of [[["clean", voice], "wave.png"], [[voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."], "captions.srt"]]) {
+    const folder = path.join(dir, `came-${command[0] === "clean" ? "clean" : "fit"}`);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "notes.txt"), "my notes");
+    const r = spawnSync(process.execPath, ["--require", preload, CLI, ...command, "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: name } });
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(r.stderr.includes(`Could not move the new files into ${folder}: ${path.join(folder, name)}: a file came there while the run worked. ${folder} is as it was.`), r.stderr);
+    assert.deepEqual(fs.readdirSync(folder).sort(), [name, "notes.txt"].sort());
+    assert.equal(fs.readFileSync(path.join(folder, name), "utf8"), "the user's own file");
+  }
+  // A folder an earlier run wrote: its files are put back as they were.
+  const earlier = path.join(dir, "came-earlier");
+  assert.equal(run(["clean", voice, "--out", earlier]).status, 0);
+  const before = Object.fromEntries(fs.readdirSync(earlier).map((e) => [e, fs.readFileSync(path.join(earlier, e)).length]));
+  const r = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--out", earlier], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: "cues.json" } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /cues\.json: a file came there while the run worked\./);
+  assert.equal(fs.readFileSync(path.join(earlier, "cues.json"), "utf8"), "the user's own file");
+  fs.rmSync(path.join(earlier, "cues.json"));
+  assert.deepEqual(Object.fromEntries(fs.readdirSync(earlier).map((e) => [e, fs.readFileSync(path.join(earlier, e)).length])), before);
+});
+
 test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

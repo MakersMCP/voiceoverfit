@@ -62,7 +62,7 @@ It measures loudness, true peak, clipping, the room tone, hum, the longest pause
 - "too few to split it" means the take runs its lines together. Give one file per line, a take with a clear pause between lines, or word times from a speech-to-text model with `--words`.
 - A note that a line starts at a gap of only a few hundredths of a second means the split fell between two words. Listen at that line's start, and pass `--words` if it is off.
 - "N lines in the script, and steps.json has ..." means the counts differ. Start lines with `[n]` to say which step each goes on.
-- "which this run would write over", "music is not musicfit's", "is a link to", "is a file this run writes" or "is not a voiceoverfit report" means the `--out` folder holds the user's files, or another tool's, where the run writes. Pick another folder; never move or delete the user's files to make room.
+- "which this run would write over", "music is not musicfit's", "is a link to", "is a file this run writes", "is not a voiceoverfit report" or "came there while the run worked" means the `--out` folder holds the user's files, or another tool's, where the run writes. Pick another folder; never move or delete the user's files to make room.
 - Lines on steps that start together (a visit and the wait after it) share that moment and play one after the other.
 - Classic filters take out steady noise only. Reverb, other voices and music under the voice stay; a clipped recording stays clipped. Say so rather than promise a clean result.
 - The voice can come from any text-to-speech model or the user's own recording. Never say a voice is cleared for use; voiceoverfit does not check whose voice it is.

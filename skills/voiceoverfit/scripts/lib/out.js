@@ -492,9 +492,11 @@ function sweep(folder) {
 
 // stage(plan): a hidden folder to write in, then finish() to move the
 // files into the output folder, or abort() to leave no trace. finish()
-// returns what was in the folder before and was replaced or removed: the
-// earlier run's files this run does not write again, and any file that
-// turned up under one of its names while it worked.
+// returns what was in the folder before and was removed: the earlier run's
+// files this run does not write again. A file that turned up under one of
+// its names while it worked, which claim would have refused had it been
+// there before, is no earlier run's: finish() stops there and leaves the
+// folder as it was, as a file held open does.
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
@@ -527,7 +529,7 @@ function stage(plan) {
         if (!fs.existsSync(temp)) {
           rename(work, target);
           live.delete(state);
-          return { replaced: [], removed: [], ...also };
+          return { removed: [], ...also };
         }
         fs.mkdirSync(target);
         madeHere = true;
@@ -546,9 +548,11 @@ function stage(plan) {
         }
         done.push([from, to]);
       };
-      const replaced = [];
       const removed = [];
       let emptied = null;
+      // What came under a name this run writes while it worked: no earlier
+      // run's, so not this run's to replace.
+      const came = (file) => Object.assign(new Error(`${file === MUSIC ? "musicfit's files came there" : "a file came there"} while the run worked`), { file });
       try {
         const coming = [];
         for (const name of [...new Set([...plan.names, ...plan.earlier])]) {
@@ -564,24 +568,26 @@ function stage(plan) {
               continue;
             }
             const into = Boolean(there) && there.isDirectory();
+            if (fresh && there && !into) throw came(MUSIC);
             if (into && (fresh || ours)) {
+              const entries = musicfitEntries(to);
+              if (fresh && !ours && entries.length) throw came(MUSIC);
               const aside = path.join(old, MUSIC);
               fs.mkdirSync(aside);
-              const entries = musicfitEntries(to);
               for (const entry of entries) move(path.join(to, entry), path.join(aside, entry), path.join(MUSIC, entry));
               if (!fresh) {
                 removed.push(MUSIC);
                 emptied = to;
-              } else if (!ours && entries.length) replaced.push(MUSIC);
+              }
             }
             if (fresh) coming.push({ from, to, file: MUSIC, into });
             continue;
           }
+          if (there && fresh && !ours) throw came(name);
           // A folder under a file's name is not this run's to move.
           if (there && (fresh || ours) && !(there.isDirectory() && !there.isSymbolicLink())) {
             move(to, path.join(old, name), name);
-            if (fresh && !ours) replaced.push(name);
-            else if (!fresh) removed.push(name);
+            if (!fresh) removed.push(name);
           }
           if (fresh) coming.push({ from, to, file: name, into: false });
         }
@@ -626,7 +632,7 @@ function stage(plan) {
       // than fail a run that has done its work.
       remove(work);
       live.delete(state);
-      return { replaced, removed, ...also };
+      return { removed, ...also };
     },
     abort() {
       live.delete(state);
