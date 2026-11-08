@@ -158,6 +158,13 @@ function cleanName(file) {
   return folder ? `${folder}-${of}` : of;
 }
 
+// A path from the folder of the take `file`, in forward slashes, as a
+// command run there takes it; null when it is on another drive.
+function fromTake(file, to) {
+  const rel = path.relative(path.dirname(file), path.resolve(to));
+  return path.isAbsolute(rel) ? null : rel.split(path.sep).join("/") || ".";
+}
+
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
   const { file, name, info, isVideo, still, plan, words, job, replaces } = await planClean(input, options);
@@ -389,8 +396,11 @@ async function cleanVoice(input, options) {
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },
       // The run's settings, as its flags give them, so CHECK.md can give the
-      // same clean again with one step put back or one pause bound changed.
-      settings: { lufs: options.lufs, maxPause, length: options.length !== undefined ? options.length : null, maxSpeed: options.maxSpeed || 1.1, words: options.words ? path.basename(options.words) : null, skip: [...skip] },
+      // same clean again with one step put back or one pause bound changed,
+      // to be run where the take is: the words file and this folder as paths
+      // from the take's folder, which name no home folder (none for one on
+      // another drive).
+      settings: { lufs: options.lufs, maxPause, length: options.length !== undefined ? options.length : null, maxSpeed: options.maxSpeed || 1.1, words: options.words ? fromTake(file, options.words) : null, out: fromTake(file, out.dir), skip: [...skip] },
       warnings,
       notes,
     };

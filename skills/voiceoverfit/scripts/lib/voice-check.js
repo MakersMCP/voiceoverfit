@@ -113,17 +113,28 @@ function cleanedFrom(file) {
   }
 }
 
+// A path clean.json gives from the take's folder, as clean writes it: up
+// and down through plain names (see plainName) in forward slashes, else
+// null. clean.json may come from someone else, and CHECK.md puts it in a
+// command.
+function fromTake(p) {
+  if (typeof p !== "string" || p.length > 1024 || p.includes("`")) return null;
+  const parts = p.split("/");
+  return parts.every((part) => part === ".." || part === "." || plainName(part) !== null) ? p : null;
+}
+
 // The settings a clean.json says its clean was given, each held to what
 // clean takes, else null: clean.json may come from someone else, and
-// CHECK.md puts them in a command.
+// CHECK.md puts them in a command. `words` and `out` are paths from the
+// take's folder, `out` null when clean.json does not give it.
 function cleanSettings(s) {
   if (!s || typeof s !== "object") return null;
   const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
   if (!num(s.lufs, -40, -5) || !num(s.maxPause, 0, 10) || !num(s.maxSpeed, 1, 1.25)) return null;
   if (s.length !== null && !num(s.length, 1, 4 * 3600)) return null;
   if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
-  if (s.words !== null && !(typeof s.words === "string" && sayable(s.words))) return null;
-  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words: s.words, skip: [...new Set(s.skip)] };
+  if (s.words !== null && fromTake(s.words) === null) return null;
+  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words: s.words, out: fromTake(s.out), skip: [...new Set(s.skip)] };
 }
 
 // What made a track, when a voiceoverfit run did and cleaned it, and what
@@ -472,8 +483,13 @@ function checkMarkdown(r) {
     if (skip.length) flags.push(`--skip ${skip.join(",")}`);
     const lufs = asked !== null ? asked : s.lufs !== -16 ? s.lufs : null;
     if (lufs !== null) flags.push(`--lufs ${lufs}`);
+    // Into the folder that clean wrote, in place of what it made there.
+    if (s.out) flags.push(`--out ${typed(s.out, "<out>")}`);
     return `voiceoverfit clean ${typed(name, tag)}${flags.map((f) => ` ${f}`).join("")}`;
   };
+  // Where such a command puts what it makes, in words: the folder that
+  // clean wrote, when its clean.json says where that is from the take.
+  const into = settings && settings.out ? "puts what it makes in place of what that clean made" : "puts what it makes in a folder of its own next to it, and leaves what that clean made as it is";
   // With no voice found, cleaning has nothing to work on.
   const voiced = !(by.speech && by.speech.status === "fail");
   if (t && t.bed) {
@@ -491,7 +507,7 @@ function checkMarkdown(r) {
       if (t && t.by === "fit") fixes.push(`${prose(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") {
         const redo = againOf(video, "<video>");
-        fixes.push(`${r.audio.video ? `${prose(r.file)} is a video, so the pauses and the length of its sound` : `${prose(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${prose(video)} is` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+        fixes.push(`${r.audio.video ? `${prose(r.file)} is a video, so the pauses and the length of its sound` : `${prose(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${prose(video)} is, which ${into}` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
       } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${prose(r.file)} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
@@ -549,7 +565,7 @@ function checkMarkdown(r) {
     const ofTake = Boolean(take) && all.includes(`\`voiceoverfit clean ${take}`);
     const ofFile = all.includes(`\`voiceoverfit clean ${given}`);
     const here = ofFile && r.path && !path.isAbsolute(r.path);
-    if (ofTake) lines.push(`${prose(r.file)} is what \`voiceoverfit clean\` made of ${prose(takeName)} (the clean.json next to it says so). A command that cleans ${prose(takeName)} again runs where it is, with the settings that clean had${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
+    if (ofTake) lines.push(`${prose(r.file)} is what \`voiceoverfit clean\` made of ${prose(takeName)} (the clean.json next to it says so). A command that cleans ${prose(takeName)} again runs where it is, with the settings that clean had, and ${into}${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
     else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${prose(r.path)}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
