@@ -316,6 +316,8 @@ async function checkVoice(input, options = {}) {
     const gap = Math.floor(sp.voice - a.noise);
     const digital = a.noise <= -100;
     if (!a.roomKnown) add("room", "room tone", "info", "", "not measured: no pause is long enough to hear the room in");
+    // Music or another sound under the voice: its soft moments are no room.
+    else if (a.bed) add("room", "room tone", "info", "", `not measured: the quiet moments between the words are not at one level, as a room's are, but ${Math.round(a.bed.below)} dB apart, as music or another sound under the voice has them`, { bed: a.bed.below });
     else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${gap} dB under the voice`);
     if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${plural(a.hum.harmonics.length, "line", "lines")} (${list(a.hum.harmonics.slice(0, 4).map((h) => `${h.hz} Hz`))}), at ${dbfs(a.hum.level)}`);
     else add("hum", "hum", "pass", "no mains hum", "none");
@@ -360,7 +362,7 @@ async function checkVoice(input, options = {}) {
       range: r1(level.range),
       truePeak: r1(tp),
       samplePeak: r1(level.samplePeak),
-      room: a.silent || !a.roomKnown ? null : r1(a.noise),
+      room: a.silent || !a.roomKnown || a.bed ? null : r1(a.noise),
       voice: a.silent ? null : r1(sp.voice),
       speechShare: a.silent ? 0 : r2(sp.share),
       longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(Math.max(...sp.pauses.map((p) => p.to - p.from))) } : null,
@@ -381,13 +383,13 @@ async function checkVoice(input, options = {}) {
       out.file("wave.png"),
       checkWave({
         name,
-        info: `${(byPower !== null ? `about ${lufsOf(byPower)} by its power` : shown).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        info: `${(byPower !== null ? `about ${lufsOf(byPower)} by its power` : shown).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown || a.bed ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
         peaks: a.scan.peak,
         seconds: a.duration,
         spans: sp.spans,
         longest,
         clips,
-        room: a.silent || !a.roomKnown || mix ? null : a.noise,
+        room: a.silent || !a.roomKnown || a.bed || mix ? null : a.noise,
       }),
     );
     folder = out.finish();
@@ -579,7 +581,7 @@ function checkMarkdown(r) {
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
-  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails.`);
+  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
   lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines at whole multiples of 50 or 60 Hz standing out from the sound around them.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");

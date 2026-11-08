@@ -39,7 +39,7 @@ function times(values, most = 3) {
 }
 
 const LIMITS =
-  "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
+  "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay; steady music under the voice can read as a room, and noise reduction learned from it would take it down wherever it is soft, which `--skip denoise` leaves out. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
 
 // What a run leaves out of a file with more than one sound stream, or with
 // subtitles: only the first sound stream is read, and an MP4 the run writes

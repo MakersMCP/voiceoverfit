@@ -326,6 +326,47 @@ test("noise a little under the voice is taken down too, since the compression li
   assert.equal(checked.status, 0);
 });
 
+test("a narration over music with soft passages and rests is no room: check measures no room tone and gives no clean for it, and clean takes no noise out, where it learned the music as the room", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
+  const x = synth.voice(30, spans, { seed: 71 });
+  // Notes of a quarter second, soft for two seconds and twice as loud for
+  // two, with a rest of 0.4 s in two of the pauses between the lines.
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const rests = [[11.3, 11.7], [23.4, 23.8]];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (rests.some(([a, b]) => t >= a && t < b)) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += 0.009 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  const file = path.join(dir, "over-music.wav");
+  synth.wav(file, [x]);
+  const checked = run(["check", file, "--out", path.join(dir, "check-over-music")]);
+  assert.equal(checked.status, 0, checked.stdout);
+  const report = read(path.join(dir, "check-over-music", "check.json"));
+  const room = report.checks.find((c) => c.key === "room");
+  assert.equal(room.status, "info", room.found);
+  assert.match(room.found, /^not measured: the quiet moments between the words are not at one level, as a room's are, but \d+ dB apart, as music or another sound under the voice has them$/);
+  assert.equal(report.audio.room, null);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "check-over-music", "CHECK.md"), "utf8"), /takes steady noise down/);
+  const out = path.join(dir, "clean-over-music");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.denoise, null, JSON.stringify(c.steps));
+  assert.ok(!c.steps.some((s) => /room noise/.test(s)), c.steps.join(" "));
+  assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out/);
+  assert.match(r.stdout, /Note    The quiet moments between the words are not at one level/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\./);
+  // A room under the same narration is still one, and is taken down.
+  const roomy = take("over-room.wav", { seconds: 30, spans, seed: 71, noise: 0.004 });
+  const plain = run(["clean", roomy, "--out", path.join(dir, "clean-over-room")]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok(read(path.join(dir, "clean-over-room", "clean.json")).denoise, "a room is taken down");
+});
+
 test("fillers are cut only from an English take", () => {
   const file = take("pt-fillers.wav", { seconds: 8, spans: [[0.5, 2], [2.5, 2.9], [3.4, 5.5]] });
   const pt = path.join(dir, "pt-words.json");

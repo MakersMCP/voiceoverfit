@@ -41,6 +41,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   // Without a quiet stretch the quietest moments are soft words, not the room.
   const roomKnown = runs.length > 0 || sp.room <= -100;
   return {
+    bed: silent ? null : soundUnder(map.levels, runs, sp.room, s.duration),
     file,
     name,
     info,
@@ -58,6 +59,34 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
     timeline,
     absent: s.absent,
   };
+}
+
+// Whether the quiet stretches between the words are a sound under the voice
+// rather than a room: a room's sit at its own level, the room tone, while
+// music has quieter moments between its notes and phrases than in its soft
+// passages, where the room tone is then measured. So when one stretch sits
+// at the room tone, within 3 dB, and two others more than 6 dB under it,
+// they are taken for such a sound: { below } (dB, how far the quietest is
+// under the room tone), else null. One alone may be a pause a recorder
+// gated. The stretches at the very start and end of the take and those at
+// -90 dBFS or under (digital silence, or near it, as an editor or a gate
+// leaves) are left out, since a room is no quieter there. Steady music,
+// its soft passages all at one level, reads as a room.
+function soundUnder(levels, runs, room, duration) {
+  const at = [];
+  for (const r of runs) {
+    if (r.from < 0.05 || r.to > duration - 0.05) continue;
+    let e = 0;
+    let n = 0;
+    for (let i = Math.round((r.from * RATE) / HOP); i < Math.min(levels.length, Math.round((r.to * RATE) / HOP)); i++) {
+      e += 10 ** (levels[i] / 10);
+      n++;
+    }
+    const level = 10 * Math.log10(e / Math.max(1, n) + 1e-30);
+    if (n && level > -90) at.push(level);
+  }
+  if (!at.some((l) => Math.abs(l - room) <= 3) || at.filter((l) => l < room - 6).length < 2) return null;
+  return { below: Math.round((room - Math.min(...at)) * 10) / 10 };
 }
 
 // What to do to this take, and why, in words for the report.
@@ -89,7 +118,12 @@ function settings(a, { skip = [] } = {}) {
   // noise is taken down when the room would end up under 45 dB from it.
   const lift = off.has("compress") ? 0 : 5;
   if (off.has("denoise")) st.skipped.push("denoise");
-  else if (snr < 45 + lift && a.noise > -78) {
+  else if (snr < 45 + lift && a.noise > -78 && a.bed) {
+    // Music or another sound under the voice is no room to learn: noise
+    // reduction learned from one of its soft moments takes it down wherever
+    // it is that soft, and leaves it where it is loud.
+    st.notes.push(`The quiet moments between the words are not at one level, as a room's are: the quietest of them is ${Math.round(a.bed.below)} dB under the room tone, as music or another sound under the voice has them. So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft.`);
+  } else if (snr < 45 + lift && a.noise > -78) {
     const nr = Math.round(Math.max(6, Math.min(24, 52 - snr)));
     // The noise is learned from a quiet stretch, 0.2 to 2 s of it: the
     // first one of 0.6 s or more, else the longest. Without one, what the
