@@ -247,6 +247,55 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
 });
 
+test("a new take on an earlier fit's cues.json takes the video where that fit had it only when it is the file that fit was on, so a cues.json that climbs out to another file leads the fit to none", () => {
+  const { relative } = require("../skills/voiceoverfit/scripts/lib/cues");
+  const at = path.join(dir, "video-at");
+  const proj = path.join(at, "proj");
+  const private_ = path.join(at, "elsewhere", "private");
+  fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(private_, { recursive: true });
+  const film = path.join(proj, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  // Another video of the same name, out of the project.
+  const secret = path.join(private_, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", secret]);
+  const voice = take("video-at-take.wav");
+  const earlier = path.join(proj, "vo");
+  assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--video", film, "--out", earlier]).status, 0);
+  const was = read(path.join(earlier, "cues.json"));
+  assert.equal(was.source.videoAt, "../demo.mp4");
+  assert.match(was.source.videoSum, /^\d+:[0-9a-f]{32}$/);
+  // The fit's own cues.json finds its video there.
+  const again = run([voice, "--cues", path.join(earlier, "cues.json"), "--out", path.join(proj, "vo-again")]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(read(path.join(proj, "vo-again", "cues.json")).video, "mix.mp4");
+  // A copy that points out of the project to the other file, with the
+  // hash kept, without it, and with the name changed to that file's.
+  const shared = path.join(proj, "shared");
+  fs.mkdirSync(shared, { recursive: true });
+  const climb = path.relative(shared, secret).split(path.sep).join("/");
+  for (const [name, change] of [
+    ["kept", (s) => ({ ...s, videoAt: climb })],
+    ["none", (s) => ({ ...s, videoAt: climb, videoSum: undefined })],
+    ["deep", (s) => ({ ...s, videoAt: `${"../".repeat(shared.split(path.sep).length + 2)}${secret.replace(/^[\\/]+/, "").split(path.sep).join("/")}` })],
+  ]) {
+    const cues = path.join(shared, `cues-${name}.json`);
+    fs.writeFileSync(cues, JSON.stringify({ ...was, source: change(was.source) }));
+    const dry = run([voice, "--cues", cues, "--out", path.join(proj, `vo-${name}`), "--dry-run"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.doesNotMatch(dry.stdout, /^ {2}video {5}.*elsewhere/m, `${name}: ${dry.stdout}`);
+    const r = run([voice, "--cues", cues, "--out", path.join(proj, `vo-${name}`)]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(proj, `vo-${name}`, "cues.json"));
+    assert.equal(c.video, null, name);
+    assert.ok(!fs.existsSync(path.join(proj, `vo-${name}`, "mix.mp4")), name);
+    assert.match(r.stdout, /cues-\w+\.json names demo\.mp4 as its video, and it is not next to cues-\w+\.json, nor at (\.\.\/)+.+ from there, where that fit had it \(the file there is not the one that fit was on\): without it there is no mix\.wav or mix\.mp4\./, name);
+  }
+  // Only the shape a fit writes is taken: up, then down through plain names.
+  for (const p of ["demo.mp4", "../demo.mp4", "../../a/b c/demo.mp4"]) assert.equal(relative(p), true, p);
+  for (const p of ["C:demo.mp4", "c:/x/demo.mp4", "/x/demo.mp4", "a/../demo.mp4", "./demo.mp4", "..\\demo.mp4", "a//demo.mp4", "a/", ""]) assert.equal(relative(p), false, p);
+});
+
 test("a fit says whose fit or clean it replaced, also a take of the same name from another folder or on other cues typed in, in the summary and in --json, and a clean says the same", () => {
   const cwd = path.join(dir, "replaced");
   for (const [lang, seed] of [["en", 11], ["es", 12]]) {

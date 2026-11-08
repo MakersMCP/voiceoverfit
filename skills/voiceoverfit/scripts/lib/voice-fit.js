@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, run, denoised, STEPS } = require("./clean");
-const { readCues, readScript, assign, parseTime, counts, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, trim, landed, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -580,8 +580,9 @@ async function fitVoice(inputs, options) {
         videoFile: videoFile ? path.basename(videoFile) : null,
         // Where the video is from this folder, for a new take on this
         // cues.json to find it: a relative path, which names no home folder,
-        // and none for a video on another drive.
-        ...(videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? { videoAt: path.relative(out.dir, videoFile).split(path.sep).join("/") } : {}),
+        // and none for a video on another drive; with the video's size and
+        // hash, so that take finds that video there and no other file.
+        ...(videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? { videoAt: path.relative(out.dir, videoFile).split(path.sep).join("/"), videoSum: sumOf(videoFile) } : {}),
         // A picture that starts after the video's sound, as an MPEG-TS can
         // have it: the timeline starts with the sound, and the picture this
         // far in (a frame or more, else a codec's priming).
@@ -706,9 +707,16 @@ function missingVideoNote(cueSet, video, music) {
   // Plain text, as every warning is: VOICE.md writes it as prose.
   const cues = path.basename(cueSet.file);
   const name = path.basename(video);
-  const at = cueSet.namedAt ? `, nor at ${cueSet.namedAt} from there, where that fit had it` : "";
+  const at = namedAt(cueSet);
   const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}${at}`;
   return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
+}
+
+// Where an earlier fit's cues.json says that fit had its video, which is
+// not there, or not the file that fit was on, in words.
+function namedAt(cueSet) {
+  if (!cueSet.namedAt) return "";
+  return `, nor at ${cueSet.namedAt} from there, where that fit had it${cueSet.namedOther ? " (the file there is not the one that fit was on)" : ""}`;
 }
 
 // A new take on an earlier fit's cues.json, into that fit's own folder,
@@ -719,7 +727,7 @@ function dropsMix(cueSet, dir, video) {
   const here = identity(path.resolve(dir));
   if (!here || here !== identity(path.dirname(cueSet.file))) return;
   const cues = path.basename(cueSet.file);
-  const at = cueSet.namedAt ? `, nor at ${cueSet.namedAt} from there, where that fit had it` : "";
+  const at = namedAt(cueSet);
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 

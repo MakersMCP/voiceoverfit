@@ -9,6 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { ArgumentError } = require("./errors");
 
 // One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5, 1:05s,
@@ -47,15 +48,49 @@ function readJson(file, what) {
   }
 }
 
-// A path a cues file gives from its own folder: relative, in the slashes
-// of any system, with nothing in it a name cannot hold.
-const relative = (p) => p.length > 0 && p.length <= 1024 && !path.posix.isAbsolute(p) && !path.win32.isAbsolute(p) && !/[\x00-\x1f]/.test(p);
+// A path an earlier fit's cues.json gives from its own folder, in the shape
+// a fit writes it: up through .. and down through plain names, in forward
+// slashes, with nothing absolute, no drive (C:foo is a path on drive C:),
+// and nothing in it a name cannot hold.
+const relative = (p) => p.length > 0 && p.length <= 1024 && !path.posix.isAbsolute(p) && !path.win32.isAbsolute(p) && !/^[a-z]:/i.test(p) && !/[\x00-\x1f\\]/.test(p) && /^(\.\.\/)*([^/]+\/)*[^/]+$/.test(p) && p.split("/").every((part, i, all) => (part === ".." ? all.slice(0, i).every((x) => x === "..") : part !== "." && part !== ""));
 
 function isFile(f) {
   try {
     return fs.statSync(f).isFile();
   } catch {
     return false;
+  }
+}
+
+// A file's size and a hash of its first and last 64 KB. A fit keeps them
+// in cues.json for its video, and a new take on that cues.json takes the
+// video where that fit had it only when the file there has the same: a
+// cues.json from anyone can then lead a fit to no file but that one. Null
+// when it cannot be read.
+function sumOf(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    const hash = crypto.createHash("sha256");
+    const piece = (at, length) => {
+      const buf = Buffer.alloc(length);
+      let got = 0;
+      while (got < length) {
+        const n = fs.readSync(fd, buf, got, length - got, at + got);
+        if (!n) break;
+        got += n;
+      }
+      hash.update(buf.subarray(0, got));
+    };
+    const head = Math.min(size, 65536);
+    piece(0, head);
+    if (size > head) piece(Math.max(head, size - 65536), size - Math.max(head, size - 65536));
+    return `${size}:${hash.digest("hex").slice(0, 32)}`;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -161,14 +196,21 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // Its video by name next to it, else where it was from the fit's folder
     // when that fit ran (a fit on a steps.json or a timeline never has its
     // video beside its own cues.json), and never the fit's own mix.mp4.
+    // Where it was is taken only as a fit writes it, ending in the video's
+    // name, and only for the file that fit was on, by its size and hash
+    // (see sumOf), so a cues.json leads a fit to no other file.
     const source = json.source && typeof json.source === "object" ? json.source : {};
     const was = typeof source.videoFile === "string" ? path.basename(source.videoFile) : null;
     const named = was && was !== "mix.mp4" ? path.join(dir, was) : null;
-    const at = typeof source.videoAt === "string" && relative(source.videoAt) ? path.resolve(dir, source.videoAt) : null;
+    const at = was && typeof source.videoAt === "string" && relative(source.videoAt) && source.videoAt.split("/").pop() === was ? path.resolve(dir, source.videoAt) : null;
     const own = (f) => path.dirname(f) === dir && path.basename(f).toLowerCase() === "mix.mp4";
-    const video = [named, at].find((f) => f && isFile(f) && !own(f)) || null;
-    // Whether that fit wrote mix.mp4, which a fit in its folder replaces.
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
+    const there = (f) => f && isFile(f) && !own(f);
+    const same = there(at) && typeof source.videoSum === "string" && sumOf(at) === source.videoSum;
+    const video = there(named) ? named : same ? at : null;
+    // Whether that fit wrote mix.mp4, which a fit in its folder replaces;
+    // and, when the video is found nowhere, where that fit had it, and
+    // whether another file is there now.
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, namedOther: Boolean(at && !video && there(at)), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
@@ -361,4 +403,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, TIMES, FPS_LOW, FPS_HIGH };
+module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, relative, TIMES, FPS_LOW, FPS_HIGH };
