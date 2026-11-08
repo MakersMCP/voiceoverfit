@@ -162,7 +162,9 @@ function fitMarkdown(fit) {
   lines.push("## Using it", "");
   lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
-  if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
+  // A take split by a words file has its phrases timed by its word times.
+  if (c.captions && c.source.split === "words") lines.push("- The captions' phrases are timed from the word times in the words file, where each line landed, not from recognizing the words here; the word times inside a phrase in `phrases.json` are estimates. Read them once against the sound.");
+  else if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
   // launch-film's own --lufs stays after the command, which runs as it is.
   // A mix left under the loudness asked for, over a quiet sound of the
   // video's own, would fail it: no loudness is given then.

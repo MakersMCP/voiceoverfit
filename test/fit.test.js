@@ -491,6 +491,10 @@ test("word times split a take whose lines run together, and a cue past the video
   const c = read(path.join(out, "cues.json"));
   assert.equal(c.source.split, "words");
   assert.ok(Math.abs(c.lines[1].source.from - 2.42) < 0.12, JSON.stringify(c.lines[1].source));
+  // The captions' phrases are timed from those word times, and VOICE.md
+  // says so; split at its pauses, it says they come from them.
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /- The captions' phrases are timed from the word times in the words file, where each line landed, not from recognizing the words here; the word times inside a phrase in `phrases\.json` are estimates\. Read them once against the sound\./);
+  assert.match(fs.readFileSync(path.join(dir, "fit-joined", "VOICE.md"), "utf8"), /- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound\./);
   const film = path.join(dir, "short.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
   const withLength = run([file, "--cues", "0,2", "--video", film, "--length", "5", "--out", path.join(dir, "fit-length")]);
