@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 "use strict";
 
-// Stands in for musicfit in the tests: takes the same arguments, writes the
-// same files and no others (a quiet 220 Hz tone as the "music", the voice
-// over it, and the arguments it was given on FIT.md's second line), gives
-// its version, and fails on purpose when FAKE_MUSICFIT_FAIL is set: with
-// "usage", as musicfit does for a wrong argument, its error and then its
-// usage. With FAKE_MUSICFIT_WAIT (milliseconds) it waits that long before
-// the work.
+// Stands in for musicfit in the tests: takes the same arguments, holds
+// --fps and --length to musicfit's bounds (1 to 240, and 1 to 3600 s),
+// writes the same files and no others (a quiet 220 Hz tone as the "music",
+// the voice over it, and the arguments it was given on FIT.md's second
+// line), gives its version, and fails on purpose when FAKE_MUSICFIT_FAIL is
+// set: with "usage", as musicfit does for a wrong argument, its error and
+// then its usage. With FAKE_MUSICFIT_WAIT (milliseconds) it waits that long
+// before the work.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -25,6 +26,16 @@ const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
 };
+// musicfit's own bounds, and its words for them.
+const fps = flag("--fps") === undefined ? 30 : Number(flag("--fps"));
+if (!(fps >= 1 && fps <= 240)) {
+  process.stderr.write(`musicfit: --fps takes a frame rate such as 30, 29.97 or 30000/1001, not ${flag("--fps")}\n`);
+  process.exit(2);
+}
+if (!(Number(flag("--length")) >= 1 && Number(flag("--length")) <= 3600)) {
+  process.stderr.write(`musicfit: --length takes 1 to 3600 seconds, not ${flag("--length")}\n`);
+  process.exit(2);
+}
 if (process.env.FAKE_MUSICFIT_FAIL === "usage") {
   process.stderr.write("musicfit: --hit has to fall inside --length (0 to 11.9 s)\n\nUsage: musicfit <track> --length <time> [options]\n\n  --length <time>     how long the cut is\n  --hit <time>        where the drop lands\n");
   process.exit(2);
@@ -44,7 +55,7 @@ setTimeout(() => {
   if (r.status !== 0) process.exit(1);
   r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(out, "fitted.wav"), "-i", voice, "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0:duration=first", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "mix.wav")]);
   if (r.status !== 0) process.exit(1);
-  fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps: Number(flag("--fps")), frames: Math.round(length * Number(flag("--fps"))), beats: [], bars: [], hits: [] }));
+  fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps, frames: Math.round(length * fps), beats: [], bars: [], hits: [] }));
   fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n`);
   fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
   process.stdout.write(`Fitted the track to ${length} s\n`);

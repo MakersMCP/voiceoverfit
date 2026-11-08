@@ -292,6 +292,38 @@ test("a folder of line files is read in name order, each brought to the same lou
   assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
 });
 
+test("musicfit is given only what it takes: no frame rate for a video slower than a frame a second, and at least a second of music for a shorter timeline; a cues file's frame rate is held to --fps's bounds", () => {
+  const track = path.join(dir, "bounds-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const voice = take("bounds-take.wav", { seconds: 12, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]] });
+  // A slide show: a frame every two seconds.
+  const slides = path.join(dir, "slides.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1/2:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", slides]);
+  const out = path.join(dir, "fit-slides");
+  const r = run([voice, "--cues", "0,3,6,9", "--video", slides, "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.fps, 0.5);
+  const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
+  assert.equal(args.includes("--fps"), false, JSON.stringify(args));
+  // A line of under a second on its own, with no video or --length.
+  const line = take("bounds-line.wav", { seconds: 0.6, spans: [[0.05, 0.4]] });
+  const short = path.join(dir, "fit-short-music");
+  const s = run([line, "--cues", "0", "--lead", "0", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", short]);
+  assert.equal(s.status, 0, s.stderr);
+  const cs = read(path.join(short, "cues.json"));
+  assert.ok(cs.length < 1, String(cs.length));
+  const sargs = JSON.parse(fs.readFileSync(path.join(short, "music", "FIT.md"), "utf8").split("\n")[1]);
+  assert.equal(sargs[sargs.indexOf("--length") + 1], "1.000");
+  assert.ok(Math.abs(probe(path.join(short, "mix.wav")).duration - cs.length) < 0.01, "the mix is as long as the timeline");
+  // A cues file's own frame rate, held to what --fps takes.
+  const cuts = path.join(dir, "slow-cuts.json");
+  fs.writeFileSync(cuts, JSON.stringify({ cuts: [0, 3, 6, 9], fps: 0.25 }));
+  const slow = run([voice, "--cues", cuts, "--out", path.join(dir, "fit-slow-cuts")]);
+  assert.equal(slow.status, 2, slow.stderr);
+  assert.match(slow.stderr, /slow-cuts\.json gives its frame rate as 0\.25; voiceoverfit counts frames at 1 to 240 fps, as --fps takes them/);
+});
+
 test("the music goes through musicfit with the voice, and a musicfit that fails leaves nothing behind", () => {
   const voice = take("music-take.wav", { seconds: 8, spans: SPANS });
   const out = path.join(dir, "fit-music");

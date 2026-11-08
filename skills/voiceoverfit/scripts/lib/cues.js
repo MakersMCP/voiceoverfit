@@ -141,6 +141,8 @@ function readCues(value, { fps = null, ordered = true } = {}) {
 function checked(c, ordered = true) {
   const where = c.file ? path.basename(c.file) : "--cues";
   if (!c.cues.length) throw new ArgumentError(`${where} has no cues`);
+  // A frame rate the file gives is held to what --fps takes.
+  if (c.fps !== undefined && c.fps !== null && !(c.fps >= 1 && c.fps <= 240)) throw new ArgumentError(`${where} gives its frame rate as ${c.fps}; voiceoverfit counts frames at 1 to 240 fps, as --fps takes them`);
   for (const cue of c.cues) if (!Number.isFinite(cue.time) || cue.time < 0) throw new ArgumentError(`${where}: cue ${cue.n} has no start time`);
   for (let i = 1; ordered && i < c.cues.length; i++) {
     if (c.cues[i].time < c.cues[i - 1].time - 1e-6) throw new ArgumentError(`${where}: the cues go back in time at cue ${c.cues[i].n} (${c.cues[i].time} s after ${c.cues[i - 1].time} s)`);
