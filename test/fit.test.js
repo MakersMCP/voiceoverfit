@@ -330,7 +330,7 @@ test("two demos fitted from one folder each get a folder of their own, named aft
   assert.equal(first.status, 0, first.stderr);
   const own = run([again, "--cues", path.join("voiceoverfit-pair-demo-again", "cues.json"), "--dry-run"], { cwd });
   assert.equal(own.status, 0, own.stderr);
-  assert.match(own.stdout, /note      It replaces the fit of pair-demo-again\.wav on the cues given that is in /);
+  assert.match(own.stdout, /note      It replaces the fit in \S*voiceoverfit-pair-demo-again, of pair-demo-again\.wav on the cues given\.\n/);
 });
 
 test("a folder of line files is read in name order, each brought to the same loudness", () => {
@@ -1320,8 +1320,8 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   assert.doesNotMatch(r.stdout, /any louder and the peaks/);
   const voiceMd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(voiceMd, /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
-  // launch-film's check of mix.mp4 is held to no loudness, which it would fail.
-  assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Hold it to no loudness: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
+  // launch-film's check of mix.mp4 is given no loudness, which it would fail.
+  assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Leave launch-film's --lufs out: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
   assert.doesNotMatch(voiceMd, /--lufs -16/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.

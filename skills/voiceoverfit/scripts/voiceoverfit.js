@@ -380,7 +380,7 @@ async function dryRun(o) {
 // What a dry run says of an earlier run of another job it would replace.
 function replacesNote(replaces, dir) {
   if (!replaces) return [];
-  return [replaces.fit ? `It replaces the fit of ${replaces.fit} that is in ${dir}.` : `It replaces the clean of ${replaces.clean} that is in ${dir}.`];
+  return [replaces.fit ? `It replaces the fit in ${dir}, of ${replaces.fit}.` : `It replaces the clean in ${dir}, of ${replaces.clean}.`];
 }
 
 // The settings as the flags that give them.

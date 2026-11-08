@@ -162,7 +162,7 @@ function fitMarkdown(fit) {
   // launch-film's own --lufs stays after the command, which runs as it is.
   // A mix left under the loudness asked for, over a quiet sound of the
   // video's own, would fail it: no loudness is given then.
-  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Hold it to no loudness: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`);
+  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`);
   else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
