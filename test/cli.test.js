@@ -690,11 +690,30 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   assert.equal(farJson.status, 2);
   assert.match(farJson.stderr, /Cue 4 is at 7200 s/);
   assert.doesNotMatch(farJson.stderr, /Reading/);
-  const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js")]);
+  // Any file with sound stands in for the music here.
+  const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", voice, "--musicfit", path.join(dir, "nope", "musicfit.js")]);
   assert.equal(noMusicfit.status, 2);
   assert.match(noMusicfit.stderr, /--musicfit .*musicfit\.js: no such file/);
   assert.doesNotMatch(noMusicfit.stderr, /Reading/);
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", film, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 2);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", voice, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 2);
+  // The music is read as the voice and the video are, before any work and
+  // in the dry run: a folder, a file ffmpeg cannot read and a video with no
+  // sound are an argument's mistakes, not musicfit's error once the voice
+  // is placed.
+  const folder = path.join(dir, "early-music-folder");
+  fs.mkdirSync(folder, { recursive: true });
+  const text = path.join(dir, "early-music.md");
+  fs.writeFileSync(text, "Not a sound.\n");
+  const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
+  for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: ffmpeg does not know this format/], [film, /early\.mp4 has no sound; --music takes a music track/]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", music, "--musicfit", fake, "--out", path.join(dir, "early-music"), ...dry]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, said);
+      assert.doesNotMatch(r.stderr, /Reading|musicfit failed/);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "early-music")));
   const noWords = run([voice, "--cues", "0,3,6,9", "--script", "A.\nB.\nC.\nD.", "--words", path.join(dir, "nope.json")]);
   assert.equal(noWords.status, 2);
   assert.match(noWords.stderr, /Cannot read .*nope\.json: no such file/);

@@ -301,6 +301,8 @@ async function dryRun(o) {
     add("video", o.video || named || missingNamed);
     add("music", o.music);
     add("words", o.words);
+    // The music is read as the run reads it, when it is there.
+    if (exists(o.music)) await require("./lib/voice-fit").musicTrack(o.music);
     if (o.music) {
       const { commands, musicfitRuns } = require("./lib/musicfit");
       commands(o.musicfit);

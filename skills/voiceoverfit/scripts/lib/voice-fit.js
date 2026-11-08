@@ -93,7 +93,7 @@ async function planFit(inputs, options) {
   const { files, folder } = voiceFiles(inputs);
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
-  if (options.music && !fs.existsSync(options.music)) throw new ArgumentError(`Cannot read ${options.music}: no such file`);
+  if (options.music) await musicTrack(options.music);
   // What can be told of musicfit only once npx has fetched it, which a dry
   // run leaves for later.
   let musicLater = null;
@@ -193,6 +193,16 @@ async function planFit(inputs, options) {
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
   return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, musicLater, warnings, notes };
+}
+
+// The music track, read as the voice and the video are, before any work: a
+// folder, a file ffmpeg cannot read and one with no sound are wrong
+// arguments, in the dry run too, rather than musicfit's error once the
+// voice is cleaned and placed.
+async function musicTrack(file) {
+  const info = await probe(file);
+  if (!info.audio) throw new ArgumentError(`${path.basename(file)} has no sound; --music takes a music track`);
+  return info;
 }
 
 // The name a fit's folder takes without --out, as voiceoverfit-<name>: the
@@ -768,4 +778,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, dropsMix, defaultName, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, NAMES };
