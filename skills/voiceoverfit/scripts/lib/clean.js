@@ -41,7 +41,13 @@ async function analyse(file, { log = () => {}, info = null, lines = null } = {})
   // hum is looked for in, and its notes would pass for a hum's lines: no
   // hum is looked for there (`under`), as no room tone is measured.
   const bed = silent ? null : soundUnder(map.levels, runs, sp.room, s.duration);
-  const h = silent || bed ? { found: false, noise: null, fromPauses: false, ...(bed ? { under: true } : {}) } : await hum(file, map, runs, s.duration, { timeline });
+  let h = silent || bed ? { found: false, noise: null, fromPauses: false, ...(bed ? { under: true } : {}) } : await hum(file, map, runs, s.duration, { timeline });
+  // A hum that comes on part way is looked for in that part's own pauses
+  // (see humInParts); the room tone stays the take's quietest.
+  if (!silent && !bed && !h.found) {
+    const part = await humInParts(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration });
+    if (part) h = { ...h, found: true, base: part.base, hz: part.hz, harmonics: part.harmonics, level: part.level, part: part.part };
+  }
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   // The room tone without the hum: measured in the pauses when there are
@@ -69,6 +75,56 @@ async function analyse(file, { log = () => {}, info = null, lines = null } = {})
     absent: s.absent,
     silence,
   };
+}
+
+// A hum that comes on part way (a fridge, a charger plugged in) sits in
+// the pauses after it well over the take's room tone, where the quiet
+// stretches the hum is looked for in are not. So a take over 20 s long is
+// read in parts of 20 s or less, and a part whose own room tone sits 6 dB
+// or more over the take's and 25 dB or more under the voice, as its pauses
+// do, has the hum looked for in that part's quiet stretches too: the
+// louder parts first, six at most, and none whose stretches hold music or
+// another sound under the voice (see soundUnder). In such a part the
+// levels are read over 50 ms, as the room tone is: a hum's lines make every
+// other 10 ms swing by some dB. The hum found first is the take's, with
+// `part` ({ from, to } in seconds) where it was heard: its notches take
+// nothing where it is not.
+async function humInParts(file, map, levels, sp, { absent = null, silent = null, timeline = false, duration }) {
+  const count = Math.ceil(duration / 20);
+  if (count < 2) return null;
+  const size = Math.ceil(levels.length / count);
+  const out = (i) => (absent && absent[i]) || (silent && silent[i]);
+  // Each frame's level over the 50 ms around it, of the frames that count.
+  const smooth = new Float32Array(levels.length);
+  for (let i = 0; i < levels.length; i++) {
+    let e = 0;
+    let n = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(levels.length - 1, i + 2); k++) {
+      if (out(k)) continue;
+      e += 10 ** (levels[k] / 10);
+      n++;
+    }
+    smooth[i] = n ? 10 * Math.log10(e / n + 1e-30) : -120;
+  }
+  const parts = [];
+  for (let a = 0; a < levels.length; a += size) {
+    const b = Math.min(levels.length, a + size);
+    const own = [];
+    for (let i = a; i < b; i++) if (!out(i)) own.push(smooth[i]);
+    if (own.length < 500) continue;
+    own.sort((x, y) => x - y);
+    const room = own[Math.floor(0.05 * (own.length - 1))];
+    if (room >= sp.room + 6 && room <= sp.voice - 25) parts.push({ a, b, room });
+  }
+  parts.sort((x, y) => y.room - x.room);
+  for (const p of parts.slice(0, 6)) {
+    const at = (r) => ({ from: r.from + (p.a * HOP) / RATE, to: r.to + (p.a * HOP) / RATE });
+    const runs = quietRuns(smooth.subarray(p.a, p.b), p.room, { absent: absent && absent.subarray(p.a, p.b), silent: silent && silent.subarray(p.a, p.b) }).map(at);
+    if (!runs.length || soundUnder(smooth, runs, p.room, duration)) continue;
+    const h = await hum(file, map, runs, duration, { timeline });
+    if (h.found && h.fromPauses) return { ...h, part: { from: Math.round(((p.a * HOP) / RATE) * 100) / 100, to: Math.round(((p.b * HOP) / RATE) * 100) / 100 } };
+  }
+  return null;
 }
 
 // Whether the quiet stretches between the words are a sound under the voice
@@ -127,7 +183,9 @@ function settings(a, { skip = [] } = {}) {
       // One notch on the hum's own frequency needs no more said of it.
       const hz = (x) => Math.round(x);
       const lines = st.notches.length === 1 ? (hz(st.notches[0]) === a.hum.base ? "" : ` (one line, at ${hz(st.notches[0])} Hz)`) : ` (${st.notches.length} lines from ${hz(st.notches[0])} to ${hz(st.notches[st.notches.length - 1])} Hz)`;
-      st.done.push(`Notched out the ${a.hum.base} Hz hum${lines}.`);
+      // One heard in a part of the take alone (see humInParts) says where.
+      const part = a.hum.part ? `, heard in the pauses from ${a.hum.part.from.toFixed(2)} s to ${a.hum.part.to.toFixed(2)} s` : "";
+      st.done.push(`Notched out the ${a.hum.base} Hz hum${lines}${part}.`);
     }
   }
   const snr = sp.voice - a.noise;

@@ -616,6 +616,32 @@ test("a hum heard at its fundamental alone in the pauses, 60 Hz with no line ove
   assert.ok(j.steps.includes("Notched out the 60 Hz hum."), j.steps.join(" "));
 });
 
+test("a hum that comes on part way, its pauses well over the take's quietest, is found in that part's own pauses: check says where it is heard, and clean notches it out", () => {
+  const synth = require("./synth");
+  const spans = Array.from({ length: 13 }, (_, k) => [0.5 + k * 3.1, 2.9 + k * 3.1]);
+  const x = synth.voice(41, spans, { seed: 41 });
+  synth.addNoise(x, { level: 0.0005, seed: 42 });
+  // From 20 s on, a fridge: pink noise and a 50 Hz hum.
+  const from = 20 * 48000;
+  const late = new Float32Array(x.length - from);
+  synth.addPink(late, { level: 0.002, seed: 43 });
+  synth.addHum(late, { base: 50, level: 0.006, lines: [1, 2, 3] });
+  for (let i = 0; i < late.length; i++) x[from + i] += late[i];
+  const file = path.join(dir, "late-hum.wav");
+  synth.wav(file, [x]);
+  const r = run(["check", file, "--out", path.join(dir, "check-late-hum")]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const hum = read(path.join(dir, "check-late-hum", "check.json")).checks.find((c) => c.key === "hum");
+  assert.equal(hum.status, "warn", hum.found);
+  // Heard in the last of its three parts, which holds the hum alone.
+  assert.match(hum.found, /^50 Hz hum with \d lines? \([^)]*\), at -\d+ dBFS, in the pauses from 27\.3\d s to 41\.00 s$/);
+  const c = run(["clean", file, "--out", path.join(dir, "clean-late-hum")]);
+  assert.equal(c.status, 0, c.stderr);
+  const j = read(path.join(dir, "clean-late-hum", "clean.json"));
+  assert.ok(j.hum && j.hum.notched.length >= 1, JSON.stringify(j.hum));
+  assert.ok(j.steps.some((t) => /^Notched out the 50 Hz hum.*, heard in the pauses from 27\.3\d s to 41\.00 s\.$/.test(t)), j.steps.join(" "));
+});
+
 test("a recording whose name ends in .f32, as the run's own raw files do, is measured by what is in it, by check and by clean", () => {
   const file = take("named-raw.wav", { noise: 0.002 });
   const raw = path.join(dir, "named-raw.f32");

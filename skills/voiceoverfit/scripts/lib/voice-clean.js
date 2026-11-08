@@ -398,7 +398,7 @@ async function cleanVoice(input, options) {
       // the quietest of its quiet stretches is under the room tone.
       room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}) },
       voiceLevel: r1(a.speech.voice),
-      hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches } : null,
+      hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
       clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
