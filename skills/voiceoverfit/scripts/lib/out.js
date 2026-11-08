@@ -163,9 +163,20 @@ function musicfitEntries(folder) {
   });
 }
 
+// A check voiceoverfit wrote in a music/ folder (check-mix/ with its
+// check.json, as a check of music/mix.wav given that folder writes it) is
+// no file of musicfit's, and stays where it is.
+function isCheck(folder, entry) {
+  if (!/^check-/i.test(entry)) return false;
+  const s = lstat(path.join(folder, entry));
+  if (!s || !s.isDirectory()) return false;
+  const r = readJson(path.join(folder, entry, "check.json"));
+  return Boolean(r && r.voiceoverfit && r.kind === "check");
+}
+
 // Why a music/ folder is not musicfit's alone, or null when it is (or is empty).
 function musicOwner(folder) {
-  const entries = fs.readdirSync(folder).filter((e) => !CLUTTER.has(e.toLowerCase()));
+  const entries = fs.readdirSync(folder).filter((e) => !CLUTTER.has(e.toLowerCase()) && !isCheck(folder, e));
   if (!entries.length) return null;
   const others = entries.filter((e) => !musicfits(folder, e));
   const named = others.length <= 3 ? others : [...others.slice(0, 3), `${others.length - 3} more`];

@@ -163,9 +163,21 @@ function madeBy(file, info = null) {
 
 // The folder a check writes to without --out: check-<name>/ next to the
 // file, or check-<name>-<extension>/ when check-<name>/ holds the check of
-// another file of that name (mix.wav and mix.mp4 in a fit's folder, say).
+// another file of that name (mix.wav and mix.mp4 in a fit's folder, say). A
+// file in a fit's music/ is checked next to that folder, as
+// check-music-<name>/ in the fit's folder, so music/ keeps to musicfit's
+// own files.
 function checkDir(file) {
-  const base = path.join(path.dirname(file), `check-${slug(file)}`);
+  const dir = path.dirname(file);
+  let fit = null;
+  if (path.basename(dir) === "music") {
+    try {
+      fit = JSON.parse(fs.readFileSync(path.join(path.dirname(dir), "cues.json"), "utf8"));
+    } catch {
+      // No fit's folder around it.
+    }
+  }
+  const base = fit && fit.voiceoverfit && fit.kind === "fit" && fit.music ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
   let earlier = null;
   try {
     earlier = JSON.parse(fs.readFileSync(path.join(base, "check.json"), "utf8"));

@@ -605,3 +605,24 @@ test("what a file's mark or a cues.json next to it says is under the voice goes 
   assert.match(omd, /`voiceoverfit clean <file> --lufs -14`/);
   assert.ok(omd.includes(`<file> stands for ${odd.replace(/`/g, "\\`")}: its name holds a backtick, which would end the code it stands in here`), omd);
 });
+
+test("a check of a fit's music/mix.wav goes next to music/, and a check written in music/ does not stop the next fit with the music", () => {
+  const FAKE = path.join(__dirname, "fixtures", "fake-musicfit.js");
+  const voice = take("music-check-take.wav", { seconds: 12 });
+  const track = path.join(dir, "music-check-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const fit = path.join(dir, "fit-music-check");
+  const args = [voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE, "--out", fit];
+  assert.equal(run(args).status, 0);
+  const c = run(["check", path.join(fit, "music", "mix.wav")]);
+  assert.ok(c.status === 0 || c.status === 1, c.stderr);
+  assert.ok(fs.existsSync(path.join(fit, "check-music-mix", "CHECK.md")), c.stdout);
+  assert.ok(!fs.existsSync(path.join(fit, "music", "check-mix")));
+  // The fit again, with its music, and the dry run of it.
+  for (const extra of [["--dry-run"], []]) assert.equal(run([...args, ...extra]).status, 0, extra.join(" "));
+  // A check given music/ itself, as a client that names the folder writes it.
+  run(["check", path.join(fit, "music", "mix.wav"), "--out", path.join(fit, "music", "check-mix")]);
+  const again = run(args);
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(fs.existsSync(path.join(fit, "music", "check-mix", "CHECK.md")), "the check stays where it was written");
+});

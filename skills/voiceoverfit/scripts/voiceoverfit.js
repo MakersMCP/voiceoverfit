@@ -108,7 +108,8 @@ exits with 1 when a check fails:
   --max-pause <s>     the longest pause before a warning, 0.15 to 10
                       (default: 2)
   --out <dir>         where CHECK.md, check.json and wave.png go
-                      (default: check-<name>/ next to the file)
+                      (default: check-<name>/ next to the file, or
+                      check-music-<name>/ next to a fit's music/)
 
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done,
