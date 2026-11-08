@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, refuseLarge } = require("./errors");
 
 const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
@@ -152,8 +152,12 @@ function isEnglish({ words, language }) {
 
 // Reads a words file into [{ text, start, end }] in seconds, in order, with
 // the language it names (or null). `duration` (seconds) tells milliseconds
-// from seconds when the keys do not.
-function readWords(file, { duration = null } = {}) {
+// from seconds when the keys do not. `fillers` says the file is read for
+// clean, to cut fillers at their word times, which only a JSON words file
+// has: a refusal then names only that.
+function readWords(file, { duration = null, fillers = false } = {}) {
+  const takes = fillers ? "a speech-to-text JSON with a start and an end for each word, one that keeps the fillers" : "a speech-to-text JSON with a start and an end for each word, an SRT or a VTT";
+  refuseLarge(file, { most: 64 * 1048576, kind: "a words file", what: `--words takes ${takes}` });
   let text;
   try {
     text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
@@ -177,7 +181,7 @@ function readWords(file, { duration = null } = {}) {
     }
     language = languageOf(json);
     const found = collect(json);
-    if (!found) throw new ArgumentError(`${name} holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed`);
+    if (!found) throw new ArgumentError(`${name} holds no words with times: ${takes} is needed`);
     words = found.words;
     source = found.at;
     const ends = words.map((w) => w.end);

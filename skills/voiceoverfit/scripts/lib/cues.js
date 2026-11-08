@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, refuseLarge } = require("./errors");
 
 // One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5, 1:05s,
 // with under 60 seconds after the colon), the same that parseTime takes,
@@ -35,6 +35,7 @@ function parseTime(name, value, fps) {
 const isTimes = (value) => TIMES.test(String(value));
 
 function readJson(file, what) {
+  refuseLarge(file, { most: 16 * 1048576, kind: "a cues file", what });
   let text;
   try {
     text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
@@ -307,6 +308,7 @@ function readScript(value) {
   let file = null;
   if (!inline) {
     file = path.resolve(text);
+    refuseLarge(file, { most: 4 * 1048576, kind: "a script", what: "--script takes the words, one line per cue, in a text file or as text with a line break in it" });
     try {
       text = fs.readFileSync(file, "utf8");
     } catch (err) {

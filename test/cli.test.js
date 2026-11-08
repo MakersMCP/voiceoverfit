@@ -841,6 +841,25 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
   const voice = take("dry-take.wav");
   const broken = path.join(dir, "broken.json");
   fs.writeFileSync(broken, '{"steps": [');
+  // A file far larger than any cues file, words file or script, as a video
+  // given there by mistake is, is refused before it is read: the flag it
+  // was given to says what it takes.
+  const huge = path.join(dir, "huge.mp4");
+  fs.closeSync(fs.openSync(huge, "w"));
+  fs.truncateSync(huge, 600 * 1048576);
+  for (const [args, said] of [
+    [[voice, "--cues", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a cues file holds; --cues takes easyscreenshotkit's steps\.json/],
+    [[voice, "--cues", "0,3", "--script", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a script holds; --script takes the words, one line per cue/],
+    [[voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a words file holds; --words takes a speech-to-text JSON with a start and an end for each word, an SRT or a VTT\n/],
+    [["clean", voice, "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a words file holds; --words takes a speech-to-text JSON with a start and an end for each word, one that keeps the fillers\n/],
+  ]) {
+    for (const extra of [[], ["--dry-run"]]) {
+      const r = run([...args, ...extra, "--out", path.join(dir, "dry-huge")]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, said);
+    }
+  }
+  fs.unlinkSync(huge);
   for (const extra of [[], ["--dry-run"]]) {
     const r = run([voice, "--cues", broken, ...extra, "--out", path.join(dir, "dry-broken")]);
     assert.equal(r.status, 2, r.stderr);
@@ -888,7 +907,12 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
     fs.writeFileSync(deep, `${"[".repeat(100000)}${"]".repeat(100000)}`);
     const words = run(["clean", voice, "--words", deep, ...extra, "--out", path.join(dir, "dry-deep")]);
     assert.equal(words.status, 2, words.stderr);
-    assert.match(words.stderr, /^voiceoverfit: deep\.json holds no words with times/);
+    // clean cuts fillers by each word's times, which an SRT or VTT has not:
+    // it names only what it can use. A fit splits by an SRT or VTT too.
+    assert.equal(words.stderr, "voiceoverfit: deep.json holds no words with times: a speech-to-text JSON with a start and an end for each word, one that keeps the fillers is needed\n");
+    const split = run([voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", deep, ...extra, "--out", path.join(dir, "dry-deep")]);
+    assert.equal(split.status, 2, split.stderr);
+    assert.equal(split.stderr, "voiceoverfit: deep.json holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed\n");
     const cues = run([voice, "--cues", deep, ...extra, "--out", path.join(dir, "dry-deep")]);
     assert.equal(cues.status, 2, cues.stderr);
     assert.match(cues.stderr, /^voiceoverfit: deep\.json: cue 1 is not a cue\n/);

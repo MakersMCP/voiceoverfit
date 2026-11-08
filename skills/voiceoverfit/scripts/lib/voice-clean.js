@@ -121,7 +121,7 @@ async function planClean(input, options) {
   const dir = options.out || `voiceoverfit-clean-${cleanName(file)}`;
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
   const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
-  const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration }) : null;
+  const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration, fillers: true }) : null;
   // The job: the recording, where it is from the folder. A clean there of
   // another one, or a fit, is replaced, and the summary says whose.
   const job = { input: jobOf([file], dir) };
