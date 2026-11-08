@@ -113,14 +113,19 @@ function subtitles(text) {
   return words;
 }
 
+// A language as a words file names one: a code or a name, on one line, of
+// letters, digits, - and _ (en, en-US, english, spa, pt_BR).
+const LANGUAGE = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,34}$/u;
+
 // The language a speech-to-text JSON names: OpenAI's and WhisperX's
 // language, AssemblyAI's and ElevenLabs' language_code, Deepgram's
-// detected_language, and the like, near the top of the file.
+// detected_language, and the like, near the top of the file. What does not
+// read as a language is taken for none, so the words tell English apart.
 function languageOf(json) {
   const keys = ["language", "language_code", "languageCode", "detected_language", "lang"];
   const walk = (node, depth) => {
     if (!node || typeof node !== "object" || depth > 4) return null;
-    if (!Array.isArray(node)) for (const k of keys) if (typeof node[k] === "string" && node[k].trim()) return node[k].trim();
+    if (!Array.isArray(node)) for (const k of keys) if (typeof node[k] === "string" && LANGUAGE.test(node[k].trim())) return node[k].trim();
     for (const v of Array.isArray(node) ? node.slice(0, 3) : Object.values(node)) {
       const found = walk(v, depth + 1);
       if (found) return found;

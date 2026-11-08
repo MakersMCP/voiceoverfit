@@ -16,9 +16,15 @@ const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "sil
 const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
 const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-// A name in VOICE.md's or CHECK.md's prose, with any backtick in it kept
-// from starting code there.
-const prose = (name) => String(name).replace(/`/g, "\\`");
+// Text that comes from an input (a file's name, what a words file or a
+// cues file says, a warning or a note that names one) as VOICE.md's or
+// CHECK.md's prose writes it: on one line, so it cannot start a heading or
+// a list of its own, and with every backslash and backtick escaped, so it
+// cannot start code there (a backslash alone would escape the next one).
+const prose = (text) =>
+  String(text)
+    .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
+    .replace(/[\\`]/g, "\\$&");
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 // Up to `most` times as shown, each once: two clips in the same hundredth
 // of a second read as one time.
@@ -99,9 +105,10 @@ function cleanMarkdown(given) {
   if (c.skipped.length) lines.push("", `Left out on request: ${list(c.skipped)}.`);
   lines.push("");
 
+  // Warnings and notes are plain text that can name an input: as prose.
   if (c.warnings && c.warnings.length) {
     lines.push("## Warnings", "");
-    for (const w of c.warnings) lines.push(`- ${w}`);
+    for (const w of c.warnings) lines.push(`- ${prose(w)}`);
     lines.push("");
   }
   const notes = [...c.notes];
@@ -109,7 +116,7 @@ function cleanMarkdown(given) {
   if (clip) notes.push(clip);
   if (notes.length) {
     lines.push("## Notes", "");
-    for (const n of notes) lines.push(`- ${n}`);
+    for (const n of notes) lines.push(`- ${prose(n)}`);
     lines.push("");
   }
   if (c.cuts.length) {

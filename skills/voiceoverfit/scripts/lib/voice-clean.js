@@ -324,7 +324,7 @@ async function cleanVoice(input, options) {
     const sat = isVideo ? null : timelineOf(file, info);
     const timed = !cuts.length && tempoFactor <= 1.0005 && options.length === undefined;
     const kept = sat && timed ? (MARK.test(info.comment) ? info.comment : sat.by === "clean" ? `voiceoverfit clean: the sound of ${sat.video}, on its timeline` : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`) : "";
-    if (sat && !timed) warnings.push(`${name} sat on a video's timeline (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. \`--max-pause 0\` without --length or --words keeps its timing.`);
+    if (sat && !timed) warnings.push(`${name} sat on a video's timeline (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     let picture = null;

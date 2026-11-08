@@ -22,7 +22,8 @@ function what(l) {
   return parts.length ? parts.join(", ") : "fits as it is";
 }
 
-const cell = (text) => String(text || "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
+// A table cell, from the script's words: as prose, its bars escaped.
+const cell = (text) => prose(String(text || "").replace(/\s+/g, " ")).replace(/\|/g, "\\|");
 
 // What a fit whose lines have no words says of its captions.
 const NO_CAPTIONS = "No line has its words, so there are no captions: a fit given the script with `--script` (or step notes in steps.json) writes captions.srt, captions.vtt and phrases.json.";
@@ -143,14 +144,15 @@ function fitMarkdown(fit) {
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
   lines.push("");
 
+  // Warnings and notes are plain text that can name an input: as prose.
   if (c.warnings.length) {
     lines.push("## Warnings", "");
-    for (const w of c.warnings) lines.push(`- ${w}`);
+    for (const w of c.warnings) lines.push(`- ${prose(w)}`);
     lines.push("");
   }
   if (c.notes.length) {
     lines.push("## Notes", "");
-    for (const n of c.notes) lines.push(`- ${n}`);
+    for (const n of c.notes) lines.push(`- ${prose(n)}`);
     lines.push("");
   }
   lines.push("## Using it", "");
