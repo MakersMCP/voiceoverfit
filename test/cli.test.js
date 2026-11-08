@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, MUSIC, NO_MUSIC, run, take, ffmpeg } = require("./helpers");
+const { dir, run, take, ffmpeg } = require("./helpers");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -269,8 +269,6 @@ test("a fit into a folder that is there keeps the user's files and music/, and r
   assert.equal(fs.readFileSync(path.join(proj, "mix.mp4"), "utf8"), "keep me\n");
   assert.equal(fs.readFileSync(path.join(proj, "captions.srt"), "utf8"), "my captions\n");
   // With the music: the track is in music/ (and so are the user's notes).
-  // Only where this ffmpeg can run musicfit (see helpers.js).
-  if (!MUSIC) return;
   const inside = run([voice, "--cues", "0,3,6,9", "--music", theme, "--musicfit", FAKE_MUSICFIT, "--out", proj]);
   assert.equal(inside.status, 2, inside.stderr);
   assert.match(inside.stderr, /proj\/music is not musicfit's: it holds licence\.txt and theme\.wav, which musicfit does not write/);
@@ -282,7 +280,7 @@ test("a fit into a folder that is there keeps the user's files and music/, and r
   assert.deepEqual(fs.readdirSync(proj).filter((n) => n.startsWith(".voiceoverfit-")), []);
 });
 
-test("a run removes only what an earlier run wrote and it does not write again, and replaces musicfit's own files", { skip: NO_MUSIC }, () => {
+test("a run removes only what an earlier run wrote and it does not write again, and replaces musicfit's own files", () => {
   const voice = take("rerun-take.wav");
   const track = path.join(dir, "rerun-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
@@ -351,9 +349,7 @@ test("files of the user's or another tool's under the names a run writes are kep
   assert.equal(check.status, 2, check.stderr);
   assert.match(check.stderr, /notes holds CHECK\.md and wave\.png, which this run would write over/);
   assert.equal(fs.readFileSync(path.join(notes, "CHECK.md"), "utf8"), "my checklist\n");
-  // music/ holding a musicfit run of the user's own, which no fit wrote
-  // (where this ffmpeg can run musicfit).
-  if (!MUSIC) return;
+  // music/ holding a musicfit run of the user's own, which no fit wrote.
   const own = path.join(dir, "own-music");
   fs.mkdirSync(path.join(own, "music"), { recursive: true });
   const track = path.join(dir, "own-track.wav");
@@ -367,7 +363,7 @@ test("files of the user's or another tool's under the names a run writes are kep
   assert.equal(fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8"), before);
 });
 
-test("a music/ that is a link is never written through, with the music or without it", { skip: NO_MUSIC }, () => {
+test("a music/ that is a link is never written through, with the music or without it", () => {
   const voice = take("link-take.wav");
   const track = path.join(dir, "link-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", track]);
@@ -673,7 +669,7 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const refusedMusic = /--music runs musicfit 0\.1\.2 \(node \S*fake-musicfit\.js\), and that musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer \(FFMPEG_PATH picks it\) or a musicfit newer than 0\.1\.2/;
   for (const extra of [[], ["--dry-run"]]) {
-    const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, ...extra, "--out", path.join(dir, "old-music")], { env });
+    const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, ...extra, "--out", path.join(dir, "old-music")], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.1.2" } });
     assert.equal(music.status, 2, music.stderr);
     assert.match(music.stderr, refusedMusic);
     assert.doesNotMatch(music.stderr, /Reading|Placing|Loudness/);
@@ -727,11 +723,9 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "dry-none.mp4", fps: 30, duration: 14 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
   const track = path.join(dir, "dry-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  if (MUSIC) {
-    const hit = run([voice, "--cues", steps, "--music", track, "--musicfit", FAKE_MUSICFIT, "--hit", "100", "--dry-run"]);
-    assert.equal(hit.status, 2, hit.stdout);
-    assert.match(hit.stderr, /--hit lands at 100 s and has to leave at least half a second before the end \(14 s\)/);
-  }
+  const hit = run([voice, "--cues", steps, "--music", track, "--musicfit", FAKE_MUSICFIT, "--hit", "100", "--dry-run"]);
+  assert.equal(hit.status, 2, hit.stdout);
+  assert.match(hit.stderr, /--hit lands at 100 s and has to leave at least half a second before the end \(14 s\)/);
   // A video: its length against the cues, and clean's --length and folder.
   const talk = path.join(dir, "dry-talk.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
@@ -834,7 +828,7 @@ test("a voice file named like a property every object has is a file, not an opti
   assert.match(r.stdout, /^(PASS|FAIL) constructor/);
 });
 
-test("on a disk that keeps letter case, a file in music/ whose name differs from one of musicfit's only in case is the user's, also where the platform as a rule ignores case", { skip: NO_MUSIC }, () => {
+test("on a disk that keeps letter case, a file in music/ whose name differs from one of musicfit's only in case is the user's, also where the platform as a rule ignores case", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("case-take.wav");

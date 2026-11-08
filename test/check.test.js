@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, MUSIC, run, take, ffmpeg, read } = require("./helpers");
+const { dir, run, take, ffmpeg, read } = require("./helpers");
 const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
 
 test("a clean voice at the asked loudness passes, and a check that fails exits with 1 and still writes its report", () => {
@@ -136,12 +136,11 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
   const film = path.join(dir, "check-mix-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
-  // The music only where this ffmpeg can run musicfit (see helpers.js).
   const withMusic = path.join(dir, "check-mix-music");
-  if (MUSIC) assert.equal(run([voice, "--cues", "0,6,10", "--length", "14", "--music", track, "--musicfit", FAKE, "--out", withMusic]).status, 0);
+  assert.equal(run([voice, "--cues", "0,6,10", "--length", "14", "--music", track, "--musicfit", FAKE, "--out", withMusic]).status, 0);
   const withSound = path.join(dir, "check-mix-sound");
   assert.equal(run([voice, "--cues", "0,6,10", "--video", film, "--out", withSound]).status, 0);
-  for (const [folder, file, bed] of [...(MUSIC ? [[withMusic, "mix.wav", /the voice over the music/]] : []), [withSound, "mix.wav", /the voice over check-mix-film\.mp4's own sound/], [withSound, "mix.mp4", /the voice over check-mix-film\.mp4's own sound/]]) {
+  for (const [folder, file, bed] of [[withMusic, "mix.wav", /the voice over the music/], [withSound, "mix.wav", /the voice over check-mix-film\.mp4's own sound/], [withSound, "mix.mp4", /the voice over check-mix-film\.mp4's own sound/]]) {
     const out = path.join(dir, `checked-${path.basename(folder)}-${file}`);
     const r = run(["check", path.join(folder, file), "--lufs", "-14", "--out", out]);
     const c = read(path.join(out, "check.json"));
@@ -361,8 +360,7 @@ test("two files of one name in a folder each get a check of their own, and a fit
   const into = run(["check", path.join(fit, "voice.wav"), "--out", path.join(fit, "check-mix")]);
   assert.match(into.stdout, /Replaced the check of mix\.wav, which was in /);
   // With the music and no video, a mix is on its cues' timeline, and no
-  // mix.mp4 is named (where this ffmpeg can run musicfit).
-  if (!MUSIC) return;
+  // mix.mp4 is named.
   const music = path.join(dir, "pair-music");
   const track = path.join(dir, "pair-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);

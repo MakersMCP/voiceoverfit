@@ -59,14 +59,6 @@ function ffmpegOneOf(...ways) {
   assert.equal(last.status, 0, last.stderr);
 }
 
-// Whether this ffmpeg's loudness meter has framelog=quiet, which musicfit
-// asks for and FFmpeg added in 6.0. Without it (ffmpeg 4.4 and 5) a run
-// with --music is refused before any work, as the ffmpeg 4.4 test in
-// cli.test.js shows, so the runs with music are tested where the meter has
-// it: with ffmpeg 6.1 in CI and 8 here.
-const MUSIC = /^\s*quiet\s/m.test(spawnSync("ffmpeg", ["-hide_banner", "-h", "filter=ebur128"], { encoding: "utf8" }).stdout || "");
-const NO_MUSIC = MUSIC ? false : "--music is refused on this ffmpeg, whose loudness meter has no framelog=quiet";
-
 // Integrated loudness and true peak as ffmpeg's meter reads the file.
 // framelog=verbose keeps the meter's frame lines out, in 4.4 as in 8.
 function loud(file) {
@@ -137,4 +129,4 @@ function pngText(file) {
   return out;
 }
 
-module.exports = { dir, CLI, MUSIC, NO_MUSIC, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText };
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText };

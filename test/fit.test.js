@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, MUSIC, NO_MUSIC, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read } = require("./helpers");
+const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read } = require("./helpers");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -292,7 +292,7 @@ test("a folder of line files is read in name order, each brought to the same lou
   assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
 });
 
-test("the music goes through musicfit with the voice, and a musicfit that fails leaves nothing behind", { skip: NO_MUSIC }, () => {
+test("the music goes through musicfit with the voice, and a musicfit that fails leaves nothing behind", () => {
   const voice = take("music-take.wav", { seconds: 8, spans: SPANS });
   const out = path.join(dir, "fit-music");
   const track = path.join(dir, "track.wav");
@@ -377,8 +377,8 @@ test("frames count at the video's rate, or the steps', in --hit, --length and a 
   fs.writeFileSync(list, JSON.stringify(["0f", "75f", "150f"]));
   const track = path.join(dir, "frames-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  // --hit goes with the music, where this ffmpeg can run musicfit.
-  const music = MUSIC ? ["--music", track, "--hit", "250f", "--musicfit", FAKE_MUSICFIT] : [];
+  // --hit goes with the music.
+  const music = ["--music", track, "--hit", "250f", "--musicfit", FAKE_MUSICFIT];
   const fromFile = run([voice, "--cues", list, "--video", film, ...music, "--out", path.join(dir, "fit-frames-file")]);
   assert.equal(fromFile.status, 0, fromFile.stderr);
   const typed = run([voice, "--cues", "0f,75f,150f", "--video", film, "--out", path.join(dir, "fit-frames-typed")]);
@@ -388,10 +388,8 @@ test("frames count at the video's rate, or the steps', in --hit, --length and a 
     assert.equal(c.fps, 25);
     assert.deepEqual(c.lines.map((l) => [l.cueTime, l.cueFrame]), [[0, 0], [3, 75], [6, 150]], name);
   }
-  if (MUSIC) {
-    const args = JSON.parse(fs.readFileSync(path.join(dir, "fit-frames-file", "music", "FIT.md"), "utf8").split("\n")[1]);
-    assert.equal(args[args.indexOf("--hit") + 1], "10.000");
-  }
+  const args = JSON.parse(fs.readFileSync(path.join(dir, "fit-frames-file", "music", "FIT.md"), "utf8").split("\n")[1]);
+  assert.equal(args[args.indexOf("--hit") + 1], "10.000");
   // No video: the steps' rate.
   const steps = path.join(dir, "steps25.json");
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "none.mp4", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 4, note: "Drag it to done." }, { n: 3, start: 8, note: "That is the whole loop." }] }));
@@ -586,7 +584,7 @@ test("line files are reported at the loudness they were given at, before cleanin
   assert.ok(c.before.loudness[1] - c.before.loudness[0] > 15, "the spread the files have");
 });
 
-test("--hit past the end of the lines is refused once they are placed, before musicfit runs, and musicfit's own error is passed on once", { skip: NO_MUSIC }, () => {
+test("--hit past the end of the lines is refused once they are placed, before musicfit runs, and musicfit's own error is passed on once", () => {
   const voice = take("hit-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "hit-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
@@ -624,7 +622,7 @@ test("a musicfit that is not there is named as it was given, before any sound is
   assert.match(unknown.stderr, /no-such-musicfit-here is not on PATH/);
 });
 
-test("a run stopped while musicfit runs under an npx of its own stops musicfit too", { skip: NO_MUSIC }, async () => {
+test("a run stopped while musicfit runs under an npx of its own stops musicfit too", async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("stop-take.wav", { seconds: 8, spans: SPANS });
@@ -754,7 +752,7 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   assert.equal(fs.readdirSync(out).filter((n) => n.startsWith(".")).length, 0, "no work files are left");
 });
 
-test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", { skip: NO_MUSIC }, async () => {
+test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("group-take.wav", { seconds: 8, spans: SPANS });
