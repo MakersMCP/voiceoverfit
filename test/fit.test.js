@@ -396,6 +396,37 @@ test("a video whose sound starts late and stops early keeps its own sound in ste
   }
 });
 
+test("a video whose sound starts before the picture keeps the picture after the sound's start in mix.mp4, in MP4 and in MPEG-TS", () => {
+  // A click 1 s into an 8 s sound, under a picture that starts 0.5 s in.
+  const sound = path.join(dir, "early-click.wav");
+  ffmpeg(["-f", "lavfi", "-i", "aevalsrc='0.5*between(t\\,1\\,1.02)*sin(2*PI*1000*t)':s=48000:d=8", sound]);
+  const picture = path.join(dir, "early-click-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=7.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const film = path.join(dir, "early-click.mp4");
+  ffmpeg(["-itsoffset", "0.5", "-i", picture, "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", film]);
+  const ts = path.join(dir, "early-click.ts");
+  ffmpeg(["-i", film, "-c", "copy", "-f", "mpegts", ts]);
+  const voice = take("early-click-voice.wav", { seconds: 2, spans: [[0.2, 1.6]] });
+  const { spawnSync } = require("node:child_process");
+  for (const video of [film, ts]) {
+    const name = path.basename(video);
+    const out = path.join(dir, `fit-${name.replace(".", "-")}`);
+    const r = run([voice, "--cues", "5", "--video", video, "--duck", "0", "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const mp4 = path.join(out, "mix.mp4");
+    const starts = Number(spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", mp4], { encoding: "utf8" }).stdout.trim());
+    assert.ok(Math.abs(starts - 0.5) < 0.03, `${name}: the picture starts at ${starts} s`);
+    const m = decode(mp4);
+    let loudest = 0;
+    for (let i = 0; i < Math.round(4 * 48000); i++) if (Math.abs(m[i]) > Math.abs(m[loudest])) loudest = i;
+    assert.ok(Math.abs(loudest / 48000 - 1.01) < 0.05, `${name}: the click is at ${loudest / 48000} s`);
+    const c = read(path.join(out, "cues.json"));
+    // Half a second, and in MPEG-TS the 21 ms of the AAC encoder's priming.
+    assert.ok(Math.abs(c.source.pictureStarts - 0.5) < 0.03, `${name}: ${c.source.pictureStarts}`);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`It starts where ${name.replace(".", "\\.")}'s own sound does, 0\\.5\\d s before its first frame, so it goes under the video as that sound does\\.`));
+  }
+});
+
 test("a take that is the video's own sound is not mixed under itself", () => {
   const voice = take("own-sound.wav", { seconds: 8, spans: SPANS });
   const film = path.join(dir, "screen.mp4");

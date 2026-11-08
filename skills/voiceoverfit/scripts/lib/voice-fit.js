@@ -490,7 +490,7 @@ async function fitVoice(inputs, options) {
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak), ...(quiet ? { quietVideoSound: true } : {}) } };
       if (videoInfo) {
         log("Putting the mix under the picture");
-        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1 });
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset });
         mix.video = { file: "mix.mp4", picture: put.picture, lowered: put.lowered };
       }
     }
@@ -547,6 +547,10 @@ async function fitVoice(inputs, options) {
         lines: plan.by,
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,
         videoFile: videoFile ? path.basename(videoFile) : null,
+        // A picture that starts after the video's sound, as an MPEG-TS can
+        // have it: the timeline starts with the sound, and the picture this
+        // far in (a frame or more, else a codec's priming).
+        ...(videoInfo && videoInfo.video.offset >= Math.max(0.02, videoInfo.video.fps > 0 ? 1 / videoInfo.video.fps : 0.04) - 1e-6 ? { pictureStarts: r3(videoInfo.video.offset) } : {}),
         videoFound,
         fromVideo,
         ...(fromVideoBy ? { fromVideoBy } : {}),

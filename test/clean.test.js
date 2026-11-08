@@ -244,6 +244,35 @@ test("a video in MPEG-TS or MPEG-PS whose sound starts after the picture keeps t
   }
 });
 
+test("a video whose sound starts before the picture keeps the picture after the sound's start in clean.mp4, in MP4 and in MPEG-TS, where ffmpeg moves the start to the picture when it reads the picture alone", () => {
+  const voice = take("early-voice.wav", { seconds: 8, spans: [[1, 3], [4, 6.5]], noise: 0.003 });
+  const picture = path.join(dir, "early-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const film = path.join(dir, "early.mp4");
+  ffmpeg(["-itsoffset", "0.5", "-i", picture, "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", film]);
+  const ts = path.join(dir, "early.ts");
+  ffmpeg(["-i", film, "-c", "copy", "-f", "mpegts", ts]);
+  const { spawnSync } = require("node:child_process");
+  const pictureStart = (file) => Number(spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", file], { encoding: "utf8" }).stdout.trim());
+  for (const video of [film, ts]) {
+    const name = path.basename(video);
+    const out = path.join(dir, `clean-${name}`);
+    const r = run(["clean", video, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const mp4 = path.join(out, "clean.mp4");
+    // The picture half a second after the sound's start, as in the video.
+    assert.ok(Math.abs(pictureStart(mp4) - 0.5) < 0.03, `${name}: the picture starts at ${pictureStart(mp4)} s`);
+    // The first word a second into the sound, half a second into the picture.
+    const b = decode(mp4);
+    let first = -1;
+    for (let k = 0; k * 480 < b.length && first < 0; k++) if (rms(b, k * 0.01, k * 0.01 + 0.01) > -40) first = k * 0.01;
+    assert.ok(Math.abs(first - 1) < 0.06, `${name}: the voice starts at ${first} s`);
+    // Half a second, and in MPEG-TS the 21 ms of the AAC encoder's priming,
+    // which the MP4 leaves out and the TS keeps.
+    assert.match(read(path.join(out, "clean.json")).notes.join(" "), new RegExp(`The sound starts (0\\.5\\d?) s before the picture, so voice\\.wav does too, and in clean\\.mp4 the picture starts \\1 s in, where ${name.replace(".", "\\.")} has it\\.`), name);
+  }
+});
+
 test("a video whose sound goes from stereo to mono part way, as two MPEG-TS files joined into one, is read once on its timeline, with nothing put in at the change", () => {
   const voice = take("switch-voice.wav", { seconds: 12, spans: [[0.5, 2.5], [3.5, 5.5], [6.5, 8.5], [9.5, 11.5]], noise: 0.004 });
   const parts = [0, 1].map((k) => {

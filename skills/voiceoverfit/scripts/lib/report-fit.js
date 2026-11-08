@@ -66,7 +66,7 @@ function fitMarkdown(c) {
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
   const voiceName = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
   lines.push(`# ${c.source.videoFile ? `Voice on ${c.source.videoFile}` : `${voiceName} on ${c.source.cues === "--cues" ? "its cues" : c.source.cues}`}`, "");
-  const intro = [`\`voice.wav\` is the voice on the ${c.source.videoFile ? "video's" : "cues'"} timeline: ${sec(c.length)} (${c.frames} frames at ${c.fps} fps), 48 kHz, the voice on both channels, at ${lufs(c.loudness.integrated)} with true peaks at ${dbtp(c.loudness.truePeak)}. It starts at frame 0 of the video, so it goes under it as it is.`];
+  const intro = [`\`voice.wav\` is the voice on the ${c.source.videoFile ? "video's" : "cues'"} timeline: ${sec(c.length)} (${c.frames} frames at ${c.fps} fps), 48 kHz, the voice on both channels, at ${lufs(c.loudness.integrated)} with true peaks at ${dbtp(c.loudness.truePeak)}. ${c.source.pictureStarts ? `It starts where ${c.source.videoFile}'s own sound does, ${sec(c.source.pictureStarts)} before its first frame, so it goes under the video as that sound does.` : "It starts at frame 0 of the video, so it goes under it as it is."}`];
   if (c.mix) {
     const beds = [];
     if (c.music) beds.push(`the music musicfit fitted to ${sec(c.length)} and ducked under the voice (in \`music/\`)`);

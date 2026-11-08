@@ -185,6 +185,10 @@ async function cleanVoice(input, options) {
     const late = isVideo && a.info.audio.offset >= Math.max(0.02, frame) - 1e-6 ? a.info.audio.offset : 0;
     const gaps = isVideo ? a.scan.gaps.filter((g) => g.from > 0) : [];
     if (late) notes.push(`The sound starts ${r2(late)} s after the picture, so voice.wav starts with ${r2(late)} s of silence and lines up with it.`);
+    // A sound that starts before the picture starts the timeline, and the
+    // picture keeps its place after it in clean.mp4.
+    const early = isVideo && info.video.offset >= Math.max(0.02, frame) - 1e-6 ? info.video.offset : 0;
+    if (early) notes.push(`The sound starts ${r2(early)} s before the picture, so voice.wav does too, and in clean.mp4 the picture starts ${r2(early)} s in, where ${name} has it.`);
     if (gaps.length) notes.push(`The sound has ${gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((s, g) => s + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`}, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.`);
     if (words && !english) {
       notes.push(`${path.basename(options.words)} ${words.language ? `says the take is in ${words.language}` : "does not read as English"}, so no filler was cut: um and er are words in German and Portuguese, and er in Danish and Norwegian. Only an English take has its fillers cut.`);
@@ -300,7 +304,7 @@ async function cleanVoice(input, options) {
     if (!chapters) notes.push(`clean.mp4 leaves out ${name}'s ${info.chapters === 1 ? "chapter, since" : `${info.chapters} chapters, since`} ${cutBefore && faster ? "the cuts and the faster tempo" : cutBefore ? "the cuts" : "the faster tempo"} moved what ${info.chapters === 1 ? "it marks" : "they mark"}.`);
     if (info.video) {
       log("Putting the clean sound back under the picture");
-      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters });
+      picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters, ...(still ? {} : { start: info.start, pictureAt: info.video.offset }) });
     }
     // The room tone after, at the level it was brought to.
     const roomAfter = roomFloor === null ? null : roomFloor + level.gain;

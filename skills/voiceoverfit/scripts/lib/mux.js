@@ -171,10 +171,22 @@ function mixDown(voice, beds) {
 // Returns how the picture went in ("copied" or the encoder) and how many dB
 // the sound was lowered. ffmpeg copies the video's chapters, which hold on
 // its timeline; with `chapters` off they are left out.
-async function mux(video, wav, out, { seconds, comment = "", ceiling = null, chapters = true }) {
+//
+// The sound's 0 is the start of the video's timeline, its earliest stream
+// (see probe), and a picture that starts later (`pictureAt` seconds into
+// it, on a clock that starts at `start`) keeps its place after it. Read
+// alone, the picture of an MPEG-TS or MPEG-PS file would not: ffmpeg moves
+// such a file's start to the first packet of the streams it reads, so the
+// picture would land at 0, ahead of the sound. Such a video is read on its
+// own clock (-copyts), with the clock's start taken off (-itsoffset), which
+// gives any file its own timeline; the offset is a microsecond short of the
+// start, since ffmpeg 4.4 takes an offset of exactly the start for its own
+// default and moves the start to the picture all the same.
+async function mux(video, wav, out, { seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0 }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${path.basename(video)} has no length to put the sound under`);
-  const head = (from) => ["-v", "error", "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
+  const head = (from) => ["-v", "error", ...clock(from), "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   let picture = null;
   try {
