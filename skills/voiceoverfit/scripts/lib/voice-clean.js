@@ -19,7 +19,7 @@ const { slug, claim, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./o
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
-const { timelineOf, fitAbove } = require("./voice-check");
+const { timelineOf, fitAbove, fitLines } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -170,7 +170,9 @@ async function cleanVoice(input, options) {
   const { file, name, info, isVideo, still, plan, words, job } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
-  const a = await analyse(file, { log, info });
+  // A fit's voice.wav has the silence the fit laid between its lines, which
+  // is no room of the take's (see fitLines).
+  const a = await analyse(file, { log, info, lines: fitLines(file) });
   if (a.silent) throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
   const st = settings(a, { skip });
   const out = stage(plan);

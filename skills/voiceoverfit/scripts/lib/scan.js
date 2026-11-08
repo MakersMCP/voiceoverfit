@@ -293,7 +293,11 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null } = {}) 
   for (let i = 0; i < n; i++) {
     let p = 0;
     let c = 0;
+    // A frame of the room is smoothed with the room around it alone: the
+    // frames that are none would pull it down where it meets them.
+    const own = (absent || silent) && roomy(i);
     for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      if (own && !roomy(k)) continue;
       p += 10 ** (levels[k] / 10);
       c++;
     }
@@ -385,15 +389,20 @@ function quietRuns(levels, room, { min = 0.25, absent = null, silent = null } = 
 }
 
 // Digital silence, or near it (-90 dBFS or under), is no room: a moment of
-// it before the first word, as a screen recording often starts with, or an
-// edit left silent, sits next to the room's own sound in one quiet stretch,
-// and the room would be read from it as silence. So in a take that has a
-// room above it, those frames are marked (a mask over the levels, else
-// null) and left out of the room. A take has such a room when, with those
-// frames left out, its quiet stretches at the room tone between the words
-// last longer than the silence there; a text-to-speech take, silent
-// between its words, keeps its silence as its room.
-function silenceIn(levels, absent = null) {
+// it before the first word, as a screen recording often starts with, an
+// edit left silent, or the silence a fit lays between its lines, sits next
+// to the room's own sound in one quiet stretch, and the room would be read
+// from it as silence. So those frames are marked (a mask over the levels,
+// else null) and the room is read without them, between the words, in a
+// take that holds a sound above them there. Silence that lies only before
+// the first word, after the last or between a fit's lines (`gaps`) is
+// never the room: the room is read between the words, or not at all, as
+// in the same take without it. Silence between the words is no room either
+// when the take's quiet stretches at the room tone there, with that silence
+// left out, last a second or more, or longer than the silence there. A
+// take a text-to-speech model or a noise gate left silent between its
+// words keeps that silence as its room.
+function silenceIn(levels, absent = null, { gaps = null } = {}) {
   const n = levels.length;
   const silent = new Uint8Array(n);
   let any = false;
@@ -409,10 +418,23 @@ function silenceIn(levels, absent = null) {
   const first = Math.floor(sp.spans[0].from / STEP);
   const last = Math.ceil(sp.spans[sp.spans.length - 1].to / STEP);
   let between = 0;
-  for (let i = first; i < Math.min(n, last); i++) between += silent[i];
+  for (let i = first; i < Math.min(n, last); i++) if (silent[i] && !(gaps && gaps[i])) between++;
+  if (!between) return silent;
   const runs = quietRuns(levels, sp.room, { absent, silent }).filter((r) => r.to > sp.spans[0].from && r.from < sp.spans[sp.spans.length - 1].to);
   const room = runs.reduce((s, r) => s + r.to - r.from, 0);
-  return runs.length && room > between * STEP ? silent : null;
+  return room >= 1 || (runs.length && room > between * STEP) ? silent : null;
+}
+
+// The frames between a fit's lines, from where one's words end to where
+// the next one's start (`lines`, [{ from, to }] in seconds): what the fit
+// laid there, not the take's own pauses (see silenceIn).
+function gapsBetween(lines, frames) {
+  const gaps = new Uint8Array(frames);
+  const sorted = lines.filter((l) => Number.isFinite(l.from) && Number.isFinite(l.to)).sort((a, b) => a.from - b.from);
+  for (let k = 1; k < sorted.length; k++) {
+    for (let i = Math.max(0, Math.ceil(sorted[k - 1].to / STEP)); i < Math.min(frames, Math.floor(sorted[k].from / STEP)); i++) gaps[i] = 1;
+  }
+  return gaps;
 }
 
 // Mains hum: the averaged spectrum of the quiet stretches, searched for
@@ -626,4 +648,4 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
-module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, silenceIn, hum, sibilance, clockOf };
+module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, silenceIn, gapsBetween, hum, sibilance, clockOf };

@@ -554,6 +554,50 @@ test("a fit's voice.wav of line files laid 1.3 s apart has its room measured: th
   assert.ok(k.audio.room !== null, JSON.stringify(k.audio));
 });
 
+test("a fit's voice.wav of a noisy, humming take fitted with --skip denoise,hum on cues 10 s apart has the take's room and hum, and the fixes run the fit again without --skip: the seconds of silence the fit lays between its lines are no room, and no hum is looked for there", () => {
+  const synth = require("./synth");
+  // 24 s of speech with pauses of 0.6 s, in a noisy room with a 50 Hz hum.
+  const spans = [[0.5, 2.6], [3.2, 5.8], [6.4, 8.1], [8.7, 11.4], [12.0, 14.5], [15.1, 17.0], [17.6, 20.1], [20.7, 23.4]];
+  const x = synth.voice(24, spans, { seed: 61 });
+  synth.addNoise(x, { level: 0.004, seed: 62 });
+  synth.addHum(x, { level: 0.006 });
+  const file = path.join(dir, "fit-room-hum.wav");
+  synth.wav(file, [x]);
+  assert.equal(run(["check", file, "--out", path.join(dir, "check-fit-room-hum-take")]).status, 0);
+  const own = read(path.join(dir, "check-fit-room-hum-take", "check.json"));
+  const ownRoom = own.checks.find((c) => c.key === "room");
+  assert.ok(["warn", "fail"].includes(ownRoom.status), ownRoom.found);
+  assert.equal(own.checks.find((c) => c.key === "hum").status, "warn");
+  // Four lines of about 6 s on cues 10 s apart: some 14 s of silence
+  // between them, against a few seconds of the room inside them.
+  const fit = path.join(dir, "fit-room-hum");
+  const r = run([file, "--cues", "0,10,20,30", "--length", "40", "--skip", "denoise,hum", "--out", fit]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(fit, "cues.json"));
+  const gaps = c.lines.slice(1).reduce((s, l, i) => s + l.start - c.lines[i].end, 0);
+  assert.ok(gaps > 10, JSON.stringify(c.lines));
+  // Checked with its cues.json next to it, and as a copy known by its mark.
+  const copy = path.join(dir, "fit-room-hum-copy");
+  fs.mkdirSync(copy, { recursive: true });
+  fs.copyFileSync(path.join(fit, "voice.wav"), path.join(copy, "voice.wav"));
+  for (const [name, voice] of [["beside", path.join(fit, "voice.wav")], ["copy", path.join(copy, "voice.wav")]]) {
+    const out = path.join(dir, `check-fit-room-hum-${name}`);
+    run(["check", voice, "--out", out]);
+    const k = read(path.join(out, "check.json"));
+    const room = k.checks.find((x) => x.key === "room");
+    assert.equal(room.status, ownRoom.status, `${name}: ${room.found}`);
+    assert.doesNotMatch(room.found, /digital silence/, name);
+    // The room VOICE.md gives for voice.wav, which the fit measured.
+    assert.ok(Math.abs(k.audio.room - c.before.roomAfter) <= 2, `${name}: ${k.audio.room} against ${c.before.roomAfter}`);
+    const hum = k.checks.find((x) => x.key === "hum");
+    assert.equal(hum.status, "warn", `${name}: ${hum.found}`);
+    assert.match(hum.found, /^50 Hz hum/);
+  }
+  const md = fs.readFileSync(path.join(dir, "check-fit-room-hum-beside", "CHECK.md"), "utf8");
+  assert.match(md, /, and the fit left its noise reduction out \(`--skip denoise`\): run the fit again without it\./);
+  assert.match(md, /Mains hum is in the track, and the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
+});
+
 test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {
   // Speech from start to end, as a text-to-speech line trimmed tight.
   const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });

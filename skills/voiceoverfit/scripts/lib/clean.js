@@ -10,7 +10,7 @@
 
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
-const { scan, channelMap, speech, quietRuns, silenceIn, hum, sibilance, clockOf, HOP } = require("./scan");
+const { scan, channelMap, speech, quietRuns, silenceIn, gapsBetween, hum, sibilance, clockOf, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -19,7 +19,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 
 // Everything the cleaning decides from: the file, which channel holds the
 // voice, where it speaks, the room tone, hum, esses and clipping.
-async function analyse(file, { log = () => {}, info = null } = {}) {
+async function analyse(file, { log = () => {}, info = null, lines = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
@@ -27,8 +27,10 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   const s = await scan(file, info);
   const map = channelMap(s);
   // Digital silence in a take that has a room (a moment of it before the
-  // first word, or an edit left silent) is no room (see silenceIn).
-  const silence = silenceIn(map.levels, s.absent);
+  // first word, an edit left silent, or what a fit lays between its lines,
+  // `lines` giving where each of them has its words) is no room (see
+  // silenceIn).
+  const silence = silenceIn(map.levels, s.absent, { gaps: lines ? gapsBetween(lines, map.levels.length) : null });
   const sp = speech(map.levels, { absent: s.absent, silent: silence });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
   const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent, silent: silence });
@@ -99,6 +101,12 @@ function soundUnder(levels, runs, room, duration) {
   return { below: Math.round((room - Math.min(...at)) * 10) / 10 };
 }
 
+// What lets a take with no pause long enough be cleaned of its room: the
+// room's own sound before the first word, as a recorder running a second
+// early takes it. Digital silence put there is no room (see silenceIn).
+const ROOM_FIRST = "A take that starts with a second of the room's own sound, recorded before the first word,";
+const NO_EDIT = "silence an editor puts there is no room and does not help";
+
 // What to do to this take, and why, in words for the report.
 function settings(a, { skip = [] } = {}) {
   const off = new Set(skip);
@@ -151,10 +159,10 @@ function settings(a, { skip = [] } = {}) {
       st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))), step: st.done.length };
       // How far it took the room down is known once it ran (see denoised).
       st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
-    } else if (a.roomKnown) st.notes.push("The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. A take with a second of silence at its start can be cleaned of it.");
+    } else if (a.roomKnown) st.notes.push(`The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. ${ROOM_FIRST} can be cleaned of it; ${NO_EDIT}.`);
     // With no quiet stretch at all, the quietest moments are soft words,
     // and how loud the room is is not known.
-    else st.notes.push("No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take with a second of silence at its start can be cleaned of any noise.");
+    else st.notes.push(`No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. ${ROOM_FIRST} can be cleaned of any noise; ${NO_EDIT}.`);
   }
   if (a.sibilance !== null && a.sibilance > -8) {
     if (off.has("deess")) st.skipped.push("deess");

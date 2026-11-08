@@ -387,7 +387,7 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.ok(read(path.join(dir, "clean-over-room", "clean.json")).denoise, "a room is taken down");
 });
 
-test("a noisy take that starts with a second of digital silence, or holds two edits left silent, is checked, cleaned and fitted as the same take without them: the silence is no room", () => {
+test("a noisy take that starts with a second of digital silence, or holds two edits left silent, of a second or of eight, is checked, cleaned and fitted as the same take without them: the silence is no room", () => {
   const synth = require("./synth");
   // Pauses of 0.6 s, as a reader who keeps going leaves them.
   const spans = [[0.5, 2.6], [3.2, 5.8], [6.4, 8.1], [8.7, 11.4], [12.0, 14.5], [15.1, 17.0], [17.6, 20.1], [20.7, 23.4]];
@@ -411,6 +411,8 @@ test("a noisy take that starts with a second of digital silence, or holds two ed
     lead: join(silence(1), x),
     // Two edits left as digital silence, in the pauses at 6.1 and 14.8 s.
     edited: join(x.subarray(0, cut(6.1)), silence(1.2), x.subarray(cut(6.1), cut(14.8)), silence(1.2), x.subarray(cut(14.8))),
+    // The same of 8 s each, longer than all of the room's own pauses.
+    long: join(x.subarray(0, cut(6.1)), silence(8), x.subarray(cut(6.1), cut(14.8)), silence(8), x.subarray(cut(14.8))),
   };
   const found = {};
   for (const [name, data] of Object.entries(takes)) {
@@ -426,7 +428,7 @@ test("a noisy take that starts with a second of digital silence, or holds two ed
   }
   const plain = found.plain;
   assert.ok(plain.denoise && plain.recorded > -70, JSON.stringify(plain));
-  for (const name of ["lead", "edited"]) {
+  for (const name of ["lead", "edited", "long"]) {
     const f = found[name];
     assert.equal(f.room.status, plain.room.status, `${name}: ${f.room.found}`);
     assert.doesNotMatch(f.room.found, /digital silence/, name);
@@ -438,6 +440,32 @@ test("a noisy take that starts with a second of digital silence, or holds two ed
   const fit = run([path.join(dir, "silent-lead.wav"), "--cues", "0,8,16", "--out", path.join(dir, "fit-silent-lead")]);
   assert.equal(fit.status, 0, fit.stderr);
   assert.match(fs.readFileSync(path.join(dir, "fit-silent-lead", "VOICE.md"), "utf8"), /Cleaned the voice: [^\n]*took the room noise down/);
+});
+
+test("a noisy take with no pause long enough to hear the room in, given with a second of digital silence before it, is checked and cleaned as it is without it: its room is not measured, and the note asks for a second of the room's own sound", () => {
+  const synth = require("./synth");
+  // Speech from start to end in a noisy room, its words a moment apart.
+  const x = synth.voice(10, [[0.05, 9.95]], { seed: 5 });
+  synth.addNoise(x, { level: 0.01 });
+  const lead = new Float32Array(48000 + x.length);
+  lead.set(x, 48000);
+  const note = "No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take that starts with a second of the room's own sound, recorded before the first word, can be cleaned of any noise; silence an editor puts there is no room and does not help.";
+  for (const [name, data] of [["plain", x], ["lead", lead]]) {
+    const file = path.join(dir, `busy-${name}.wav`);
+    synth.wav(file, [data]);
+    const checked = run(["check", file, "--out", path.join(dir, `check-busy-${name}`)]);
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+    const k = read(path.join(dir, `check-busy-${name}`, "check.json"));
+    assert.equal(k.checks.find((c) => c.key === "room").found, "not measured: no pause is long enough to hear the room in", name);
+    assert.equal(k.audio.room, null, name);
+    const r = run(["clean", file, "--out", path.join(dir, `clean-busy-${name}`)]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /digital silence/, name);
+    const c = read(path.join(dir, `clean-busy-${name}`, "clean.json"));
+    assert.deepEqual(c.room, { recorded: null, before: null, after: null }, name);
+    assert.equal(c.denoise, null, name);
+    assert.ok(c.notes.includes(note), `${name}: ${c.notes.join(" ")}`);
+  }
 });
 
 test("fillers are cut only from an English take", () => {

@@ -75,6 +75,22 @@ function timelineOf(file, info = null) {
   return null;
 }
 
+// Where each line of a fit has its words, [{ from, to }] in seconds, when
+// the track is that fit's voice.wav or its mix (the fit's cues.json next to
+// it says so), else null: what lies between two lines is what the fit laid
+// there, not the take's own pauses (see silenceIn).
+function fitLines(file) {
+  let fit = null;
+  try {
+    fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || !Array.isArray(fit.lines) || ![fit.file, fit.mix, fit.video].includes(path.basename(file))) return null;
+  const lines = fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end) && l.end >= l.start).map((l) => ({ from: l.start, to: l.end }));
+  return lines.length ? lines : null;
+}
+
 // What a fit's mark says is under the voice, as a fit writes it: the music,
 // a video's own sound, or both. A mark is in the file, which may come from
 // anyone, and CHECK.md puts what it says in its prose: anything else, or a
@@ -282,7 +298,9 @@ async function checkVoice(input, options = {}) {
   // only what a mix is held to is checked, and the voice alone is
   // voice.wav's to check.
   const mix = Boolean(timeline && timeline.bed);
-  const a = await analyse(file, { log, info });
+  // A fit's voice.wav has the silence the fit laid between its lines, which
+  // is no room of the take's (see fitLines).
+  const a = await analyse(file, { log, info, lines: fitLines(file) });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
   const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
@@ -548,7 +566,7 @@ function checkMarkdown(r) {
     if (by.room && (by.room.status === "warn" || by.room.status === "fail")) {
       if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}.`);
-      else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room, or a take with a second of silence at its start to learn the room's sound from, does more.`);
+      else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more, and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help.`);
       else fixes.push(`${roomTone} after ${who} took it down${made.roomDown >= 1 ? ` by ${Math.round(made.roomDown)} dB` : ""}: what is left needs a quieter room, or a speech model made for it.`);
     }
     if (by.hum && by.hum.status === "warn") {
@@ -595,7 +613,7 @@ function checkMarkdown(r) {
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
-  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz; digital silence in a track that has a room, as an edit or a recorder leaves it before the first word, is no room. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
+  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz; digital silence before the first word or after the last, as a recorder or an editor leaves it, or between a fit's lines, is no room, nor is an edit left silent in a track whose pauses hold a room. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
   lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, two of them at least. Where music or another sound under the voice fills the pauses, its own tones would pass for such lines, and no hum is looked for.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");
@@ -603,4 +621,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, fitLines, checkDir, cleanedFrom, shellArg, RULES, NAMES };
