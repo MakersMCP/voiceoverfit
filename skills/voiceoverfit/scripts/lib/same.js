@@ -296,7 +296,12 @@ const BED = 6;
 // `under` is how far `level` is under the video's voice (the loudest tenth
 // of the found stretches there), `take` how far the take is under its own
 // voice in those frames, and `silent` that it is digital silence there.
-// Null when the bed's frames make up under half a second.
+// `beneath` is how far the take's own quietest moments under its words (the
+// quietest 2 % of its frames inside the found stretches, past their edges,
+// that are not digital silence) sit under `level`, as the take would hold
+// it: a noise gate leaves the room under the words wherever it is open,
+// near 0, while a text-to-speech take fades between its syllables far
+// under it. Null when the bed's frames make up under half a second.
 function under(la, all, lb, hits, upto) {
   const end = Math.min(lb.length, upto);
   const at = new Map(all.map((w, i) => [w.from, i]));
@@ -335,7 +340,17 @@ function under(la, all, lb, hits, upto) {
   if (bed.length < Math.round(0.5 / STEP)) return null;
   const level = median(bed);
   const quiet = median(hush);
-  return { level, spread: percentile(bed, 0.75) - percentile(bed, 0.25), under: percentile(voice, 0.9) - level, take: percentile(said, 0.9) - quiet, silent: quiet <= -100, seconds: bed.length * STEP };
+  // The take's own quietest moments under its words, against that sound
+  // brought to the take's level.
+  const inner = [];
+  for (const w of hits) {
+    for (let f = w.from + EDGE; f < w.to - EDGE; f++) {
+      const g = f + w.lag;
+      if (g >= 0 && g < end && la[f] > -100) inner.push(la[f]);
+    }
+  }
+  const beneath = inner.length ? level - gain - percentile(inner, 0.02) : 0;
+  return { level, spread: percentile(bed, 0.75) - percentile(bed, 0.25), under: percentile(voice, 0.9) - level, take: percentile(said, 0.9) - quiet, silent: quiet <= -100, beneath, seconds: bed.length * STEP };
 }
 
 // Whether what match() found in the video's sound where the voice pauses
@@ -348,16 +363,18 @@ function under(la, all, lb, hits, upto) {
 // than voiceoverfit clean takes a room down (24 dB at most), and within 30
 // dB of the voice; and never for a take voiceoverfit clean made (`cleaned`)
 // that took a room down or notched out a hum, which its notches take down
-// by more than that, nor for a take whose own pauses are digital silence,
-// as a noise gate leaves them: the steady sound the video's sound holds
-// there and the take does not is what that clean or that gate took out.
+// by more than that, nor for a take whose own pauses are digital silence
+// while it holds that sound under its words, within 10 dB, as a noise gate
+// leaves it: the steady sound the video's sound holds there and the take
+// does not is what that clean or that gate took out. A take silent between
+// its words with nothing under them, as text to speech is, never had it.
 // { level, under, take, silent, steady } or null.
 function bedUnder(bed, { cleaned = false } = {}) {
   if (!bed) return null;
   const over = bed.take - bed.under;
   const steady = bed.spread < 3.5;
   if (over < 10 || bed.under > 40) return null;
-  if (steady && (cleaned || bed.silent || over < 30 || bed.under > 30)) return null;
+  if (steady && (cleaned || (bed.silent && !(bed.beneath >= 10)) || over < 30 || bed.under > 30)) return null;
   return { level: bed.level, under: bed.under, take: bed.take, silent: bed.silent, steady };
 }
 

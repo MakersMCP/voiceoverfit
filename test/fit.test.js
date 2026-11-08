@@ -1232,7 +1232,7 @@ test("a video whose own sound is a jingle and then the narration the voice comes
   for (const [a, b] of gaps) assert.ok(rms(m, a, b) < -60, `${rms(m, a, b)} dB between ${a} and ${b}`);
 });
 
-test("a video whose own sound is the narration with music under all of it is warned of when the narration is the voice, and a noisy room the voice was cleaned of is not", () => {
+test("a video whose own sound is the narration with music under all of it is warned of when the narration is the voice, and a noisy room the voice was cleaned of, or a gate took out of its pauses, is not, while a steady sound under a text-to-speech take is", () => {
   const synth = require("./synth");
   const spans = [[0.5, 3.2], [4, 7.1], [8, 9.5], [10.6, 13.9], [15, 16.2], [17, 19.4]];
   const narration = synth.voice(20, spans, { seed: 21 });
@@ -1300,6 +1300,26 @@ test("a video whose own sound is the narration with music under all of it is war
   assert.equal(g.source.fromVideoBy, "sound");
   assert.deepEqual(g.videoSound, { left: true, why: "voice" });
   assert.doesNotMatch(g.warnings.join(" "), /under all of the voice/);
+  // A text-to-speech take, silent between its words too, but with nothing
+  // under them, over a video of it with a steady sound under all of it: it
+  // never had that sound, which goes with the video's sound, and is warned
+  // of.
+  const tts = synth.voice(20, spans, { seed: 21 });
+  const ttsFile = path.join(dir, "bed-tts.wav");
+  synth.wav(ttsFile, [tts]);
+  const ambience = Float32Array.from(tts);
+  synth.addNoise(ambience, { level: 0.012, seed: 4 });
+  const ambienceFile = path.join(dir, "bed-tts-sound.wav");
+  synth.wav(ambienceFile, [ambience]);
+  const ambienceFilm = path.join(dir, "bed-tts.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", ambienceFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", ambienceFilm]);
+  const spoken = run([ttsFile, "--cues", cues, "--video", ambienceFilm, "--out", path.join(dir, "fit-tts-bed")]);
+  assert.equal(spoken.status, 0, spoken.stderr);
+  const t = read(path.join(dir, "fit-tts-bed", "cues.json"));
+  assert.equal(t.source.fromVideoBy, "sound");
+  assert.equal(t.videoSound.left, true);
+  assert.equal(t.videoSound.beneath.steady, true, JSON.stringify(t.videoSound));
+  assert.match(t.warnings.join(" "), /The voice comes from bed-tts\.mp4's own sound, which has a steady sound under all of the voice: where the voice pauses that sound is at about -\d+ dBFS, \d+ dB under the voice, while the voice is silent in its own pauses\./);
 });
 
 test("a fit of a take with music under the voice says that sound is cut at each line's edges, why no noise was taken out and no hum looked for, and gives no room tone, and line files' notes name their files", () => {
