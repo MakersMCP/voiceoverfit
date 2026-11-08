@@ -452,3 +452,21 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     assert.match(vmd, /after `voiceoverfit clean` took it down/, name);
   }
 });
+
+test("a track with no pause long enough to hear the room in gets no room fix, as made or after clean", () => {
+  // Speech from start to end, as a text-to-speech line trimmed tight.
+  const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });
+  const r = run(["check", tight, "--out", path.join(dir, "check-tight")]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /info {2}room tone: not measured: no pause is long enough to hear the room in/);
+  const md = fs.readFileSync(path.join(dir, "check-tight", "CHECK.md"), "utf8");
+  assert.doesNotMatch(md, /The room tone is (audible|loud) under the voice/);
+  assert.doesNotMatch(md, /## What to fix/);
+  // Cleaned, it still has no pause to hear the room in: no fix says it is heard.
+  const cleaned = path.join(dir, "tight-clean");
+  assert.equal(run(["clean", tight, "--out", cleaned]).status, 0);
+  assert.equal(run(["check", path.join(cleaned, "voice.wav"), "--out", path.join(dir, "check-tight-clean")]).status, 0);
+  const after = fs.readFileSync(path.join(dir, "check-tight-clean", "CHECK.md"), "utf8");
+  assert.match(after, /\| room tone \| info \| {2}\| not measured: no pause is long enough to hear the room in \|/);
+  assert.doesNotMatch(after, /The room tone is (audible|loud) under the voice/);
+});

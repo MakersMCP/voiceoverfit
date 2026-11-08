@@ -395,7 +395,9 @@ function checkMarkdown(r) {
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   const roomTone = by.room ? `The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice` : "";
   if (voiced) {
-    if (by.room && by.room.status !== "pass") {
+    // A room that was not measured (no pause long enough to hear it in) has
+    // nothing to fix that check can tell.
+    if (by.room && (by.room.status === "warn" || by.room.status === "fail")) {
       if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}.`);
       else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room, or a take with a second of silence at its start to learn the room's sound from, does more.`);
