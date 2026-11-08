@@ -811,6 +811,15 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
       [{ kind: "demo", steps: [{ start: 0 }], pages: [null] }, "odd-steps.json: page 1 is not a page"],
       [{ kind: "demo", steps: [{ start: 0 }, { start: null }] }, "odd-steps.json: step 2 has no start time"],
       [{ kind: "demo", steps: [{ start: 0 }, { start: true }] }, "odd-steps.json: step 2 has no start time"],
+      // So is a list of cues with an item that is a list, null or true, or
+      // an object with no start of its own, and a file of cuts whose cut is
+      // no number of frames.
+      [[0, [1], 2], "odd-steps.json: cue 2 is not a cue"],
+      [[0, null], "odd-steps.json: cue 2 is not a cue"],
+      [{ cues: [0, true] }, "odd-steps.json: cue 2 is not a cue"],
+      [[0, { label: "no start" }], "odd-steps.json: cue 2 has no start time"],
+      [[0, { end: 4, text: "at() is the list's own" }], "odd-steps.json: cue 2 has no start time"],
+      [{ fps: 30, cuts: [0, [96]] }, "odd-steps.json: cue 2 has no start time"],
     ]) {
       const odd = path.join(dir, "odd-steps.json");
       fs.writeFileSync(odd, JSON.stringify(shape));

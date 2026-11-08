@@ -223,17 +223,20 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // not count at is no rate to read them by.
     const rate = Number(framed.fps);
     if (!counts(rate)) throw new ArgumentError(`${path.basename(file)} gives its frame rate as ${rate}; voiceoverfit counts frames at ${FPS_LOW} to ${FPS_HIGH} fps, as --fps takes them`);
-    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: Number(f) / rate, label: `${f}f` }));
+    // A cut is a number of frames; anything else is no time.
+    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: typeof f === "number" ? f / rate : NaN, label: `${f}f` }));
     return check({ kind: "seconds", file, cues, fps: rate });
   }
   if (list) {
+    // A cue is a time, as a number of seconds or text as --cues takes it, or
+    // an object with its own start (or time, or at), and a label or text.
     const cues = list.map((item, i) => {
       if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };
-      if (item && typeof item === "object") {
-        const at = item.start !== undefined ? item.start : item.time !== undefined ? item.time : item.at;
-        return { n: i + 1, time: parseTime("--cues", at, fps || 30), end: item.end !== undefined ? Number(item.end) : undefined, label: String(item.label || item.text || at), text: typeof item.text === "string" ? item.text : null };
-      }
-      return { n: i + 1, time: NaN };
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new ArgumentError(`${where}: cue ${i + 1} is not a cue`);
+      const own = (key) => (Object.hasOwn(item, key) ? item[key] : undefined);
+      const at = [own("start"), own("time"), own("at")].find((v) => v !== undefined);
+      const time = typeof at === "number" || typeof at === "string" ? parseTime("--cues", at, fps || 30) : NaN;
+      return { n: i + 1, time, end: typeof own("end") === "number" ? own("end") : undefined, label: textOf(own("label"), own("text")) || (Number.isFinite(time) ? String(at) : `cue ${i + 1}`), text: textOf(own("text")) };
     });
     return check({ kind: "seconds", file, cues });
   }
