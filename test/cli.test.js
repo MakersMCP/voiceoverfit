@@ -481,6 +481,38 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
+test("on Windows a --musicfit command whose program PATH gives as a .cmd starts by the path found, npx through npm's npx-cli.js next to it", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("cmd-take.wav");
+  const track = path.join(dir, "cmd-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  // A PATH with ffmpeg and ffprobe, npm's shims and nothing else: no npx
+  // that Node could start without them.
+  const bin = path.join(dir, "cmd-bin");
+  const tools = path.join(dir, "cmd-tools");
+  fs.mkdirSync(path.join(bin, "node_modules", "npm", "bin"), { recursive: true });
+  fs.mkdirSync(tools, { recursive: true });
+  for (const tool of ["ffmpeg", "ffprobe"]) fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(tools, tool));
+  const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
+  // musicfit.cmd, as a shell runs it here; npx.cmd, with the npx-cli.js
+  // next to it that a Windows install of Node has.
+  fs.writeFileSync(path.join(bin, "musicfit.cmd"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "npx.cmd"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+  // The shell Node starts a .cmd through: on a path of this machine's kind
+  // Node gives it -c and the line, as to sh.
+  fs.writeFileSync(path.join(bin, "cmd.exe"), '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "node_modules", "npm", "bin", "npx-cli.js"), `require("node:child_process").spawn(process.execPath, [${JSON.stringify(fake)}, ...process.argv.slice(2).filter((a) => a !== "-y" && !/^musicfit@/.test(a))], { stdio: "inherit" }).on("exit", (c) => process.exit(c === null ? 1 : c));\n`);
+  const env = { ...process.env, PATH: [bin, tools].join(path.delimiter), PATHEXT: ".cmd", comspec: path.join(bin, "cmd.exe") };
+  const win32 = path.join(__dirname, "fixtures", "win32.js");
+  for (const [name, command] of [["musicfit", "musicfit"], ["npx", "npx -y musicfit@0.2.0"]]) {
+    const out = path.join(dir, `cmd-${name}`);
+    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", command, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")), name);
+  }
+});
+
 test("on Windows a rename refused for a moment, as a virus scanner holds a file just written, is tried again, into a new folder and into one that is there", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

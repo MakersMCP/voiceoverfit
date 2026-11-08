@@ -47,16 +47,33 @@ function npx() {
   return fs.existsSync(cli) ? [process.execPath, cli] : ["npx.cmd"];
 }
 
-// A program as a command line names it: a path, or a name looked up on PATH
-// (on Windows with the endings PATHEXT gives).
+// A program as a command line names it: a path, or a name looked up on PATH,
+// on Windows with the endings PATHEXT gives unless it has one of them
+// already, as cmd.exe looks one up: a file of the bare name (the shell
+// script Node puts next to npx.cmd for Git Bash) is no program there.
 function program(name) {
   if (/[\\/]/.test(name)) return fs.existsSync(name) && fs.statSync(name).isFile() ? name : null;
-  const ends = WINDOWS ? ["", ...String(process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)] : [""];
+  const pathext = String(process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean);
+  const ends = WINDOWS ? (pathext.some((e) => name.toLowerCase().endsWith(e.toLowerCase())) ? [""] : pathext) : [""];
   for (const end of ends) {
     const found = onPath(name + end);
     if (found) return found;
   }
   return null;
+}
+
+// A program PATH gave on Windows, as Node can start it: Node starts only
+// .exe and .com files without a shell, so npm's .cmd for musicfit runs as
+// the script behind it, and its npx as npm's npx-cli.js next to it, with
+// this node; any other .cmd or .bat runs through cmd.exe (see start), by
+// the path that was found, and anything else as it is.
+function startable(found) {
+  if (!BATCH.test(found)) return [found];
+  const script = scriptBehind(found);
+  if (script) return [process.execPath, script];
+  const cli = path.join(path.dirname(found), "node_modules", "npm", "bin", "npx-cli.js");
+  if (/^npx\.cmd$/i.test(path.basename(found)) && fs.existsSync(cli)) return [process.execPath, cli];
+  return [found];
 }
 
 // The command to run, as [program, ...arguments]. A value that names a
@@ -81,9 +98,10 @@ function commands(given = "") {
     const words = raw.split(/\s+/).filter(Boolean);
     // A script's path in a folder with a space in its name, mistyped, is a
     // file that is not there, not a command whose first word is missing.
-    if (!program(words[0]) && SCRIPT.test(raw) && /[\\/]/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
-    if (!program(words[0])) throw new ArgumentError(`${from} ${raw}: ${/[\\/]/.test(words[0]) ? `${words[0]} is not there` : `${words[0]} is not on PATH`}`);
-    return [words];
+    const found = program(words[0]);
+    if (!found && SCRIPT.test(raw) && /[\\/]/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
+    if (!found) throw new ArgumentError(`${from} ${raw}: ${/[\\/]/.test(words[0]) ? `${words[0]} is not there` : `${words[0]} is not on PATH`}`);
+    return [WINDOWS ? [...startable(found), ...words.slice(1)] : words];
   }
   const installed = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
   if (installed) {
