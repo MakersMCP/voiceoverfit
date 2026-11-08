@@ -239,10 +239,10 @@ async function fitVoice(inputs, options) {
     // found in it to where it is last found, with a warning that says so. A
     // sound that holds more still stays whole, with a warning, as it does
     // when only part of the voice comes from it. Music or a steady sound
-    // under all of the narration is in nothing heard apart from the voice,
-    // since the voice's speech is heard over it throughout: it is told by
-    // what the video's sound holds where the voice pauses (see bedUnder),
-    // goes where the narration goes, so the voice is not heard twice, and is
+    // under all of the narration lies under every stretch the voice is
+    // found in, so it does not count against the voice: it is told by what
+    // the video's sound holds where the voice pauses (see bedUnder), goes
+    // where the narration goes, so the voice is not heard twice, and is
     // named with its level in a warning. The video's sound is read only as
     // far as the picture goes, and the ten seconds a stretch may be looked
     // for past it.
