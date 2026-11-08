@@ -1119,7 +1119,11 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   assert.ok(c.loudness.mix.integrated < -25, JSON.stringify(c.loudness));
   assert.match(r.stdout, new RegExp(`Note     mix\\.wav is at ${c.loudness.mix.integrated.toFixed(1)} LUFS, under the -16 LUFS asked for, since quiet-bed\\.mp4's own sound under the voice is quieter than the voice`));
   assert.doesNotMatch(r.stdout, /any louder and the peaks/);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
+  const voiceMd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(voiceMd, /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
+  // launch-film's check of mix.mp4 is held to no loudness, which it would fail.
+  assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Hold it to no loudness: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
+  assert.doesNotMatch(voiceMd, /--lufs -16/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.
   run(["check", path.join(out, "mix.wav"), "--lufs", "-16"]);
@@ -1178,7 +1182,7 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.match(md, /\d\. Matched the lines of the script given as text to the cues given\./);
   assert.doesNotMatch(md, /from --script|of --script|in --cues/);
   // The command, as typed in this folder, takes no flag of voiceoverfit's.
-  assert.match(md, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture; launch-film's `--lufs -16` holds its sound/);
+  assert.match(md, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture; add launch-film's `--lufs -16` to hold its sound to the loudness asked for here\./);
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.
   const site = path.join(dir, "easyscreenshotkit-demo-words.test");
