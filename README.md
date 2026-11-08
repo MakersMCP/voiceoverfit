@@ -51,7 +51,7 @@ voiceoverfit-demo-acme.com/
 }
 ```
 
-The list and each line are cut short here. The file has every line, each with its cue's frame, its length, the room it had (`slot`), how late the line before pushed it (`pushed`) and where it came from in the take (`source`), and the loudness and the captions. A line pushed to start at the end of the video or after it is not heard: its `fit` is `lost`, and it has no `start`, `end` or frames. The last line heard, when the end cuts it, has `cut`, the seconds of it past the end.
+The list and each line are cut short here. The file has every line, each with its cue's frame, its length, the room it had (`slot`), how far it runs over (`over`), how late the line before pushed it (`pushed`) and where it came from in the take (`source`), and the loudness and the captions. Lines that share a cue (steps that start together) and do not fit in its time together each have a part of it by their length, from where it starts to where the line has to end (`share`): such a line's `over` counts from the end of its share, and for a line after the first, `pushed` counts from its start. A line pushed to start at the end of the video or after it is not heard: its `fit` is `lost`, and it has no `start`, `end` or frames. The last line heard, when the end cuts it, has `cut`, the seconds of it past the end.
 
 ## Clean a take
 

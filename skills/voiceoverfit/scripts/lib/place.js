@@ -127,7 +127,10 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
       const finish = start + fitted.length;
       const last = j === group.length - 1;
       const own = parted && !last ? Math.min(hardEnd, shareAt + share) : hardEnd;
-      const over = Math.max(0, finish - (last ? hardEnd : own + 0.005));
+      // How far it runs past where it has to end, from 5 ms on: its share's
+      // end, or the moment's.
+      const past = finish - (last ? hardEnd : own);
+      const over = past > 0.005 ? past : 0;
       const status = over > 0.005 ? "over" : fitted.speed > 1.0005 ? "faster" : fitted.tightened > 0.005 ? "tightened" : "fits";
       out.push({
         ...line,
@@ -141,9 +144,12 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
         // start, pushed by the line before it in that moment.
         pushed: j === 0 ? (start > cue + lead + 0.005 && prevEnd + SPACE > cue + lead ? start - (cue + lead) : 0) : parted && start > shareAt + 0.005 ? start - shareAt : 0,
         shared: group.length > 1,
-        // The room it was given: its share of the moment, or the time from
-        // its start to where it has to end.
-        share: parted ? share : null,
+        // Its share of a moment too short for the lines that share it: where
+        // it starts and where the line has to end, its length by the line's
+        // length, and what that length would be had the moment started on
+        // its cue (`fromCue`), as it would without a line before running
+        // over into it.
+        share: parted ? { start: shareAt, end: own, length: share, fromCue: Math.max(0.05, ((hardEnd - cue - spaces) * lengths[j]) / total) } : null,
         tightened: fitted.tightened,
         cuts: fitted.cuts,
         speed: fitted.speed,

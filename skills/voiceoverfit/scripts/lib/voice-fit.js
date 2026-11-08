@@ -542,13 +542,16 @@ async function fitVoice(inputs, options) {
       // its share of it starts: what it runs over in its share, apart from that.
       if (l.pushed > 0.005 && prev && l.share !== null && Math.abs(prev.time - l.time) < 0.1) {
         const own = l.over - l.pushed;
-        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started where its share begins, it would need ${r2(l.end - l.start)} s and have ${r2(l.share)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${prev.n} and ${l.n}, or give their ${unitName} more time.` : `Started where its share begins, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
+        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started where its share begins, it would need ${r2(l.end - l.start)} s and have ${r2(l.share.length)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${prev.n} and ${l.n}, or give their ${unitName} more time.` : `Started where its share begins, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
         continue;
       }
+      // The first of the lines that share a moment, which the line before
+      // pushed: on its cue it would have had its share of the whole moment.
       if (l.pushed > 0.005 && prev) {
-        const room = Math.max(0, l.room + (l.start - l.time));
-        const own = l.over - (l.start - l.time);
-        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${prev.n} and ${l.n}, or give their ${unitName}s more time.` : `Started on its ${unitName}, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
+        const room = l.share !== null ? l.share.fromCue : Math.max(0, l.room + (l.start - l.time));
+        const own = l.share !== null ? l.end - l.start - l.share.fromCue : l.over - (l.start - l.time);
+        const all = list([prev.n, l.n, ...shared].map(String));
+        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${all}, or give their ${unitName}s more time.` : `Started on its ${unitName}, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
         continue;
       }
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
@@ -613,6 +616,9 @@ async function fitVoice(inputs, options) {
         endFrame: lost.includes(l) ? null : frame(l.end),
         length: r3(l.end - l.start),
         slot: { start: r3(l.slot.start), end: l.slot.end === null ? null : r3(l.slot.end) },
+        // Of lines that share a moment too short for them, each one's share
+        // of it, which its `over` counts to, and a later one's `pushed` from.
+        ...(l.share !== null && !lost.includes(l) ? { share: { start: r3(l.share.start), end: r3(l.share.end) } } : {}),
         fit: lost.includes(l) ? "lost" : l.fit,
         ...(!lost.includes(l) && l.end > seconds + 0.0005 ? { cut: r3(l.end - seconds) } : {}),
         tightened: r3(l.tightened),

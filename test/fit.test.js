@@ -729,6 +729,33 @@ test("of two lines that share a moment too short for them, each has its share of
   assert.ok(Number(second[5]) > 0.5, second[5]);
   assert.ok(Math.abs(c.lines[1].pushed - Number(second[1])) < 0.006, JSON.stringify(c.lines[1]));
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| 2 \| 2 at 0\.05 s \| .* starts \d+\.\d+ s late, after the line before \|/);
+  // Each one's share is in cues.json: its over counts to the share's end,
+  // and the second's pushed from its start.
+  const [one, two] = c.lines;
+  assert.ok(one.share && two.share, JSON.stringify(c.lines));
+  assert.ok(Math.abs(one.end - one.over - one.share.end) < 0.002, JSON.stringify(one));
+  assert.ok(Math.abs(two.start - two.pushed - two.share.start) < 0.002, JSON.stringify(two));
+  assert.ok(Math.abs(two.end - two.over - two.share.end) < 0.002, JSON.stringify(two));
+  assert.ok(Math.abs(two.share.start - (one.share.end + 0.15)) < 0.002, JSON.stringify(c.lines));
+  assert.equal(c.lines[2].share, undefined);
+  // The first of two lines that share a moment, pushed into it by the line
+  // before, would have had its share of the whole moment on its cue: it is
+  // told what that share is, and that even then it would not fit.
+  const more = take("share-pushed.wav", { seconds: 10, spans: [[0.3, 2.3], [3.0, 5.0], [5.7, 7.7], [8.4, 9.4]], seed: 13 });
+  const pushedOut = path.join(dir, "fit-share-pushed");
+  const p = run([more, "--cues", "0,1,1,4", "--script", "One two three four five six.\nSeven eight nine ten eleven twelve.\nThirteen fourteen fifteen sixteen.\nSeventeen.", "--length", "10", "--out", pushedOut]);
+  assert.equal(p.status, 0, p.stderr);
+  const pc = read(path.join(pushedOut, "cues.json"));
+  const told = pc.warnings.join(" ");
+  const pushed = /Line 2 starts \d+(\.\d+)? s late, after line 1, which runs over, and runs \d+(\.\d+)? s over\. Started on its cue, it would need (\d+(\.\d+)?) s and have (\d+(\.\d+)?) s, its share of the time before cue 4 that it shares with line 3, even 10 % faster: (\d+(\.\d+)?) s too little\. Shorten lines 1, 2 and 3, or give their cues more time\./.exec(told);
+  assert.ok(pushed, told);
+  const [l2, l3] = [pc.lines[1], pc.lines[2]];
+  // Its share from the cue: the moment from cue 2 to 0.1 s before cue 3,
+  // less the space between the two lines, by the two lines' lengths.
+  assert.ok(Number(pushed[5]) > l2.share.end - l2.share.start + 0.1, `${pushed[5]} against ${JSON.stringify(l2.share)}`);
+  assert.ok(Math.abs(Number(pushed[3]) - Number(pushed[5]) - Number(pushed[7])) < 0.015, told);
+  assert.ok(Number(pushed[5]) < 2.75, pushed[5]);
+  assert.ok(Math.abs(l3.start - l3.pushed - l3.share.start) < 0.002, JSON.stringify(l3));
 });
 
 test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
