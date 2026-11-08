@@ -10,8 +10,11 @@
 const { RATE, decode, decodeAll, soundGaps } = require("./ffmpeg");
 
 // What a read of a file takes as `timeline` (see soundFrom): for a video,
-// the start of its clock, else false.
-const clockOf = (info) => (info.video ? Number(info.start) || 0 : false);
+// the start of its clock, else false. A still picture over a recording is
+// no timeline to keep: its sound is read as a recording's, from its first
+// sample. Read on the clock of a Matroska file of one frame, a seek near
+// its start found no sound at all.
+const clockOf = (info) => (info.video && !info.video.still ? Number(info.start) || 0 : false);
 const { biquad, powerSpectrum, db, percentile, median } = require("./dsp");
 const { ArgumentError } = require("./errors");
 

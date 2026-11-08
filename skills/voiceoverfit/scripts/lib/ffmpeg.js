@@ -376,6 +376,12 @@ async function probe(file) {
     duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
   }
   const fromPackets = (key, s) => (ends[key] && ends[key].end !== null ? Math.max(0, ends[key].end - offset(s)) : null);
+  // How many frames the picture has: as the file states it, else as its
+  // packets were counted, else (Matroska and WebM state none) counted now,
+  // up to two, which tells a picture of one frame from a video.
+  const image = /(^|,)(image2|\w+_pipe)(,|$)/.test(format.format_name || "");
+  let frames = video ? Number(video.nb_frames) || (ends.video ? ends.video.count : 0) : 0;
+  if (video && !frames && !image) frames = await packetsUpTo(at, video.index, 2);
   const videoSeconds = own(video) || fromPackets("video", video);
   const audioSeconds = own(audio) || fromPackets("audio", audio);
   const tags = format.tags || {};
@@ -398,12 +404,12 @@ async function probe(file) {
           height: Number(video.height) || 0,
           fps: ratio(video.avg_frame_rate) || ratio(video.r_frame_rate),
           baseFps: ratio(video.r_frame_rate),
-          frames: Number(video.nb_frames) || (ends.video ? ends.video.count : 0),
-          // A PNG or JPEG, or a picture of one frame (an MP4 made of a cover
-          // and a recording), is a still and not a video. A video is told
-          // by its frames, not its length, which a file written as it
-          // records states nowhere.
-          still: /(^|,)(image2|\w+_pipe)(,|$)/.test(format.format_name || "") || (Number(video.nb_frames) || (ends.video ? ends.video.count : 0)) === 1,
+          frames,
+          // A PNG or JPEG, or a picture of one frame (an MP4 or an MKV made
+          // of a cover and a recording), is a still and not a video. A
+          // video is told by its frames, not its length, which a file
+          // written as it records states nowhere.
+          still: image || frames === 1,
           rotation,
           duration: videoSeconds || duration,
           offset: offset(video),
@@ -444,6 +450,29 @@ async function packetEnd(file, index, zero) {
     end = Math.max(end === null ? -Infinity : end, at - zero + (Number.isFinite(length) ? length : 0));
   }
   return { end, count };
+}
+
+// How many packets a stream of a file has, counted up to `most`: ffprobe
+// is stopped once it has given that many, so a long video is not read to
+// its end for it.
+async function packetsUpTo(file, index, most) {
+  let count = 0;
+  let carry = "";
+  const enough = new Error("enough packets");
+  try {
+    await exec(ffprobePath(), ["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
+      onData: (chunk) => {
+        const lines = (carry + chunk.toString("utf8")).split("\n");
+        carry = lines.pop();
+        count += lines.filter((l) => l.trim()).length;
+        if (count >= most) throw enough;
+      },
+    });
+  } catch (err) {
+    if (err !== enough) throw err;
+  }
+  if (carry.trim()) count++;
+  return Math.min(count, most);
 }
 
 // Where a video's file has no sound on its timeline: before its sound

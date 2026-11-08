@@ -723,6 +723,18 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\.mp4 leaves out podcast\.mp4's 2 chapters/);
   // A length to fit is a recording's, so it is taken too.
   assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
+  // The same cover in Matroska and WebM, which state no frame count: its
+  // one frame is counted, and it is cleaned as a recording too.
+  for (const [ext, codecs] of [["mkv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]], ["webm", ["-c:v", "libvpx-vp9", "-c:a", "libopus"]]]) {
+    const other = path.join(dir, `podcast.${ext}`);
+    ffmpeg(["-i", cover, "-i", file, "-map", "0:v", "-map", "1:a", ...codecs, other]);
+    const o = run(["clean", other, "--out", path.join(dir, `clean-podcast-${ext}`)]);
+    assert.equal(o.status, 0, o.stderr);
+    const oc = read(path.join(dir, `clean-podcast-${ext}`, "clean.json"));
+    assert.equal(oc.video.still, true, ext);
+    assert.ok(oc.cuts.length > 0, `${ext}: its pauses were cut`);
+    assert.match(o.stdout, new RegExp(`Note    podcast\\.${ext}'s picture is a still \\(one frame\\)`));
+  }
   // A picture of 6 s over 12 s of sound, with the same chapters: a video's
   // sound keeps its timeline, and clean.mp4 its chapters, up to its end.
   const short = path.join(dir, "short-picture.mp4");
