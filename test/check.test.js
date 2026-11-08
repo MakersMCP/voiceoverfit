@@ -618,6 +618,27 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   assert.ok(c.status === 0 || c.status === 1, c.stderr);
   assert.ok(fs.existsSync(path.join(fit, "check-music-mix", "CHECK.md")), c.stdout);
   assert.ok(!fs.existsSync(path.join(fit, "music", "check-mix")));
+  // It is the fit's mix, the voice over the music, checked as a mix is:
+  // its music is no room tone or hum, and its fixes run the fit again; the
+  // fit's other files are named through the fit's folder.
+  const loud = run(["check", path.join(fit, "music", "mix.wav"), "--lufs", "-30"]);
+  assert.equal(loud.status, 1, loud.stderr);
+  const md = fs.readFileSync(path.join(fit, "check-music-mix", "CHECK.md"), "utf8");
+  const json = read(path.join(fit, "check-music-mix", "check.json"));
+  assert.equal(json.timeline.bed, "the music");
+  assert.equal(json.timeline.above, true);
+  assert.deepEqual(json.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
+  assert.match(md, /It is a fit's mix \(the fit's cues\.json in the folder above it says so\): the voice over the music, on the timeline of its cues\./);
+  assert.ok(md.includes(`\`voiceoverfit check ${path.join(fit, "voice.wav")}\` checks the voice alone.`), md);
+  assert.match(md, /- Run the fit again with `--lufs -30`; it sets the mix's loudness with the voice's\./);
+  assert.doesNotMatch(md.slice(md.indexOf("## What to fix"), md.indexOf("## How it was measured")), /voiceoverfit clean|room|hum/i);
+  // musicfit's fit of the music alone holds no voice to check.
+  const fitted = run(["check", path.join(fit, "music", "fitted.wav")]);
+  assert.equal(fitted.status, 2, fitted.stderr);
+  assert.match(fitted.stderr, /fitted\.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check\. musicfit's FIT\.md next to it says how it was fitted and how loud it is/);
+  // A clean of it goes to a folder named after the fit's, not music/.
+  const dry = run(["clean", path.join(fit, "music", "mix.wav"), "--dry-run"]);
+  assert.match(dry.stdout, /^Would clean the recording into \S*voiceoverfit-clean-fit-music-check-music-mix\n/);
   // The fit again, with its music, and the dry run of it.
   for (const extra of [["--dry-run"], []]) assert.equal(run([...args, ...extra]).status, 0, extra.join(" "));
   // A check given music/ itself, as a client that names the folder writes it.

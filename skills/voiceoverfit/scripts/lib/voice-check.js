@@ -51,6 +51,10 @@ function timelineOf(file, info = null) {
       return null;
     }
   };
+  // musicfit's mix in a fit's music/: the voice over the music, on the
+  // fit's timeline, its cues.json in the folder above.
+  const above = fitAbove(file);
+  if (above && name === "mix.wav") return { by: "fit", report: "cues.json", above: true, bed: "the music", video: Boolean(above.video) };
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
     const own = fit.source && typeof fit.source.videoFile === "string" && sayable(fit.source.videoFile) ? `${fit.source.videoFile}'s own sound` : "the video's own sound";
@@ -161,6 +165,25 @@ function madeBy(file, info = null) {
   return null;
 }
 
+// The fit a file in its music/ folder belongs to: the fit's cues.json in
+// the folder above, with music, and musicfit's own cues.json in music/, as
+// a fit leaves them. null for any other file.
+function fitAbove(file) {
+  const dir = path.dirname(path.resolve(file));
+  if (path.basename(dir) !== "music") return null;
+  const read = (at) => {
+    try {
+      return JSON.parse(fs.readFileSync(at, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const fit = read(path.join(path.dirname(dir), "cues.json"));
+  if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || !fit.music) return null;
+  const own = read(path.join(dir, "cues.json"));
+  return own && own.musicfit ? fit : null;
+}
+
 // The folder a check writes to without --out: check-<name>/ next to the
 // file, or check-<name>-<extension>/ when check-<name>/ holds the check of
 // another file of that name (mix.wav and mix.mp4 in a fit's folder, say). A
@@ -169,15 +192,7 @@ function madeBy(file, info = null) {
 // own files.
 function checkDir(file) {
   const dir = path.dirname(file);
-  let fit = null;
-  if (path.basename(dir) === "music") {
-    try {
-      fit = JSON.parse(fs.readFileSync(path.join(path.dirname(dir), "cues.json"), "utf8"));
-    } catch {
-      // No fit's folder around it.
-    }
-  }
-  const base = fit && fit.voiceoverfit && fit.kind === "fit" && fit.music ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
+  const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
   let earlier = null;
   try {
     earlier = JSON.parse(fs.readFileSync(path.join(base, "check.json"), "utf8"));
@@ -218,6 +233,11 @@ function shellArg(name, { platform = process.platform } = {}) {
 async function planCheck(input, options = {}) {
   const file = path.resolve(input);
   const name = path.basename(file);
+  // musicfit's fit of the music for a fit is the music alone: there is no
+  // voice in it to check, and musicfit's FIT.md says how loud it is.
+  if (name === "fitted.wav" && fitAbove(file)) {
+    throw new ArgumentError(`${name} is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check. musicfit's FIT.md next to it says how it was fitted and how loud it is; check that fit's mix.wav for the voice over the music, or its voice.wav for the voice.`);
+  }
   const info = await probe(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   // A folder of its own, next to the file: launch-film check writes check/.
@@ -334,7 +354,7 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -382,14 +402,14 @@ function checkMarkdown(r) {
     stand.set(tag, name);
     return tag;
   };
-  const known = t && t.report ? `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it` : "the mark voiceoverfit wrote on the file says so";
+  const known = t && t.report ? (t.above ? `the fit's ${t.report} in the folder above it says so` : `the ${t.by === "fit" ? "fit's " : ""}${t.report} is next to it`) : "the mark voiceoverfit wrote on the file says so";
   // A fit without a video put the voice on its cues alone and wrote no mix.mp4.
   const cuesOnly = Boolean(t && t.by === "fit" && t.video === false);
   if (t && t.bed) {
     // The fit's other files are named through the folder of the file as it
     // was given, where its cues.json is; a copy known by its mark alone has
     // no folder of the fit's beside it.
-    const beside = (name) => typed(r.path ? path.join(path.dirname(r.path), name) : name, `<${name}>`);
+    const beside = (name) => typed(r.path ? path.join(path.dirname(r.path), ...(t.above ? [".."] : []), name) : name, `<${name}>`);
     const video = cuesOnly ? null : r.audio.video ? typed(r.path || r.file, "<file>") : t.report ? beside("mix.mp4") : null;
     const also = t.report
       ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture` : ""}`
@@ -549,4 +569,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitAbove, checkDir, cleanedFrom, shellArg, RULES, NAMES };

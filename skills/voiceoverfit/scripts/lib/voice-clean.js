@@ -19,7 +19,7 @@ const { slug, claim, stage, jobOf, earlierRun, replacedBy, NAMES: OUT_NAMES } = 
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
-const { timelineOf } = require("./voice-check");
+const { timelineOf, fitAbove } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -138,11 +138,15 @@ const WRITTEN = new Set(["voice.wav", "mix.wav", "mix.mp4", "clean.mp4", "demo.m
 // the file's name, and for one of those names, the folder it is in before
 // it, without the tool's name, so the cleans of two fits' voice.wav go apart:
 // voiceoverfit-clean-demo-acme.com-voice for voiceoverfit-demo-acme.com/voice.wav.
+// A file in a fit's music/ is named after the fit's folder, then music:
+// voiceoverfit-clean-demo-acme.com-music-mix for its music/mix.wav.
 function cleanName(file) {
   const own = slug(file);
-  if (!WRITTEN.has(path.basename(String(file)).toLowerCase())) return own;
+  if (!WRITTEN.has(path.basename(String(file)).toLowerCase()) && !fitAbove(String(file))) return own;
+  const inMusic = Boolean(fitAbove(String(file)));
+  const at = path.dirname(path.resolve(String(file)));
   const folder = path
-    .basename(path.dirname(path.resolve(String(file))))
+    .basename(inMusic ? path.dirname(at) : at)
     .replace(/^(voiceoverfit-clean|voiceoverfit|easyscreenshotkit|launch-film)-(?=.)/i, "")
     .normalize("NFC")
     .toLowerCase()
@@ -150,7 +154,8 @@ function cleanName(file) {
     .replace(/^[-.]+|[-.]+$/g, "")
     .slice(0, 60)
     .replace(/[-.]+$/, "");
-  return folder ? `${folder}-${own}` : own;
+  const of = inMusic ? `music-${own}` : own;
+  return folder ? `${folder}-${of}` : of;
 }
 
 async function cleanVoice(input, options) {
