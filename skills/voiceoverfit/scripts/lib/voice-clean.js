@@ -182,9 +182,10 @@ async function cleanVoice(input, options) {
     log(`Cleaning: ${named.length ? named.join(", ") : st.skipped.length ? `nothing, with ${list(st.skipped)} left out` : "nothing needed"}`);
     const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
     // A video's sound is on the video's timeline, with silence where the
-    // file has none; those frames are not the room.
+    // file has none; those frames are not the room, nor is digital silence
+    // in a take that has a room (see silenceIn).
     const absent = a.absent;
-    const sp = speech(cleaned.levels, { absent });
+    const sp = speech(cleaned.levels, { absent, silent: a.silence });
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, before anything is cut;
     // it is brought to the new loudness once that is set. Quiet stretches
@@ -358,8 +359,10 @@ async function cleanVoice(input, options) {
     st.done = denoised(st, roomDown);
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
-    const spAfter = speech(after.levels, { absent: isVideo ? absent : null });
-    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null }), raw.frames / RATE) : null;
+    // Cut, the take's frames have moved: its digital silence is found again.
+    const silentAfter = a.silence ? Uint8Array.from(after.levels, (v) => (v <= -90 ? 1 : 0)) : null;
+    const spAfter = speech(after.levels, { absent: isVideo ? absent : null, silent: silentAfter });
+    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null, silent: silentAfter }), raw.frames / RATE) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
     const result = {
       voiceoverfit: version,

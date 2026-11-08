@@ -387,6 +387,59 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.ok(read(path.join(dir, "clean-over-room", "clean.json")).denoise, "a room is taken down");
 });
 
+test("a noisy take that starts with a second of digital silence, or holds two edits left silent, is checked, cleaned and fitted as the same take without them: the silence is no room", () => {
+  const synth = require("./synth");
+  // Pauses of 0.6 s, as a reader who keeps going leaves them.
+  const spans = [[0.5, 2.6], [3.2, 5.8], [6.4, 8.1], [8.7, 11.4], [12.0, 14.5], [15.1, 17.0], [17.6, 20.1], [20.7, 23.4]];
+  const x = synth.voice(24, spans, { seed: 31 });
+  synth.addNoise(x, { level: 0.004, seed: 32 });
+  const silence = (s) => new Float32Array(Math.round(s * 48000));
+  const join = (...parts) => {
+    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+  const cut = (t) => Math.round(t * 48000);
+  const takes = {
+    plain: x,
+    // A screen recording that starts with a second of silence before the
+    // microphone's sound.
+    lead: join(silence(1), x),
+    // Two edits left as digital silence, in the pauses at 6.1 and 14.8 s.
+    edited: join(x.subarray(0, cut(6.1)), silence(1.2), x.subarray(cut(6.1), cut(14.8)), silence(1.2), x.subarray(cut(14.8))),
+  };
+  const found = {};
+  for (const [name, data] of Object.entries(takes)) {
+    const file = path.join(dir, `silent-${name}.wav`);
+    synth.wav(file, [data]);
+    const checked = run(["check", file, "--out", path.join(dir, `check-silent-${name}`)]);
+    assert.equal(checked.status, 0, checked.stderr);
+    const room = read(path.join(dir, `check-silent-${name}`, "check.json")).checks.find((c) => c.key === "room");
+    const r = run(["clean", file, "--out", path.join(dir, `clean-silent-${name}`)]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(dir, `clean-silent-${name}`, "clean.json"));
+    found[name] = { room, recorded: c.room.recorded, denoise: c.denoise, steps: c.steps };
+  }
+  const plain = found.plain;
+  assert.ok(plain.denoise && plain.recorded > -70, JSON.stringify(plain));
+  for (const name of ["lead", "edited"]) {
+    const f = found[name];
+    assert.equal(f.room.status, plain.room.status, `${name}: ${f.room.found}`);
+    assert.doesNotMatch(f.room.found, /digital silence/, name);
+    assert.ok(Math.abs(f.recorded - plain.recorded) <= 1, `${name}: ${f.recorded} against ${plain.recorded}`);
+    assert.ok(f.denoise && Math.abs(f.denoise.nr - plain.denoise.nr) <= 2, `${name}: ${JSON.stringify(f.denoise)}`);
+    assert.ok(f.steps.some((s) => /^Took the room noise down by \d+ dB/.test(s)), `${name}: ${f.steps.join(" ")}`);
+  }
+  // A fit cleans such a take as clean does.
+  const fit = run([path.join(dir, "silent-lead.wav"), "--cues", "0,8,16", "--out", path.join(dir, "fit-silent-lead")]);
+  assert.equal(fit.status, 0, fit.stderr);
+  assert.match(fs.readFileSync(path.join(dir, "fit-silent-lead", "VOICE.md"), "utf8"), /Cleaned the voice: [^\n]*took the room noise down/);
+});
+
 test("fillers are cut only from an English take", () => {
   const file = take("pt-fillers.wav", { seconds: 8, spans: [[0.5, 2], [2.5, 2.9], [3.4, 5.5]] });
   const pt = path.join(dir, "pt-words.json");

@@ -282,10 +282,13 @@ function channelMap(s) {
 // room tone, or 30 dB under the voice. Quiet runs shorter than 0.15 s (gaps between words,
 // the hold of a p or a t) count as speech; louder runs shorter than 40 ms
 // in a pause (a click) do not. Frames marked `absent` (where a video's file
-// has no sound) count neither as speech nor as the room.
-function speech(levels, { minPause = 0.15, absent = null } = {}) {
+// has no sound) count neither as speech nor as the room; frames marked
+// `silent` (digital silence in a take that has a room, see silenceIn) are
+// no room either, but are part of the take.
+function speech(levels, { minPause = 0.15, absent = null, silent = null } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
+  const roomy = (i) => present(i) && !(silent && silent[i]);
   const smooth = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     let p = 0;
@@ -296,7 +299,7 @@ function speech(levels, { minPause = 0.15, absent = null } = {}) {
     }
     smooth[i] = 10 * Math.log10(p / c + 1e-30);
   }
-  const heard = absent ? smooth.filter((_, i) => present(i)) : smooth;
+  const heard = absent || silent ? smooth.filter((_, i) => roomy(i)) : smooth;
   const room = Math.max(FLOOR, heard.length ? percentile(heard, 0.05) : FLOOR);
   // The voice's level from the frames well above the room only, so a few
   // words in a long silence still give it.
@@ -365,12 +368,13 @@ function spansOf(on) {
 
 // The quiet stretches (frames within 4 dB of the room tone), longest first,
 // as [from, to] seconds, each at least `min` long. Where the file has no
-// sound is not quiet: it is not the room.
-function quietRuns(levels, room, { min = 0.25, absent = null } = {}) {
+// sound is not quiet: it is not the room, and nor is digital silence in a
+// take that has a room (`silent`, see silenceIn).
+function quietRuns(levels, room, { min = 0.25, absent = null, silent = null } = {}) {
   const runs = [];
   let start = -1;
   for (let i = 0; i <= levels.length; i++) {
-    const quiet = i < levels.length && levels[i] <= room + 4 && !(absent && absent[i]);
+    const quiet = i < levels.length && levels[i] <= room + 4 && !(absent && absent[i]) && !(silent && silent[i]);
     if (quiet && start < 0) start = i;
     if (!quiet && start >= 0) {
       if ((i - start) * STEP >= min) runs.push({ from: start * STEP, to: i * STEP });
@@ -378,6 +382,37 @@ function quietRuns(levels, room, { min = 0.25, absent = null } = {}) {
     }
   }
   return runs.sort((a, b) => b.to - b.from - (a.to - a.from));
+}
+
+// Digital silence, or near it (-90 dBFS or under), is no room: a moment of
+// it before the first word, as a screen recording often starts with, or an
+// edit left silent, sits next to the room's own sound in one quiet stretch,
+// and the room would be read from it as silence. So in a take that has a
+// room above it, those frames are marked (a mask over the levels, else
+// null) and left out of the room. A take has such a room when, with those
+// frames left out, its quiet stretches at the room tone between the words
+// last longer than the silence there; a text-to-speech take, silent
+// between its words, keeps its silence as its room.
+function silenceIn(levels, absent = null) {
+  const n = levels.length;
+  const silent = new Uint8Array(n);
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    if (levels[i] <= -90 && !(absent && absent[i])) {
+      silent[i] = 1;
+      any = true;
+    }
+  }
+  if (!any) return null;
+  const sp = speech(levels, { absent, silent });
+  if (!sp.spans.length || !(sp.voice > sp.room + 10) || !(sp.room > -90)) return null;
+  const first = Math.floor(sp.spans[0].from / STEP);
+  const last = Math.ceil(sp.spans[sp.spans.length - 1].to / STEP);
+  let between = 0;
+  for (let i = first; i < Math.min(n, last); i++) between += silent[i];
+  const runs = quietRuns(levels, sp.room, { absent, silent }).filter((r) => r.to > sp.spans[0].from && r.from < sp.spans[sp.spans.length - 1].to);
+  const room = runs.reduce((s, r) => s + r.to - r.from, 0);
+  return runs.length && room > between * STEP ? silent : null;
 }
 
 // Mains hum: the averaged spectrum of the quiet stretches, searched for
@@ -591,4 +626,4 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
-module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, hum, sibilance, clockOf };
+module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, silenceIn, hum, sibilance, clockOf };

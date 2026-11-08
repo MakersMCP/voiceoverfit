@@ -24,9 +24,10 @@ function weight(text) {
 }
 
 // The pauses of a take that can end a line: quiet stretches of at least
-// 60 ms inside the speech. `absent` marks where a video's file has no sound.
-function candidates(levels, absent = null) {
-  const sp = speech(levels, { minPause: 0.06, absent });
+// 60 ms inside the speech. `absent` marks where a video's file has no sound,
+// and `silent` digital silence in a take that has a room (see silenceIn).
+function candidates(levels, absent = null, silent = null) {
+  const sp = speech(levels, { minPause: 0.06, absent, silent });
   return { sp, pauses: sp.pauses };
 }
 
@@ -78,8 +79,8 @@ function choose(P, K, { first, between, last }) {
 
 // Picks count - 1 pauses. Returns { cuts: [pause], parts: [{ from, to }] }
 // where parts are the stretches of speech each line gets.
-function byPauses(levels, count, texts = null, { absent = null } = {}) {
-  const { sp, pauses } = candidates(levels, absent);
+function byPauses(levels, count, texts = null, { absent = null, silent = null } = {}) {
+  const { sp, pauses } = candidates(levels, absent, silent);
   if (!sp.spans.length) throw new Error("the take holds no speech");
   const start = sp.spans[0].from;
   const end = sp.spans[sp.spans.length - 1].to;

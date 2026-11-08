@@ -79,7 +79,7 @@ async function cleanTake(file, { clean, skip, log, info = null }) {
 // music or another sound under the voice are no room (see analyse).
 async function roomOf(t) {
   if (!t.a.roomKnown || t.a.bed) return null;
-  const sp = speech(t.levels, { absent: t.a.absent });
+  const sp = speech(t.levels, { absent: t.a.absent, silent: t.a.silence });
   if (!t.a.runs.length) return sp.room;
   const h = await hum(t.raw, null, t.a.runs, t.a.duration);
   return Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
@@ -306,9 +306,9 @@ async function fitVoice(inputs, options) {
       const inside = matched.ranges.map((r, i) => ({ n: i + 1, r })).filter(({ n, r }) => (n > 1 && words[r.first].estimated && !words[r.first].opens) || (n < matched.ranges.length && words[r.last].estimated && !words[r.last].closes)).map(({ n }) => n);
       if (inside.length) splitNotes.push(`${inside.length === 1 ? "Line" : "Lines"} ${list(inside.map(String))} ${inside.length === 1 ? "starts or ends" : "start or end"} inside a caption of ${path.basename(options.words)}, which times its captions and not its words, so ${inside.length === 1 ? "that edge is" : "those edges are"} estimated from the words' lengths: listen there in wave.png, or give a JSON words file with a time for each word.`);
     } else {
-      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent });
+      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence });
       if (!s) {
-        const found = byPauses(take.levels, 1, null, { absent: take.a.absent });
+        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence });
         throw new Error(`The take has ${found ? found.pauses.length : 0} pauses for ${lines.length} lines, too few to split it. Give one file per line, a take with a clear pause between lines, or word times with --words`);
       }
       parts = s.parts;

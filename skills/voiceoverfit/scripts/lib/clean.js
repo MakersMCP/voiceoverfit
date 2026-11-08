@@ -10,7 +10,7 @@
 
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
-const { scan, channelMap, speech, quietRuns, hum, sibilance, clockOf, HOP } = require("./scan");
+const { scan, channelMap, speech, quietRuns, silenceIn, hum, sibilance, clockOf, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -26,9 +26,12 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
   log(`Reading ${name}`);
   const s = await scan(file, info);
   const map = channelMap(s);
-  const sp = speech(map.levels, { absent: s.absent });
+  // Digital silence in a take that has a room (a moment of it before the
+  // first word, or an edit left silent) is no room (see silenceIn).
+  const silence = silenceIn(map.levels, s.absent);
+  const sp = speech(map.levels, { absent: s.absent, silent: silence });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
-  const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent });
+  const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent, silent: silence });
   // A video's sound is read on the video's timeline, where the times are:
   // `timeline` is the start of its clock (see soundFrom), else false.
   const timeline = clockOf(info);
@@ -62,6 +65,7 @@ async function analyse(file, { log = () => {}, info = null } = {}) {
     duration: s.duration,
     timeline,
     absent: s.absent,
+    silence,
   };
 }
 
