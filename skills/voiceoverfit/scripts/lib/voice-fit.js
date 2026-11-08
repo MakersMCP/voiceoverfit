@@ -543,7 +543,7 @@ async function fitVoice(inputs, options) {
       const nextDistinct = placed.find((m) => m.time >= l.time + 0.1);
       const before = nextDistinct ? `${unitName} ${nextDistinct.cue}` : "the end";
       const shared = placed.filter((m) => Math.abs(m.time - l.time) < 0.1 && m.n !== l.n).map((m) => m.n);
-      const share = shared.length ? `, its share of the time before ${before} that it shares with line ${shared.join(" and ")}` : ` before ${before}`;
+      const share = shared.length ? `, its share of the time before ${before} that it shares with ${shared.length === 1 ? "line" : "lines"} ${list(shared.map(String))}` : ` before ${before}`;
       const faster = l.speed > 1.0005 ? `, even ${Math.round((l.speed - 1) * 100)} % faster` : "";
       // A line the one before pushed past its cue: how late it starts, and
       // how far it runs over by itself, from its own cue, apart from that.

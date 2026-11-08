@@ -723,7 +723,7 @@ test("a line pushed to start after the end of the timeline is not heard, and cue
   for (const y of rows) for (let x = right; x < png.width; x++) assert.ok(!over(x, y), `${x}, ${y}`);
 });
 
-test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it", () => {
+test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it, and three on one cue name the other two as lines", () => {
   const file = take("share-take.wav", { seconds: 9, spans: [[0.5, 3.0], [3.7, 6.0], [6.8, 8.5]] });
   const out = path.join(dir, "fit-share");
   const r = run([file, "--cues", "0,0.05,2.5", "--script", "One two three four five six.\nSeven eight nine ten eleven.\nTwelve thirteen fourteen.", "--out", out]);
@@ -766,6 +766,15 @@ test("of two lines that share a moment too short for them, each has its share of
   assert.ok(Math.abs(Number(pushed[3]) - Number(pushed[5]) - Number(pushed[7])) < 0.015, told);
   assert.ok(Number(pushed[5]) < 2.75, pushed[5]);
   assert.ok(Math.abs(l3.start - l3.pushed - l3.share.start) < 0.002, JSON.stringify(l3));
+  // Three lines on one cue: each warning names the other two as lines.
+  const three = take("share-three.wav", { seconds: 12, spans: [[0.3, 1.8], [2.5, 4.3], [5.0, 7.0], [7.7, 9.5], [10.2, 11.5]], seed: 17 });
+  const t = run([three, "--cues", "0,1,1,1,6", "--script", "One two three four.\nFive six seven eight nine.\nTen eleven twelve thirteen fourteen.\nFifteen sixteen seventeen eighteen.\nNineteen twenty.", "--length", "12", "--out", path.join(dir, "fit-share-three")]);
+  assert.equal(t.status, 0, t.stderr);
+  const tc = read(path.join(dir, "fit-share-three", "cues.json"));
+  const all = tc.warnings.join(" ");
+  assert.match(all, /that it shares with lines 3 and 4[,:]/);
+  assert.match(all, /that it shares with lines 2 and 4[,:]/);
+  assert.doesNotMatch(all, /shares with line \d+ and/);
 });
 
 test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
