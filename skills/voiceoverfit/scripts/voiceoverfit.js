@@ -76,8 +76,8 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
 which is put back under the picture as clean.mp4. A video's sound is never
-cut in time; a still picture's (a podcast's cover over its recording) is,
-as a recording's:
+cut in time; the sound under a picture of one frame (a podcast's cover
+given to ffmpeg once, without -loop 1) is, as a recording's:
 
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16)
   --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0

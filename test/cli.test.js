@@ -41,7 +41,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   const flat = help.stdout.replace(/\s+/g, " ");
   assert.match(flat, /--length <time> how long voice\.wav is when there is no video, 1 second to 30 minutes/);
   assert.match(flat, /--length <time> make it this long, 1 second to 4 hours/);
-  assert.match(flat, /A video's sound is never cut in time; a still picture's \(a podcast's cover over its recording\) is, as a recording's/);
+  assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);
