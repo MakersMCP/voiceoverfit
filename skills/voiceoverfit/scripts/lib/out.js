@@ -56,12 +56,27 @@ function slug(file) {
   return cleaned || "voice";
 }
 
+// Where a link that leads nowhere points, or null when `at` is no link.
+function linkOf(at) {
+  try {
+    return fs.lstatSync(at).isSymbolicLink() ? fs.readlinkSync(at) : null;
+  } catch {
+    return null;
+  }
+}
+
 // The nearest folder that is there, walking up from `dir`. The root of a
 // drive or share that is not there is its own parent, so the walk stops on
-// it instead of going round forever.
-function nearest(dir, { p = path, exists = fs.existsSync } = {}) {
-  let at = p.resolve(dir);
+// it instead of going round forever. A link on the way to what is not
+// there is no folder still to be made: the run could not make it at its
+// end, so it is refused now, the --out itself included.
+function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) {
+  const top = p.resolve(dir);
+  const named = (folder) => (folder === top ? "it" : p.isAbsolute(String(dir)) ? folder : p.relative(process.cwd(), folder) || folder);
+  let at = top;
   while (!exists(at)) {
+    const to = link(at);
+    if (to !== null) throw new ArgumentError(`Cannot write to ${dir}: ${named(at)} is a link to ${to}, which is not there`);
     const up = p.dirname(at);
     if (up === at) throw new ArgumentError(`Cannot write to ${dir}: ${at} is not there`);
     at = up;

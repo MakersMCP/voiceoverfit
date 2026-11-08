@@ -220,6 +220,21 @@ test("a folder that cannot be written is told before any work, and a failed run 
     assert.equal(onto.status, 2, onto.stderr);
     assert.match(onto.stderr, /Cannot write to .*plain2\.wav: a file is in the way/);
   }
+  // An --out that is a link to what is not there, or one on its way, in
+  // the run, the dry run, a fit and a check: refused before any work.
+  const links = path.join(dir, "dangling");
+  fs.mkdirSync(links, { recursive: true });
+  fs.symlinkSync("/nonexistent/place", path.join(links, "gone"));
+  fs.symlinkSync("../nothing-here", path.join(links, "gone2"));
+  for (const [out, said] of [["gone", "gone: it is a link to /nonexistent/place, which is not there"], [path.join("gone2", "sub"), `${path.join("gone2", "sub")}: gone2 is a link to ../nothing-here, which is not there`]]) {
+    for (const args of [["clean", file], ["clean", file, "--dry-run"], [file, "--cues", "0,4"], ["check", file]]) {
+      const r = run([...args, "--out", out], { cwd: links });
+      assert.equal(r.status, 2, `${args.join(" ")} --out ${out}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(`voiceoverfit: Cannot write to ${said}\n`), r.stderr);
+      assert.doesNotMatch(r.stderr, /Reading/);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(links).sort(), ["gone", "gone2"]);
   // Three lines for two cues is a wrong argument, found before any sound is
   // read; nothing is left.
   const out = path.join(dir, "never", "made");
