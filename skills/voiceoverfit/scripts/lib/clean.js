@@ -217,6 +217,9 @@ function settings(a, { skip = [] } = {}) {
       st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))), step: st.done.length };
       // How far it took the room down is known once it ran (see denoised).
       st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
+      // A room as loud as check fails may be music under the voice that
+      // shows too few rests here to be told apart (see soundUnder).
+      if (snr < 30) st.notes.push(`The room is loud, ${Math.floor(snr)} dB under the voice. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room. Run it again with --skip denoise to keep that sound.`);
     } else if (a.roomKnown) st.notes.push(`The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. ${ROOM_FIRST} can be cleaned of it; ${NO_EDIT}.`);
     // With no quiet stretch at all, the quietest moments are soft words,
     // and how loud the room is is not known.

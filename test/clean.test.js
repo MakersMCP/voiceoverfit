@@ -387,6 +387,37 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.ok(read(path.join(dir, "clean-over-room", "clean.json")).denoise, "a room is taken down");
 });
 
+test("a 15 s piece of a narration over music, too short to show the music's rests, reads as a room, and check's fix and clean's notes say that such a loud room may be music, which --skip denoise keeps", () => {
+  const synth = require("./synth");
+  // The narration over music above, its first 15 s, with one rest in it,
+  // the music some 20 dB under the voice, as a bed often is.
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 14.6]];
+  const x = synth.voice(15, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (t >= 11.3 && t < 11.7) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += 0.025 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  const file = path.join(dir, "over-music-15.wav");
+  synth.wav(file, [x]);
+  const checked = run(["check", file, "--out", path.join(dir, "check-over-music-15")]);
+  const report = read(path.join(dir, "check-over-music-15", "check.json"));
+  assert.equal(report.checks.find((c) => c.key === "room").status, "fail", checked.stdout);
+  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15", "CHECK.md"), "utf8"), /takes steady noise down; a quieter room does more\. If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft\./);
+  const r = run(["clean", file, "--out", path.join(dir, "clean-over-music-15")]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(dir, "clean-over-music-15", "clean.json"));
+  assert.ok(c.denoise, "read as a room, it is taken down");
+  assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice\. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room\. Run it again with --skip denoise to keep that sound\.$/.test(n)), c.notes.join(" "));
+  // A quieter room, as a voice in an ordinary room has it, is said no such thing.
+  const room = take("over-room-15.wav", { seconds: 15, spans, noise: 0.004 });
+  assert.equal(run(["clean", room, "--out", path.join(dir, "clean-over-room-15")]).status, 0);
+  assert.ok(!read(path.join(dir, "clean-over-room-15", "clean.json")).notes.some((n) => /may be music|If that is music/.test(n)));
+});
+
 test("a noisy take that starts with a second of digital silence, or holds two edits left silent, of a second or of eight, is checked, cleaned and fitted as the same take without them: the silence is no room", () => {
   const synth = require("./synth");
   // Pauses of 0.6 s, as a reader who keeps going leaves them.

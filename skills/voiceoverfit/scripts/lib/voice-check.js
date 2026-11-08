@@ -565,7 +565,9 @@ function checkMarkdown(r) {
     // A room that was not measured (no pause long enough to hear it in) has
     // nothing to fix that check can tell.
     if (by.room && (by.room.status === "warn" || by.room.status === "fail")) {
-      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.`);
+      // A room that loud may be music under the voice with too few rests
+      // here to be told apart (see soundUnder), which clean would take down.
+      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${by.room.status === "fail" ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}.`);
       else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more, and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help.`);
       else fixes.push(`${roomTone} after ${who} took it down${made.roomDown >= 1 ? ` by ${Math.round(made.roomDown)} dB` : ""}: what is left needs a quieter room, or a speech model made for it.`);
