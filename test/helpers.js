@@ -25,8 +25,8 @@ function ffmpeg(args) {
 }
 
 // A speech-like take: spans of speech in a silent, noisy or humming room.
-function take(name, { seconds = 12, spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], seed = 11, noise = 0, hum = 0, base = 50, rate = 48000, peak = 0.5, stereo = null, float = false } = {}) {
-  const file = path.join(dir, name);
+function take(name, { seconds = 12, spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], seed = 11, noise = 0, hum = 0, base = 50, rate = 48000, peak = 0.5, stereo = null, float = false, at = dir } = {}) {
+  const file = path.join(at, name);
   let x = synth.voice(seconds, spans, { seed, peak, rate });
   if (noise) synth.addNoise(x, { level: noise, rate });
   if (hum) synth.addHum(x, { level: hum, base, rate });
@@ -129,6 +129,72 @@ function pngText(file) {
   return out;
 }
 
+// A name as CHECK.md writes it in a command (see voice-check's shellArg):
+// quoted as the platform's shells need, or a tag where no quoting holds.
+function typed(name, { platform = process.platform, tag = "<file>" } = {}) {
+  const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  if (/[`\p{Cc}\u2028\u2029]/u.test(name)) return tag;
+  const quoted = shellArg(name, { platform });
+  return quoted === null ? tag : quoted;
+}
+
+// Text as a regular expression that matches it as it is.
+const literal = (text) => new RegExp(String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+// A command as a POSIX shell takes it apart into words: what single quotes
+// hold as it is, what double quotes hold with the backslash taken off
+// before " $ ` \ and a line break, and a backslash elsewhere keeping the
+// character after it.
+function words(command) {
+  const out = [];
+  let word = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (/\s/.test(ch)) {
+      if (word !== null) out.push(word);
+      word = null;
+      continue;
+    }
+    word = word === null ? "" : word;
+    if (ch === "'") {
+      const end = command.indexOf("'", i + 1);
+      word += command.slice(i + 1, end);
+      i = end;
+    } else if (ch === '"') {
+      for (i++; command[i] !== '"'; i++) {
+        if (command[i] === "\\" && /["$`\\\n]/.test(command[i + 1])) i++;
+        word += command[i];
+      }
+    } else if (ch === "\\") word += command[++i];
+    else word += ch;
+  }
+  if (word !== null) out.push(word);
+  return out;
+}
+
+// A folder of its own for a test whose paths have to hold none of the
+// characters a stand-in reads in them: the hosted worker's guard refuses %
+// in an argument, and a shell standing in for cmd.exe reads $, a backtick,
+// a quote and a backslash. The test folder when its path holds none, else
+// a new one in the nearest folder above it whose path holds none (a
+// TMPDIR like /tmp/o'brien $x is the folder with them).
+function plainDir(name) {
+  const odd = /[%$`"'!\\]/;
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (!odd.test(at)) {
+      try {
+        const made = at === dir ? path.join(dir, name) : fs.mkdtempSync(path.join(at, `voiceoverfit-${name}-`));
+        fs.mkdirSync(made, { recursive: true });
+        if (at !== dir) process.on("exit", () => fs.rmSync(made, { recursive: true, force: true }));
+        return made;
+      } catch {
+        // Not writable: further up.
+      }
+    }
+    if (path.dirname(at) === at) return path.join(dir, name);
+  }
+}
+
 // A PNG's pixels, as the kit writes them (8-bit RGB): { width, height,
 // at(x, y) } with at giving [r, g, b]. Every row's filter is undone.
 function pngPixels(file) {
@@ -167,4 +233,4 @@ function pngPixels(file) {
   return { width, height, at: (x, y) => [px[y * stride + x * 3], px[y * stride + x * 3 + 1], px[y * stride + x * 3 + 2]] };
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels };
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir };

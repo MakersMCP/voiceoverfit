@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels } = require("./helpers");
+const { dir, run, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir } = require("./helpers");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -1114,16 +1114,18 @@ test("where a video's sound starts is read the same through the hosted worker's 
   const { spawnSync } = require("node:child_process");
   const { probe: inspect } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   const guard = path.join(__dirname, "fixtures", "guard", "ffmpeg");
+  // A folder whose path the guard takes, which refuses % in an argument.
+  const home = plainDir("guard-start");
   // The guard's ffprobe holds every argument to its name rule.
-  const refused = spawnSync(path.join(__dirname, "fixtures", "guard", "ffprobe"), ["-v", "error", "-read_intervals", "%+#1", "-show_frames", path.join(dir, "none.webm")], { encoding: "utf8" });
+  const refused = spawnSync(path.join(__dirname, "fixtures", "guard", "ffprobe"), ["-v", "error", "-read_intervals", "%+#1", "-show_frames", path.join(home, "none.webm")], { encoding: "utf8" });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /%\+#1: an input named with % or ending in \.y is not opened/);
   // Opus starts a few milliseconds into its stream, by its priming; and a
   // sound that starts 1.5 s after the picture.
-  const sound = take("opus-sound.wav", { seconds: 6, spans: [[0.3, 5.5]] });
+  const sound = take("opus-sound.wav", { seconds: 6, spans: [[0.3, 5.5]], at: home });
   const files = [];
   for (const [name, late] of [["opus-start.webm", 0], ["opus-late.webm", 1.5]]) {
-    const file = path.join(dir, name);
+    const file = path.join(home, name);
     ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", ...(late ? ["-itsoffset", String(late)] : []), "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libvpx", "-b:v", "200k", "-c:a", "libopus", file]);
     files.push(file);
   }

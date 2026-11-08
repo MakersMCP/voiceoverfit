@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText } = require("./helpers");
+const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir } = require("./helpers");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
   const file = take("hum.wav", { noise: 0.004, hum: 0.012, base: 60 });
@@ -538,8 +538,10 @@ test("an SRT or VTT gives no filler times to cut at, and a JSON words file does"
 
 test("the noise is taken out through the hosted worker's ffmpeg guard, which opens files and pipes only, and the step says how far the room came down", () => {
   const guard = path.join(__dirname, "fixtures", "guard", "ffmpeg");
-  const file = take("guarded.wav", { noise: 0.006 });
-  const out = path.join(dir, "clean-guarded");
+  // A folder whose path the guard takes, which refuses % in an argument.
+  const home = plainDir("guarded");
+  const file = take("guarded.wav", { noise: 0.006, at: home });
+  const out = path.join(home, "clean-guarded");
   const r = run(["clean", file, "--out", out], { env: { ...process.env, FFMPEG_PATH: guard } });
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
@@ -557,7 +559,7 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run\)/);
   else assert.doesNotMatch(step, /running/);
   // A fit of a take that needs it goes through the guard too.
-  const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(dir, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });
+  const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(home, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });
   assert.equal(fit.status, 0, fit.stderr);
 });
 

@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir } = require("./helpers");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -515,13 +515,15 @@ test("a work folder kept with the files a run could not put back is never swept 
 test("on Windows a --musicfit command whose program PATH gives as a .cmd starts by the path found, npx through npm's npx-cli.js next to it", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
-  const voice = take("cmd-take.wav");
-  const track = path.join(dir, "cmd-track.wav");
+  // A folder whose path the shell standing in for cmd.exe reads nothing in.
+  const home = plainDir("cmd");
+  const voice = take("cmd-take.wav", { at: home });
+  const track = path.join(home, "cmd-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   // A PATH with ffmpeg and ffprobe, npm's shims and nothing else: no npx
   // that Node could start without them.
-  const bin = path.join(dir, "cmd-bin");
-  const tools = path.join(dir, "cmd-tools");
+  const bin = path.join(home, "cmd-bin");
+  const tools = path.join(home, "cmd-tools");
   fs.mkdirSync(path.join(bin, "node_modules", "npm", "bin"), { recursive: true });
   fs.mkdirSync(tools, { recursive: true });
   for (const tool of ["ffmpeg", "ffprobe"]) fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(tools, tool));
@@ -537,8 +539,8 @@ test("on Windows a --musicfit command whose program PATH gives as a .cmd starts 
   const env = { ...process.env, PATH: [bin, tools].join(path.delimiter), PATHEXT: ".cmd", comspec: path.join(bin, "cmd.exe") };
   const win32 = path.join(__dirname, "fixtures", "win32.js");
   for (const [name, command] of [["musicfit", "musicfit"], ["npx", "npx -y musicfit@0.2.0"]]) {
-    const out = path.join(dir, `cmd-${name}`);
-    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", command, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env });
+    const out = path.join(home, `cmd-${name}`);
+    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", command, "--out", out], { cwd: home, encoding: "utf8", timeout: 300000, env });
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")), name);
   }
