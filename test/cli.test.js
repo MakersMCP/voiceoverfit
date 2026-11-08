@@ -538,7 +538,7 @@ test("on Windows a rename refused for a moment, as a virus scanner holds a file 
   assert.deepEqual(fs.readdirSync(dir).filter((e) => /^\.voiceoverfit-/.test(e)), []);
 });
 
-test("a file another program writes into the output folder under a name the run writes, while the run works, stops the run and stays as it is, with the folder as it was", () => {
+test("a file another program writes into the output folder under a name the run writes, while the run works, stops the run and stays as it is, with the folder as it was, and another voiceoverfit run that ends there meanwhile is an earlier run, replaced and named", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("came-take.wav");
@@ -563,6 +563,25 @@ test("a file another program writes into the output folder under a name the run 
   assert.equal(fs.readFileSync(path.join(earlier, "cues.json"), "utf8"), "the user's own file");
   fs.rmSync(path.join(earlier, "cues.json"));
   assert.deepEqual(Object.fromEntries(fs.readdirSync(earlier).map((e) => [e, fs.readFileSync(path.join(earlier, e)).length])), before);
+  // Another voiceoverfit run that ends in the same new folder while this
+  // one works: its files are an earlier run's, which this one replaces, as
+  // when the two run one after the other, and the summary says whose.
+  const other = take("came-other.wav", { seed: 31 });
+  const first = path.join(dir, "came-first");
+  assert.equal(run(["clean", other, "--out", first]).status, 0);
+  for (const [command, kind] of [[["clean", voice], "clean"], [[voice, "--cues", "0,3,6,9"], "fit"]]) {
+    const into = path.join(dir, `came-both-${kind}`);
+    const both = spawnSync(process.execPath, ["--require", preload, CLI, ...command, "--out", into], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_FROM: first, CAME_INTO: into } });
+    assert.equal(both.status, 0, both.stderr);
+    assert.match(both.stdout, new RegExp(`Replaced the clean of came-other\\.wav, which was in \\S*came-both-${kind}\\n`));
+    if (kind === "clean") assert.equal(read(path.join(into, "clean.json")).input, "came-take.wav");
+    else {
+      assert.equal(read(path.join(into, "cues.json")).kind, "fit");
+      assert.equal(fs.existsSync(path.join(into, "clean.json")), false, "the clean's own report goes with its run");
+      assert.match(both.stdout, /Removed clean\.json, which an earlier run wrote and this one does not/);
+    }
+    assert.deepEqual(fs.readdirSync(into).filter((e) => e.startsWith(".")), []);
+  }
 });
 
 test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {

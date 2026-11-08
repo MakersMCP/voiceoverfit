@@ -22,7 +22,7 @@ const { Raw } = require("./raw");
 const { speech, hum, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { slug, claim, stage, identity, jobOf, earlierRun, replacedBy, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
@@ -188,8 +188,9 @@ async function planFit(inputs, options) {
   // cue times typed in. An earlier fit there of another job, or a clean, is
   // replaced, and the summary says whose.
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
-  const replaces = earlierRun(dir, { kind: "fit", job, names: { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" } });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, replaces, musicLater, warnings, notes };
+  const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
+  const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, musicLater, warnings, notes };
 }
 
 // The name a fit's folder takes without --out, as voiceoverfit-<name>: the
@@ -618,8 +619,10 @@ async function fitVoice(inputs, options) {
         video: Boolean(videoInfo),
       }),
     );
-    const folderChanges = out.finish();
-    return { dir: out.dir, result, folder: replacedBy(folderChanges, p.replaces) };
+    // Whose fit or clean this one replaces is told as the files go in, so
+    // one that ended there while this fit worked is named too.
+    const folderChanges = out.finish({ kind: "fit", job: p.job, names: p.jobNames });
+    return { dir: out.dir, result, folder: folderChanges };
   } catch (err) {
     out.abort();
     throw err;

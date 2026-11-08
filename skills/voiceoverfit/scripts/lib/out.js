@@ -157,6 +157,22 @@ function listed(kind, r) {
 
 const WHO = { fit: "a fit", clean: "voiceoverfit clean", check: "voiceoverfit check" };
 
+// Whose files a folder holds: a check's, or a fit's and clean's, which
+// replace each other.
+const familyOf = (kind) => (kind === "check" ? "check" : "voice");
+
+// The names the voiceoverfit reports in `target` of a run of the family
+// `family` list (see listed): what earlier runs of that family wrote there.
+function listedIn(target, family) {
+  const names = new Set();
+  for (const [file, of] of Object.entries(REPORTS)) {
+    const r = readJson(path.join(target, file));
+    if (!r || !r.voiceoverfit || r.kind !== of || familyOf(of) !== family) continue;
+    for (const n of listed(of, r)) names.add(n);
+  }
+  return names;
+}
+
 // Whether `entry` in `folder` is the file musicfit writes as `name`: that
 // very name, or other letters for it on a disk that ignores letter case,
 // where both names reach one file. On a disk that keeps case, Mix.wav next
@@ -214,7 +230,7 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
   const plan = { kind, names, music, dir, target, earlier: new Set() };
   if (!fs.existsSync(target)) return plan;
   const where = (name) => path.join(dir, name);
-  const family = kind === "check" ? "check" : "voice";
+  const family = familyOf(kind);
   for (const [file, of] of Object.entries(REPORTS)) {
     const at = path.join(target, file);
     if (!fs.existsSync(at)) continue;
@@ -226,7 +242,7 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
       }
       continue;
     }
-    if ((of === "check" ? "check" : "voice") !== family) {
+    if (familyOf(of) !== family) {
       throw new ArgumentError(`${dir} holds the files of ${WHO[of]} (${file}), and ${WHO[kind]} would replace its wave.png with its own. Give ${kind === "check" ? "the check" : "this run"} a folder of its own with --out.`);
     }
     for (const n of listed(of, r)) plan.earlier.add(n);
@@ -493,10 +509,13 @@ function sweep(folder) {
 // stage(plan): a hidden folder to write in, then finish() to move the
 // files into the output folder, or abort() to leave no trace. finish()
 // returns what was in the folder before and was removed: the earlier run's
-// files this run does not write again. A file that turned up under one of
-// its names while it worked, which claim would have refused had it been
-// there before, is no earlier run's: finish() stops there and leaves the
-// folder as it was, as a file held open does.
+// files this run does not write again, and given `whose` ({ kind, job,
+// names }, as earlierRun takes them) the earlier run of another job it
+// replaced, as the folder holds it in that moment. A file that turned up
+// under one of its names while it worked and no voiceoverfit report lists,
+// which claim would have refused had it been there before, is no earlier
+// run's: finish() stops there and leaves the folder as it was, as a file
+// held open does.
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
@@ -518,7 +537,7 @@ function stage(plan) {
     keep: false,
     file: (name) => path.join(work, name),
     tempFile: (name) => path.join(temp, name),
-    finish() {
+    finish(whose = null) {
       // Removed with retries, and left when a file in it is still held (on
       // Windows): the next run in this place sweeps it.
       remove(temp);
@@ -550,15 +569,21 @@ function stage(plan) {
       };
       const removed = [];
       let emptied = null;
-      // What came under a name this run writes while it worked: no earlier
-      // run's, so not this run's to replace.
+      // What earlier runs wrote there: what claim found, and what a run that
+      // ended there while this one worked lists, whose files this run's
+      // replace, as when the two run one after the other.
+      const earlier = new Set([...plan.earlier, ...(madeHere ? [] : listedIn(target, familyOf(plan.kind)))]);
+      const replaces = whose && !madeHere ? earlierRun(target, whose) : null;
+      // What came under a name this run writes while it worked and no
+      // voiceoverfit report lists is the user's or another tool's, not this
+      // run's to replace.
       const came = (file) => Object.assign(new Error(`${file === MUSIC ? "musicfit's files came there" : "a file came there"} while the run worked`), { file });
       try {
         const coming = [];
-        for (const name of [...new Set([...plan.names, ...plan.earlier])]) {
+        for (const name of [...new Set([...plan.names, ...earlier])]) {
           const from = path.join(work, name);
           const to = path.join(target, name);
-          const ours = plan.earlier.has(name);
+          const ours = earlier.has(name);
           const fresh = fs.existsSync(from);
           const there = lstat(to);
           if (name === MUSIC) {
@@ -632,7 +657,7 @@ function stage(plan) {
       // than fail a run that has done its work.
       remove(work);
       live.delete(state);
-      return { removed, ...also };
+      return replacedBy({ removed, ...also }, replaces);
     },
     abort() {
       live.delete(state);

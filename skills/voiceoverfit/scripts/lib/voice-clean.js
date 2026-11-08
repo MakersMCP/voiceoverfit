@@ -15,7 +15,7 @@ const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, isEnglish } = require("./words");
 const { mux } = require("./mux");
-const { slug, claim, stage, jobOf, earlierRun, replacedBy, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
@@ -167,7 +167,7 @@ function fromTake(file, to) {
 
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, isVideo, still, plan, words, job, replaces } = await planClean(input, options);
+  const { file, name, info, isVideo, still, plan, words, job } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   const a = await analyse(file, { log, info });
@@ -428,8 +428,10 @@ async function cleanVoice(input, options) {
         cuts,
       }),
     );
-    const folder = out.finish();
-    return { dir: out.dir, result, folder: replacedBy(folder, replaces) };
+    // Whose fit or clean this one replaces is told as the files go in, so
+    // one that ended there while this clean worked is named too.
+    const folder = out.finish({ kind: "clean", job, names: { input: name } });
+    return { dir: out.dir, result, folder };
   } catch (err) {
     out.abort();
     throw err;
