@@ -332,6 +332,10 @@ async function dryRun(o) {
   // The folder as the run would find it: what it would replace there and
   // remove (see claim).
   let plan;
+  // With a file missing, the names that file decides whether the run
+  // writes, and when the run would not ([{ names, when }]): an earlier
+  // run's file of one of those names is not said to go, only when it would.
+  const undecided = [];
   if (o.command === "check") {
     if (!missing.length) ({ dir: out, plan } = await require("./lib/voice-check").planCheck(o.inputs[0], o));
     else {
@@ -350,6 +354,7 @@ async function dryRun(o) {
       out = o.out || `voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`;
       plan = claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
+      undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
     }
   } else if (!missing.length) {
     const p = await require("./lib/voice-fit").planFit(o.inputs, o);
@@ -367,6 +372,16 @@ async function dryRun(o) {
     const captions = Boolean(o.script) || noted;
     const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
     writes = describe(names);
+    // A cues file not there yet may name a video, and hold step notes.
+    if (!isTimes(o.cues) && !cueSet) {
+      const cues = path.basename(String(o.cues));
+      const mix = video ? [] : o.music ? ["mix.mp4"] : ["mix.wav", "mix.mp4"];
+      const words = captions ? [] : ["phrases.json", "captions.srt", "captions.vtt"];
+      if (mix.length) writes.push(`${require("./lib/report").list(mix)} (when ${cues} names a video)`);
+      if (words.length) writes.push(`phrases.json, captions.srt and captions.vtt (when ${cues} has words for the lines)`);
+      if (mix.length) undecided.push({ names: mix, when: `${cues} names no video` });
+      if (words.length) undecided.push({ names: words, when: `${cues} has no words for the lines` });
+    }
     if (o.hit !== undefined && o.length === undefined) {
       if (video) later.push(`--hit against the length of ${path.basename(video)}, once it is read`);
       else if (stated) {
@@ -400,7 +415,12 @@ async function dryRun(o) {
     if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && (!applies[k] || applies[k]())) settings[k] = v;
   }
   if (o.noClean) settings.clean = false;
-  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, removes: removes(plan), settings, later, notes, missing };
+  const gone = removes(plan);
+  for (const u of undecided) {
+    const maybe = gone.filter((n) => u.names.includes(n));
+    if (maybe.length) later.push(`whether it removes ${require("./lib/report").list(maybe)}, which an earlier run wrote: only when ${u.when}`);
+  }
+  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, removes: gone.filter((n) => !undecided.some((u) => u.names.includes(n))), settings, later, notes, missing };
 }
 
 // What a dry run says of an earlier run of another job it would replace.

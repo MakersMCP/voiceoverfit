@@ -408,6 +408,26 @@ test("a run removes only what an earlier run wrote and it does not write again, 
   assert.equal(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), "my notes\n");
 });
 
+test("the dry run with a file not there yet says it removes only what that file cannot make the run write again: clean.mp4 of a recording that may be a video, and the mix and captions of a cues file that may name a video and hold words", () => {
+  const voice = take("undecided-take.wav", { seconds: 9 });
+  const film = path.join(dir, "undecided.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const vc = path.join(dir, "undecided-clean");
+  assert.equal(run(["clean", film, "--out", vc]).status, 0);
+  const later = run(["clean", path.join(dir, "later.mp4"), "--out", vc, "--dry-run"]);
+  assert.equal(later.status, 0, later.stderr);
+  assert.doesNotMatch(later.stdout, /\n {2}removes /);
+  assert.match(later.stdout, /later {5}whether it removes clean\.mp4, which an earlier run wrote: only when later\.mp4 is no video\n/);
+  const fit = path.join(dir, "undecided-fit");
+  assert.equal(run([voice, "--cues", "0,3,6", "--video", film, "--script", "One.\nTwo.\nThree.", "--out", fit]).status, 0);
+  const d = JSON.parse(run([voice, "--cues", path.join(dir, "later", "steps.json"), "--out", fit, "--dry-run", "--json"]).stdout);
+  assert.deepEqual(d.removes, []);
+  assert.deepEqual(d.later, ["whether it removes mix.wav and mix.mp4, which an earlier run wrote: only when steps.json names no video", "whether it removes phrases.json, captions.srt and captions.vtt, which an earlier run wrote: only when steps.json has no words for the lines"]);
+  assert.ok(d.writes.includes("mix.wav and mix.mp4 (when steps.json names a video)"), d.writes.join(", "));
+  // Typed cues decide it all: those files go.
+  assert.deepEqual(JSON.parse(run([voice, "--cues", "0,3,6", "--length", "9", "--out", fit, "--dry-run", "--json"]).stdout).removes, ["mix.wav", "mix.mp4", "phrases.json", "captions.srt", "captions.vtt"]);
+});
+
 test("files of the user's or another tool's under the names a run writes are kept, and the run is refused before any work", () => {
   const voice = take("theirs-take.wav");
   // A project folder with the user's own captions and voice.
