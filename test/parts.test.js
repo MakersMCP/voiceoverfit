@@ -172,8 +172,36 @@ test("a script line loses its markup and directions, and keeps identifiers, arit
     "Press <Enter> to save it": "Press <Enter> to save it",
     "_really_ good and *very* **fine**, in `code`": "really good and very fine, in code",
     "[laughs] Okay [2s] then [pause]": "Okay then",
+    "See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) and ![a cat](cat.png \"Cat\") now.": "See Foo and now.",
+    "**Bold with *it* inside** ok": "Bold with *it* inside ok",
   };
   for (const [line, said] of Object.entries(cases)) assert.equal(plainText(line), said, line);
+});
+
+test("a line of marks that never close, in a script, a step note or a caption of an SRT, is read in time that grows with its length, not with its square", () => {
+  const { plainText } = require(path.join(lib, "cues"));
+  const { phrases } = require(path.join(lib, "captions"));
+  const timed = (f) => {
+    const t = process.hrtime.bigint();
+    f();
+    return Number(process.hrtime.bigint() - t) / 1e9;
+  };
+  // 120,000 characters each: read anew from every mark, as such a line was,
+  // each took seconds to minutes.
+  const n = 120000;
+  for (const unit of ["[a ", "![a ", "[a](", "*a ", "**a ", "_a "]) {
+    const line = unit.repeat(n / unit.length);
+    const took = timed(() => plainText(line));
+    assert.ok(took < 2, `${JSON.stringify(unit)}: ${took} s`);
+  }
+  const script = path.join(dir, "marks-script.md");
+  fs.writeFileSync(script, `${"<!--".repeat(n / 4)}\nA line.\n`);
+  assert.ok(timed(() => assert.throws(() => readScript(script), /has no lines to say/)) < 2);
+  const srtFile = path.join(dir, "marks.srt");
+  fs.writeFileSync(srtFile, `1\n00:00:00,000 --> 00:00:05,000\n${"<a ".repeat(n / 3)}\n`);
+  assert.ok(timed(() => readWords(srtFile)) < 2);
+  // A sentence's end is told from the last word before it alone.
+  for (const unit of ["Mr. ", "J. "]) assert.ok(timed(() => phrases(unit.repeat(n / unit.length))) < 2, unit);
 });
 
 test("captions keep < > & and an arrow as text in SRT and WebVTT, and read back so in ffmpeg", () => {

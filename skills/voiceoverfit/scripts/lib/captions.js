@@ -98,8 +98,9 @@ function sentences(text) {
   let from = 0;
   for (const m of text.matchAll(ENDS)) {
     const piece = text.slice(from, m.index);
-    // Mr. Smith, e.g. this, J. R. Tolkien: not the end of a sentence.
-    const word = /([\p{L}.]+)\.["'\u201d\u2019\u00bb)\]]*$/u.exec(piece);
+    // Mr. Smith, e.g. this, J. R. Tolkien: not the end of a sentence. Read
+    // in the piece's last 64 characters, which hold any word that is one.
+    const word = /([\p{L}.]+)\.["'\u201d\u2019\u00bb)\]]*$/u.exec(piece.slice(-64));
     if (word && (ABBREVIATIONS.has(word[1].toLowerCase()) || /^\p{Lu}$/u.test(word[1]))) continue;
     out.push(piece);
     from = m.index + m[0].length;

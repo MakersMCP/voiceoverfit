@@ -284,19 +284,42 @@ const DIRECTION = /^(?:(?:long |short )?pause|beat|breath|breathes|inhales|exhal
 
 // Markdown and markup down to the words that are said and shown: links keep
 // their text, images and directions go, and * and _ mark emphasis only at
-// the edges of words, so my_var_name and 2 * 3 stay as they are.
+// the edges of words, so my_var_name and 2 * 3 stay as they are. A bracket
+// is looked for no further than the next one that opens, a link's address
+// holds one pair of brackets at most (as a Wikipedia address can), and
+// emphasis ends before its mark comes again and within 300 characters, so
+// a line of marks that never close is read in time that grows with its
+// length, not with its square.
+const IMAGE = /!\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)/g;
+const LINK = /\[([^[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g;
 function plainText(line) {
   return line
     .replace(SSML, "\u0000")
     .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
     .replace(/\s*\u0000\s*/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]*)\]/g, (all, inside) => (DIRECTION.test(inside.trim()) || !inside.trim() ? " " : all))
+    .replace(IMAGE, "")
+    .replace(LINK, "$1")
+    .replace(/\[([^[\]]*)\]/g, (all, inside) => (DIRECTION.test(inside.trim()) || !inside.trim() ? " " : all))
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?![\p{L}\p{N}])/gu, "$2")
+    .replace(/(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).){1,300}?)(?<=\S)\1(?![\p{L}\p{N}])/gu, "$2")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// A script's text without its HTML comments, each from <!-- to the first
+// --> after it; one that never closes runs to the end. Read once, however
+// many comments open and never close.
+function uncomment(text) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", at);
+    if (open < 0) return out + text.slice(at);
+    out += text.slice(at, open);
+    const close = text.indexOf("-->", open + 4);
+    if (close < 0) return out;
+    at = close + 3;
+  }
 }
 
 // The script: a file, or the text itself when it holds a line break. One
@@ -317,7 +340,7 @@ function readScript(value) {
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-  text = text.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<!--[\s\S]*?-->/g, "");
+  text = uncomment(text.replace(/^---\n[\s\S]*?\n---\n/, ""));
   const lines = [];
   let fence = false;
   for (const rawLine of text.split("\n")) {

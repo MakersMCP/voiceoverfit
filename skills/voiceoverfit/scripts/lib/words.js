@@ -108,7 +108,7 @@ function subtitles(text) {
     const said = lines
       .slice(timing + 1)
       .join(" ")
-      .replace(/<[^>]+>/g, "")
+      .replace(/<[^<>]+>/g, "")
       .split(/\s+/)
       .filter(Boolean);
     const total = said.reduce((s, w) => s + w.length + 1, 0);
