@@ -224,6 +224,8 @@ async function fitVoice(inputs, options) {
   // Where the voice is found in the video's own sound, which holds more
   // than the voice: left out of the mix there alone.
   let narration = null;
+  // Music or a steady sound under all of that narration, which goes with it.
+  let soundUnder = null;
   const clean = options.clean !== false;
   const skip = options.skip || [];
 
@@ -246,25 +248,34 @@ async function fitVoice(inputs, options) {
     // of speech are found in the video's sound one after another. Left in
     // the mix it would be heard twice, out of step with the lines placed
     // again. It is left out whole when nearly all that is heard in the
-    // video's sound is found in the voice, so nothing else of it is lost.
+    // video's sound is found in the voice.
     // When most of it is, the sound holds more (an intro, music under part
     // of it): it stays, and is left out only from where the voice is first
     // found in it to where it is last found, with a warning that says so. A
     // sound that holds more still stays whole, with a warning, as it does
-    // when only part of the voice comes from it. The video's sound is read
-    // only as far as the picture goes, and the ten seconds a stretch may be
-    // looked for past it.
+    // when only part of the voice comes from it. Music or a steady sound
+    // under all of the narration is in nothing heard apart from the voice,
+    // since the voice's speech is heard over it throughout: it is told by
+    // what the video's sound holds where the voice pauses (see bedUnder),
+    // goes where the narration goes, so the voice is not heard twice, and is
+    // named with its level in a warning. The video's sound is read only as
+    // far as the picture goes, and the ten seconds a stretch may be looked
+    // for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
-      const { envelope, match } = require("./same");
+      const { envelope, match, bedUnder } = require("./same");
       const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10 }), { within: picture });
       const name = path.basename(videoFile);
       const pct = (x) => Math.max(1, Math.round(x * 100));
+      const found = m.covers >= 0.7 && m.from !== null ? bedUnder(m.bed) : null;
+      if (found) soundUnder = { level: r1(found.level), under: Math.round(found.under), steady: found.steady };
+      const beneath = soundUnder ? `${soundUnder.steady ? "a steady sound" : "music or another sound"} under all of the voice` : "";
       if (m.covers >= 0.95) {
         fromVideo = true;
         fromVideoBy = "sound";
+        if (soundUnder) warnings.push(`The voice comes from ${name}'s own sound, which has ${beneath}: where the voice pauses that sound is at about ${Math.round(soundUnder.level)} dBFS, ${soundUnder.under} dB under the voice, ${found.silent ? "while the voice is silent in its own pauses" : `while the voice's own pauses are ${Math.round(found.take)} dB under it`}. That sound is left out of the mix all the same, so the voice is not heard twice, and what is under the voice is lost with it. --video-sound duck keeps that sound, ducked ${options.duck} dB under each line, though the voice in it is then heard twice; --music puts a track under the voice instead.`);
       } else if (m.covers >= 0.7 && m.from !== null) {
         narration = { from: r2(m.from), to: r2(Math.min(picture, m.to)) };
-        warnings.push(`The voice comes from ${name}'s own sound, which holds more than the voice: ${pct(1 - m.covers)} % of what is heard in it is not in the voice. That sound is left out of the mix from ${narration.from.toFixed(2)} s to ${narration.to.toFixed(2)} s, where the voice is found in it, so the voice is not heard twice${m.inside >= 0.02 ? `, and ${pct(m.inside)} % of what is heard in it, which is not in the voice but falls in that stretch, goes with it` : ""}; before and after that it stays, ducked ${options.duck} dB under each line. --video-sound duck keeps all of that sound, and --video-sound drop none of it.`);
+        warnings.push(`The voice comes from ${name}'s own sound, which holds more than the voice: ${pct(1 - m.covers)} % of what is heard in it is not in the voice. That sound is left out of the mix from ${narration.from.toFixed(2)} s to ${narration.to.toFixed(2)} s, where the voice is found in it, so the voice is not heard twice${m.inside >= 0.02 ? `, and ${pct(m.inside)} % of what is heard in it, which is not in the voice but falls in that stretch, goes with it${soundUnder ? `, as does ${beneath} there, ${soundUnder.under} dB under the voice where it pauses` : ""}` : soundUnder ? `, and ${beneath} there, ${soundUnder.under} dB under the voice where it pauses, goes with it` : ""}; before and after that it stays, ducked ${options.duck} dB under each line. --video-sound duck keeps all of that sound, and --video-sound drop none of it.`);
       } else if (m.share >= 0.25 || m.covers >= 0.25) {
         const part = m.share >= 0.95 ? "The voice comes" : `${Math.max(1, Math.round(m.share * 100))} % of the voice's speech comes`;
         warnings.push(`${part} from ${path.basename(videoFile)}'s own sound, which holds more than the voice: ${Math.round((1 - m.covers) * 100)} % of what is heard in it is not in the voice. That sound stays in the mix, ducked ${options.duck} dB under each line, so what the two share is heard twice; --video-sound drop leaves it out.`);
@@ -449,8 +460,12 @@ async function fitVoice(inputs, options) {
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
         await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration });
-        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}) };
-      } else if (videoInfo && videoInfo.audio) videoSoundUsed = { left: true, why: options.videoSound ? "asked" : options.music ? "music" : "voice" };
+        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
+      } else if (videoInfo && videoInfo.audio) {
+        const why = options.videoSound ? "asked" : options.music ? "music" : "voice";
+        // What lay under all of the voice in that sound, left out with it.
+        videoSoundUsed = { left: true, why, ...(why === "voice" && soundUnder ? { beneath: soundUnder } : {}) };
+      }
       // The voice is at the loudness asked for already. The video's own
       // sound under it can bring the mix a little over that, and the mix is
       // then brought down to it; a quiet one would leave the mix under it,

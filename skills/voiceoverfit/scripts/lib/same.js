@@ -14,7 +14,7 @@
 // stretch, at shifts that only grow as pauses were cut.
 
 const { decode } = require("./ffmpeg");
-const { biquad, percentile } = require("./dsp");
+const { biquad, percentile, median } = require("./dsp");
 
 const RATE = 8000;
 const FRAME = 160; // 20 ms at 8 kHz
@@ -166,8 +166,9 @@ function alike(a, b, from, to, lag) {
 // `covers`, the part of the video's own stretches of sound, up to `within`
 // seconds (the picture's end), that those found stretches fall on. `from`
 // and `to` are where in the video's sound (seconds) the first of them
-// starts and the last ends, and `inside` the part of the video's own
-// stretches that falls between those two and is not found. Up to `most`
+// starts and the last ends, `inside` the part of the video's own stretches
+// that falls between those two and is not found, and `bed` what the video's
+// sound holds where the voice pauses (see under). Up to `most`
 // stretches, spread over the take, are looked for, so a long take is quick;
 // then the video's sound between two found stretches that follow each
 // other in that spread counts as found too.
@@ -235,6 +236,7 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
     from: spans.length ? Math.max(0, first) * STEP : null,
     to: spans.length ? Math.min(lb.length, last) * STEP : null,
     inside: spoken ? inside / spoken : 0,
+    bed: run.length ? under(la, all, lb, run, upto) : null,
     stretches: found.length,
     // Found by loudness, and of those, sample by sample too.
     matched: loudAlike.length,
@@ -242,4 +244,72 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
   };
 }
 
-module.exports = { envelope, match, stretches, alike, STEP };
+// What the video's sound holds where the voice found in it pauses, against
+// what the take holds there. The stretches of speech count alike in both,
+// but what lies under all of them does not: music under the whole
+// narration, or a steady sound, is what the video's sound has between the
+// words. The pauses looked at are the take's, between two of its stretches
+// next to a stretch found in the video's sound, on each side of it: that
+// stretch's shift places the pause there, and a pause the take cut short
+// still falls inside the video's. `level` is the middle level (dB, as the
+// envelope's) of the video's sound in those pauses, `spread` how far its
+// middle half spreads (dB): a room's noise holds steady, music rises and
+// falls. `under` is how far `level` is under the video's voice (the loudest
+// tenth of the found stretches there), `take` how far the take's own pauses
+// are under its voice, and `silent` that they are digital silence. Null
+// when the pauses hold under half a second of the video's sound.
+function under(la, all, lb, hits, upto) {
+  const end = Math.min(lb.length, upto);
+  const clip = (i) => Math.max(0, Math.min(end, i));
+  const at = new Map(all.map((w, i) => [w.from, i]));
+  const takeSaid = new Uint8Array(la.length);
+  const takePause = new Uint8Array(la.length);
+  const videoSaid = new Uint8Array(end);
+  const videoPause = new Uint8Array(end);
+  for (const w of hits) {
+    const i = at.get(w.from);
+    takeSaid.fill(1, w.from, w.to);
+    videoSaid.fill(1, clip(w.from + w.lag), clip(w.to + w.lag));
+    if (i > 0) {
+      takePause.fill(1, all[i - 1].to, w.from);
+      videoPause.fill(1, clip(all[i - 1].to + w.lag), clip(w.from + w.lag));
+    }
+    if (i + 1 < all.length) {
+      takePause.fill(1, w.to, all[i + 1].from);
+      videoPause.fill(1, clip(w.to + w.lag), clip(all[i + 1].from + w.lag));
+    }
+  }
+  const pick = (levels, mask) => {
+    const out = [];
+    for (let i = 0; i < mask.length; i++) if (mask[i] && !Number.isNaN(levels[i])) out.push(levels[i]);
+    return out;
+  };
+  const said = pick(la, takeSaid);
+  const quiet = pick(la, takePause);
+  const voice = pick(lb, videoSaid);
+  const between = pick(lb, videoPause);
+  if (between.length < Math.round(0.5 / STEP) || !quiet.length || !said.length || !voice.length) return null;
+  const level = median(between);
+  const hush = median(quiet);
+  return { level, spread: percentile(between, 0.75) - percentile(between, 0.25), under: percentile(voice, 0.9) - level, take: percentile(said, 0.9) - hush, silent: hush <= -100, seconds: between.length * STEP };
+}
+
+// Whether what match() found in the video's sound where the voice pauses
+// (its `bed`) is a sound of its own under all of the voice rather than the
+// room: in those pauses it stands 10 dB or more further over the take's own
+// pauses, against each one's voice, and within 40 dB of the video's voice.
+// Music rises and falls there (its middle half spreads 2.5 dB or more). A
+// steady sound counts only when it stands 30 dB or more over the take's
+// pauses, which is more than voiceoverfit clean takes a room down (24 dB at
+// most), and within 30 dB of the voice. { level, under, take, silent,
+// steady } or null.
+function bedUnder(bed) {
+  if (!bed) return null;
+  const over = bed.take - bed.under;
+  const steady = bed.spread < 2.5;
+  if (over < 10 || bed.under > 40) return null;
+  if (steady && (over < 30 || bed.under > 30)) return null;
+  return { level: bed.level, under: bed.under, take: bed.take, silent: bed.silent, steady };
+}
+
+module.exports = { envelope, match, bedUnder, stretches, alike, STEP };

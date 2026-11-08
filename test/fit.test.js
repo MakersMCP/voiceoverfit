@@ -898,6 +898,58 @@ test("a video whose own sound is a jingle and then the narration the voice comes
   for (const [a, b] of gaps) assert.ok(rms(m, a, b) < -60, `${rms(m, a, b)} dB between ${a} and ${b}`);
 });
 
+test("a video whose own sound is the narration with music under all of it is warned of when the narration is the voice, and a noisy room the voice was cleaned of is not", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 3.2], [4, 7.1], [8, 9.5], [10.6, 13.9], [15, 16.2], [17, 19.4]];
+  const narration = synth.voice(20, spans, { seed: 21 });
+  synth.addNoise(narration, { level: 0.001 });
+  const voice = path.join(dir, "bed-narration.wav");
+  synth.wav(voice, [narration]);
+  // Chords that change every second and swell, 20 dB under the narration's
+  // peaks, from its first moment to its last.
+  const chords = [[262, 330, 392], [220, 262, 330], [175, 220, 262], [196, 247, 294]];
+  const sound = Float32Array.from(narration);
+  for (let i = 0; i < sound.length; i++) {
+    const t = i / 48000;
+    const swell = 0.7 + 0.3 * Math.sin(Math.PI * t);
+    sound[i] += (0.1 * swell * chords[Math.floor(t) % 4].reduce((s, f) => s + Math.sin(2 * Math.PI * f * t), 0)) / 3;
+  }
+  const soundFile = path.join(dir, "bed-sound.wav");
+  synth.wav(soundFile, [sound]);
+  const film = path.join(dir, "bed.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", soundFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", film]);
+  const cues = "0,4,8,10.6,15,17";
+  const out = path.join(dir, "fit-bed");
+  const r = run([voice, "--cues", cues, "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  // The narration is found in nearly all of it: the sound is left out, so
+  // the voice is not heard twice, and the music under it is named.
+  assert.equal(c.source.fromVideoBy, "sound");
+  assert.equal(c.videoSound.left, true);
+  assert.equal(c.videoSound.beneath.steady, false);
+  assert.ok(c.videoSound.beneath.under >= 8 && c.videoSound.beneath.under <= 16, JSON.stringify(c.videoSound));
+  assert.match(c.warnings.join(" "), /The voice comes from bed\.mp4's own sound, which has music or another sound under all of the voice: where the voice pauses that sound is at about -\d+ dBFS, \d+ dB under the voice, while the voice's own pauses are \d+ dB under it\. That sound is left out of the mix all the same, so the voice is not heard twice, and what is under the voice is lost with it\. --video-sound duck keeps that sound, ducked 10 dB under each line, though the voice in it is then heard twice; --music puts a track under the voice instead\./);
+  assert.match(r.stdout, /Warning  The voice comes from bed\.mp4's own sound, which has music or another sound under all of the voice/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The music or other sound under all of the voice in that sound went with it, as a warning below says/);
+  // A narration in a noisy room, cleaned of it by voiceoverfit clean: the
+  // room left in the video's sound is no music, and is not warned of.
+  const noisy = Float32Array.from(synth.voice(20, spans, { seed: 21 }));
+  synth.addNoise(noisy, { level: 0.01 });
+  const noisyFile = path.join(dir, "room-sound.wav");
+  synth.wav(noisyFile, [noisy]);
+  const roomFilm = path.join(dir, "room.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", noisyFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", roomFilm]);
+  const cleaned = path.join(dir, "room-clean");
+  assert.equal(run(["clean", noisyFile, "--out", cleaned]).status, 0);
+  assert.ok(read(path.join(cleaned, "clean.json")).denoise.roomDown >= 15, "the room was taken down");
+  const quiet = run([path.join(cleaned, "voice.wav"), "--cues", cues, "--video", roomFilm, "--out", path.join(dir, "fit-room")]);
+  assert.equal(quiet.status, 0, quiet.stderr);
+  const q = read(path.join(dir, "fit-room", "cues.json"));
+  assert.deepEqual(q.videoSound, { left: true, why: "voice" });
+  assert.deepEqual(q.warnings, []);
+});
+
 test("a short take of another voice over a video of speech keeps that video's sound, however alike their loudness rises and falls", async () => {
   const synth = require("./synth");
   const { envelope, match } = require("../skills/voiceoverfit/scripts/lib/same");

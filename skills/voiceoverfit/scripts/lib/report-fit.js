@@ -80,7 +80,7 @@ function fitMarkdown(c) {
     if (c.videoSound && c.videoSound.left) {
       const why = {
         music: "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it).",
-        voice: `The video's own sound was left out, since the voice is ${c.source.videoFile}'s own sound${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}, placed again line by line (--video-sound duck keeps it under the lines as well).`,
+        voice: `The video's own sound was left out, since the voice is ${c.source.videoFile}'s own sound${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}, placed again line by line${c.videoSound.beneath ? `. ${c.videoSound.beneath.steady ? "The steady sound" : "The music or other sound"} under all of the voice in that sound went with it, as a warning below says; --video-sound duck keeps all of it under the lines.` : " (--video-sound duck keeps it under the lines as well)."}`,
       }[c.videoSound.why];
       intro.push(why || "The video's own sound was left out (--video-sound drop).");
     }
