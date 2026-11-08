@@ -1107,8 +1107,9 @@ test("a video whose own sound is the narration with music under all of it is war
   const voice = path.join(dir, "bed-narration.wav");
   synth.wav(voice, [narration]);
   // Chords that change every second and swell, 20 dB under the narration's
-  // peaks, from its first moment to its last.
-  const chords = [[262, 330, 392], [220, 262, 330], [175, 220, 262], [196, 247, 294]];
+  // peaks, from its first moment to its last, all above the 200 Hz the
+  // video's sound and the take are held against each other over.
+  const chords = [[523, 659, 784], [440, 523, 659], [349, 440, 523], [392, 494, 587]];
   const sound = Float32Array.from(narration);
   for (let i = 0; i < sound.length; i++) {
     const t = i / 48000;
@@ -1178,6 +1179,99 @@ test("a narration with short words between its stretches, as real speech has, cl
     assert.deepEqual(f.videoSound, { left: true, why: "voice" }, room);
     assert.doesNotMatch(r.stdout, /under all of the voice/, room);
   }
+});
+
+test("a narration cleaned of mains hum or of rumble by voiceoverfit clean, as a video or as the sound taken out of it, and placed back on its video, is that video's own sound, with nothing under it to warn of", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 3.2], [3.45, 3.8], [4.05, 7.1], [7.35, 7.7], [8, 9.5], [9.75, 10.15], [10.6, 13.9], [14.15, 14.55], [15, 16.2], [16.45, 16.8], [17.1, 19.4]];
+  const cases = [
+    // Mains hum at -35 dBFS, most of it in its lines under 200 Hz, which
+    // clean notches out by as much as the 30 dB a steady sound under the
+    // voice has to stand over the take's pauses.
+    ["hum", (x) => synth.addHum(x, { level: 0.02, lines: [1, 2, 3, 5, 7] })],
+    // A buzz whose lines run evenly up to 950 Hz, most of them over 200 Hz.
+    [
+      "buzz",
+      (x) => {
+        for (let i = 0; i < x.length; i++) {
+          let v = 0;
+          for (let k = 1; k <= 19; k++) v += Math.sin((2 * Math.PI * 50 * k * i) / 48000 + k);
+          x[i] += 0.0045 * v;
+        }
+      },
+    ],
+    // Brown noise under 50 Hz at -24 dBFS, as a desk or a road gives, louder
+    // than the speech under 200 Hz.
+    [
+      "rumble",
+      (x) => {
+        const rnd = synth.random(9);
+        const r = new Float32Array(x.length);
+        let y = 0;
+        let p = 0;
+        let q = 0;
+        const a = Math.exp((-2 * Math.PI * 50) / 48000);
+        for (let i = 0; i < r.length; i++) {
+          y = 0.999 * y + (rnd() * 2 - 1);
+          p = (1 - a) * y + a * p;
+          q = (1 - a) * p + a * q;
+          r[i] = q;
+        }
+        let e = 0;
+        for (const v of r) e += v * v;
+        const g = 10 ** (-24 / 20) / Math.sqrt(e / r.length);
+        for (let i = 0; i < x.length; i++) x[i] += g * r[i];
+      },
+    ],
+  ];
+  for (const [name, add] of cases) {
+    const recorded = synth.voice(20, spans, { seed: 21 });
+    synth.addNoise(recorded, { level: 0.0004 });
+    add(recorded);
+    const soundFile = path.join(dir, `under-${name}.wav`);
+    synth.wav(soundFile, [recorded]);
+    const film = path.join(dir, `under-${name}.mp4`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", soundFile, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", film]);
+    const extracted = path.join(dir, `under-${name}-sound.wav`);
+    ffmpeg(["-i", film, "-vn", extracted]);
+    for (const [how, input] of [["video", film], ["sound", extracted]]) {
+      const cleaned = path.join(dir, `under-${name}-${how}-clean`);
+      const c = run(["clean", input, "--out", cleaned]);
+      assert.equal(c.status, 0, c.stderr);
+      if (name !== "rumble") assert.ok(read(path.join(cleaned, "clean.json")).hum.notched.length >= 5, `${name}: the hum was notched out`);
+      const out = path.join(dir, `fit-under-${name}-${how}`);
+      const r = run([path.join(cleaned, "voice.wav"), "--cues", "0", "--video", film, "--out", out]);
+      assert.equal(r.status, 0, r.stderr);
+      const f = read(path.join(out, "cues.json"));
+      assert.deepEqual(f.videoSound, { left: true, why: "voice" }, `${name}, cleaned as a ${how}: ${f.warnings.join(" ")}`);
+      assert.equal(f.source.fromVideoBy, "sound", `${name}, cleaned as a ${how}`);
+      assert.deepEqual(f.warnings, [], `${name}, cleaned as a ${how}`);
+    }
+  }
+});
+
+test("the take's short words between two of its stretches are found in the video's sound with them, where the soft moments around them that a denoiser took down in the take hold the video's as one stretch", async () => {
+  const synth = require("./synth");
+  const { envelope, match } = require("../skills/voiceoverfit/scripts/lib/same");
+  // Short words 0.12 s from the stretches on either side, too short to be
+  // stretches of their own.
+  const spans = [[0.5, 3.0], [3.12, 3.5], [3.62, 4.0], [4.12, 6.8], [8.0, 10.5], [10.62, 10.98], [11.1, 14.0]];
+  const said = synth.voice(15, spans, { seed: 61 });
+  synth.addNoise(said, { level: 0.0003 });
+  // The video's sound has the soft moments between them, 15 dB under the
+  // voice, where the take is quiet.
+  const heard = Float32Array.from(said);
+  const rnd = synth.random(62);
+  for (const [a, b] of [[3.0, 3.12], [3.5, 3.62], [4.0, 4.12], [10.5, 10.62], [10.98, 11.1]]) {
+    for (let i = Math.round(a * 48000); i < Math.round(b * 48000); i++) heard[i] += 0.05 * (rnd() * 2 - 1);
+  }
+  const take = path.join(dir, "parted-take.wav");
+  synth.wav(take, [said]);
+  const sound = path.join(dir, "parted-sound.wav");
+  synth.wav(sound, [heard]);
+  const m = match(await envelope(take), await envelope(sound), { within: 15 });
+  assert.equal(m.share, 1, JSON.stringify(m));
+  assert.ok(m.covers >= 0.95, JSON.stringify(m));
 });
 
 test("a short take of another voice over a video of speech keeps that video's sound, however alike their loudness rises and falls", async () => {

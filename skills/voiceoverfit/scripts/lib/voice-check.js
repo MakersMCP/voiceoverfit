@@ -141,9 +141,10 @@ function cleanSettings(s) {
 // that cleaning did: clean (its clean.json is next to the track), or a fit
 // (its cues.json), else what the mark on the file says, which says no more.
 // `skipped` are the steps --skip left out, `denoised` and `roomDown` (dB)
-// what its noise reduction did. A fit given --no-clean cleaned nothing, and
-// a fit's mix with music or the video's sound under the voice is the fit's
-// to make again: neither is here.
+// what its noise reduction did, `notched` whether clean notched out a hum
+// (null when that is not known). A fit given --no-clean cleaned nothing,
+// and a fit's mix with music or the video's sound under the voice is the
+// fit's to make again: neither is here.
 function madeBy(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -157,7 +158,8 @@ function madeBy(file, info = null) {
   const c = read("clean.json");
   if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name)) {
     const down = c.denoise && Number(c.denoise.roomDown);
-    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, settings: cleanSettings(c.settings) };
+    const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -171,7 +173,7 @@ function madeBy(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m && !/ the voice over /.test(info.comment)) {
     const of = /^voiceoverfit clean: the sound of (.+), on its timeline$/.exec(info.comment);
-    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: [], denoised: null, roomDown: null };
+    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: [], denoised: null, roomDown: null, notched: null };
   }
   return null;
 }
@@ -585,4 +587,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitAbove, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, checkDir, cleanedFrom, shellArg, RULES, NAMES };

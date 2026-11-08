@@ -1,8 +1,8 @@
 "use strict";
 
 // Whether a take is a video's own sound: taken out of the video, or cleaned
-// from it, its pauses cut or not. Each is read at 8 kHz, as its level every
-// 20 ms and as the sound itself above 200 Hz. The take is cut into its
+// from it, its pauses cut or not. Each is read at 8 kHz, as the sound above
+// 200 Hz and its level every 20 ms. The take is cut into its
 // stretches of speech, at every pause of a tenth of a second or more, which
 // is where clean cuts a pause; each stretch is looked for in the video's
 // sound by its loudness over time, at any shift from ten seconds before it
@@ -24,12 +24,14 @@ const STEP = FRAME / RATE;
 const NEAR = Math.round(0.03 * RATE);
 const HELD = RATE;
 
-// The level every 20 ms in dB, floored at the quietest tenth, so a room
-// cleaned of its noise and the same room as recorded compare alike, and the
-// sound above 200 Hz (out of the hum and the rumble) as 16-bit samples.
-// `timeline` reads a video's sound on its timeline (see decode); `until`
-// (seconds) stops reading there; `seconds`, how long the sound is about,
-// sizes the samples' array.
+// The sound above 200 Hz, as 16-bit samples, and its level every 20 ms in
+// dB, floored at the quietest tenth, so a room cleaned of its noise and the
+// same room as recorded compare alike. Above 200 Hz the rumble under 80 Hz
+// that clean cuts and the lowest lines of a hum it notches out are out of
+// both, so a take cleaned of them and the video's sound that still holds
+// them compare alike too. `timeline` reads a video's sound on its timeline
+// (see decode); `until` (seconds) stops reading there; `seconds`, how long
+// the sound is about, sizes the samples' array.
 async function envelope(file, { timeline = false, until = null, seconds = null } = {}) {
   const levels = [];
   let wave = new Int16Array(Math.max(RATE, Math.ceil((until || seconds || 60) * RATE) + RATE));
@@ -49,13 +51,13 @@ async function envelope(file, { timeline = false, until = null, seconds = null }
         wave = more;
       }
       for (let i = 0; i < x.length; i++) {
-        const v = x[i];
+        const v = hp[1](hp[0](x[i]));
         e += v * v;
         if (++k === FRAME) {
           levels.push(10 * Math.log10(e / FRAME + 1e-12));
           e = k = 0;
         }
-        const h = Math.round(hp[1](hp[0](v)) * 32767);
+        const h = Math.round(v * 32767);
         wave[n++] = h > 32767 ? 32767 : h < -32768 ? -32768 : h;
       }
     },
@@ -68,17 +70,25 @@ async function envelope(file, { timeline = false, until = null, seconds = null }
   return { levels: out, wave: wave.subarray(0, n) };
 }
 
-// The stretches of speech in an envelope, as [from, to) frames, split at
-// every pause of 0.1 s or more and kept when 0.6 s or longer, with 0.06 s
-// of the pause on either side, where the voice comes in and goes: a frame
-// speaks above the louder of 8 dB over the room and 30 dB under the voice,
-// as in scan.js.
-function stretches(a) {
+// The level a frame of an envelope speaks above: the louder of 8 dB over
+// the room and 30 dB under the voice, as in scan.js.
+function speaks(a) {
   const room = percentile(a, 0.05);
   const loud = [];
   for (const v of a) if (v > room + 10) loud.push(v);
   const voice = loud.length >= 5 ? percentile(loud, 0.9) : room;
-  const threshold = Math.max(room + 8, voice - 30);
+  return Math.max(room + 8, voice - 30);
+}
+
+// How much of a pause a stretch takes in on either side, where the voice
+// comes in and goes.
+const EDGE = Math.round(0.06 / STEP);
+
+// The stretches of speech in an envelope, as [from, to) frames, split at
+// every pause of 0.1 s or more and kept when 0.6 s or longer, with EDGE of
+// the pause on either side (see speaks).
+function stretches(a) {
+  const threshold = speaks(a);
   const gap = Math.round(0.1 / STEP);
   const shortest = Math.round(0.6 / STEP);
   const out = [];
@@ -91,8 +101,7 @@ function stretches(a) {
       quiet = 0;
     } else if (start >= 0 && (++quiet >= gap || i === a.length)) {
       const end = i - quiet + 1;
-      const edge = Math.round(0.06 / STEP);
-      if (end - start >= shortest) out.push({ from: Math.max(0, start - edge), to: Math.min(a.length, end + edge) });
+      if (end - start >= shortest) out.push({ from: Math.max(0, start - EDGE), to: Math.min(a.length, end + EDGE) });
       start = -1;
       quiet = 0;
     }
@@ -209,6 +218,25 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
   // Where the run falls in the video's sound, in frames.
   const spans = run.map((w) => [w.from + w.lag, w.to + w.lag]);
   if (every > 1) for (let i = 1; i < run.length; i++) if (run[i].k === run[i - 1].k + 1) spans.push([run[i - 1].to + run[i - 1].lag, run[i].from + run[i].lag]);
+  // The take's own speech in the pause between two of its stretches that
+  // follow each other, both found, is found too: a word too short to be a
+  // stretch, or the end of one that a denoiser parted from the next at a
+  // soft moment, where the video's sound holds the two as one stretch. It
+  // lies at the shift of the nearer of the two, with EDGE on either side.
+  const said = speaks(la);
+  for (let i = 1; every === 1 && i < run.length; i++) {
+    const p = run[i - 1];
+    const q = run[i];
+    if (q.k !== p.k + 1) continue;
+    for (let f = p.to; f < q.from; f++) {
+      if (!(la[f] > said)) continue;
+      let g = f;
+      while (g + 1 < q.from && la[g + 1] > said) g++;
+      const lag = (f + g) / 2 - p.to <= q.from - (f + g) / 2 ? p.lag : q.lag;
+      spans.push([f + lag - EDGE, g + 1 + lag + EDGE]);
+      f = g;
+    }
+  }
   const upto = Math.min(lb.length, Math.round(within / STEP));
   const own = stretches(lb)
     .filter((w) => w.from < upto)
@@ -318,13 +346,17 @@ function under(la, all, lb, hits, upto) {
 // room's noise, white, pink or brown, under 2.5). A steady sound counts
 // only when it stands 30 dB or more over the take's pauses, which is more
 // than voiceoverfit clean takes a room down (24 dB at most), and within 30
-// dB of the voice. { level, under, take, silent, steady } or null.
-function bedUnder(bed) {
+// dB of the voice; and never for a take voiceoverfit clean made (`cleaned`)
+// that took a room down or notched out a hum, which its notches take down
+// by more than that: the steady sound the video's sound holds there and the
+// take does not is what that clean took out. { level, under, take, silent,
+// steady } or null.
+function bedUnder(bed, { cleaned = false } = {}) {
   if (!bed) return null;
   const over = bed.take - bed.under;
   const steady = bed.spread < 3.5;
   if (over < 10 || bed.under > 40) return null;
-  if (steady && (over < 30 || bed.under > 30)) return null;
+  if (steady && (cleaned || over < 30 || bed.under > 30)) return null;
   return { level: bed.level, under: bed.under, take: bed.take, silent: bed.silent, steady };
 }
 

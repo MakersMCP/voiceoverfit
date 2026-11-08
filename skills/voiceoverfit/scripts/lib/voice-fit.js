@@ -22,6 +22,7 @@ const { Raw } = require("./raw");
 const { speech, hum, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
+const { madeBy } = require("./voice-check");
 const { slug, claim, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -266,7 +267,12 @@ async function fitVoice(inputs, options) {
       const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10 }), { within: picture });
       const name = path.basename(videoFile);
       const pct = (x) => Math.max(1, Math.round(x * 100));
-      const found = m.covers >= 0.7 && m.from !== null ? bedUnder(m.bed) : null;
+      // A take voiceoverfit clean made (its clean.json next to it, or the
+      // mark it wrote on it), unless that clean took no room down and
+      // notched no hum out: a steady sound under the voice is what it took out.
+      const made = madeBy(files[0], infos[0]);
+      const cleaned = Boolean(made && made.by === "clean" && (made.denoised !== false || made.notched !== false));
+      const found = m.covers >= 0.7 && m.from !== null ? bedUnder(m.bed, { cleaned }) : null;
       if (found) soundUnder = { level: r1(found.level), under: Math.round(found.under), steady: found.steady };
       const beneath = soundUnder ? `${soundUnder.steady ? "a steady sound" : "music or another sound"} under all of the voice` : "";
       if (m.covers >= 0.95) {
