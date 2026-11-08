@@ -13,7 +13,7 @@ const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
 const { analyse, STEPS } = require("./clean");
-const { slug, claim, stage, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, times } = require("./report");
 const version = require("./version");
@@ -289,7 +289,7 @@ async function checkVoice(input, options = {}) {
   let replacesCheckOf = null;
   try {
     const earlier = JSON.parse(fs.readFileSync(path.join(dir, "check.json"), "utf8"));
-    if (earlier && earlier.voiceoverfit && earlier.kind === "check" && earlier.file !== name) replacesCheckOf = earlier.file;
+    if (earlier && earlier.voiceoverfit && earlier.kind === "check" && earlier.file !== name) replacesCheckOf = plainOf(earlier.file) || "another file";
   } catch {
     // No earlier check there.
   }

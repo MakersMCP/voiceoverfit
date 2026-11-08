@@ -262,7 +262,7 @@ function parse(argv) {
   return options;
 }
 
-const { sec } = require("./lib/report");
+const { sec, terminal } = require("./lib/report");
 
 // A name like https://example.com/take.wav. voiceoverfit reads files, each
 // by its path, so an address that is no file is refused before any work,
@@ -530,26 +530,26 @@ async function main() {
   try {
     options = parse(process.argv.slice(2));
   } catch (err) {
-    process.stderr.write(`voiceoverfit: ${err.message}\n\n${USAGE}\n`);
+    process.stderr.write(`voiceoverfit: ${terminal(err.message)}\n\n${USAGE}\n`);
     process.exit(2);
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
-  const log = options.json ? () => {} : (line) => process.stderr.write(`${line}\n`);
+  const log = options.json ? () => {} : (line) => process.stderr.write(`${terminal(line)}\n`);
   // A signal from here on stops the programs the run starts, and says so.
   require("./lib/out").hook({ json: options.json });
   try {
     addresses(options);
     if (options.dryRun) {
       const d = await dryRun(options);
-      process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : dryRunText(d) + "\n");
+      process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : terminal(dryRunText(d)) + "\n");
       return;
     }
     if (options.command === "check") {
       const { checkVoice } = require("./lib/voice-check");
       const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : checkSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
+      process.stdout.write(options.json ? asJson(r) : terminal(checkSummary({ dir: rel, result: r.result, folder: r.folder })) + "\n");
       if (!r.pass) process.exitCode = 1;
       return;
     }
@@ -557,7 +557,7 @@ async function main() {
       const { cleanVoice } = require("./lib/voice-clean");
       const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : cleanSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
+      process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder })) + "\n");
       return;
     }
     const { fitVoice } = require("./lib/voice-fit");
@@ -583,11 +583,11 @@ async function main() {
       log,
     });
     const rel = path.relative(process.cwd(), r.dir) || ".";
-    process.stdout.write(options.json ? asJson(r) : fitSummary({ dir: rel, result: r.result, folder: r.folder }) + "\n");
+    process.stdout.write(options.json ? asJson(r) : terminal(fitSummary({ dir: rel, result: r.result, folder: r.folder })) + "\n");
   } catch (err) {
     const code = err.exitCode === 2 ? 2 : 1;
     if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`voiceoverfit: ${err.message}\n`);
+    process.stderr.write(`voiceoverfit: ${terminal(err.message)}\n`);
     process.exit(code);
   }
 }

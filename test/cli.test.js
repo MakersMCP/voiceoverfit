@@ -224,6 +224,29 @@ test("an address given for a file is refused before any work, in the dry run too
   }
 });
 
+test("a name an earlier run's report holds goes to the terminal only as a plain name, and no control character reaches it: an escape in a shared folder's cues.json sets no title and erases no line", () => {
+  const voice = take("escape-take.wav");
+  const other = take("escape-other.wav", { seed: 23 });
+  const shared = path.join(dir, "escape-shared");
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--length", "12", "--out", shared]).status, 0);
+  const cues = read(path.join(shared, "cues.json"));
+  cues.source.voice = ["\u001b]0;TITLE SET BY cues.json\u0007\u001b[2K\u001b[1Gintro.wav"];
+  fs.writeFileSync(path.join(shared, "cues.json"), JSON.stringify(cues));
+  const dry = run([other, "--cues", "0,3,6,9", "--length", "12", "--out", shared, "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /note {6}It replaces the fit in .*escape-shared, of another take on the cues given\./);
+  const r = run([other, "--cues", "0,3,6,9", "--length", "12", "--out", shared]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Replaced the fit of another take on the cues given, which was in /);
+  for (const said of [dry.stdout, dry.stderr, r.stdout, r.stderr]) assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  // An error that names what an input says shows its control characters as ?.
+  const odd = path.join(dir, "escape-\u001b[2Kname.wav");
+  const missing = run([odd, "--cues", "0,3"]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /Cannot read .*escape-\?\[2Kname\.wav: no such file/);
+  assert.doesNotMatch(missing.stderr, /\u001b/);
+});
+
 test("a file that is not sound, a video with no sound and a missing file get a clear error", () => {
   const text = path.join(dir, "notes.txt");
   fs.writeFileSync(text, "not a recording\n");

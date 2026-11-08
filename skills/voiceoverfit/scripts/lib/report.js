@@ -27,6 +27,11 @@ const prose = (text) =>
   String(text)
     .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
     .replace(/[\\`]/g, "\\$&");
+// Text for a terminal: a control character in it, as a name an earlier
+// run's report holds can carry one, would set the terminal's title, write
+// to its clipboard or erase a line there, so each stands as ? instead. The
+// line breaks of the text's own stay.
+const terminal = (text) => String(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/g, "?");
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 // Up to `most` times as shown, each once: two clips in the same hundredth
 // of a second read as one time.
@@ -133,4 +138,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, list, times, LIMITS, clippingLine, streamsLine, cleanMarkdown };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, clippingLine, streamsLine, cleanMarkdown };

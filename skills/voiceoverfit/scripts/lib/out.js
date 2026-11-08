@@ -343,7 +343,9 @@ function jobOf(parts, dir) {
 // report gives them. A run of the other kind there (a clean where a fit
 // writes, or a fit where a clean writes) is always another job's. One of a
 // name this run's has, of another file, is named as another of that name;
-// a report from before voiceoverfit wrote its job is told by its names.
+// a report from before voiceoverfit wrote its job is told by its names. Of
+// that report only a plain name (see plainName) is said; another is
+// another take, other cues or another recording.
 function earlierRun(dir, { kind, job, names }) {
   const differs = (was, key, name) => (was.job && was.job[key] ? was.job[key] !== job[key] : JSON.stringify(name) !== JSON.stringify(names[key]));
   const fit = readJson(path.join(dir, "cues.json"));
@@ -352,19 +354,29 @@ function earlierRun(dir, { kind, job, names }) {
     const voice = differs(was, "voice", was.voice);
     const cues = differs(was, "cues", was.cues);
     if (kind === "fit" && !voice && !cues) return null;
-    const called = Array.isArray(was.voice) ? (was.voice.length === 1 ? was.voice[0] : `${was.voice.length} line files`) : `${was.voice}/`;
+    const plainVoice = Array.isArray(was.voice) ? was.voice.length > 0 && was.voice.every((v) => plainName(v) !== null) : plainName(was.voice) !== null;
+    const called = !plainVoice ? null : Array.isArray(was.voice) ? (was.voice.length === 1 ? was.voice[0] : `${was.voice.length} line files`) : `${was.voice}/`;
     const twin = (key, name) => kind === "fit" && JSON.stringify(name) === JSON.stringify(names[key]);
-    const of = voice && twin("voice", was.voice) ? `another ${called}` : called;
-    const on = was.cues === "--cues" ? (cues && twin("cues", was.cues) ? "other cues given" : "the cues given") : cues && twin("cues", was.cues) ? `another ${was.cues}` : was.cues;
+    const of = called === null ? "another take" : voice && twin("voice", was.voice) ? `another ${called}` : called;
+    const on = was.cues === "--cues" ? (cues && twin("cues", was.cues) ? "other cues given" : "the cues given") : plainName(was.cues) === null ? "other cues" : cues && twin("cues", was.cues) ? `another ${was.cues}` : was.cues;
     return { fit: `${of} on ${on}` };
   }
   const clean = readJson(path.join(dir, "clean.json"));
   if (clean && clean.voiceoverfit && clean.kind === "clean" && typeof clean.input === "string") {
     const other = differs(clean, "input", clean.input);
     if (kind === "clean" && !other) return null;
+    if (plainName(clean.input) === null) return { clean: "another recording" };
     return { clean: kind === "clean" && clean.input === names.input ? `another ${clean.input}` : clean.input };
   }
   return null;
+}
+
+// A plain name of a file, as a run writes one in its report, else null: no
+// folder, no control character, and a length a disk takes. A report may
+// come from anyone, with a shared or downloaded project, and its names go
+// to the terminal.
+function plainName(name) {
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
 }
 
 // What a run found in its folder (see finish), with the earlier run of
@@ -458,7 +470,7 @@ function hook({ json = false } = {}) {
     for (const s of [...live]) s.abort();
     for (const message of dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : ["stopped"]) {
       if (json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
-      say(2, `voiceoverfit: ${message}\n`);
+      say(2, `voiceoverfit: ${require("./report").terminal(message)}\n`);
     }
     process.exit(code);
   };
@@ -717,4 +729,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, removes, stage, hook, sweep, jobOf, earlierRun, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
