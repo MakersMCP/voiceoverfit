@@ -113,15 +113,21 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const relaxed = total + spaces > slotEnd - earliest;
     let at = relaxed ? Math.max(cue, prevEnd + SPACE) : earliest;
     const room = hardEnd - at - spaces;
+    // Lines that share a moment too short for them each have a share of its
+    // room by their length, one after the other: where the next one's share
+    // starts. A line that runs past the end of its share pushes the next.
+    const parted = relaxed && group.length > 1;
+    let shareAt = at;
     for (let j = 0; j < group.length; j++) {
       const line = group[j];
+      const share = relaxed ? Math.max(0.05, (room * lengths[j]) / total) : Infinity;
       let fitted = { tightened: 0, speed: 1, cuts: [], audio: line.audio, m: measured[j], length: lengths[j] };
-      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, Math.max(0.05, (room * lengths[j]) / total));
+      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, share);
       const start = at;
       const finish = start + fitted.length;
-      const share = relaxed ? Math.max(0.05, (room * lengths[j]) / total) : Infinity;
-      const own = group.length > 1 ? Math.min(hardEnd, start + share) : hardEnd;
-      const over = Math.max(0, finish - (j === group.length - 1 ? hardEnd : own + 0.005));
+      const last = j === group.length - 1;
+      const own = parted && !last ? Math.min(hardEnd, shareAt + share) : hardEnd;
+      const over = Math.max(0, finish - (last ? hardEnd : own + 0.005));
       const status = over > 0.005 ? "over" : fitted.speed > 1.0005 ? "faster" : fitted.tightened > 0.005 ? "tightened" : "fits";
       out.push({
         ...line,
@@ -130,18 +136,25 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
         start,
         end: finish,
         slot: { start: cue + lead, end: next === null ? null : slotEnd },
-        pushed: start > cue + lead + 0.005 && j === 0 && prevEnd + SPACE > cue + lead ? start - (cue + lead) : 0,
+        // How late it starts: the first line of a moment after its cue's
+        // lead, pushed by the line before; a later one after its share's
+        // start, pushed by the line before it in that moment.
+        pushed: j === 0 ? (start > cue + lead + 0.005 && prevEnd + SPACE > cue + lead ? start - (cue + lead) : 0) : parted && start > shareAt + 0.005 ? start - shareAt : 0,
         shared: group.length > 1,
+        // The room it was given: its share of the moment, or the time from
+        // its start to where it has to end.
+        share: parted ? share : null,
         tightened: fitted.tightened,
         cuts: fitted.cuts,
         speed: fitted.speed,
         fit: status,
         over,
-        room: (j === group.length - 1 ? hardEnd : own) - start,
+        room: parted ? share : (last ? hardEnd : own) - start,
         pauses: fitted.m.pauses,
       });
       at = finish + SPACE;
       prevEnd = finish;
+      shareAt = (parted ? Math.min(hardEnd, shareAt + share) : finish) + SPACE;
     }
   }
   return out;

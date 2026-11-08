@@ -660,6 +660,24 @@ test("a line pushed to start after the end of the timeline is not heard, and cue
   assert.doesNotMatch(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /Fourteen/);
 });
 
+test("of two lines that share a moment too short for them, each has its share of it by its length, and the second, pushed by the first, starts late after it", () => {
+  const file = take("share-take.wav", { seconds: 9, spans: [[0.5, 3.0], [3.7, 6.0], [6.8, 8.5]] });
+  const out = path.join(dir, "fit-share");
+  const r = run([file, "--cues", "0,0.05,2.5", "--script", "One two three four five six.\nSeven eight nine ten eleven.\nTwelve thirteen fourteen.", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const said = c.warnings.join(" ");
+  const first = /Line 1 needs \d+(\.\d+)? s and has (\d+(\.\d+)?) s, its share of the time before cue 3 that it shares with line 2/.exec(said);
+  const second = /Line 2 starts (\d+(\.\d+)?) s late, after line 1, which runs over, and runs \d+(\.\d+)? s over\. Started where its share begins, it would need \d+(\.\d+)? s and have (\d+(\.\d+)?) s, its share of the time before cue 3 that it shares with line 1, even 10 % faster: \d+(\.\d+)? s too little\. Shorten lines 1 and 2, or give their cue more time\./.exec(said);
+  assert.ok(first && second, said);
+  // The two shares and the space between the lines fill the moment, from
+  // the first cue to 0.1 s before the next.
+  assert.ok(Math.abs(Number(first[2]) + 0.15 + Number(second[5]) - 2.4) < 0.03, `${first[2]} and ${second[5]}`);
+  assert.ok(Number(second[5]) > 0.5, second[5]);
+  assert.ok(Math.abs(c.lines[1].pushed - Number(second[1])) < 0.006, JSON.stringify(c.lines[1]));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| 2 \| 2 at 0\.05 s \| .* starts \d+\.\d+ s late, after the line before \|/);
+});
+
 test("a take split by an SRT says when a line starts inside a caption, where the word times are estimated", () => {
   const file = take("srt-split.wav", { seconds: 6, spans: [[0.5, 4.5]], seed: 5 });
   const one = path.join(dir, "srt-one.srt");

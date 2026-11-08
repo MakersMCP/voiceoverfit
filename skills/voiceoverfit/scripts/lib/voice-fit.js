@@ -532,6 +532,13 @@ async function fitVoice(inputs, options) {
       // A line the one before pushed past its cue: how late it starts, and
       // how far it runs over by itself, from its own cue, apart from that.
       const prev = placed[placed.indexOf(l) - 1];
+      // One that shares its moment with the line before, pushed past where
+      // its share of it starts: what it runs over in its share, apart from that.
+      if (l.pushed > 0.005 && prev && l.share !== null && Math.abs(prev.time - l.time) < 0.1) {
+        const own = l.over - l.pushed;
+        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started where its share begins, it would need ${r2(l.end - l.start)} s and have ${r2(l.share)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${prev.n} and ${l.n}, or give their ${unitName} more time.` : `Started where its share begins, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
+        continue;
+      }
       if (l.pushed > 0.005 && prev) {
         const room = Math.max(0, l.room + (l.start - l.time));
         const own = l.over - (l.start - l.time);
