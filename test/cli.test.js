@@ -316,8 +316,18 @@ test("a run removes only what an earlier run wrote and it does not write again, 
   const own = run([voice, "--cues", "0,3,6,9", "--music", path.join(out, "music", "mix.wav"), "--musicfit", FAKE_MUSICFIT, "--out", out]);
   assert.equal(own.status, 2, own.stderr);
   assert.match(own.stderr, /is a file this run writes|is in .*music, which this run fills/);
+  // A run of the same files again removes nothing, as its dry run says.
+  assert.deepEqual(JSON.parse(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out, "--dry-run", "--json"]).stdout).removes, []);
+  assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out, "--dry-run"]).stdout, /removes/);
   // No music and no script this time: those files go, the user's note stays.
+  // The dry run says so first, as the run's summary does after it, and a
+  // clean there would remove the fit's files too.
   fs.writeFileSync(path.join(out, "music", "notes.txt"), "mine\n");
+  const dry = run([voice, "--cues", "0,3,6,9", "--out", out, "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /\n {2}removes {3}mix\.wav, phrases\.json, captions\.srt, captions\.vtt and musicfit's files in music\/, which an earlier run wrote and this one does not\n/);
+  assert.deepEqual(JSON.parse(run([voice, "--cues", "0,3,6,9", "--out", out, "--dry-run", "--json"]).stdout).removes, ["mix.wav", "phrases.json", "captions.srt", "captions.vtt", "music"]);
+  assert.deepEqual(JSON.parse(run(["clean", voice, "--out", out, "--dry-run", "--json"]).stdout).removes, ["mix.wav", "cues.json", "phrases.json", "captions.srt", "captions.vtt", "music"]);
   const plain = run([voice, "--cues", "0,3,6,9", "--out", out]);
   assert.equal(plain.status, 0, plain.stderr);
   assert.match(plain.stdout, /Removed mix\.wav, phrases\.json, captions\.srt, captions\.vtt and musicfit's files in music\/, which an earlier run wrote and this one does not/);

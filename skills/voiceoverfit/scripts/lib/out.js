@@ -290,6 +290,22 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
   return plan;
 }
 
+// What a run with this plan (see claim) would remove from its folder as the
+// folder is now: the names an earlier voiceoverfit run wrote there that it
+// does not write again, as finish() removes them. A folder under a file's
+// name stays, and music/ goes only when it is a folder (of musicfit's
+// files) and no link.
+function removes(plan) {
+  const out = [];
+  for (const name of plan.earlier) {
+    if (plan.names.includes(name)) continue;
+    const there = lstat(path.join(plan.target, name));
+    const folder = Boolean(there) && there.isDirectory() && !there.isSymbolicLink();
+    if (there && (name === MUSIC ? folder : !folder)) out.push(name);
+  }
+  return out;
+}
+
 // A path as the disk has it, links followed, also for one that is not
 // there yet: the real path of the nearest folder above it that is, and the
 // rest as given.
@@ -701,4 +717,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, stage, hook, sweep, jobOf, earlierRun, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, removes, stage, hook, sweep, jobOf, earlierRun, replacedBy, rename, NAMES, MUSIC, MUSICFIT };

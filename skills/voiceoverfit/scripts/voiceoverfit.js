@@ -270,7 +270,7 @@ const { sec } = require("./lib/report");
 // refused now. With a file missing, what can be told without it is.
 async function dryRun(o) {
   const path = require("node:path");
-  const { claim } = require("./lib/out");
+  const { claim, removes } = require("./lib/out");
   const exists = (p) => (p ? fs.existsSync(p) : false);
   const inputs = [];
   const add = (role, p) => p && inputs.push({ role, path: p, exists: exists(p) });
@@ -315,11 +315,14 @@ async function dryRun(o) {
   const missing = inputs.filter((i) => !i.exists && !(i.role === "video" && i.path === missingNamed)).map((i) => i.path);
   let out;
   let writes;
+  // The folder as the run would find it: what it would replace there and
+  // remove (see claim).
+  let plan;
   if (o.command === "check") {
-    if (!missing.length) out = (await require("./lib/voice-check").planCheck(o.inputs[0], o)).dir;
+    if (!missing.length) ({ dir: out, plan } = await require("./lib/voice-check").planCheck(o.inputs[0], o));
     else {
       out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
-      claim(out, { kind: "check", inputs: [] });
+      plan = claim(out, { kind: "check", inputs: [] });
     }
     writes = ["CHECK.md", "check.json", "wave.png"];
   } else if (o.command === "clean") {
@@ -327,16 +330,18 @@ async function dryRun(o) {
       const p = await require("./lib/voice-clean").planClean(o.inputs[0], o);
       out = p.dir;
       writes = p.writes;
+      plan = p.plan;
       notes.push(...replacesNote(p.replaces, p.dir));
     } else {
       out = o.out || `voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`;
-      claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+      plan = claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
     }
   } else if (!missing.length) {
     const p = await require("./lib/voice-fit").planFit(o.inputs, o);
     fitPlan = p;
     out = p.dir;
+    plan = p.folderPlan;
     writes = describe(p.writes);
     notes.push(...p.warnings, ...p.notes);
     notes.push(...replacesNote(p.replaces, p.dir));
@@ -359,7 +364,7 @@ async function dryRun(o) {
       notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
     }
     // The folder as the run would find it, refused now as it would be then.
-    claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+    plan = claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
   // The settings the run goes by, each only where it applies: typed cues
   // (a cues file is an input), how far the video's own sound or the music
@@ -381,7 +386,7 @@ async function dryRun(o) {
     if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && (!applies[k] || applies[k]())) settings[k] = v;
   }
   if (o.noClean) settings.clean = false;
-  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, settings, later, notes, missing };
+  return { dryRun: true, command: o.command, inputs, out: path.resolve(out), writes, removes: removes(plan), settings, later, notes, missing };
 }
 
 // What a dry run says of an earlier run of another job it would replace.
@@ -403,6 +408,8 @@ function dryRunText(d) {
   const lines = [`Would ${d.command === "fit" ? "fit the voice to the cues" : d.command === "clean" ? "clean the recording" : "check the track"} into ${d.out}`];
   for (const i of d.inputs) lines.push(`  ${i.role.padEnd(9)} ${i.path}${i.exists ? "" : "  (not found)"}`);
   lines.push(`  writes    ${d.writes.join(", ")}`);
+  // As the summary's Removed line words them.
+  if (d.removes.length) lines.push(`  removes   ${require("./lib/report").list(d.removes.map((n) => (n === "music" ? "musicfit's files in music/" : n)))}, which an earlier run wrote and this one does not`);
   const s = Object.entries(d.settings).map(([k, v]) => (k === "clean" ? "--no-clean" : `${FLAGS[k] || k} ${Array.isArray(v) ? v.join(",") : v}`));
   if (s.length) lines.push(`  settings  ${s.join(" ")}`);
   if (d.later.length) lines.push(`  later     ${d.later.join("; ")}`);
