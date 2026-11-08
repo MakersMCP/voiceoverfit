@@ -248,6 +248,22 @@ test("a fit says whose fit or clean it replaced, also a take of the same name fr
   assert.equal(refit.status, 0, refit.stderr);
   assert.equal(json(refit).folder.replacedCleanOf, "take.wav");
   assert.match(run(["clean", "es/take.wav", "--out", "voiceoverfit-take", "--json"], { cwd }).stdout, /"replacedFitOf": "take\.wav on the cues given"/);
+  // The whole project moved or renamed, as a synced copy under another
+  // home folder is: the same fit and the same clean again replace no one's.
+  const projA = path.join(dir, "replaced-projA");
+  fs.mkdirSync(path.join(projA, "easyscreenshotkit-demo-acme.localhost"), { recursive: true });
+  take(path.join("replaced-projA", "take.wav"), { seconds: 8, spans: SPANS, seed: 11 });
+  fs.writeFileSync(path.join(projA, "easyscreenshotkit-demo-acme.localhost", "steps.json"), JSON.stringify({ kind: "demo", video: { file: "demo.mp4", fps: 25, duration: 9 }, steps: [{ n: 1, start: 0 }, { n: 2, start: 3 }, { n: 3, start: 6 }] }));
+  const steps = path.join("easyscreenshotkit-demo-acme.localhost", "steps.json");
+  assert.equal(run(["take.wav", "--cues", steps], { cwd: projA }).status, 0);
+  assert.equal(run(["clean", "take.wav"], { cwd: projA }).status, 0);
+  const projB = path.join(dir, "replaced-projB");
+  fs.renameSync(projA, projB);
+  for (const args of [["take.wav", "--cues", steps, "--json"], ["clean", "take.wav", "--json"]]) {
+    const moved = run(args, { cwd: projB });
+    assert.equal(moved.status, 0, moved.stderr);
+    assert.equal("folder" in json(moved), false, `${args[0]}: ${moved.stdout.slice(0, 400)}`);
+  }
 });
 
 test("two demos fitted from one folder each get a folder of their own, named after easyscreenshotkit's, and a new take on a fit's cues.json goes in without --out", () => {

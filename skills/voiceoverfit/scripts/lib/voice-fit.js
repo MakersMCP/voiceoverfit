@@ -172,10 +172,10 @@ async function planFit(inputs, options) {
   // the folder this fit writes to (a new take on that fit's cues) is one it
   // may write over.
   const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
-  // The job: the voice and the cues, where they are, or the cue times typed
-  // in. An earlier fit there of another job, or a clean, is replaced, and
-  // the summary says whose.
-  const job = { voice: jobOf(folder ? [folder] : files), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))]) };
+  // The job: the voice and the cues, where they are from the folder, or the
+  // cue times typed in. An earlier fit there of another job, or a clean, is
+  // replaced, and the summary says whose.
+  const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
   const replaces = earlierRun(dir, { kind: "fit", job, names: { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" } });
   return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, replaces, musicLater, warnings };
 }

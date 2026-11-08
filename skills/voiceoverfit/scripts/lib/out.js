@@ -273,18 +273,33 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
   return plan;
 }
 
-// What a run is of, as a hash of where its inputs are (each one's real
-// path) and of any cue times typed in: two runs of one job give the same,
-// and the paths are not written down in its report.
-function jobOf(parts) {
-  const real = (p) => {
+// A path as the disk has it, links followed, also for one that is not
+// there yet: the real path of the nearest folder above it that is, and the
+// rest as given.
+function realOf(p) {
+  let at = path.resolve(String(p));
+  const rest = [];
+  for (;;) {
     try {
-      return fs.realpathSync.native(p);
+      return path.join(fs.realpathSync.native(at), ...rest);
     } catch {
-      return path.resolve(p);
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(String(p));
+      rest.unshift(path.basename(at));
+      at = up;
     }
-  };
-  const named = parts.map((p) => (typeof p === "string" ? real(p) : p));
+  }
+}
+
+// What a run is of, as a hash of where its inputs are and of any cue times
+// typed in: two runs of one job give the same, and the paths are not
+// written down in its report. Each input is taken by its real path from the
+// output folder `dir`, which stays the same when the whole project is moved
+// or renamed, or opened from a synced copy under another home folder; only
+// an input on another drive than the folder counts by where it is.
+function jobOf(parts, dir) {
+  const base = realOf(dir);
+  const named = parts.map((p) => (typeof p === "string" ? path.relative(base, realOf(p)).split(path.sep).join("/") : p));
   return crypto.createHash("sha256").update(JSON.stringify(named)).digest("hex").slice(0, 16);
 }
 
