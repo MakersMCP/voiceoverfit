@@ -602,3 +602,14 @@ test("a line's phrases part where its sentences do: not at a later, longer pause
   // did, after the cut and at its speed.
   assert.ok(Math.abs(landed({ start: 5, head: 0.08, cuts: [{ from: 1, to: 1.5 }], speed: 1.1 }, 3.08) - (5 - 0.08 + 2.58 / 1.1)) < 1e-9);
 });
+
+test("a short phrase drawn out keeps the pause after it, however few its letters, and one that swallows the next sentence's start does not", () => {
+  const { timePhrases } = require(path.join(lib, "captions"));
+  const texts = ["Hmm.", "That is the whole loop, from the first card to the last one."];
+  // "Hmm" said slowly, 0.8 s, then a pause, then the sentence.
+  const slow = timePhrases({ start: 2, end: 6.4, head: 0.08, pauses: [{ from: 0.88, to: 1.2 }] }, texts);
+  assert.deepEqual(slow.map((p) => [p.from, p.to].map((t) => Math.round(t * 100) / 100)), [[2, 2.8], [3.12, 6.4]]);
+  // A pause 2 s into the sentence: "Hmm." would take 2.8 s of it.
+  const late = timePhrases({ start: 2, end: 6.4, head: 0.08, pauses: [{ from: 2.88, to: 3.2 }] }, texts);
+  assert.ok(late[0].to < 2.5, JSON.stringify(late));
+});

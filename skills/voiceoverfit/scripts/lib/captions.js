@@ -246,12 +246,15 @@ function timePhrases(line, texts) {
       between: (k, i, j) => cost(k, before[j] - before[i]) - bonus[j],
       last: (j) => cost(K, speechTotal - before[j]),
     });
-    // Each phrase's speech against its share of the letters.
+    // Each phrase's speech against its share of the letters: a third of it
+    // at least, and three times it at most, a short phrase's share counted
+    // as 0.3 s at least, since a word drawn out takes that however few its
+    // letters.
     const fair = (cuts) => {
       const spoken = cuts.map((j, k) => before[j] - (k ? before[cuts[k - 1]] : 0)).concat(speechTotal - before[cuts[cuts.length - 1]]);
       return spoken.every((x, i) => {
-        const ratio = x / speechTotal / (shares[i] / total);
-        return ratio >= 1 / 3 && ratio <= 3;
+        const share = (speechTotal * shares[i]) / total;
+        return x >= share / 3 && x <= 3 * Math.max(0.3, share);
       });
     };
     if (chosen && fair(chosen)) {
