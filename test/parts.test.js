@@ -575,3 +575,30 @@ test("a time reads the same wherever it is given, in two places or rounded by r2
     assert.equal(sec(t), `${r2(t).toFixed(2)} s`, String(t));
   }
 });
+
+test("a line's phrases part where its sentences do: not at a later, longer pause that would give a phrase a fraction of its share of the time, and at the words' own times when the take was split by them", () => {
+  const { timePhrases } = require(path.join(lib, "captions"));
+  const { landed } = require(path.join(lib, "place"));
+  const texts = ["Pero por el menos de la diferencia de cuadrados da más.", "Así que esto se hace más omega al cuadrado."];
+  // The sentence edge is a dip too slight to be a pause; the one pause
+  // found lies late in the second sentence (here at 8.52 to 8.69 s).
+  const line = { start: 5, end: 9.12, head: 0.08, pauses: [{ from: 3.6, to: 3.77 }] };
+  const byLength = timePhrases(line, texts);
+  assert.equal(byLength.length, 2);
+  assert.ok(byLength[0].to > 7 && byLength[0].to < 7.6, JSON.stringify(byLength));
+  assert.equal(byLength[1].from, byLength[0].to);
+  // A pause where the sentences part is taken, as before.
+  const parted = timePhrases({ ...line, pauses: [{ from: 2.3, to: 2.5 }] }, texts);
+  assert.deepEqual(parted.map((p) => [p.from, p.to].map((t) => Math.round(t * 100) / 100)), [[5, 7.22], [7.42, 9.12]]);
+  // The words file's times, where they land on the timeline: the first
+  // sentence's last word and the second's first word part the phrases.
+  const words = ["Pero", "por", "el", "menos", "de", "la", "diferencia", "de", "cuadrados", "da", "más.", "Así", "que", "esto", "se", "hace", "más", "omega", "al", "cuadrado."];
+  const at = [4.11, 4.3, 4.45, 4.55, 4.85, 4.95, 5.05, 5.55, 5.65, 6.0, 6.1, 6.4, 6.6, 6.75, 7.0, 7.1, 7.35, 7.5, 7.85, 7.95];
+  const placed = { ...line, start: 5, head: 0.08, cuts: [], speed: 1, source: { at: 4.03 } };
+  placed.heard = words.map((text, i) => ({ text, start: landed(placed, at[i] - 4.03), end: landed(placed, (i + 1 < at.length ? at[i + 1] - 0.05 : 8.13) - 4.03) }));
+  const timed = timePhrases(placed, texts);
+  assert.deepEqual(timed.map((p) => [p.from, p.to].map((t) => Math.round(t * 100) / 100)), [[5, 7.24], [7.29, 9.12]]);
+  // A line that was tightened and sped up: its words land where its sound
+  // did, after the cut and at its speed.
+  assert.ok(Math.abs(landed({ start: 5, head: 0.08, cuts: [{ from: 1, to: 1.5 }], speed: 1.1 }, 3.08) - (5 - 0.08 + 2.58 / 1.1)) < 1e-9);
+});

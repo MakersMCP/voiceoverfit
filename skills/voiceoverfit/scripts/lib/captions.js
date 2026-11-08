@@ -8,7 +8,7 @@
 // Word times inside a phrase are estimated from the length of each word,
 // and marked so.
 
-const { weight, choose } = require("./split");
+const { weight, choose, byWords } = require("./split");
 
 const MAX_LINE = 42;
 const MAX_CAPTION = 2 * MAX_LINE;
@@ -207,12 +207,23 @@ function chunks(text) {
   return out;
 }
 
-// Times for each phrase inside a placed line: the line's speech split at
-// its pauses as the take is split into lines, or by length when it has too
-// few pauses.
+// Times for each phrase inside a placed line: from the words' own times
+// when the take was split by a words file (`line.heard`, on the timeline),
+// else the line's speech split at its pauses as the take is split into
+// lines, or by length when it has too few pauses, or when the pauses would
+// give a phrase under a third of its share of the time by its letters, or
+// over three times it: a sentence that ends at a dip too slight to be a
+// pause, with a longer one later on, parts there and not at that one.
 function timePhrases(line, texts) {
   const { start, end } = line;
   if (texts.length === 1) return [{ from: start, to: end }];
+  if (line.heard && line.heard.length) {
+    const m = byWords(line.heard, texts);
+    if (m) {
+      const out = m.ranges.map((r, i) => ({ from: i === 0 ? start : Math.max(start, line.heard[r.first].start), to: i === m.ranges.length - 1 ? end : Math.min(end, line.heard[r.last].end) }));
+      if (out.every((p, i) => p.to > p.from && (i === 0 || p.from >= out[i - 1].to - 1e-6))) return out;
+    }
+  }
   const pauses = (line.pauses || []).map((p) => ({ from: line.start - line.head + p.from, to: line.start - line.head + p.to })).filter((p) => p.from > start + 0.05 && p.to < end - 0.05);
   const shares = texts.map(weight);
   const total = shares.reduce((s, x) => s + x, 0);
@@ -235,7 +246,15 @@ function timePhrases(line, texts) {
       between: (k, i, j) => cost(k, before[j] - before[i]) - bonus[j],
       last: (j) => cost(K, speechTotal - before[j]),
     });
-    if (chosen) {
+    // Each phrase's speech against its share of the letters.
+    const fair = (cuts) => {
+      const spoken = cuts.map((j, k) => before[j] - (k ? before[cuts[k - 1]] : 0)).concat(speechTotal - before[cuts[cuts.length - 1]]);
+      return spoken.every((x, i) => {
+        const ratio = x / speechTotal / (shares[i] / total);
+        return ratio >= 1 / 3 && ratio <= 3;
+      });
+    };
+    if (chosen && fair(chosen)) {
       const out = [];
       let a = start;
       for (const j of chosen) {

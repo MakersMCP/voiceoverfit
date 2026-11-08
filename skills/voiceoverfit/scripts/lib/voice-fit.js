@@ -14,7 +14,7 @@ const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, run, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
-const { place, lay, reach, measure, trim, HEAD, TAIL } = require("./place");
+const { place, lay, reach, measure, trim, landed, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
@@ -233,6 +233,8 @@ async function fitVoice(inputs, options) {
   let take = null;
   let splitAt = [];
   let splitBy = "files";
+  // Each line's words in the words file, when the take was split by them.
+  let byWord = null;
   const splitNotes = [];
   let roomAfter = null;
   if (files.length === 1) {
@@ -288,6 +290,7 @@ async function fitVoice(inputs, options) {
       const matched = byWords(words, texts);
       if (!matched) throw new Error(`The words in ${path.basename(options.words)} do not follow the script closely enough to split the take by them`);
       parts = matched.ranges.map((r) => ({ from: words[r.first].start, to: words[r.last].end }));
+      byWord = matched.ranges.map((r) => words.slice(r.first, r.last + 1));
       splitBy = "words";
       splitNotes.push(`Split by the word times in ${path.basename(options.words)} (${matched.matched} of ${matched.of} script words found).`);
       // An SRT or VTT times its captions, not its words: a line that starts
@@ -405,8 +408,10 @@ async function fitVoice(inputs, options) {
     const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
 
-    // Captions from the script.
+    // Captions from the script. A take split by its words times each
+    // line's phrases by them, where they land on the timeline.
     let caps = null;
+    if (byWord) placed.forEach((l, i) => (l.heard = byWord[i].map((w) => ({ text: w.text, start: landed(l, w.start - l.source.at), end: landed(l, w.end - l.source.at) }))));
     if (placed.some((l) => l.text)) {
       caps = build(placed, { end: seconds });
       fs.writeFileSync(out.file("captions.srt"), srt(caps.captions));

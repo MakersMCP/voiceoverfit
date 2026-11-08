@@ -652,6 +652,37 @@ test("a take split by an SRT says when a line starts inside a caption, where the
   assert.doesNotMatch(read(path.join(dir, "fit-srt-two", "cues.json")).notes.join(" "), /inside a caption/);
 });
 
+test("a line of two sentences parted by a dip too slight to be a pause gives each sentence its share of the time, not the end of the line after a later pause, and with an SRT each starts where the SRT says", () => {
+  // Line 2: a first sentence and the second read on with no more than a
+  // gap between words, then a pause of 0.25 s late in the second.
+  const file = take("dip-take.wav", { seconds: 9, spans: [[0.5, 2.0], [2.8, 6.2], [6.45, 7.0]], seed: 9 });
+  const script = "One line here.\nThe first sentence is this one. And then a second one comes.";
+  const phrasesOf = (out) => read(path.join(out, "phrases.json")).phrases.filter((p) => p.line === 2);
+  const out = path.join(dir, "fit-dip");
+  const r = run([file, "--cues", "0,2.5", "--script", script, "--length", "9", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const [a, b] = phrasesOf(out);
+  const line = read(path.join(out, "cues.json")).lines[1];
+  // Each by its share of the letters, the second not squeezed into what
+  // follows the late pause.
+  assert.ok(b.end - b.start > 0.35 * (line.end - line.start), JSON.stringify([a, b, line]));
+  assert.equal(b.start, a.end);
+  // The SRT's captions time each sentence: the second starts where it does
+  // in the take, on the line's timeline.
+  const srtFile = path.join(dir, "dip.srt");
+  fs.writeFileSync(srtFile, "1\n00:00:00,500 --> 00:00:02,000\nOne line here.\n\n2\n00:00:02,800 --> 00:00:04,600\nThe first sentence is this one.\n\n3\n00:00:04,650 --> 00:00:07,000\nAnd then a second one comes.\n");
+  // The run without the SRT parts the line by length, about where the SRT does.
+  assert.ok(Math.abs(a.end - 4.6 - (line.start - 2.8)) < 0.5, JSON.stringify([a, b, line]));
+  const w = path.join(dir, "fit-dip-srt");
+  const t = run([file, "--cues", "0,2.5", "--script", script, "--length", "9", "--words", srtFile, "--out", w]);
+  assert.equal(t.status, 0, t.stderr);
+  const [wa, wb] = phrasesOf(w);
+  const wl = read(path.join(w, "cues.json")).lines[1];
+  const shift = wl.start - 2.8;
+  assert.ok(Math.abs(wb.start - (4.65 + shift)) < 0.06, JSON.stringify([wa, wb, wl]));
+  assert.ok(Math.abs(wa.end - (4.6 + shift)) < 0.06, JSON.stringify([wa, wb, wl]));
+});
+
 test("the 30 minute bound is told in seconds, so a length just past it never reads as the bound itself", () => {
   const voice = take("bound-take.wav", { seconds: 8, spans: SPANS });
   const steps = path.join(dir, "bound-steps.json");

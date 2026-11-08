@@ -10,7 +10,7 @@
 const { RATE } = require("./ffmpeg");
 const { speech, HOP } = require("./scan");
 const { Raw } = require("./raw");
-const { applyCuts, collect, tighten, tempo } = require("./edit");
+const { applyCuts, collect, tighten, tempo, mapper } = require("./edit");
 const { Sink } = require("./raw");
 
 const HEAD = 0.08; // kept before a line's first sound
@@ -56,7 +56,9 @@ async function fitLine(line, available) {
   let audio = line.audio;
   let m = measure(audio);
   let length = m.to - m.from;
-  const result = { tightened: 0, speed: 1 };
+  // The cuts made in the line's own time, which with the speed tell where
+  // a moment of it lands once it is fitted.
+  const result = { tightened: 0, speed: 1, cuts: [] };
   if (length <= available) return { ...result, audio, m, length };
   // Pauses inside the line, down to 0.15 s each.
   const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
@@ -64,6 +66,7 @@ async function fitLine(line, available) {
     audio = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
     m = measure(audio);
     result.tightened = t.removed;
+    result.cuts = t.cuts;
     length = m.to - m.from;
   }
   if (length <= available + 0.005) return { ...result, audio, m, length };
@@ -112,7 +115,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const room = hardEnd - at - spaces;
     for (let j = 0; j < group.length; j++) {
       const line = group[j];
-      let fitted = { tightened: 0, speed: 1, audio: line.audio, m: measured[j], length: lengths[j] };
+      let fitted = { tightened: 0, speed: 1, cuts: [], audio: line.audio, m: measured[j], length: lengths[j] };
       if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, Math.max(0.05, (room * lengths[j]) / total));
       const start = at;
       const finish = start + fitted.length;
@@ -130,6 +133,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
         pushed: start > cue + lead + 0.005 && j === 0 && prevEnd + SPACE > cue + lead ? start - (cue + lead) : 0,
         shared: group.length > 1,
         tightened: fitted.tightened,
+        cuts: fitted.cuts,
         speed: fitted.speed,
         fit: status,
         over,
@@ -141,6 +145,13 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     }
   }
   return out;
+}
+
+// Where a moment `t` (seconds) of a line's sound as it was cut from the
+// take lands on the timeline once the line is placed: after the cuts that
+// tightened its pauses, at its speed.
+function landed(line, t) {
+  return line.start - line.head + mapper(line.cuts || [])(t) / line.speed;
 }
 
 // Where the last sound of the placed lines ends, their decay included.
@@ -161,4 +172,4 @@ function lay(placed, seconds) {
   return voice;
 }
 
-module.exports = { place, lay, reach, measure, trim, levelsOf, HEAD, TAIL };
+module.exports = { place, lay, reach, measure, trim, levelsOf, landed, HEAD, TAIL };
