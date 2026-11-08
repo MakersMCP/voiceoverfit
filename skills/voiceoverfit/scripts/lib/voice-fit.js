@@ -177,6 +177,7 @@ async function planFit(inputs, options) {
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
   const name = defaultName(cueSet.file, cueSet.kind, folder || files[0]);
   const dir = options.out || `voiceoverfit-${name}`;
+  dropsMix(cueSet, dir, missingVideo);
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
   const writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(videoInfo || options.music ? ["mix.wav"] : []), ...(videoInfo ? ["mix.mp4"] : []), ...(plan.lines.some((l) => l.text) ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(options.music ? ["music"] : [])];
   // The cues file is read whole by now, so an earlier fit's cues.json in
@@ -546,6 +547,10 @@ async function fitVoice(inputs, options) {
         lines: plan.by,
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,
         videoFile: videoFile ? path.basename(videoFile) : null,
+        // Where the video is from this folder, for a new take on this
+        // cues.json to find it: a relative path, which names no home folder,
+        // and none for a video on another drive.
+        ...(videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? { videoAt: path.relative(out.dir, videoFile).split(path.sep).join("/") } : {}),
         // A picture that starts after the video's sound, as an MPEG-TS can
         // have it: the timeline starts with the sound, and the picture this
         // far in (a frame or more, else a codec's priming).
@@ -664,8 +669,21 @@ function missingVideoNote(cueSet, video, music) {
   const cues = prose(path.basename(cueSet.file));
   // The name the cues file gives, which may come from anyone.
   const name = prose(path.basename(video));
-  const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}`;
+  const at = cueSet.namedAt ? `, nor at ${prose(cueSet.namedAt)} from there, where that fit had it` : "";
+  const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}${at}`;
   return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, defaultName, NAMES };
+// A new take on an earlier fit's cues.json, into that fit's own folder,
+// with that fit's video found nowhere: it would replace the mix.mp4 there
+// with none, so it is refused before any work.
+function dropsMix(cueSet, dir, video) {
+  if (!cueSet.mixed || !video || cueSet.tool !== "voiceoverfit") return;
+  const here = identity(path.resolve(dir));
+  if (!here || here !== identity(path.dirname(cueSet.file))) return;
+  const cues = path.basename(cueSet.file);
+  const at = cueSet.namedAt ? `, nor at ${cueSet.namedAt} from there, where that fit had it` : "";
+  throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
+}
+
+module.exports = { fitVoice, planFit, voiceFiles, missingVideoNote, dropsMix, defaultName, NAMES };

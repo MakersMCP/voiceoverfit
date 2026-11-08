@@ -186,7 +186,7 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   assert.match(bad.stderr, /goes with clip 7, and film\.timeline\.json has no clip 7/);
 });
 
-test("an earlier fit's cues.json places a new take on the same cues, with its words and its timeline's length, and the video it names when that is next to it", () => {
+test("an earlier fit's cues.json places a new take on the same cues, with its words, its timeline's length and the video it was on, next to it or where that fit had it, and a new take into that fit's folder with the video found nowhere is refused", () => {
   const first = take("refit-first.wav");
   const film = path.join(dir, "refit-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
@@ -202,13 +202,37 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.deepEqual(c.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
   assert.equal(c.length, 14);
   assert.equal(c.fps, 25);
-  // The video it was on is not next to the earlier fit's folder.
-  assert.match(r.stdout, /cues\.json names refit-film\.mp4 as its video, and it is not next to cues\.json/);
-  // Next to it, it is the video again.
-  fs.copyFileSync(film, path.join(earlier, "refit-film.mp4"));
-  const withVideo = run([again, "--cues", path.join(earlier, "cues.json"), "--out", path.join(dir, "fit-refit-video")]);
+  // The video it was on is found where that fit had it, from its folder,
+  // and the path kept for it names no home folder.
+  assert.equal(was.source.videoAt, "../refit-film.mp4");
+  assert.equal(c.video, "mix.mp4", r.stdout);
+  assert.equal(c.source.videoFile, "refit-film.mp4");
+  assert.doesNotMatch(r.stdout, /is not next to/);
+  // Next to it, it is the video too.
+  const beside = path.join(dir, "fit-refit-beside");
+  fs.mkdirSync(beside, { recursive: true });
+  fs.copyFileSync(path.join(earlier, "cues.json"), path.join(beside, "cues.json"));
+  fs.copyFileSync(film, path.join(beside, "refit-film.mp4"));
+  const withVideo = run([again, "--cues", path.join(beside, "cues.json"), "--out", path.join(dir, "fit-refit-video")]);
   assert.equal(withVideo.status, 0, withVideo.stderr);
   assert.equal(read(path.join(dir, "fit-refit-video", "cues.json")).video, "mix.mp4");
+  // With the video gone from both places, a new take into another folder
+  // has no mix and says so, and one into the earlier fit's own folder,
+  // whose mix.mp4 it would replace with none, is refused before any work,
+  // in the run and in the dry run.
+  const gone = path.join(dir, "refit-film-gone.mp4");
+  fs.renameSync(film, gone);
+  const lost = run([again, "--cues", path.join(earlier, "cues.json"), "--out", path.join(dir, "fit-refit-lost")]);
+  assert.equal(lost.status, 0, lost.stderr);
+  assert.match(lost.stdout, /cues\.json names refit-film\.mp4 as its video, and it is not next to cues\.json, nor at \.\.\/refit-film\.mp4 from there, where that fit had it: without it there is no mix\.wav or mix\.mp4\./);
+  for (const extra of [[], ["--dry-run"]]) {
+    const refused = run([again, "--cues", path.join(earlier, "cues.json"), "--out", earlier, ...extra]);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.ok(refused.stderr.includes(`which is not next to cues.json, nor at ../refit-film.mp4 from there, where that fit had it: this fit would replace the mix.mp4 in ${earlier} with none. Give the video with --video, or the fit another folder with --out.`), refused.stderr);
+    assert.doesNotMatch(refused.stderr, /Reading/);
+  }
+  assert.ok(fs.existsSync(path.join(earlier, "mix.mp4")));
+  fs.renameSync(gone, film);
   // Into the earlier fit's own folder: its cues.json, read whole before any
   // work, is replaced with the new one, on the same cues, and the summary
   // says whose fit it replaced.
@@ -217,6 +241,7 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.match(same.stdout, /Replaced the fit of refit-first\.wav on the cues given, which was in \S*fit-refit-first\n/);
   const now = read(path.join(earlier, "cues.json"));
   assert.deepEqual(now.source.voice, ["refit-again.wav"]);
+  assert.equal(now.video, "mix.mp4");
   // Its lines came with their cues: VOICE.md says each was taken from there.
   assert.match(fs.readFileSync(path.join(earlier, "VOICE.md"), "utf8"), /\d\. Took each line's words and cue from cues\.json\./);
   assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
@@ -284,11 +309,22 @@ test("two demos fitted from one folder each get a folder of their own, named aft
   assert.match(b.stdout, /in voiceoverfit-demo-example\.org /);
   assert.doesNotMatch(b.stdout, /Replaced/);
   assert.match(read(path.join(cwd, "voiceoverfit-demo-acme.com", "cues.json")).source.cues, /^steps\.json$/);
-  // A new take on that fit's cues.json, no --out: a folder after the take.
+  // A new take on that fit's cues.json, no --out: a folder after the take,
+  // with the demo's video, found where the fit had it.
   const again = take("pair-demo-again.wav", { seconds: 8, spans: SPANS, seed: 29 });
   const refit = run([again, "--cues", path.join("voiceoverfit-demo-acme.com", "cues.json")], { cwd });
   assert.equal(refit.status, 0, refit.stderr);
   assert.match(refit.stdout, /in voiceoverfit-pair-demo-again /);
+  assert.equal(read(path.join(cwd, "voiceoverfit-pair-demo-again", "cues.json")).video, "mix.mp4");
+  // Into that fit's own folder, as the README offers: its mix.mp4 is made
+  // again on the demo's video, not removed.
+  const into = run([again, "--cues", path.join("voiceoverfit-demo-acme.com", "cues.json"), "--out", "voiceoverfit-demo-acme.com"], { cwd });
+  assert.equal(into.status, 0, into.stderr);
+  assert.doesNotMatch(into.stdout, /Removed|not next to/);
+  const replaced = read(path.join(cwd, "voiceoverfit-demo-acme.com", "cues.json"));
+  assert.equal(replaced.video, "mix.mp4");
+  assert.equal(replaced.source.videoAt, "../easyscreenshotkit-demo-acme.com/demo.mp4");
+  assert.ok(fs.existsSync(path.join(cwd, "voiceoverfit-demo-acme.com", "mix.mp4")));
   // The same take again on its own fit's cues.json: that fit's folder, replaced.
   const first = run([again, "--cues", "0,3,6"], { cwd });
   assert.equal(first.status, 0, first.stderr);

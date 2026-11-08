@@ -47,6 +47,18 @@ function readJson(file, what) {
   }
 }
 
+// A path a cues file gives from its own folder: relative, in the slashes
+// of any system, with nothing in it a name cannot hold.
+const relative = (p) => p.length > 0 && p.length <= 1024 && !path.posix.isAbsolute(p) && !path.win32.isAbsolute(p) && !/[\x00-\x1f]/.test(p);
+
+function isFile(f) {
+  try {
+    return fs.statSync(f).isFile();
+  } catch {
+    return false;
+  }
+}
+
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
@@ -125,10 +137,17 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       label: String((l && l.label) || `cue ${i + 1}`),
       text: l && typeof l.text === "string" && l.text.trim() ? l.text.trim() : null,
     }));
-    // Its video by name, next to it, and never the fit's own mix.mp4.
-    const was = json.source && typeof json.source.videoFile === "string" ? path.basename(json.source.videoFile) : null;
+    // Its video by name next to it, else where it was from the fit's folder
+    // when that fit ran (a fit on a steps.json or a timeline never has its
+    // video beside its own cues.json), and never the fit's own mix.mp4.
+    const source = json.source && typeof json.source === "object" ? json.source : {};
+    const was = typeof source.videoFile === "string" ? path.basename(source.videoFile) : null;
     const named = was && was !== "mix.mp4" ? path.join(dir, was) : null;
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video: named && fs.existsSync(named) ? named : null, named, tool: "voiceoverfit" });
+    const at = typeof source.videoAt === "string" && relative(source.videoAt) ? path.resolve(dir, source.videoAt) : null;
+    const own = (f) => path.dirname(f) === dir && path.basename(f).toLowerCase() === "mix.mp4";
+    const video = [named, at].find((f) => f && isFile(f) && !own(f)) || null;
+    // Whether that fit wrote mix.mp4, which a fit in its folder replaces.
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;

@@ -347,7 +347,10 @@ async function dryRun(o) {
         if (typeof o.hit === "number" && o.hit > stated - 0.5) throw new ArgumentError(`--hit lands at ${o.hit} s and has to leave at least half a second before the end (${stated} s)`);
       } else later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
     }
-    if (missingNamed) notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
+    if (missingNamed) {
+      require("./lib/voice-fit").dropsMix(cueSet, out, missingNamed);
+      notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
+    }
     // The folder as the run would find it, refused now as it would be then.
     claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
