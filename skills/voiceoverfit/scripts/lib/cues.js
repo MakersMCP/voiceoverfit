@@ -4,9 +4,9 @@
 // (each step's start, and the notes written for the narration), from
 // launch-film's timeline (each clip's start), from an earlier fit's
 // cues.json (each line's cue and words), from a JSON list of seconds, from
-// a file of cuts in frames at its own rate ({ fps, cuts }, as reframekit
-// takes them), or from seconds typed in. The script has one line per cue;
-// a line can start with [n] to go with cue n.
+// a file of cuts in frames at its own rate ({ fps, cuts }), or from seconds
+// typed in. The script has one line per cue; a line can start with [n] to
+// go with cue n.
 
 const fs = require("node:fs");
 const path = require("node:path");

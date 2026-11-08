@@ -19,6 +19,11 @@ test("the skill folder carries its own version, the same as the package's and ev
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
   assert.equal(run(["-v"]).stdout.trim(), version);
+  // The Codex manifest names the ffmpeg it needs as the README and the
+  // help do.
+  const needs = "Node 22 or newer and ffmpeg 4.4 or newer";
+  assert.match(require("../.codex-plugin/plugin.json").interface.longDescription, new RegExp(needs));
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8"), new RegExp(`needs ${needs}`));
 });
 
 test("the Agent Plugins manifest keeps to its closed schema", () => {

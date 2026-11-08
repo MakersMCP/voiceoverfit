@@ -13,7 +13,7 @@
   "interface": {
     "displayName": "voiceoverfit",
     "shortDescription": "Fit a voiceover to a video",
-    "longDescription": "Cleans a voice recording or a text-to-speech take with classic filters (rumble, mains hum, steady noise, sharp esses, long pauses) and sets its loudness. Places each line of a script on its step or scene, from easyscreenshotkit's steps.json, launch-film's timeline or a list of seconds, so it ends before the next one, tightening pauses or speeding a line up a little when it runs long. Writes voice.wav on the video's timeline, captions from the script, the mix under the video, and checks a voice track. Needs Node 22 or newer and ffmpeg, and no API key.",
+    "longDescription": "Cleans a voice recording or a text-to-speech take with classic filters (rumble, mains hum, steady noise, sharp esses, long pauses) and sets its loudness. Places each line of a script on its step or scene, from easyscreenshotkit's steps.json, launch-film's timeline or a list of seconds, so it ends before the next one, tightening pauses or speeding a line up a little when it runs long. Writes voice.wav on the video's timeline, captions from the script, the mix under the video, and checks a voice track. Needs Node 22 or newer and ffmpeg 4.4 or newer, and no API key.",
     "developerName": "Emin Budak",
     "category": "Creativity",
     "capabilities": ["Read", "Write"],
