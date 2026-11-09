@@ -161,12 +161,28 @@ function number(name, value, min, max, unit = "") {
   return n;
 }
 
+const COMMANDS = ["fit", "clean", "check"];
+
 function parse(argv) {
   let command = "fit";
   let args = argv;
-  if (["fit", "clean", "check"].includes(argv[0])) {
+  if (COMMANDS.includes(argv[0])) {
     command = argv[0];
     args = argv.slice(1);
+  } else {
+    // A command after an option or two, as --dry-run clean take.wav: the
+    // first word that is no option or value of one, and no file there.
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (VALUED.has(a)) i++;
+      else if (!a.startsWith("-") || /^-\d/.test(a) || a.length === 1) {
+        if (COMMANDS.includes(a) && !fs.existsSync(a)) {
+          command = a;
+          args = [...argv.slice(0, i), ...argv.slice(i + 1)];
+        }
+        break;
+      }
+    }
   }
   const raw = {};
   const flags = { help: false, version: false, json: false, dryRun: false, noClean: false };
@@ -319,6 +335,9 @@ async function dryRun(o) {
     add("words", o.words);
     // The music is read as the run reads it, when it is there.
     if (exists(o.music)) await require("./lib/voice-fit").musicTrack(o.music);
+    // A folder of line files has nothing to split by its words, also with
+    // a words file not there yet: refused as the run refuses it.
+    if (o.words && o.inputs.length === 1 && exists(o.inputs[0]) && fs.statSync(o.inputs[0]).isDirectory() && require("./lib/voice-fit").voiceFiles(o.inputs).files.length > 1) throw new ArgumentError("--words splits one take; with one file per line there is nothing to split");
     if (o.music) {
       const { commands, musicfitRuns } = require("./lib/musicfit");
       commands(o.musicfit);

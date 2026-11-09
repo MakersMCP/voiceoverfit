@@ -1187,3 +1187,22 @@ test("on a disk that keeps letter case, a file in music/ whose name differs from
   assert.match(again.stderr, /music is not musicfit's: it holds Mix\.wav, which musicfit does not write/);
   assert.equal(fs.readFileSync(path.join(out, "music", "Mix.wav"), "utf8"), "mine\n");
 });
+
+test("a command after an option is still the command: --dry-run clean take.wav cleans, where it was taken for a file to fit", () => {
+  assert.equal(parse(["--dry-run", "clean", "a.wav"]).command, "clean");
+  assert.equal(parse(["--json", "check", "a.wav"]).command, "check");
+  assert.equal(parse(["--lufs", "-14", "clean", "a.wav"]).command, "clean");
+  assert.equal(parse(["clean", "a.wav", "--dry-run"]).command, "clean");
+  // A file of that name next to the run is a file.
+  assert.equal(parse(["a.wav", "--cues", "0,3"]).command, "fit");
+});
+
+test("a dry run of a folder of line files with --words is refused as the run refuses it, also with a words file not there yet", () => {
+  const folder = path.join(dir, "dry-lines-words");
+  fs.mkdirSync(folder, { recursive: true });
+  take("01.wav", { at: folder });
+  take("02.wav", { at: folder });
+  const r = run([folder, "--cues", "0,4", "--words", path.join(dir, "nowhere.json"), "--dry-run"]);
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stderr, /--words splits one take; with one file per line there is nothing to split/);
+});
