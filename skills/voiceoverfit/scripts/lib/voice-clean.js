@@ -350,7 +350,9 @@ async function cleanVoice(input, options) {
     const fitMade = sat && sat.by === "fit" ? madeBy(file, info) : null;
     const fitLines = sat && sat.by === "fit" ? fitOf(file, info) : null;
     const kept = sat && timed ? (MARK.test(info.comment) ? info.comment : sat.by === "clean" ? `voiceoverfit clean: the sound of ${sat.video}, on its timeline` : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}${markTail({ lines: fitLines && fitLines.lines, skipped: fitMade && fitMade.by === "fit" ? fitMade.skipped : [] })}`) : "";
-    if (sat && !timed) warnings.push(`${name} sat on a video's timeline (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
+    // A fit without a video put the voice on the timeline of its cues alone.
+    const on = sat && sat.by === "fit" && sat.video === false ? "the timeline of its cues" : "a video's timeline";
+    if (sat && !timed) warnings.push(`${name} sat on ${on} (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     let picture = null;

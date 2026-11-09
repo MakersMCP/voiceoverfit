@@ -382,7 +382,8 @@ test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next che
   // Its pauses cut: off the timeline, and the run says so.
   const cut = run(["clean", path.join(fit, "voice.wav"), "--out", path.join(dir, "marked-cut")]);
   assert.equal(cut.status, 0, cut.stderr);
-  assert.match(cut.stdout, /Warning voice\.wav sat on a video's timeline \(the cues\.json next to it says so\), and this clean cut it in time/);
+  // A fit on its cues alone, with no video: the timeline of its cues.
+  assert.match(cut.stdout, /Warning voice\.wav sat on the timeline of its cues \(the cues\.json next to it says so\), and this clean cut it in time/);
 });
 
 test("two files of one name in a folder each get a check of their own, and a fit's mix without a video names no mix.mp4", () => {
