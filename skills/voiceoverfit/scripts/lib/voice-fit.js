@@ -125,6 +125,9 @@ async function humAcross(reads) {
 // dry run makes the same plan.
 async function planFit(inputs, options) {
   const { files, folder } = voiceFiles(inputs);
+  // A folder of line files has one file per line, and no take to split by
+  // its words: refused as the same files given one by one are.
+  if (options.words && files.length > 1) throw new ArgumentError("--words splits one take; with one file per line there is nothing to split");
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
   if (options.music) await musicTrack(options.music);

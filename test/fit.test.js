@@ -1856,3 +1856,17 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.match(s.stdout, /\n {3}2 .* step 2 {2}/);
   assert.doesNotMatch(s.stdout, / cue \d+ {2}/);
 });
+
+test("--words with a folder of line files is refused before any work, in the dry run too, as with the same files given one by one: there is no take to split by its words", () => {
+  const folder = path.join(dir, "words-line-files");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const n of [1, 2]) take(`${n} line.wav`, { seconds: 3, spans: [[0.3, 2.6]], seed: 30 + n, at: folder });
+  const words = path.join(dir, "words-line-files.json");
+  fs.writeFileSync(words, JSON.stringify({ words: [{ word: "one", start: 0.3, end: 0.6 }] }));
+  for (const dry of [[], ["--dry-run"]]) {
+    const r = run([folder, "--cues", "0,4", "--length", "8", "--words", words, "--out", path.join(dir, "fit-words-line-files"), ...dry]);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /--words splits one take; with one file per line there is nothing to split/);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "fit-words-line-files")));
+});
