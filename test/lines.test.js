@@ -12,6 +12,12 @@ const path = require("node:path");
 const { dir, run, read, decode, rms } = require("./helpers");
 const synth = require("./synth");
 
+const write = (name, x) => {
+  const file = path.join(dir, name);
+  synth.wav(file, [x]);
+  return file;
+};
+
 function check(file, name) {
   const r = run(["check", file, "--out", path.join(dir, name)]);
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
@@ -347,4 +353,67 @@ test("a fit of a take split by its pauses with one line of most of it and anothe
   synth.wav(file, [x]);
   const f = fit([file], "fit-skewed", "--cues", "0,6,12,18", "--length", "26");
   assert.ok(f.notes.some((n) => /^Line \d+ took \d+ % of the take, and line \d+ is under a second: the pauses the split went by may not be where the lines end/.test(n) && /--script/.test(n) && /--words/.test(n)), f.notes.join("\n"));
+});
+
+test("line files of text to speech short enough to look for no hum in are left out of those looked at together, since their silence holds none to look for (rule 12, D3)", () => {
+  const files = [write("tts-a.wav", synth.ttsLine(2.2, 0.25, 1.95, { seed: 221 })), write("tts-b.wav", synth.ttsLine(2.2, 0.25, 1.95, { seed: 222 }))];
+  const f = fit(files, "fit-tts-short", "--cues", "0,4", "--length", "8");
+  assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join(" "));
+  // Recorded lines of that length get the note.
+  const rec = (name, seed) => {
+    const x = synth.voice(2.2, [[0.2, 2.0]], { seed });
+    synth.addNoise(x, { level: 0.002, seed: seed + 1 });
+    return write(name, x);
+  };
+  const g = fit([rec("rec-a.wav", 223), rec("rec-b.wav", 225)], "fit-rec-short", "--cues", "0,4", "--length", "8");
+  assert.ok(g.notes.some((n) => /none was looked for/.test(n)), g.notes.join(" "));
+});
+
+test("a line cut from a take that shows no speech of its own is kept whole with a note, and the run ends with the lines placed (H4, the limit on ffmpeg 4.4)", () => {
+  // A loud drone under all of it: words well over it, then a stretch of words
+  // not 8 dB over it, then words again.
+  const seconds = 27;
+  const x = synth.drone(seconds, { level: -26 });
+  const loud = synth.voice(seconds, [[0.4, 2.6], [3.3, 5.5], [6.2, 8.4], [18.4, 20.6], [21.3, 23.5], [24.2, 26.4]], { seed: 231, peak: 0.6 });
+  const weak = synth.voice(seconds, [[9.2, 17.8]], { seed: 232, peak: 0.06 });
+  for (let i = 0; i < x.length; i++) x[i] += loud[i] + weak[i];
+  synth.addNoise(x, { level: 0.0004, seed: 234 });
+  const file = write("flat-middle.wav", x);
+  const script = path.join(dir, "flat-middle.md");
+  fs.writeFileSync(script, "alpha beta gamma\ndelta epsilon zeta\neta theta iota\n");
+  const words = path.join(dir, "flat-middle.json");
+  const at = [[0.5, 2.5, "alpha"], [3.4, 5.4, "beta"], [6.3, 8.3, "gamma"], [9.3, 12, "delta"], [12.2, 14.8, "epsilon"], [15, 17.7, "zeta"], [18.5, 20.5, "eta"], [21.4, 23.4, "theta"], [24.3, 26.3, "iota"]];
+  fs.writeFileSync(words, JSON.stringify({ words: at.map(([start, end, word]) => ({ word, start, end })) }));
+  const f = fit([file], "fit-flat-middle", "--cues", "0,10,20", "--length", "30", "--script", script, "--words", words, "--skip", "denoise");
+  assert.equal(f.lines.length, 3);
+  assert.ok(f.lines.every((l) => l.start !== null), JSON.stringify(f.lines));
+  assert.ok(f.notes.some((n) => /^Line 2 \(.*\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line\.$/.test(n)), f.notes.join(" "));
+});
+
+test("a fit given --no-clean over a DC offset finds the speech the scan found above 80 Hz, with one cue and with two (R10)", () => {
+  const x = synth.voice(13, [[0.5, 6.0], [6.8, 12.4]], { seed: 241 });
+  synth.addNoise(x, { level: 0.0005, seed: 242 });
+  for (let i = 0; i < x.length; i++) x[i] += 0.1;
+  const file = write("dc-take.wav", x);
+  const one = fit([file], "fit-dc-one", "--cues", "0", "--length", "13", "--no-clean");
+  assert.equal(one.lines.length, 1);
+  const two = fit([file], "fit-dc-two", "--cues", "0,6", "--length", "13", "--no-clean");
+  assert.equal(two.lines.length, 2);
+});
+
+test("a take whose pauses leave no speech between them for every line says so, in the words of any refusal to split it (rule 15, E14)", () => {
+  // Two stretches of words, and six blips of 60 ms each 0.4 s apart between them.
+  const x = new Float32Array(12 * 48000);
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if ((t >= 0.5 && t < 4) || (t >= 8.2 && t < 11.5)) x[i] = 0.3 * Math.sin(2 * Math.PI * 200 * t) * (0.7 + 0.3 * Math.sin(2 * Math.PI * 3 * t));
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 252 });
+  for (let k = 0; k < 6; k++) {
+    const at = Math.round((4.6 + 0.5 * k) * 48000);
+    for (let i = 0; i < 0.06 * 48000; i++) x[at + i] += 0.2 * Math.sin((2 * Math.PI * 300 * i) / 48000);
+  }
+  const r = run([write("blips.wav", x), "--cues", "0,1,2,3,4,5,6,7", "--length", "12", "--out", path.join(dir, "fit-blips")]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /pauses for 8 lines, too few with speech between them to split it\. Give one file per line/);
 });
