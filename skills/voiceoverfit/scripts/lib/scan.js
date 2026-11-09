@@ -22,6 +22,9 @@ const HOP = 480; // 10 ms at 48 kHz
 const STEP = HOP / RATE;
 const FLOOR = -120;
 const CLIP = 0.999;
+// How far under a line's voice a pause lies, at the least (see speech's
+// `most`), in a fit's lines and in a track made of them.
+const PAUSE_UNDER_VOICE = 12;
 
 // A growing array of 32-bit floats.
 function series(expected) {
@@ -283,13 +286,17 @@ function channelMap(s) {
 // quietest 5 % of 50 ms stretches, unless it is given (`room`, as a fit's
 // voice.wav has it read in its lines, see fitRoom); the voice's level is the
 // loud end of the frames well above it. A frame is quiet below the louder
-// of: 8 dB over the room tone, or 30 dB under the voice. Quiet runs shorter
-// than 0.15 s (gaps between words, the hold of a p or a t) count as speech;
-// louder runs shorter than 40 ms in a pause (a click) do not. Frames marked
-// `absent` (where a video's file has no sound) count neither as speech nor
-// as the room; frames marked `silent` (digital silence in a take that has a
-// room, see silenceIn) are no room either, but are part of the take.
-function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null } = {}) {
+// of: 8 dB over the room tone, or 30 dB under the voice, and with `most`
+// (dB) never less than that far under the voice: a line cut from a take
+// over a loud, steady sound, a few dB under its words, shows its words
+// whole rather than its soft syllables as pauses (see place.js). Quiet runs
+// shorter than 0.15 s (gaps between words, the hold of a p or a t) count as
+// speech; louder runs shorter than 40 ms in a pause (a click) do not. Frames
+// marked `absent` (where a video's file has no sound) count neither as
+// speech nor as the room; frames marked `silent` (digital silence in a take
+// that has a room, see silenceIn) are no room either, but are part of the
+// take.
+function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
   const roomy = (i) => present(i) && !(silent && silent[i]);
@@ -314,7 +321,9 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   const active = [];
   for (let i = 0; i < n; i++) if (present(i) && levels[i] > room + 10) active.push(levels[i]);
   const voice = active.length >= 5 ? percentile(active, 0.9) : room;
-  const threshold = Math.max(room + 8, voice - 30, -90);
+  // `most` holds only where a voice stands out: a sound with none, all of
+  // it near its own room, shows no speech.
+  const threshold = Math.min(Math.max(room + 8, voice - 30, -90), Number.isFinite(most) && voice > room + 10 ? voice - most : Infinity);
   const on = new Uint8Array(n);
   for (let i = 0; i < n; i++) on[i] = present(i) && levels[i] > threshold ? 1 : 0;
   // Clicks out, gaps between words in.
@@ -821,4 +830,4 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
-module.exports = { HOP, STEP, scan, clipFinder, channelMap, speech, spansOf, quietRuns, silenceIn, fitRoom, hum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, clipFinder, channelMap, speech, spansOf, quietRuns, silenceIn, fitRoom, hum, sibilance, clockOf };

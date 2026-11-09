@@ -8,7 +8,7 @@
 // over and is flagged, and the lines after it move along.
 
 const { RATE } = require("./ffmpeg");
-const { speech, HOP } = require("./scan");
+const { speech, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { Raw } = require("./raw");
 const { applyCuts, collect, tighten, tempo, mapper } = require("./edit");
 const { Sink } = require("./raw");
@@ -30,11 +30,15 @@ function levelsOf(x) {
 }
 
 // A line's sound with its edges: where its speech starts and ends inside it,
-// against its own room tone, or `room` (dB) when given: the room a line had
-// before its pauses were cut, which a dense line, its pauses gone, no
-// longer shows.
+// against its own room tone, or `room` (dB) when given: the room the line
+// was cut from the take with, which a line trimmed to its words, or a
+// dense line whose pauses were cut, no longer shows. A pause in it, for
+// where its words start and end and for tightening, is 12 dB or more under
+// its voice as well (see speech's `most`): over a loud, steady sound a few
+// dB under the words, the quietest moments of the line are soft syllables,
+// and a threshold over them would cut words as pauses.
 function measure(audio, { room = null } = {}) {
-  const sp = speech(levelsOf(audio), { room });
+  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE });
   if (!sp.spans.length) return null;
   return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp };
 }
@@ -123,11 +127,11 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const slotEnd = next === null ? Infinity : last ? next - 0.2 : next - gap;
     const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - 0.1;
     const spaces = SPACE * (group.length - 1);
-    // Each line against its own room, else the room it was cut with
-    // (`room`, see voice-fit), which a line whose pauses are short may not
-    // show alone.
+    // Each line against the room it was cut with (`room`, see voice-fit),
+    // never against the trimmed line's own quietest moments, which in a
+    // dense line are its soft words; else against its own room.
     const measured = group.map((l) => {
-      const m = measure(l.audio) || (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null);
+      const m = (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null) || measure(l.audio);
       if (!m) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
       return m;
     });

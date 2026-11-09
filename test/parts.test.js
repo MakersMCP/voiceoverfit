@@ -783,3 +783,17 @@ test("a short phrase drawn out keeps the pause after it, however few its letters
   const late = timePhrases({ start: 2, end: 6.4, head: 0.08, pauses: [{ from: 2.88, to: 3.2 }] }, texts);
   assert.ok(late[0].to < 2.5, JSON.stringify(late));
 });
+
+test("a pause in a line is 12 dB or more under its voice, so a line over a bed a few dB under its words shows them whole, while a line with no voice over its own sound shows none", () => {
+  const { speech } = require(path.join(lib, "scan"));
+  // Loud syllables at -16 dB and soft ones at -24, 0.2 s each, over a bed at
+  // -29 dB, 13 dB under the voice, heard alone in 50 ms gaps between them.
+  const levels = Float32Array.from({ length: 900 }, (_, i) => (i % 45 < 20 ? -16 : i % 45 < 40 ? -24 : -29));
+  const plain = speech(levels);
+  assert.ok(plain.pauses.length > 0, "without it, the soft syllables are pauses");
+  const held = speech(levels, { most: 12 });
+  assert.equal(held.spans.length, 1, JSON.stringify(held.spans));
+  // No voice: the bed alone, every frame near its own room.
+  const bed = Float32Array.from({ length: 300 }, (_, i) => -31 - (i % 3));
+  assert.equal(speech(bed, { most: 12 }).spans.length, 0);
+});
