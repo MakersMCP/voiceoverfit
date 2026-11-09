@@ -221,15 +221,17 @@ function settings(a, { skip = [] } = {}) {
     const noise = noisy && !off.has("denoise") ? " So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft. Nor was a hum looked for in them," : " So no hum was looked for in them,";
     st.notes.push(`The quiet moments between the words are not at one level, as a room's are: the quietest of them is ${Math.round(a.bed.below)} dB under the room tone, as music or another sound under the voice has them.${noise} since that sound's own tones would pass for a hum's lines.`);
   }
-  if (off.has("denoise")) st.skipped.push("denoise");
-  else if (noisy && !a.bed) {
+  if (noisy && !a.bed) {
     const nr = Math.round(Math.max(6, Math.min(24, 52 - snr)));
     // The noise is learned from a quiet stretch, 0.2 to 2 s of it: the
     // first one of 0.6 s or more, else the longest. Without one, what the
     // room sounds like is not known, and nothing is taken out: a denoiser
-    // that guesses learns the voice as noise.
+    // that guesses learns the voice as noise. --skip denoise is named as
+    // left out only for a take that would have had it, as hum and deess are.
     const run = [...a.runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.6) || a.runs.find((r) => r.to - r.from >= 0.3);
-    if (run) {
+    if (off.has("denoise")) {
+      if (run) st.skipped.push("denoise");
+    } else if (run) {
       const sample = { from: run.from + 0.05, to: Math.min(run.to - 0.05, run.from + 2.05) };
       // ffmpeg's denoiser takes out most when told the floor sits 10 dB
       // over the noise it learned; higher, it starts on the softest sounds.

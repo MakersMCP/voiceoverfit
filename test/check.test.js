@@ -491,7 +491,8 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   const skipped = path.join(dir, "made-skip");
   assert.equal(run(["clean", noisy, "--skip", "denoise", "--out", skipped]).status, 0);
   run(["check", path.join(skipped, "voice.wav"), "--out", path.join(dir, "check-made-skip")]);
-  assert.match(fs.readFileSync(path.join(dir, "check-made-skip", "CHECK.md"), "utf8"), /, and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean made-noisy\.wav --out made-skip` cleans made-noisy\.wav again with it\./);
+  // A room as loud as one that fails may be music, which --skip denoise kept.
+  assert.match(fs.readFileSync(path.join(dir, "check-made-skip", "CHECK.md"), "utf8"), /, and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean made-noisy\.wav --out made-skip` cleans made-noisy\.wav again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
   // A video's cleaned sound: its loudness fix cleans the video again, and no
   // command cleans voice.wav or clean.mp4 again with the filters on.
   const film = path.join(dir, "made-film.mp4");
@@ -910,7 +911,7 @@ test("the commands CHECK.md gives for what clean made keep what that clean was g
   assert.equal(read(path.join(dir, "episode-leveled", "clean.json")).length.after, 16);
   // The noise reduction put back: the take cleaned again as it was, which
   // keeps its 16 s too.
-  const redo = md.match(/left its noise reduction out \(`--skip denoise`\): (`voiceoverfit clean [^`]+`) cleans episode-noisy\.wav again with it\./);
+  const redo = md.match(/left its noise reduction out \(`--skip denoise`\): (`voiceoverfit clean [^`]+`) cleans episode-noisy\.wav again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
   assert.ok(redo, md);
   assert.equal(redo[1], "`voiceoverfit clean episode-noisy.wav --max-pause 0.8 --length 16 --words ../stt/words.json --lufs -14 --out ../audio/clean`");
   assert.match(md, /A command that cleans episode-noisy\.wav again runs where it is, with the settings that clean had, and puts what it makes in place of what that clean made\./);

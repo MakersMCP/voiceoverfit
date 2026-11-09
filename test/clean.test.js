@@ -152,6 +152,21 @@ test("a silent take is refused, and --skip leaves steps out", () => {
   assert.ok(c.skipped.includes("hum"));
   assert.equal(c.hum.notched.length, 0);
   assert.equal(c.cuts.filter((x) => x.kind === "pause").length, 0);
+  // A step is named as left out only when the take would have had it: the
+  // noise reduction of a noisy room, not of a quiet one.
+  const quiet = take("skip-quiet.wav", { noise: 0.0002 });
+  for (const [name, f, named] of [["noisy", file, true], ["quiet", quiet, false]]) {
+    const o = path.join(dir, `clean-skip-denoise-${name}`);
+    const d = run(["clean", f, "--out", o, "--skip", "denoise,deess"]);
+    assert.equal(d.status, 0, d.stderr);
+    const j = read(path.join(o, "clean.json"));
+    assert.equal(j.skipped.includes("denoise"), named, `${name}: ${j.skipped.join(",")}`);
+    assert.equal(j.denoise, null, name);
+  }
+  const fitQuiet = run([quiet, "--cues", "0,6", "--length", "12", "--skip", "denoise,hum,deess", "--out", path.join(dir, "fit-skip-quiet")]);
+  assert.equal(fitQuiet.status, 0, fitQuiet.stderr);
+  assert.doesNotMatch(fitQuiet.stdout, /Left out of the cleaning on request/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "fit-skip-quiet", "VOICE.md"), "utf8"), /left out on request/);
 });
 
 test("a line of text to speech silent at both ends, with no quiet stretch of its own between them, keeps that silence as its room: clean and a fit of such lines ask for no room recorded before the first word", () => {
@@ -465,6 +480,13 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   const c = read(path.join(dir, "clean-over-music-15", "clean.json"));
   assert.ok(c.denoise, "read as a room, it is taken down");
   assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice\. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room\. Run it again with --skip denoise to keep that sound\.$/.test(n)), c.notes.join(" "));
+  // Cleaned again with --skip denoise, as the note says, its loud room is
+  // kept, and check's fix for it says it may be that music again.
+  const kept = run(["clean", file, "--skip", "denoise", "--out", path.join(dir, "clean-over-music-15-kept")]);
+  assert.equal(kept.status, 0, kept.stderr);
+  run(["check", path.join(dir, "clean-over-music-15-kept", "voice.wav"), "--out", path.join(dir, "check-over-music-15-kept")]);
+  assert.equal(read(path.join(dir, "check-over-music-15-kept", "check.json")).checks.find((c) => c.key === "room").status, "fail");
+  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15-kept", "CHECK.md"), "utf8"), /and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean over-music-15\.wav --out clean-over-music-15-kept` cleans over-music-15\.wav again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
   // A quieter room, as a voice in an ordinary room has it, is said no such thing.
   const room = take("over-room-15.wav", { seconds: 15, spans, noise: 0.004 });
   assert.equal(run(["clean", room, "--out", path.join(dir, "clean-over-room-15")]).status, 0);
