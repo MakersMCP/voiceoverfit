@@ -287,23 +287,30 @@ const DIRECTION = /^(?:(?:long |short )?pause|beat|breath|breathes|inhales|exhal
 // the edges of words, so my_var_name and 2 * 3 stay as they are. A bracket
 // is looked for no further than the next one that opens, a link's address
 // holds one pair of brackets at most (as a Wikipedia address can), and
-// emphasis ends before its mark comes again and within 300 characters, so
-// a line of marks that never close is read in time that grows with its
-// length, not with its square.
+// emphasis ends within 300 characters, before its mark comes again, unless
+// that mark stands between two letters or digits (as in _my_var_) or two
+// spaces, where Markdown reads it as text; so a line of marks that never
+// close is read in time that grows with its length, not with its square.
+// Emphasis inside emphasis (**y al _cuadrado_**) goes in a pass of its own,
+// up to three deep.
 const IMAGE = /!\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)/g;
 const LINK = /\[([^[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g;
+const EMPHASIS = /(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).|(?<=[\p{L}\p{N}])\1(?=[\p{L}\p{N}])|(?<=\s)\1(?=\s)){1,300}?)(?<=\S)\1(?![\p{L}\p{N}])/gu;
 function plainText(line) {
-  return line
+  let text = line
     .replace(SSML, "\u0000")
     .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
     .replace(/\s*\u0000\s*/g, " ")
     .replace(IMAGE, "")
     .replace(LINK, "$1")
     .replace(/\[([^[\]]*)\]/g, (all, inside) => (DIRECTION.test(inside.trim()) || !inside.trim() ? " " : all))
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).){1,300}?)(?<=\S)\1(?![\p{L}\p{N}])/gu, "$2")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/`([^`]+)`/g, "$1");
+  for (let k = 0; k < 3; k++) {
+    const next = text.replace(EMPHASIS, "$2");
+    if (next === text) break;
+    text = next;
+  }
+  return text.replace(/\s+/g, " ").trim();
 }
 
 // A script's text without its HTML comments, each from <!-- to the first

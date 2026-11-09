@@ -173,7 +173,13 @@ test("a script line loses its markup and directions, and keeps identifiers, arit
     "_really_ good and *very* **fine**, in `code`": "really good and very fine, in code",
     "[laughs] Okay [2s] then [pause]": "Okay then",
     "See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) and ![a cat](cat.png \"Cat\") now.": "See Foo and now.",
-    "**Bold with *it* inside** ok": "Bold with *it* inside ok",
+    // Emphasis inside emphasis loses its marks too, and a mark between two
+    // letters, or two spaces, is text inside emphasis, as Markdown reads it.
+    "**Bold with *it* inside** ok": "Bold with it inside ok",
+    "Recuerden que **y al _cuadrado_** es menos uno.": "Recuerden que y al cuadrado es menos uno.",
+    "_my_var_ is a name": "my_var is a name",
+    "_a_b_": "a_b",
+    "*emphasis with * inside*": "emphasis with * inside",
   };
   for (const [line, said] of Object.entries(cases)) assert.equal(plainText(line), said, line);
 });
