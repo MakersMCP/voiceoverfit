@@ -171,12 +171,14 @@ function parse(argv) {
     args = argv.slice(1);
   } else {
     // A command after an option or two, as --dry-run clean take.wav: the
-    // first word that is no option or value of one, and no file there.
+    // first word that is no option or value of one. A fit takes --cues and
+    // a clean or a check never does, so with it the word is a file's name.
+    const fit = argv.some((x) => x === "--cues" || x.startsWith("--cues="));
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
       if (VALUED.has(a)) i++;
       else if (!a.startsWith("-") || /^-\d/.test(a) || a.length === 1) {
-        if (COMMANDS.includes(a) && !fs.existsSync(a)) {
+        if (COMMANDS.includes(a) && !fit) {
           command = a;
           args = [...argv.slice(0, i), ...argv.slice(i + 1)];
         }

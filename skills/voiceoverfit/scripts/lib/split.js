@@ -97,7 +97,10 @@ function byPauses(levels, count, texts = null, { absent = null, silent = null } 
   for (let j = 0; j < P; j++) before[j] = (j ? before[j - 1] : 0) + (sp.spans[j].to - sp.spans[j].from);
   before[P] = speechTotal;
   const bonus = pauses.map((p) => Math.log(1 + (p.to - p.from) / 0.12));
+  // A part with under 0.2 s of speech is no line: a click or a chance sound
+  // between two pauses, as over music, left alone with a line's name on it.
   const partCost = (i, spoken) => {
+    if (spoken < 0.2) return Infinity;
     if (!shares) return 0;
     const d = Math.max(0.05, spoken) / speechTotal;
     const e = shares[i] / totalShare;

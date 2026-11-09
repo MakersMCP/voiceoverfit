@@ -208,7 +208,7 @@ function madeBy(file, info = null) {
     const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
     const left = c.hum && Array.isArray(c.hum.notched) && !c.hum.notched.length && [50, 60].includes(c.hum.base) ? { base: c.hum.base, level: Number.isFinite(c.hum.before) ? c.hum.before : null } : null;
     const where = c.room && typeof c.room.where === "string" ? c.room.where : null;
-    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, settings: cleanSettings(c.settings) };
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -343,7 +343,7 @@ async function checkVoice(input, options = {}) {
   // A fit's voice.wav has the silence the fit laid between its lines, which
   // is no room of the take's (see fitOf).
   const made = madeBy(file, info);
-  const a = await analyse(file, { log, info, fit: fitOf(file, info), roomAt: made && made.by === "clean" ? made.where : null });
+  const a = await analyse(file, { log, info, fit: fitOf(file, info), roomAt: made && made.by === "clean" ? made.where : null, roomNear: made && made.by === "clean" ? made.after : null });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
   const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
@@ -426,8 +426,10 @@ async function checkVoice(input, options = {}) {
     // Looked for under music or another sound, and not found: that sound
     // may hide one.
     else if (a.hum.under) add("hum", "hum", "info", "", `not measured: none was found, but ${a.bed && a.bed.byFit ? "the fit found music or another sound under the voice in the take" : "the quiet moments between the words hold music or another sound under the voice"}, which can hide one`);
-    // Digital silence holds no hum that under 4 s of speech could tell.
-    else if (digital) add("hum", "hum", "pass", "no mains hum", "none");
+    // Digital silence a model made holds no hum that under 4 s of speech
+    // could tell; a gate's may have one under its words, as a fit's reading
+    // of its own lines does not.
+    else if (digital && (a.modelRoom || a.lines || (made && made.model))) add("hum", "hum", "pass", "no mains hum", "none");
     // Nothing to look in: no pause long enough, and too little speech.
     else if (!a.hum.seconds) add("hum", "hum", "info", "", `not measured: no pause ${a.lines ? "inside a line " : ""}is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines`);
     else add("hum", "hum", "pass", "no mains hum", "none");
@@ -655,7 +657,8 @@ function checkMarkdown(r) {
       if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}${music ? ", unless that sound is music or another sound under the voice, which --skip denoise keeps" : ""}.`);
       else if (made.denoised === false && made.uneven) fixes.push(`${roomTone}, and ${who} took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more.`);
-      else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more, and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help.`);
+      // A take whose room was read before its first word has that second.
+      else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more${made.where === "edges" ? "" : ", and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help"}.`);
       // Known by its mark alone: what its cleaning did to the room is not known.
       else if (made.denoised === null) fixes.push(`${roomTone}, and ${who} cleaned it already: a quieter room does more, or a speech model made for it.`);
       // Its noise reduction ran and left the room as it was, as ffmpeg 4.4's
@@ -665,15 +668,26 @@ function checkMarkdown(r) {
     }
     // A sound under the words the room does not hold: whatever the room's
     // status, it may be music, which a noise reduction would take down.
-    if (by.room && Number.isFinite(by.room.underWords)) fixes.push(`A sound sits under the words at about ${dbfs(by.room.underWords)}, over the quiet between them. If it is music or another sound under the voice rather than a room, ${made ? "the clean that made it keeps that sound with `--skip denoise`" : `give \`${clean}\` \`--skip denoise\`, or it takes that sound down where it is soft`}.`);
+    if (by.room && Number.isFinite(by.room.underWords)) {
+      // A room this quiet gets no noise reduction, so the sound stays: as
+      // clean's own note says (see settings).
+      const quiet = !(r.audio.voice - r.audio.room < 50 && r.audio.room > -78);
+      const stays = made ? made.denoised !== true : quiet;
+      fixes.push(`A sound sits under the words at about ${dbfs(by.room.underWords)}, over the quiet between them. If it is music or another sound under the voice rather than a room, ${stays ? (made ? "no noise reduction ran, so that sound stays" : "no noise reduction runs on a room that quiet, so that sound stays") : made ? "the clean that made it keeps that sound with `--skip denoise`" : `give \`${clean}\` \`--skip denoise\`, or it takes that sound down where it is soft`}.`);
+    }
     if (by.hum && by.hum.status === "warn") {
       // A hum that is the fit's reading stays the fit's to take out, whatever
       // made the track since.
-      if (by.hum.byFit) fixes.push("Mains hum is in the track, and the fit left its notches out (`--skip hum`): run the fit again without it.");
+      if (by.hum.byFit && !made) fixes.push("Mains hum is in the track, and the fit cleaned nothing (`--no-clean`): run the fit again without that flag.");
+      else if (by.hum.byFit) fixes.push("Mains hum is in the track, and the fit left its notches out (`--skip hum`): run the fit again without it.");
       else if (!made) fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
       else if (made.skipped.includes("hum")) fixes.push(`Mains hum is in the track, and ${skippedStep("hum", "its notches")}.`);
       // A fit that found no hum to notch out of the take or its line files.
       else if (made.by === "fit" && made.notched === false) fixes.push(`Mains hum is in the track, and the fit notched none out; \`${clean}\` notches it out.`);
+      // A clean that found no hum to notch out, which a clean of what it
+      // made can hear: with its other steps left out, so nothing else is
+      // done twice.
+      else if (made.by === "clean" && made.notched === false) fixes.push(`Mains hum is in the track, and \`voiceoverfit clean\` found none to notch out; \`voiceoverfit clean ${given} --max-pause 0 --skip highpass,denoise,deess,compress${level}\` notches it out.`);
       else fixes.push(`Mains hum is in the track after ${who} cleaned it: what is left needs the recording made again away from what hums.`);
     }
     // What clean made from a take of a plain name: that clean again, every

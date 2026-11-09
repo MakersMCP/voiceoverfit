@@ -277,7 +277,7 @@ test("a fit of a take with music under the voice has its voice.wav and a copy of
   assert.ok(!c.notes.some((n) => /second of the room's own sound|No pause/.test(n)), c.notes.join(" "));
 });
 
-test("a hum under music with rests is found and notched out all the same, as no note sits on its lines, while the room stays not measured for the music (E7)", () => {
+test("a hum under music with rests is found and notched out all the same, as notes seldom sit on its lines, while the room stays not measured for the music (E7)", () => {
   const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
   // The narration over music of clean's tests, the hum some 11 dB under the
   // music's quiet moments, in its rests too.
@@ -293,7 +293,7 @@ test("a hum under music with rests is found and notched out all the same, as no 
   const c = clean(file, "clean-hum-music");
   assert.ok(c.hum && c.hum.notched.length >= 2, JSON.stringify(c.hum));
   assert.equal(c.denoise, null);
-  assert.ok(c.notes.some((n) => /A hum was found under it all the same and notched out: a hum's lines hold to one frequency, as no note does\./.test(n)), c.notes.join(" "));
+  assert.ok(c.notes.some((n) => /A hum was found under it all the same and notched out: a hum's lines hold to one frequency, as notes seldom do\./.test(n)), c.notes.join(" "));
   // A softer hum, which no search under the words would hear, is found in
   // the quiet moments between them.
   const soft = addMusic(synth.voice(30, spans, { seed: 71 }), { rests: [[11.3, 11.7], [23.4, 23.8]] });
@@ -495,11 +495,10 @@ test("a hum a fit left in on tightened lines keeps the fit's fix after a clean t
   const file = write("hum-left-2.wav", x);
   const t = fit(file, "fit-hum-tight-2", "--cues", "0,2,4,6,8", "--length", "14", "--skip", "hum");
   const c = clean(t.voice, "clean-hum-tight-2", "--max-pause", "0");
-  if (!c.hum) {
-    const after = check(c.voice, "check-clean-hum-tight-2");
-    assert.doesNotMatch(after.md, /after `voiceoverfit clean` cleaned it/);
-    assert.match(after.md, /the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
-  }
+  // That clean notched the hum, so what it made holds none to warn of.
+  assert.ok(c.hum && c.hum.notched.length, JSON.stringify(c.hum));
+  const after = check(c.voice, "check-clean-hum-tight-2");
+  assert.doesNotMatch(after.md, /after `voiceoverfit clean` cleaned it/);
   // A voice.wav beside a clean.json of a hum left in on request.
   const at = path.join(dir, "made-left");
   fs.mkdirSync(at, { recursive: true });

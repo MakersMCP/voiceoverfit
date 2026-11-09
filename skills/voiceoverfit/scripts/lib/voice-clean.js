@@ -432,7 +432,7 @@ async function cleanVoice(input, options) {
       // had nothing but the level changed, to compare with after.
       // With music or another sound under the voice, `bed` is how far (dB)
       // the quietest of its quiet stretches is under the room tone.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

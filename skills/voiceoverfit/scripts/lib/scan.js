@@ -489,11 +489,37 @@ function silentStretches(silent, a, b) {
 // of them, and in at most two of them, or a third, does a sound hold, as a
 // gate lets none through but a pause or two. A take whose pauses hold its
 // room stays a recording however many dropouts cut stretches out of its
-// words. With no quiet stretch of sound to weigh it against, it takes three
-// pauses, as a gate leaves them, or one a voice fades into, as a model's
-// do, or a voice with no floor, that dips toward silence between its sounds
-// as a recording over a room never does (see dipsBetween).
-const silentRoom = (silent, sound, modelLike) => (sound ? silent > sound && (sound <= 2 || sound * 3 <= silent) : silent >= 3 || modelLike());
+// words. Twenty stretches of it are a gate's whatever else is so, and so
+// are six with no quiet stretch of sound at all beside them. Fewer an edit
+// can have left, so they are the room only where the voice falls away
+// toward them (`fallsAway`, see fallsToSilence), as it does where a gate
+// shuts or a model's words fade, while a mute cuts through what is there,
+// words as a rule. With no quiet stretch of sound to weigh them against,
+// it takes three such stretches, as a gate leaves them, or one a voice
+// fades into, as a model's do, or a voice with no floor, that dips toward
+// silence between its sounds as a recording over a room never does (see
+// dipsBetween).
+const SILENT_MANY = 20;
+const SILENT_ALONE = 6;
+const silentRoom = (silent, sound, modelLike, fallsAway) => {
+  if (sound && !(silent > sound && (sound <= 2 || sound * 3 <= silent))) return false;
+  if (silent >= (sound ? SILENT_MANY : SILENT_ALONE)) return true;
+  return sound ? fallsAway() : (silent >= 3 && fallsAway()) || modelLike();
+};
+
+// Whether the voice falls away toward a track's stretches of digital
+// silence (`stretches`, in frames): the quieter of the 30 ms of sound on
+// the two sides of nine in ten of them 15 dB or more under the voice's
+// peaks (`voice`, dB). Under six of them a quiet stretch of sound half a
+// second or more long that is not fading (`runs`, seconds, read in
+// `levels`) says otherwise: a recording running with its room before the
+// first word, a stray mute or two later. Six or more with no such edge to
+// them are a gate's whatever it let through, as a long open stretch.
+function fallsToSilence(peaks, stretches, voice, runs, levels) {
+  if (voice === null) return false;
+  if (stretches.length < 6 && runs.some((r) => r.to - r.from >= 0.5 && !fading(levels, r))) return false;
+  return stretches.filter((s) => quieterSide(peaks, s) <= voice - 15).length >= 0.9 * stretches.length;
+}
 
 // The loudest peak of the 30 ms of sound on each side of the digital
 // silence `stretch`, the quieter of the two, in dB (see fadesInto).
@@ -551,7 +577,9 @@ function silenceIn(levels, absent = null, peaks = null) {
   }
   const voice = peaks ? voicePeak(peaks, sp, absent) : null;
   const modelLike = () => voice !== null && (between.some((s) => quieterSide(peaks, s) <= fadedTo(voice)) || dipsBetween(peaks, first, last, absent));
-  if (silentRoom(between.length, runs.length, modelLike)) return { silent: null, room: "between" };
+  // Without the peaks the voice cannot be followed down: as a gate's.
+  const fallsAway = () => !peaks || fallsToSilence(peaks, between, voice, runs, levels);
+  if (silentRoom(between.length, runs.length, modelLike, fallsAway)) return { silent: null, room: "between", ...(modelLike() ? { model: true } : {}) };
   // No quiet stretch of sound and one or two silent ones the voice does not
   // fade into: an edit or a line of text to speech, which nothing here tells
   // apart, and the room is not known either way (`only`).
@@ -624,17 +652,25 @@ function dipsBetween(peaks, first, last, absent = null) {
 // track read the room ("edges" or "between", from its clean.json, or null):
 // a clean that read it in the second of room before the first word leaves
 // 0.3 s of that, and a pause between the words of what it made may hold a
-// soft sound, so the track keeps being read where its clean read it.
+// soft sound, so the track keeps being read where its clean read it, in
+// what that clean kept there (see keptEdge), near the level it read there
+// (`roomNear`, dB, from its clean.json).
 // Returns { known, level (dB, or null), runs, all, where }: `runs` those
 // the room is read in first (`between` set on them), then the others of a
 // steady edge, longest first in each, for the hum and the noise to be
 // learned in; `all` every quiet stretch, for the music test (see
 // soundUnder); `where` the room was read ("between" the words, or at the
 // "edges"). A take whose quietest 5 % is digital silence has it as its room.
-function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null } = {}) {
+function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roomNear = null } = {}) {
   const all = quietRuns(levels, sp.room, { absent, silent });
   const digital = sp.room <= -100;
   const unknown = { known: digital, level: digital ? sp.room : null, runs: all, all, where: digital ? silenceWhere(levels, sp) : null };
+  // Where a clean read the room at the edges, what it kept of them, whole.
+  if (roomAt === "edges" && sp.spans.length && !digital) {
+    const edge = keptEdge(levels, sp, { absent, silent });
+    const level = edge ? edgeLevel(levels, edge, roomNear) : null;
+    if (level !== null && level <= sp.voice - 15 && !(Number.isFinite(roomNear) && level > roomNear + 12)) return { known: true, level, runs: [{ ...edge, between: true }], all, where: "edges" };
+  }
   if (!sp.spans.length || !all.length) return unknown;
   const first = sp.spans[0].from;
   const last = sp.spans[sp.spans.length - 1].to;
@@ -645,7 +681,42 @@ function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null } = 
   // The stretches the room is read in, and the others of a steady edge.
   const read = roomAt === "edges" && edges.length ? edges : between.length ? between : edges;
   const rest = read === between ? edges : [];
-  return { known: true, level: levelIn(levels, read), runs: [...read.map((r) => ({ ...r, between: true })), ...rest], all, where: read === between ? "between" : "edges" };
+  const level = levelIn(levels, read);
+  // A clean read the room at the edges and they are gone: a stretch far
+  // over what it read there holds soft speech, not the room.
+  if (roomAt === "edges" && Number.isFinite(roomNear) && level > roomNear + 12) return unknown;
+  return { known: true, level, runs: [...read.map((r) => ({ ...r, between: true })), ...rest], all, where: read === between ? "between" : "edges" };
+}
+
+// What a clean that read the room at a take's edges kept of them (see
+// takeRoom): the stretch before the first word without its last 50 ms,
+// where the word's onset sits, else the one after the last word without
+// its first 150 ms, where the word's decay does, 0.15 s long or more and
+// holding none of the digital silence or missing sound around it, or null.
+function keptEdge(levels, sp, { absent = null, silent = null } = {}) {
+  const none = (i) => Boolean((absent && absent[i]) || (silent && silent[i]));
+  const lead = { a: 0, b: Math.round((sp.spans[0].from - 0.05) / STEP) };
+  const tail = { a: Math.round((sp.spans[sp.spans.length - 1].to + 0.15) / STEP), b: levels.length };
+  for (const e of [lead, tail]) {
+    let { a, b } = e;
+    while (a < b && none(a)) a++;
+    while (b > a && none(b - 1)) b--;
+    if ((b - a) * STEP >= 0.15) return { from: a * STEP, to: b * STEP };
+  }
+  return null;
+}
+
+// The level of a stretch a clean kept at a take's edge: the middle of its
+// 10 ms levels, or of those within 6 dB of the level its clean read there
+// (`near`, dB), given five of them: what clean keeps is 0.3 s, and a breath
+// before the first word may be most of it. Soft words read as such a lead
+// by a speech reading that sits on them stand 15 dB under the voice at the
+// most, and a stretch 12 dB over what its clean read there holds something
+// else; neither is the room (see takeRoom).
+function edgeLevel(levels, edge, near) {
+  const f = Array.from(levels.subarray(Math.round(edge.from / STEP), Math.round(edge.to / STEP)));
+  const held = Number.isFinite(near) ? f.filter((v) => Math.abs(v - near) <= 6) : [];
+  return f.length ? Math.max(FLOOR, percentile(held.length >= 5 ? held : f, 0.5)) : null;
 }
 
 // Where a take's digital silence lies when its quietest 5 % is that: a
@@ -735,7 +806,8 @@ function fitRoom(levels, lines = null, { absent = null, peaks = null, given = nu
   for (const s of spans) for (let i = s.a; i < s.b; i++) if (!all[i] && !(absent && absent[i])) sound.push(i);
   const roomy = peaks && sound.length >= 20 ? percentile(sound.map((i) => peaks[i]), 0.9) : null;
   const modelLike = () => roomy !== null && (own.some((s) => quieterSide(peaks, s) <= fadedTo(roomy)) || dipsBetween(peaks, spans[0].a, spans[spans.length - 1].b, absent));
-  const room = Number.isFinite(given) ? given <= -100 : silentRoom(own.length, heard.runs.length, modelLike);
+  const fallsAway = () => !peaks || fallsToSilence(peaks, own, roomy, heard.runs, levels);
+  const room = Number.isFinite(given) ? given <= -100 : silentRoom(own.length, heard.runs.length, modelLike, fallsAway);
   if (own.length > heard.runs.length && room) {
     const silent = new Uint8Array(n);
     const inside = new Uint8Array(n);
@@ -835,10 +907,11 @@ const TAIL_KEPT = 0.15;
 // two of them at least, or the fundamental alone standing out clearly (see
 // humPieces).
 //
-// It is looked for in the pauses when they hold 0.6 s or more. With 0.2 to
-// 0.6 s of them it is looked for both ways (see bothWays): the line on 50
-// or 60 Hz standing out under the speech and in those pauses alike is a
-// hum. Else it is looked for under the speech: where `under` says the voice
+// It is looked for in the pauses when they hold 0.6 s or more. With 0.2 s
+// of them or more that held no hum it is looked for both ways (see
+// bothWays): the line on 50 or 60 Hz standing out under the speech and in
+// those pauses alike is a hum, as a lone line in a take too short to give
+// four parts of pause is. Else it is looked for under the speech: where `under` says the voice
 // speaks ([{ from, to }] in seconds, a take's or a fit's lines', between
 // which a gate's or the fit's silence holds no hum), from the middle of
 // the take out; given none, in the middle of the file. Under 4 s of it the
@@ -851,14 +924,14 @@ const TAIL_KEPT = 0.15;
 // which a line a little off them can, and `spans` says where. A hum found
 // nowhere here may have come on part way or may be under the speech alone:
 // see humOverRoom and humInBlocks.
-async function hum(file, map, runs, duration, { timeline = false, under = null, pausesOnly = false } = {}) {
+async function hum(file, map, runs, duration, { timeline = false, under = null, pausesOnly = false, margin = 0.05 } = {}) {
   const picked = [];
   let total = 0;
   for (const r of runs) {
     if (total >= 6) break;
     // 50 ms off each end, away from the speech around it.
-    const from = r.from + 0.05;
-    const to = Math.min(r.to - 0.05, from + 6 - total);
+    const from = r.from + margin;
+    const to = Math.min(r.to - margin, from + 6 - total);
     if (to - from < 0.2) continue;
     picked.push({ from, to, between: Boolean(r.between) });
     total += to - from;
@@ -869,53 +942,60 @@ async function hum(file, map, runs, duration, { timeline = false, under = null, 
     return out;
   };
   const none = { found: false, seconds: 0, noise: null, fromPauses: false };
-  if (picked.length && total >= 0.6 - 1e-9) {
-    const pieces = await read(picked);
+  // The floor and the room under a hum are the room's, so they are read in
+  // the stretches the room is read in: a fade after the last word would
+  // pull the floor down.
+  const between = picked.filter((p) => p.between);
+  const room = between.length ? between : picked;
+  const pieces = picked.length && total >= 0.2 - 1e-9 ? await read(picked) : null;
+  // What the pauses say when they hold 0.6 s or more and no hum.
+  let quiet = null;
+  if (pieces && total >= 0.6 - 1e-9) {
     const h = humPieces(pieces, { fromPauses: true });
-    // The floor and the room under a hum are the room's, so they are read
-    // in the stretches the room is read in: a fade after the last word
-    // would pull the floor down.
-    const between = picked.filter((p) => p.between);
-    const room = between.length ? between : picked;
     if (h.found) {
       const noise = await roomUnderHum(file, room, h, { map, timeline });
       return { ...h, noise: noise === null ? h.noise : Math.min(h.noise, noise), spans: room };
     }
-    return between.length && between.length < picked.length ? { ...h, noise: floorOf(spectrumOf(pieces.filter((_, i) => picked[i].between)), h.harmonics) } : h;
+    quiet = between.length && between.length < picked.length ? { ...h, noise: floorOf(spectrumOf(pieces.filter((_, i) => picked[i].between)), h.harmonics) } : h;
   }
-  if (pausesOnly) return none;
+  if (pausesOnly) return quiet || none;
   // Up to 8 s of the speech `under` gives, from the middle of the file out.
+  // With 0.6 s of pause or more the speech has no say but the two-way test,
+  // and only where it is known.
+  if (quiet && !under) return quiet;
   const spoken = under ? speechFrom(under, duration) : null;
   const length = spoken ? spoken.reduce((s, p) => s + p.to - p.from, 0) : duration;
-  if (!(length >= 4)) return none;
+  if (!(length >= 4)) return quiet || none;
   const mid = Math.max(0, duration / 2 - 4);
   const speech = await read(spoken || [{ from: mid, to: Math.min(duration, mid + 8) }]);
-  if (picked.length && total >= 0.2 - 1e-9) {
-    const both = bothWays(await read(picked), speech);
+  if (pieces) {
+    const both = bothWays(pieces, speech);
     if (both) {
-      const noise = await roomUnderHum(file, picked, both, { map, timeline });
-      return { ...both, noise: noise === null ? both.noise : Math.min(both.noise, noise), seconds: Math.round(total * 100) / 100, fromPauses: true, both: true, spans: picked };
+      const noise = await roomUnderHum(file, room, both, { map, timeline });
+      return { ...both, noise: noise === null ? both.noise : Math.min(both.noise, noise), seconds: Math.round(total * 100) / 100, fromPauses: true, both: true, spans: room };
     }
   }
-  return humPieces(speech, { fromPauses: false });
+  return quiet || humPieces(speech, { fromPauses: false });
 }
 
 // A hum the search of the take's pauses and the middle of its speech did
 // not find, looked for under the speech at each place in the take: up to
 // BLOCKS blocks of 6 s of speech each, evenly over all of it, overlapping
-// by half where the take is short, each read in one go and needing 4 s of
-// speech as any under-speech search does (see hum). Up to 300 Hz, where a
-// hum's strong lines are and a voice's own stand out less, and with two of
-// them 15 dB out, or its first alone, on 50 or 60 Hz where a voice has
-// little, 25 dB out with another line under it: more than the 12 of one
-// search, as a voice's lines in one block of many now and then stand. So a
-// hum that comes on
-// part way and holds through the speech there, or one a gate or a noise
-// suppressor left under the words alone, is found wherever it is. Returns
-// the hum as humPieces gives it from the block it stands out most in, with
-// `part` ({ from, to, words: true } in seconds) where it was heard, to the
-// second of speech, when that is not all of the take, or null when none
-// was found.
+// by half where the take is short, each read in one go, its seconds apart
+// where a long pause lies between them, and needing 4 s of speech as any
+// under-speech search does (see hum). Up to 300 Hz, where a hum's strong
+// lines are and a voice's own stand out less, and with two of them 15 dB
+// out, or its first alone, on 50 or 60 Hz where a voice has little, 25 dB
+// out: more than the 12 of one search, as a voice's lines in one block of
+// many now and then stand. So a hum that comes on part way and holds
+// through the speech there, or one a gate or a noise suppressor left under
+// the words alone, is found wherever it is. Returns the hum as humPieces
+// gives it from the block it stands out most in, with `part` ({ from, to,
+// words: true } in seconds) where it was heard, to the second of speech,
+// when that is not all of the take, or null when none was found: walked
+// out from the first and last block that held it, a second of speech at a
+// time by halves of what lies between, to where its first line falls under
+// a tenth of its power in its strongest second.
 const BLOCKS = 16;
 async function humInBlocks(file, map, spans, { timeline = false } = {}) {
   const seconds = [];
@@ -923,29 +1003,72 @@ async function humInBlocks(file, map, spans, { timeline = false } = {}) {
   if (seconds.length < 4) return null;
   const last = Math.max(0, seconds.length - 6);
   const count = last === 0 ? 1 : Math.min(BLOCKS, Math.ceil(last / 3) + 1);
-  const found = [];
-  let tested = 0;
+  const read = (p) => pieceOf(file, p.from, p.to, { map, timeline });
+  // Each block as it was tested, in order: where its seconds start, and
+  // the seconds of it that held the hum.
+  const blocks = [];
   for (let k = 0; k < count; k++) {
     const at = count === 1 ? 0 : Math.round((k * last) / (count - 1));
     const block = seconds.slice(at, at + 6);
     if (block.reduce((sum, p) => sum + p.to - p.from, 0) < 4 - 1e-9) continue;
-    tested++;
     const from = block[0].from;
-    const x = await pieceOf(file, from, block[block.length - 1].to, { map, timeline });
-    const pieces = block.map((p) => x.subarray(Math.round((p.from - from) * RATE), Math.round((p.to - from) * RATE)));
+    const end = block[block.length - 1].to;
+    // Read in one go, but never across a long pause, which would be held
+    // whole in memory for nothing.
+    const x = end - from <= 30 ? await pieceOf(file, from, end, { map, timeline }) : null;
+    const pieces = [];
+    for (const p of block) pieces.push(x ? x.subarray(Math.round((p.from - from) * RATE), Math.round((p.to - from) * RATE)) : await read(p));
     const h = humPieces(pieces, { fromPauses: false, clearer: 15, top: 300, firstAlone: 25 });
-    if (!h.found) continue;
+    if (!h.found) {
+      blocks.push({ at, h: null });
+      continue;
+    }
     // Where in the block its first line is, by the seconds of it that hold
     // a tenth of the line's power in its strongest second or more.
     const power = pieces.map((p) => tone(p, h.harmonics[0].hz));
     const held = power.reduce((m, v) => Math.max(m, v), 0) / 10;
-    const heard = block.filter((_, i) => power[i] >= held);
-    found.push({ h, from: heard[0].from, to: heard[heard.length - 1].to });
+    const heard = power.map((v, i) => (v >= held ? at + i : -1)).filter((i) => i >= 0);
+    blocks.push({ at, end: at + block.length - 1, h, held, first: heard[0], last: heard[heard.length - 1] });
   }
-  if (!found.length) return null;
-  const best = found.reduce((m, f) => (f.h.harmonics.length > m.h.harmonics.length || (f.h.harmonics.length === m.h.harmonics.length && f.h.level > m.h.level) ? f : m), found[0]);
+  const tested = blocks.filter((b) => b.h);
+  if (!tested.length) return null;
+  const best = tested.reduce((m, f) => (f.h.harmonics.length > m.h.harmonics.length || (f.h.harmonics.length === m.h.harmonics.length && f.h.level > m.h.level) ? f : m), tested[0]);
+  if (tested.length === blocks.length) return { ...best.h };
+  const hz = best.h.harmonics[0].hz;
+  const heardAt = async (i) => tone(await read(seconds[i]), hz) >= best.held;
+  // A block whose test failed may still hold the hum: a soft one under
+  // loud words does not stand out from them. Where half its seconds hold
+  // its line at the level the best block holds it, it counts as holding it.
+  for (const b of blocks) {
+    if (b.h) continue;
+    const block = seconds.slice(b.at, b.at + 6);
+    const heard = [];
+    for (let i = 0; i < block.length; i++) if (await heardAt(b.at + i)) heard.push(b.at + i);
+    if (heard.length * 2 >= block.length) Object.assign(b, { end: b.at + block.length - 1, held: best.held, heldLine: true, first: heard[0], last: heard[heard.length - 1] });
+  }
+  const found = blocks.filter((b) => b.h || b.heldLine);
+  if (found.length === blocks.length) return { ...best.h };
+  // The first second that holds it, between the block before the first
+  // that held it, which did not, and that block's first; the last likewise.
+  const before = blocks[blocks.indexOf(found[0]) - 1];
+  let lo = before ? before.at + 1 : 0;
+  let hi = found[0].first;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (await heardAt(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  const first = hi;
+  const after = blocks[blocks.indexOf(found[found.length - 1]) + 1];
+  lo = found[found.length - 1].last;
+  hi = after ? after.at + 5 : seconds.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (await heardAt(mid)) lo = mid;
+    else hi = mid - 1;
+  }
   const r2 = (t) => Math.round(t * 100) / 100;
-  return { ...best.h, ...(found.length < tested ? { part: { from: r2(found[0].from), to: r2(found[found.length - 1].to), words: true } } : {}) };
+  return { ...best.h, part: { from: r2(seconds[first].from), to: r2(seconds[lo].to), words: true } };
 }
 
 // The stretches of a take's own quiet, each by its level, wherever they
@@ -1037,11 +1160,12 @@ function humPieces(pieces, { fromPauses, clearer = 12, top = 1000, firstAlone = 
   // first three among them, since a voice has lines of its own. A
   // hum heard at its fundamental alone is one too, in the pauses: that line
   // on 50 or 60 Hz itself, within 1 %, 15 dB or more over the sound around
-  // it, holding through four parts of the pauses or more. No note of music
-  // sits that near (G1 is 49.0 Hz, A#1 58.3 Hz and B1 61.7 Hz).
+  // it, holding through four parts of the pauses or more. A note of music
+  // sits that near only in a bed tuned so (G1 is 49.0 Hz, A#1 58.3 Hz and
+  // B1 61.7 Hz).
   const lone = fromPauses && parts.length >= 4 && best.harmonics.length === 1 && Boolean(first) && first.rise >= 15;
-  const clear = lone || (best.harmonics.length >= 2 && (fromPauses ? (best.strong >= 2 && best.low) || (first && first.rise >= 15) || best.harmonics.length >= 4 : (best.strong >= 2 && best.low) || (first && first.rise >= firstAlone)));
-  const humPowerAll = best.harmonics.reduce((s, h) => s + h.power, 0);
+  const clear = lone || (first && first.rise >= firstAlone) || (best.harmonics.length >= 2 && (fromPauses ? (best.strong >= 2 && best.low) || (first && first.rise >= 15) || best.harmonics.length >= 4 : best.strong >= 2 && best.low));
+  const humPowerAll = levelOfLines(best.harmonics);
   const found = Boolean(clear) && db(humPowerAll / 3) > -80;
   const humPower = found ? humPowerAll : 0;
   return {
@@ -1147,7 +1271,7 @@ function bothWays(pauses, speech) {
   for (const h of lines) for (let k = at(h.hz) - 2; k <= at(h.hz) + 2; k++) skip.add(k);
   let broadband = 0;
   for (let k = at(100); k < P.power.length; k++) if (!skip.has(k)) broadband += P.power[k];
-  const humPower = lines.reduce((s, h) => s + h.power, 0);
+  const humPower = levelOfLines(lines);
   // Under -80 dBFS, as in the pauses (see humPieces), it is no hum to speak of.
   if (!(db(humPower / 3) > -80)) return null;
   return { found: true, base: best.base, hz: Math.round(best.hz * 1000) / 1000, harmonics: lines.map(({ power, ...h }) => h), level: Math.round(db(humPower / 3) * 10) / 10, noise: Math.round(db(broadband / 3) * 10) / 10 };
@@ -1157,10 +1281,15 @@ function bothWays(pauses, speech) {
 // each read with half a second before it, for the filters to settle,
 // through the high-pass the levels go through (see highpass80) and an RBJ
 // notch at Q 20 on each of the hum's lines, as the middle of their 10 ms
-// levels (dB), or null.
+// levels (dB), or null. Up to 6 s of them, as the hum search picks them,
+// so a long pause is not held whole.
 async function roomUnderHum(file, spans, h, { map = null, timeline = false } = {}) {
   const levels = [];
-  for (const p of spans) {
+  let read = 0;
+  for (const whole of spans) {
+    if (read >= 6) break;
+    const p = { from: whole.from, to: Math.min(whole.to, whole.from + 6 - read) };
+    read += p.to - p.from;
     const pre = Math.min(0.5, p.from);
     const x = Float64Array.from(await pieceOf(file, p.from - pre, p.to, { map, timeline }));
     highpass80()(x);
@@ -1237,6 +1366,16 @@ function tone(x, hz) {
   return sum > 0 ? (4 * (re * re + im * im)) / (sum * sum) : 0;
 }
 
+// A hum's low lines, the first four: where a mains hum has its strength,
+// and what its fundamental is read off. A line far up the multiples may be
+// a voice's own, in a pause a breath or a soft word holds.
+const LOW_LINES = 4;
+
+// The power a hum's level is read from: its low lines, and those higher up
+// that stand out clearly, as a buzz's many lines do. A line a little out of
+// a soft word, on a multiple by chance, may be louder than the hum.
+const levelOfLines = (lines) => lines.filter((h) => h.k <= LOW_LINES || h.rise >= 15).reduce((s, h) => s + h.power, 0);
+
 // The lines found near whole multiples of `base` that sit on one
 // fundamental, and that fundamental: { harmonics, hz }. The frequency of
 // each of the first four lines divided by its number is a fundamental it
@@ -1251,27 +1390,28 @@ function tone(x, hz) {
 function onOne(lines, base, binHz) {
   const near = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.5, 0.003 * h.k * f, 0.1 * binHz);
   const on = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.25, 0.001 * h.k * f);
-  const fit = (set) => set.reduce((s, h) => s + h.k * h.hz, 0) / set.reduce((s, h) => s + h.k * h.k, 0);
+  const isLow = (h) => h.k <= LOW_LINES;
+  const fit = (set) => {
+    const low = set.filter(isLow);
+    const by = (h) => 10 ** (h.rise / 10);
+    return low.reduce((s, h) => s + by(h) * h.k * h.hz, 0) / low.reduce((s, h) => s + by(h) * h.k * h.k, 0);
+  };
   const rise = (set) => set.reduce((s, h) => s + h.rise, 0);
   let best = [];
   // A fundamental is read off the low lines, the first four, which a hum
   // has and a voice's lines far up the scale do not stand in for.
-  for (const h of lines.filter((x) => x.k <= 4)) {
+  for (const h of lines.filter(isLow)) {
     const set = lines.filter((x) => near(x, h.hz / h.k));
     if (set.length > best.length || (set.length === best.length && rise(set) > rise(best))) best = set;
   }
   if (!best.length) return { harmonics: [], hz: null };
-  // Fitted to its lines, then the lines on that fitted fundamental.
+  // Fitted to its low lines, then the lines on that fitted fundamental: the
+  // low ones near it, whose place under speech can read a few tenths of a
+  // hertz off, and those higher up only where they sit on it.
   let hz = fit(best);
   const kept = lines.filter((x) => near(x, hz));
-  if (kept.length) hz = fit(kept);
-  if (!(Math.abs(hz - base) <= 0.01 * base)) return { harmonics: [], hz: null };
-  // Fitted again to the lines that sit on it, as a hum's do.
-  let held = kept.filter((x) => on(x, hz));
-  if (held.length) {
-    hz = fit(held);
-    held = kept.filter((x) => on(x, hz));
-  }
+  if (kept.some(isLow)) hz = fit(kept);
+  const held = kept.filter((x) => isLow(x) || on(x, hz));
   if (!held.some((x) => x.k <= 3) || !(Math.abs(hz - base) <= 0.01 * base)) return { harmonics: [], hz: null };
   return { harmonics: held, hz };
 }
@@ -1303,7 +1443,7 @@ function sibilance(high, sp) {
 // of the power it has in `ref` (the stretches read loudest) or more, as
 // [from, to] in seconds, for where a hum is heard.
 async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } = {}) {
-  const powerOf = async (r) => tone(await pieceOf(file, r.from + 0.05, r.to - 0.05, { map, timeline }), hz);
+  const powerOf = async (r) => tone(await pieceOf(file, r.from + 0.05, Math.min(r.to - 0.05, r.from + 2.05), { map, timeline }), hz);
   let top = 0;
   for (const r of ref) top = Math.max(top, await powerOf(r));
   const heard = async (r) => (await powerOf(r)) >= top / 10;
@@ -1312,7 +1452,8 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   while (a < sorted.length - 1 && !(await heard(sorted[a]))) a++;
   let b = sorted.length - 1;
   while (b > a && !(await heard(sorted[b]))) b--;
-  return { from: sorted[a].from, to: sorted[b].to };
+  return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+

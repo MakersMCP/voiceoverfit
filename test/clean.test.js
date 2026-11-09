@@ -456,7 +456,7 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.match(room.found, /^not measured: the quiet moments between the words are not at one level, as a room's are, but \d+ dB apart, as music or another sound under the voice has them$/);
   assert.equal(report.audio.room, null);
   // A hum is looked for there all the same, since a hum's lines sit on one
-  // frequency as no note does; none found there is not measured, as the
+  // frequency as notes seldom do; none found there is not measured, as the
   // music may hide one, and none is fixed.
   const hum = report.checks.find((c) => c.key === "hum");
   assert.equal(hum.status, "info", hum.found);
@@ -804,7 +804,9 @@ test("clean's words: the room in dBFS or as digital silence, \"to fit\" only whe
   const shorter = run(["clean", file, "--length", "7", "--out", path.join(dir, "clean-words-shorter")]);
   assert.equal(shorter.status, 0, shorter.stderr);
   assert.match(fs.readFileSync(path.join(dir, "clean-words-shorter", "VOICE.md"), "utf8"), /Shortened \d pauses? to 0\.\d+ s, to fit 7\.00 s/);
-  const quiet = take("words-silent-room.wav");
+  // Seven stretches of words with digital silence between them, as a gate
+  // or a model leaves it.
+  const quiet = take("words-silent-room.wav", { spans: [[0.3, 1.4], [1.9, 3.0], [3.5, 4.6], [5.1, 6.2], [6.7, 7.8], [8.3, 9.4], [9.9, 11.0]] });
   assert.match(run(["clean", quiet, "--out", path.join(dir, "clean-words-silent")]).stdout, /Room    digital silence, before and after/);
   // So do the headers of the pictures.
   assert.match(pngText(path.join(dir, "clean-words-silent", "wave.png")).Description, /ROOM DIGITAL SILENCE, BEFORE AND AFTER/);

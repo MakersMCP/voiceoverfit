@@ -351,7 +351,9 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   const file = write("music-one-rest.wav", x);
   const k = check(file, "check-music-one-rest");
   assert.match(k.row("room").found, /; a sound sits under the words at about -\d+ dBFS$/);
-  assert.match(k.md, /A sound sits under the words at about -\d+ dBFS, over the quiet between them\. If it is music or another sound under the voice rather than a room, give `voiceoverfit clean [^`]*` `--skip denoise`, or it takes that sound down where it is soft\./);
+  // A room this quiet gets no noise reduction, so the sound stays.
+  assert.match(k.md, /A sound sits under the words at about -\d+ dBFS, over the quiet between them\. If it is music or another sound under the voice rather than a room, no noise reduction runs on a room that quiet, so that sound stays\./);
+  assert.doesNotMatch(k.md, /`--skip denoise`/);
   const c = clean(file, "clean-music-one-rest");
   assert.ok(c.notes.some((n) => /^A sound sits under the words at about -\d+ dBFS, \d+ dB under the voice, while the quiet between them reads -\d+ dBFS\./.test(n)), c.notes.join(" "));
   assert.equal(c.room.underWords !== undefined, true, JSON.stringify(c.room));

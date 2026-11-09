@@ -1193,8 +1193,21 @@ test("a command after an option is still the command: --dry-run clean take.wav c
   assert.equal(parse(["--json", "check", "a.wav"]).command, "check");
   assert.equal(parse(["--lufs", "-14", "clean", "a.wav"]).command, "clean");
   assert.equal(parse(["clean", "a.wav", "--dry-run"]).command, "clean");
-  // A file of that name next to the run is a file.
+  // A negative number given for an option is no word, so what comes after it is.
+  assert.equal(parse(["--lufs=-14", "check", "a.wav"]).command, "check");
   assert.equal(parse(["a.wav", "--cues", "0,3"]).command, "fit");
+  // A fit takes --cues and a clean or a check never does: with --cues the
+  // word is a file's name, wherever it stands.
+  assert.equal(parse(["--json", "check", "--cues", "0,3"]).command, "fit");
+  assert.equal(parse(["--json", "clean", "--cues=0,3"]).inputs[0], "clean");
+  // A folder of that name next to the run, as launch-film check writes
+  // check/, does not take the command away.
+  const at = fs.mkdtempSync(path.join(dir, "folder-named-check-"));
+  fs.mkdirSync(path.join(at, "check"));
+  const wav = take("a.wav", { at });
+  const r = run(["--dry-run", "check", wav], { cwd: at });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Would check the track/);
 });
 
 test("a dry run of a folder of line files with --words is refused as the run refuses it, also with a words file not there yet", () => {

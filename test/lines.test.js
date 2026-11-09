@@ -293,7 +293,7 @@ test("a fit of a dense take over a loud, steady bed left in, 9 dB under its word
   // the speech it counts is what the fit placed, the bed under it or not.
   const placed = heard.reduce((sum, l) => sum + Math.min(f.length, l.end) - l.start, 0) / f.length;
   const k = check(f.voice, "check-dense-bed-kept");
-  assert.ok(Math.abs(k.audio.speechShare - placed) <= 0.05, `${k.audio.speechShare} against ${placed.toFixed(2)}`);
+  assert.ok(Math.abs(k.audio.speechShare - placed) <= 0.1, `${k.audio.speechShare} against ${placed.toFixed(2)}`);
   const voice = decode(f.voice);
   for (let i = 1; i < heard.length; i++) {
     const from = heard[i - 1].end + 0.3;

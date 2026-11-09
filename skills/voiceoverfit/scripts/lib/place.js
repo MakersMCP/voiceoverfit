@@ -8,7 +8,7 @@
 // over and is flagged, and the lines after it move along.
 
 const { RATE } = require("./ffmpeg");
-const { speech, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { speech, highpass80, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { Raw } = require("./raw");
 const { applyCuts, collect, tighten, tempo, mapper } = require("./edit");
 const { Sink } = require("./raw");
@@ -17,14 +17,26 @@ const HEAD = 0.08; // kept before a line's first sound
 const TAIL = 0.15; // and after its last, for the decay
 const SPACE = 0.15; // between one line's end and the next one's start, at least
 
+// A sound's levels every 10 ms above 80 Hz, as the scan reads a take (see
+// highpass80): a DC offset or a strong low sound that --no-clean or --skip
+// highpass left in the line would hide its words. The filter is started on
+// a tenth of a second of the line's first sample, so that a DC offset is no
+// step for it to ring on at the line's start.
+const SETTLE = Math.round(0.1 * RATE);
 function levelsOf(x) {
+  const filter = highpass80();
+  filter(new Float64Array(SETTLE).fill(x.length ? x[0] : 0));
+  // A frame at a time, so a long line is not held twice.
+  const frame = new Float64Array(HOP);
   const out = new Float32Array(Math.ceil(x.length / HOP));
   for (let k = 0; k < out.length; k++) {
+    const part = x.subarray(k * HOP, Math.min(x.length, (k + 1) * HOP));
+    const y = frame.subarray(0, part.length);
+    y.set(part);
+    filter(y);
     let e = 0;
-    const a = k * HOP;
-    const b = Math.min(x.length, a + HOP);
-    for (let i = a; i < b; i++) e += x[i] * x[i];
-    out[k] = Math.max(-120, 10 * Math.log10(e / Math.max(1, b - a) + 1e-30));
+    for (let i = 0; i < y.length; i++) e += y[i] * y[i];
+    out[k] = Math.max(-120, 10 * Math.log10(e / Math.max(1, y.length) + 1e-30));
   }
   return out;
 }
@@ -42,6 +54,11 @@ function measure(audio, { room = null } = {}) {
   if (!sp.spans.length) return null;
   return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp };
 }
+
+// A line taken whole: where its words start and end is not known, since
+// they stand out from no sound around them (see voice-fit), so all of it
+// counts as speech. `room` is the room it was cut with.
+const whole = (audio, room) => ({ from: 0, to: audio.length / RATE, pauses: [], sp: { room }, whole: true });
 
 // A line's edges once it plays `speed` times as fast: as measured, else as
 // they were before, moved by the speed.
@@ -131,7 +148,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     // never against the trimmed line's own quietest moments, which in a
     // dense line are its soft words; else against its own room.
     const measured = group.map((l) => {
-      const m = (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null) || measure(l.audio);
+      const m = (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null) || measure(l.audio) || (l.whole ? whole(l.audio, l.room) : null);
       if (!m) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
       return m;
     });
@@ -227,4 +244,4 @@ function lay(placed, seconds) {
   return voice;
 }
 
-module.exports = { place, lay, reach, measure, trim, levelsOf, landed, HEAD, TAIL };
+module.exports = { place, lay, reach, measure, whole, trim, levelsOf, landed, HEAD, TAIL };

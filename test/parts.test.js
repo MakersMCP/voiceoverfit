@@ -678,10 +678,21 @@ test("quiet stretches are taken for music under the voice by their sound, not by
   // head, at the room, around a second of digital silence.
   for (const t of [14, 20]) quiet(t, t + 1.2, (u) => (u < 0.08 || u > 1.12 ? -61 : -120));
   assert.equal(soundUnder(levels, runs, -60, 30), null);
-  // Music under the voice: stretches between its notes well under the room
-  // tone of its soft passages, which no silence makes.
+  // Stretches well under the room tone that lie together at the end, the
+  // rest of the take at the room tone: a hum or a louder room that stopped.
   for (const t of [24, 26]) quiet(t, t + 0.5, () => -72);
-  assert.deepEqual(soundUnder(levels, runs, -60, 30), { below: 12 });
+  assert.equal(soundUnder(levels, runs, -60, 30), null);
+  // Music under the voice: stretches between its notes well under the room
+  // tone of its soft passages, which no silence makes, and as many of them
+  // as sit at it, or with one at the room tone between them.
+  const at = (from, to, level) => {
+    for (let i = Math.round(from / STEP); i < Math.round(to / STEP); i++) levels[i] = level;
+    return { from, to };
+  };
+  const music = [at(3, 3.6, -60), at(8, 8.5, -72), at(12, 12.5, -72), at(17, 17.5, -60)];
+  assert.deepEqual(soundUnder(levels, music, -60, 30), { below: 12 });
+  const among = [at(3, 3.6, -60), at(8, 8.5, -72), at(10, 10.6, -60), at(12, 12.5, -72), at(14, 14.6, -60), at(17, 17.6, -60)];
+  assert.deepEqual(soundUnder(levels, among, -60, 30), { below: 12 });
 });
 
 test("the loudness of a file whose sample rate changes part way is measured over all of it, not over the part after the change alone", async () => {
@@ -1334,8 +1345,13 @@ test("a fit's lines have digital silence for their room only as a take's would, 
     const levels = Float32Array.from(out);
     return { levels, lines, peaks: Float32Array.from(levels, (v) => (v <= -100 ? -120 : v + 6)) };
   };
+  // The voice falls away toward them, as a gate shuts on a word's end.
+  const falling = (x) => {
+    for (let i = 3; i < x.peaks.length; i++) if (x.levels[i] <= -100 && x.levels[i - 1] > -100) x.peaks.fill(-60, i - 3, i);
+    return x;
+  };
   // Three mutes in a line of no steady pause: a gate's, unless the fit says.
-  const m = make(1);
+  const m = falling(make(1));
   assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks }).known, true);
   assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks, given: -48 }).known, false);
   assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks, given: -48 }).room, null);
