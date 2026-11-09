@@ -72,7 +72,8 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
                       the folder easyscreenshotkit or launch-film wrote the
                       cues file in, as voiceoverfit-demo-acme.com for
                       easyscreenshotkit-demo-acme.com/steps.json, else after
-                      the voice)
+                      the voice; with -2 after it when that folder holds a
+                      clean)
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
 which is put back under the picture as clean.mp4. A video's sound is never
@@ -102,7 +103,8 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
   --out <dir>         where to save (default: ./voiceoverfit-clean-<name>,
                       with the file's folder for voice.wav, mix.wav,
                       mix.mp4, clean.mp4, demo.mp4 and film.mp4, the names
-                      the kits give every file of their kind)
+                      the kits give every file of their kind; with -2 after
+                      it when that folder holds a fit)
 
 Check a voice track and change nothing (voiceoverfit check <voice>); it
 exits with 1 when a check fails:
@@ -351,7 +353,7 @@ async function dryRun(o) {
       plan = p.plan;
       notes.push(...replacesNote(p.replaces, p.dir));
     } else {
-      out = o.out || `voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`;
+      out = o.out || require("./lib/out").defaultDir(`voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`, "clean");
       plan = claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
       undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
@@ -368,7 +370,7 @@ async function dryRun(o) {
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
   } else {
-    out = o.out || `voiceoverfit-${require("./lib/voice-fit").defaultName(isTimes(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`;
+    out = o.out || require("./lib/out").defaultDir(`voiceoverfit-${require("./lib/voice-fit").defaultName(isTimes(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`, "fit");
     const captions = Boolean(o.script) || noted;
     const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
     writes = describe(names);

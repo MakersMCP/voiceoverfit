@@ -23,7 +23,7 @@ const { speech, hum, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy } = require("./voice-check");
-const { slug, claim, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
@@ -181,7 +181,7 @@ async function planFit(inputs, options) {
   // is not mixed over its own sound again.
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
   const name = defaultName(cueSet.file, cueSet.kind, folder || files[0]);
-  const dir = options.out || `voiceoverfit-${name}`;
+  const dir = options.out || defaultDir(`voiceoverfit-${name}`, "fit");
   dropsMix(cueSet, dir, missingVideo);
   const scriptFile = options.script && !/\n/.test(String(options.script)) ? options.script : null;
   const writes = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(videoInfo || options.music ? ["mix.wav"] : []), ...(videoInfo ? ["mix.mp4"] : []), ...(plan.lines.some((l) => l.text) ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(options.music ? ["music"] : [])];

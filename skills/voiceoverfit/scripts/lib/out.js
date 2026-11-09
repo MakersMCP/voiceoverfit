@@ -290,6 +290,22 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
   return plan;
 }
 
+// The folder a run of `kind` (fit or clean) takes without --out: `base`,
+// unless that holds the other command's run, a clean's clean.json where a
+// fit would write or a fit's cues.json where a clean would, which a run
+// given no folder never replaces: then base-2, base-3 and on, the first
+// that does not. A take named Clean VO.wav fits into voiceoverfit-clean-vo,
+// the folder clean gives vo.wav. A folder given with --out is the run's.
+function defaultDir(base, kind) {
+  const [report, other] = kind === "fit" ? ["clean.json", "clean"] : ["cues.json", "fit"];
+  for (let k = 1; k < 100; k++) {
+    const dir = k === 1 ? base : `${base}-${k}`;
+    const r = readJson(path.join(dir, report));
+    if (!(r && r.voiceoverfit && r.kind === other)) return dir;
+  }
+  return base;
+}
+
 // What a run with this plan (see claim) would remove from its folder as the
 // folder is now: the names an earlier voiceoverfit run wrote there that it
 // does not write again, as finish() removes them. A folder under a file's
@@ -729,4 +745,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, NAMES, MUSIC, MUSICFIT };

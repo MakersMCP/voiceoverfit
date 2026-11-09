@@ -15,7 +15,7 @@ const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
-const { slug, claim, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
@@ -123,7 +123,7 @@ async function planClean(input, options) {
   const isVideo = Boolean(info.video) && !still;
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
-  const dir = options.out || `voiceoverfit-clean-${cleanName(file)}`;
+  const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
   const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration, fillers: true }) : null;

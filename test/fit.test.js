@@ -340,6 +340,38 @@ test("a fit says whose fit or clean it replaced, also a take of the same name fr
   }
 });
 
+test("a fit and a clean given no folder never take each other's: a take named Clean VO.wav fits into voiceoverfit-clean-vo-2 when voiceoverfit-clean-vo holds the clean of vo.wav, and the clean of vo.wav goes to voiceoverfit-clean-vo-2 when it holds that fit, in the dry run too", () => {
+  for (const first of ["fit", "clean"]) {
+    const cwd = path.join(dir, `apart-${first}-first`);
+    fs.mkdirSync(cwd, { recursive: true });
+    take(path.join(`apart-${first}-first`, "Clean VO.wav"), { seconds: 8, spans: SPANS });
+    take(path.join(`apart-${first}-first`, "vo.wav"), { seconds: 8, spans: SPANS, seed: 12 });
+    const fit = ["Clean VO.wav", "--cues", "0,3,6", "--script", SCRIPT];
+    const clean = ["clean", "vo.wav"];
+    const [one, two] = first === "fit" ? [fit, clean] : [clean, fit];
+    assert.equal(run(one, { cwd }).status, 0);
+    const dry = run([...two, "--dry-run"], { cwd });
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.ok(dry.stdout.split("\n")[0].endsWith(path.join(cwd, "voiceoverfit-clean-vo-2")), dry.stdout);
+    assert.doesNotMatch(dry.stdout, /removes|replaces/);
+    const r = run(two, { cwd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /into voiceoverfit-clean-vo-2|in voiceoverfit-clean-vo-2 /);
+    assert.doesNotMatch(r.stdout, /Replaced|Removed/);
+    // Each run's files are where it put them.
+    const fitDir = first === "fit" ? "voiceoverfit-clean-vo" : "voiceoverfit-clean-vo-2";
+    const cleanDir = first === "fit" ? "voiceoverfit-clean-vo-2" : "voiceoverfit-clean-vo";
+    assert.equal(read(path.join(cwd, fitDir, "cues.json")).kind, "fit");
+    assert.ok(fs.existsSync(path.join(cwd, fitDir, "captions.srt")));
+    assert.equal(read(path.join(cwd, cleanDir, "clean.json")).kind, "clean");
+    // The same run again goes back to its own folder.
+    const again = run(two, { cwd });
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /voiceoverfit-clean-vo-2/);
+    assert.ok(!fs.existsSync(path.join(cwd, "voiceoverfit-clean-vo-3")));
+  }
+});
+
 test("a words file of the session a take was cut from, from its start, splits the take by the words inside it as the take's own words file does, and one with none of the script's words inside the take is refused before any work, in the dry run too", () => {
   // Four lines of five words in a take of 12 s, each word 0.3 s long.
   const lines = [["alpha", "bravo", "charlie", "delta", "echo"], ["foxtrot", "golf", "hotel", "india", "juliet"], ["kilo", "lima", "mike", "november", "oscar"], ["papa", "quebec", "romeo", "sierra", "tango"]];

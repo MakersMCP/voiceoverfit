@@ -142,7 +142,8 @@ npx voiceoverfit@latest check <voice> [options]
   --out <dir>         where to save (default: ./voiceoverfit-<name> for a fit, after the folder easyscreenshotkit
                       or launch-film wrote the cues file in, else after the voice; ./voiceoverfit-clean-<name>
                       for clean, with the file's folder for voice.wav, mix.mp4 and the other names the kits
-                      give every file of its kind; check-<name>/ next to the file for check)
+                      give every file of its kind; either with -2 after it when that folder holds the other's
+                      run; check-<name>/ next to the file for check)
   --json              print the report as JSON instead of a summary
   --dry-run           check the arguments and say what would be done, reading no sound
 ```
