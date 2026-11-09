@@ -154,6 +154,59 @@ test("a silent take is refused, and --skip leaves steps out", () => {
   assert.equal(c.cuts.filter((x) => x.kind === "pause").length, 0);
 });
 
+test("a line of text to speech silent at both ends, with no quiet stretch of its own between them, keeps that silence as its room: clean and a fit of such lines ask for no room recorded before the first word", () => {
+  const synth = require("./synth");
+  // 2.4 s of words with a sound under them but no steady floor, as a
+  // text-to-speech model's soft syllables have, and 0.2 s of digital
+  // silence before them and after.
+  const lines = path.join(dir, "tts-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  for (const [i, seed] of [[1, 101], [2, 102], [3, 103]]) {
+    const x = synth.voice(2.8, [[0.2, 2.6]], { seed });
+    const rnd = synth.random(seed + 10);
+    for (let k = Math.round(0.2 * 48000); k < Math.round(2.6 * 48000); k++) x[k] += 0.004 * (rnd() * 2 - 1) * (0.5 + 0.5 * Math.sin(k / 900));
+    synth.wav(path.join(lines, `${i} line.wav`), [x], { float: true });
+  }
+  const one = path.join(lines, "1 line.wav");
+  const r = run(["clean", one, "--out", path.join(dir, "clean-tts-line")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Room {4}digital silence, before and after/);
+  assert.doesNotMatch(r.stdout, /second of the room's own sound|No pause in the take/);
+  run(["check", one, "--out", path.join(dir, "check-tts-line")]);
+  assert.equal(read(path.join(dir, "check-tts-line", "check.json")).checks.find((c) => c.key === "room").found, "digital silence between the words");
+  const fit = run([lines, "--cues", "0,4,8", "--length", "12", "--out", path.join(dir, "fit-tts-lines")]);
+  assert.equal(fit.status, 0, fit.stderr);
+  assert.doesNotMatch(fit.stdout, /second of the room's own sound|No pause in the take|no pause in the take/);
+});
+
+test("a short take whose own pauses are brief, with one long edit left silent, has its room read without the edit, as the same take without it: checked, and cleaned of its noise", () => {
+  const synth = require("./synth");
+  // 19 s in a room of pink noise, with pauses of 0.32 s at 4 and 14.7 s
+  // and one of 3 s at 8 s, which an edit left silent.
+  const spans = [[0.3, 4.0], [4.32, 8.0], [11.0, 14.7], [15.02, 18.7]];
+  const x = synth.voice(19, spans, { seed: 111 });
+  synth.addPink(x, { level: 0.003, seed: 112 });
+  const edited = Float32Array.from(x);
+  edited.fill(0, Math.round(8.03 * 48000), Math.round(10.97 * 48000));
+  const found = {};
+  for (const [name, data] of [["plain", x], ["edited", edited]]) {
+    const file = path.join(dir, `brief-${name}.wav`);
+    synth.wav(file, [data]);
+    run(["check", file, "--out", path.join(dir, `check-brief-${name}`)]);
+    const room = read(path.join(dir, `check-brief-${name}`, "check.json")).checks.find((c) => c.key === "room");
+    const r = run(["clean", file, "--max-pause", "0", "--out", path.join(dir, `clean-brief-${name}`)]);
+    assert.equal(r.status, 0, r.stderr);
+    found[name] = { room, clean: read(path.join(dir, `clean-brief-${name}`, "clean.json")) };
+  }
+  assert.ok(["warn", "fail"].includes(found.plain.room.status), found.plain.room.found);
+  assert.equal(found.edited.room.status, found.plain.room.status, found.edited.room.found);
+  assert.doesNotMatch(found.edited.room.found, /digital silence/);
+  // By less with ffmpeg 4.4's denoiser, in both, and the edited take learns
+  // its noise from another stretch: the edit took the long pause.
+  for (const name of ["plain", "edited"]) assert.ok(found[name].clean.denoise && found[name].clean.denoise.roomDown >= 3, `${name}: ${JSON.stringify(found[name].clean.denoise)}`);
+  assert.ok(Math.abs(found.edited.clean.room.recorded - found.plain.clean.room.recorded) <= 1, `${found.edited.clean.room.recorded} against ${found.plain.clean.room.recorded}`);
+});
+
 test("a video's sound is cleaned in place: nothing is cut, it stays in step, and the picture is copied", () => {
   const voice = take("for-video.wav", { seconds: 6, spans: [[0.4, 2.5], [4, 5.6]], hum: 0.01, noise: 0.003 });
   const film = path.join(dir, "talk.mp4");

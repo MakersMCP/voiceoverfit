@@ -398,14 +398,18 @@ function quietRuns(levels, room, { min = 0.25, absent = null, silent = null } = 
 // and the room would be read from it as silence. So those frames are marked
 // (a mask over the levels, else null) and the room is read without them,
 // between the words, in a take that holds a sound above them there.
-// Silence that lies only before the first word or after the last is never
-// the room: the room is read between the words, or not at all, as in the
-// same take without it. Silence between the words is no room either when
-// the take's quiet stretches at the room tone there, with that silence left
-// out, last a second or more, or longer than the silence there. A take a
-// text-to-speech model or a noise gate left silent between its words keeps
-// that silence as its room. The silence a fit lays between its lines is the
-// fit's (see fitRoom).
+// Silence that lies only before the first word or after the last is no
+// room, and the room is read between the words, or not at all, as in the
+// same take without it; unless it lies at both ends of the take and the
+// sound above it holds no quiet stretch (see quietRuns), no floor of its
+// own, as a line of text to speech has it: that take keeps the silence as
+// its room. Silence between the words is no room either when the take's
+// quiet stretches at the room tone there, with that silence left out, last
+// a second or more in all, or longer than the silence there, or one of them
+// 0.3 s or more, which a noise gate or text to speech never leaves. A take
+// a text-to-speech model or a noise gate left silent between its words
+// keeps that silence as its room. The silence a fit lays between its lines
+// is the fit's (see fitRoom).
 function silenceIn(levels, absent = null) {
   const n = levels.length;
   const silent = new Uint8Array(n);
@@ -423,10 +427,18 @@ function silenceIn(levels, absent = null) {
   const last = Math.ceil(sp.spans[sp.spans.length - 1].to / STEP);
   let between = 0;
   for (let i = first; i < Math.min(n, last); i++) if (silent[i]) between++;
-  if (!between) return silent;
-  const runs = quietRuns(levels, sp.room, { absent, silent }).filter((r) => r.to > sp.spans[0].from && r.from < sp.spans[sp.spans.length - 1].to);
-  const room = runs.reduce((s, r) => s + r.to - r.from, 0);
-  return room >= 1 || (runs.length && room > between * STEP) ? silent : null;
+  const runs = quietRuns(levels, sp.room, { absent, silent });
+  if (!between) {
+    // Whether the file's first frame of sound and its last are silence.
+    const edge = (from, by) => {
+      for (let i = from; i >= 0 && i < n; i += by) if (!(absent && absent[i])) return silent[i] === 1;
+      return false;
+    };
+    return runs.length || !(edge(0, 1) && edge(n - 1, -1)) ? silent : null;
+  }
+  const inside = runs.filter((r) => r.to > sp.spans[0].from && r.from < sp.spans[sp.spans.length - 1].to);
+  const room = inside.reduce((s, r) => s + r.to - r.from, 0);
+  return room >= 1 || (inside.length && room > between * STEP) || inside.some((r) => r.to - r.from >= 0.3) ? silent : null;
 }
 
 // The room of a fit's voice.wav, or of a track made of one with its timing
