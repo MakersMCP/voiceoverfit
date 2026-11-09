@@ -641,6 +641,14 @@ test("a hum that comes on part way, its pauses well over the take's quietest, is
   const j = read(path.join(dir, "clean-late-hum", "clean.json"));
   assert.ok(j.hum && j.hum.notched.length >= 1, JSON.stringify(j.hum));
   assert.ok(j.steps.some((t) => /^Notched out the 50 Hz hum.*, heard in the pauses from 27\.3\d s to 41\.00 s\.$/.test(t)), j.steps.join(" "));
+  // A fit's report gives times on its timeline: where the take's hum was
+  // heard in the take is left out of it.
+  const fit = path.join(dir, "fit-late-hum");
+  assert.equal(run([file, "--cues", "0,12,24,36", "--length", "50", "--out", fit]).status, 0);
+  const f = read(path.join(fit, "cues.json"));
+  assert.ok(f.clean.steps.some((t) => /^Notched out the 50 Hz hum/.test(t)), f.clean.steps.join(" "));
+  assert.ok(!f.clean.steps.some((t) => /heard in the pauses/.test(t)), f.clean.steps.join(" "));
+  assert.doesNotMatch(fs.readFileSync(path.join(fit, "VOICE.md"), "utf8"), /heard in the pauses/);
 });
 
 test("a fit's voice.wav whose lines hold little of the room, a breath in each and a soft sound under the words, has the room the fit read in the take, never the breath's, and no music under it, and a copy away from its cues.json has it read in the lines or not measured; a text-to-speech fit has digital silence, as its VOICE.md says", () => {

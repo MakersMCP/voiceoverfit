@@ -711,13 +711,15 @@ function concatPeaks(lines) {
 }
 
 // What the cleaning did, over every take, and the steps --skip left out
-// that a take would have had.
+// that a take would have had. The times a take's cleaning gives, where the
+// noise was learned and where a hum was heard, are the take's, not the
+// timeline's, and go.
 function cleanSummary(takes) {
   const done = new Set();
   const skipped = new Set();
   let hum = null;
   for (const t of takes) {
-    for (const d of t.st.done) done.add(d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim());
+    for (const d of t.st.done) done.add(d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/, heard in the pauses from \d+(\.\d+)? s to \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim());
     for (const k of t.st.skipped) skipped.add(k);
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
