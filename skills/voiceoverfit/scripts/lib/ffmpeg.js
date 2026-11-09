@@ -16,6 +16,36 @@ const RATE = 48000;
 // that check knows it wherever the file is copied: "voiceoverfit fit: the
 // voice ..." or "voiceoverfit clean: the sound of ...".
 const MARK = /^voiceoverfit (fit|clean): /;
+// What a fit's mark says after its timeline, so that check reads a copy of
+// the file as it reads the fit's own: where each line has its words on the
+// timeline ("; lines at 0.20-2.48, 3.40-7.60"), which tells the fit's
+// silence from the take's own (see fitRoom), and the cleaning steps --skip
+// left out of the fit ("; left out on request: denoise, hum"), which the
+// fixes give the fit again without. A fit of more than 1,000 lines names
+// none, to keep the mark short enough for a command line.
+const MOST_MARKED = 1000;
+function markTail({ lines = null, skipped = [] } = {}) {
+  const spans = lines && lines.length && lines.length <= MOST_MARKED ? `; lines at ${lines.map((l) => `${(Math.floor(l.from * 100) / 100).toFixed(2)}-${(Math.ceil(l.to * 100) / 100).toFixed(2)}`).join(", ")}` : "";
+  return `${spans}${skipped && skipped.length ? `; left out on request: ${skipped.join(", ")}` : ""}`;
+}
+// What a mark says after its timeline (see markTail), read from its end:
+// { lines (null when it names none), skipped }. A mark may come from anyone:
+// lines that are not in order, or not times, are none.
+function markRead(comment) {
+  let rest = typeof comment === "string" ? comment : "";
+  const out = { lines: null, skipped: [] };
+  for (let k = 0; k < 2; k++) {
+    const m = /; (lines at|left out on request:) ([^;]*)$/.exec(rest);
+    if (!m) break;
+    if (m[1] === "left out on request:" && /^[a-z]+(?:, [a-z]+)*$/.test(m[2])) out.skipped = m[2].split(", ");
+    if (m[1] === "lines at" && /^\d+(?:\.\d+)?-\d+(?:\.\d+)?(?:, \d+(?:\.\d+)?-\d+(?:\.\d+)?)*$/.test(m[2])) {
+      const lines = m[2].split(", ").map((p) => p.split("-").map(Number)).map(([from, to]) => ({ from, to }));
+      if (lines.length <= MOST_MARKED && lines.every((l, i) => l.to >= l.from && (!i || l.from >= lines[i - 1].from))) out.lines = lines;
+    }
+    rest = rest.slice(0, m.index);
+  }
+  return out;
+}
 // A video's sound read on the video's own timeline: silence where the sound
 // starts after the picture, or has a gap, so that a second into the sound is
 // a second into the picture. It is the second of two ffmpegs (see soundFrom).
@@ -618,4 +648,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, MARK, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, MARK, markTail, markRead, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

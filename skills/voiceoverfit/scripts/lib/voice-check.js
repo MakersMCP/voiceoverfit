@@ -8,7 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { probe, loudness, decodeAll, MARK } = require("./ffmpeg");
+const { probe, loudness, decodeAll, MARK, markRead } = require("./ffmpeg");
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -68,27 +68,51 @@ function timelineOf(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m) {
     const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
-    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues$/.test(info.comment) };
+    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment) };
   }
   // A still picture over a recording keeps no timeline.
   if (info && info.video && !info.video.still) return { by: "video", report: null };
   return null;
 }
 
-// Where each line of a fit has its words, [{ from, to }] in seconds, when
-// the track is that fit's voice.wav or its mix (the fit's cues.json next to
-// it says so), else null: what lies between two lines is what the fit laid
-// there, not the take's own pauses (see silenceIn).
-function fitLines(file) {
+// The fit a track is the voice of, its lines laid on the timeline with the
+// fit's silence between them, which is no room (see fitRoom): that fit's
+// voice.wav, or its mix with nothing under the voice. From the fit's
+// cues.json next to it, { lines, room, hum }: where each line has its
+// words, [{ from, to }] in seconds, and the room and the hum as the fit
+// read them in the take, at the new loudness ({ base, level, notched }),
+// null when not known. From the mark the fit wrote on the file, which a
+// copy keeps, where the lines have their words (null when it names none,
+// see fitRoom) and whether the hum was left in on request. Else null.
+function fitOf(file, info = null) {
   let fit = null;
   try {
     fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
   } catch {
-    return null;
+    fit = null;
   }
-  if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || !Array.isArray(fit.lines) || ![fit.file, fit.mix, fit.video].includes(path.basename(file))) return null;
-  const lines = fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end) && l.end >= l.start).map((l) => ({ from: l.start, to: l.end }));
-  return lines.length ? lines : null;
+  const name = path.basename(file);
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && Array.isArray(fit.lines) && [fit.file, fit.mix, fit.video].includes(name)) {
+    const alone = name === fit.file || !(fit.music || (fit.videoSound && !fit.videoSound.left));
+    const lines = fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end) && l.end >= l.start).map((l) => ({ from: l.start, to: l.end }));
+    if (!alone || !lines.length) return null;
+    const b = fit.before && typeof fit.before === "object" ? fit.before : {};
+    const num = (x) => typeof x === "number" && Number.isFinite(x);
+    // The take's hum as the fit read it, brought to the new loudness as its
+    // room is.
+    const gain = num(fit.loudness && fit.loudness.integrated) && num(b.loudness) ? fit.loudness.integrated - b.loudness : null;
+    const h = b.hum && typeof b.hum === "object" && [50, 60].includes(b.hum.base) ? b.hum : null;
+    const hum = h ? { base: h.base, level: num(h.level) && gain !== null ? h.level + gain : null, notched: h.notched !== false } : null;
+    // The room after the cleaning, or with --no-clean as the take had it.
+    const room = fit.clean ? b.roomAfter : b.room;
+    return { lines, room: num(room) ? room : null, hum, by: "cues.json" };
+  }
+  const comment = info && typeof info.comment === "string" ? info.comment : "";
+  if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
+    const said = markRead(comment);
+    return { lines: said.lines, room: null, hum: said.skipped.includes("hum") ? { base: null, level: null, notched: false } : null, by: "mark" };
+  }
+  return null;
 }
 
 // What a fit's mark says is under the voice, as a fit writes it: the music,
@@ -186,10 +210,12 @@ function madeBy(file, info = null) {
     const down = Number(b.room) - Number(b.roomAfter);
     return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise/i.test(x)), roomDown: Number.isFinite(down) ? r1(down) : null };
   }
+  // A mark says no more than whose it is, and of a fit's what --skip left
+  // out of its cleaning.
   const m = info && MARK.exec(info.comment || "");
   if (m && !/ the voice over /.test(info.comment)) {
     const of = /^voiceoverfit clean: the sound of (.+), on its timeline$/.exec(info.comment);
-    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: [], denoised: null, roomDown: null, notched: null };
+    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: m[1] === "fit" ? markRead(info.comment).skipped.filter((k) => STEPS.includes(k)) : [], denoised: null, roomDown: null, notched: null };
   }
   return null;
 }
@@ -299,8 +325,8 @@ async function checkVoice(input, options = {}) {
   // voice.wav's to check.
   const mix = Boolean(timeline && timeline.bed);
   // A fit's voice.wav has the silence the fit laid between its lines, which
-  // is no room of the take's (see fitLines).
-  const a = await analyse(file, { log, info, lines: fitLines(file) });
+  // is no room of the take's (see fitOf).
+  const a = await analyse(file, { log, info, fit: fitOf(file, info) });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
   const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
@@ -336,19 +362,29 @@ async function checkVoice(input, options = {}) {
   const clips = a.scan.clips;
   add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(times(clips.map((c) => c.time), 3))}` : "none");
 
+  // A fit's lines may hold too little of the room to hear it in, or a hum
+  // the fit left in with no pause to tell the room from it: the room as the
+  // fit read it in the take then stands in, from its cues.json, and so does
+  // the hum it left in, which no pause here lets check hear.
+  const byFit = !a.silent && !mix && a.lines && !a.bed ? a.fit : null;
+  const takeRoom = byFit && !a.roomKnown && Number.isFinite(byFit.room) ? byFit.room : null;
+  const takeHum = byFit && !a.hum.found && byFit.hum && !byFit.hum.notched ? byFit.hum : null;
+  const room = a.silent || a.bed ? null : a.roomKnown ? a.noise : takeRoom;
   if (!a.silent && !mix) {
     // Shown in whole dB, rounded down, so the figure never reads as reaching
     // a bound the track does not reach.
-    const gap = Math.floor(sp.voice - a.noise);
-    const digital = a.noise <= -100;
-    if (!a.roomKnown) add("room", "room tone", "info", "", "not measured: no pause is long enough to hear the room in");
+    const gap = Math.floor(sp.voice - room);
+    const digital = room <= -100;
+    const asRead = takeRoom !== null ? ", as the fit read it in the take: no pause inside a line here is long enough to hear the room in" : "";
     // Music or another sound under the voice: its soft moments are no room.
-    else if (a.bed) add("room", "room tone", "info", "", `not measured: the quiet moments between the words are not at one level, as a room's are, but ${Math.round(a.bed.below)} dB apart, as music or another sound under the voice has them`, { bed: a.bed.below });
-    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, digital ? "digital silence between the words" : `${dbfs(a.noise)}, ${gap} dB under the voice`);
+    if (a.bed) add("room", "room tone", "info", "", `not measured: the quiet moments between the words are not at one level, as a room's are, but ${Math.round(a.bed.below)} dB apart, as music or another sound under the voice has them`, { bed: a.bed.below });
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? "not measured: no pause inside a line is long enough to hear the room in, and the gaps between the lines are silence the fit laid; the fit's VOICE.md gives the take's" : "not measured: no pause is long enough to hear the room in");
+    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? "digital silence between the words" : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}`, takeRoom !== null ? { byFit: true } : {});
     // A hum heard in one part of the track alone says where.
     if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, in the pauses from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
     // The quiet moments it is looked for in hold music or another sound.
     else if (a.hum.under) add("hum", "hum", "info", "", "not measured: the quiet moments between the words, where it is looked for, hold music or another sound under the voice, whose own tones would pass for a hum's lines");
+    else if (takeHum) add("hum", "hum", "warn", "no mains hum", `${takeHum.base ? `${takeHum.base} Hz hum` : "mains hum"}${Number.isFinite(takeHum.level) ? ` at ${dbfs(takeHum.level)}` : ""}, as the fit read it in the take, which it left in`, { byFit: true });
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     const lp = longest ? longest.to - longest.from : 0;
@@ -391,11 +427,13 @@ async function checkVoice(input, options = {}) {
       range: r1(level.range),
       truePeak: r1(tp),
       samplePeak: r1(level.samplePeak),
-      room: a.silent || !a.roomKnown || a.bed ? null : r1(a.noise),
+      // As heard, or as the fit read it in the take (see takeRoom).
+      room: room === null ? null : r1(room),
+      ...(takeRoom !== null && room !== null ? { roomByFit: true } : {}),
       voice: a.silent ? null : r1(sp.voice),
       speechShare: a.silent ? 0 : r2(sp.share),
       longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(sp.pauses.reduce((m, p) => Math.max(m, p.to - p.from), 0)) } : null,
-      hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
+      hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : takeHum ? { base: takeHum.base, level: Number.isFinite(takeHum.level) ? r1(takeHum.level) : null, byFit: true } : null,
       clipping: { places: clips.length, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
     timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
@@ -412,13 +450,13 @@ async function checkVoice(input, options = {}) {
       out.file("wave.png"),
       checkWave({
         name,
-        info: `${(byPower !== null ? `about ${lufsOf(byPower)} by its power` : shown).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${a.silent || !a.roomKnown || a.bed ? "NOT MEASURED" : dbfs(a.noise).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
+        info: `${(byPower !== null ? `about ${lufsOf(byPower)} by its power` : shown).toUpperCase()}   TRUE PEAK ${dbtp(tp).toUpperCase()}   ${mix ? "A MIX, ROOM NOT CHECKED" : `ROOM ${room === null ? "NOT MEASURED" : room <= -100 ? "DIGITAL SILENCE" : dbfs(room).toUpperCase()}`}   ${pass ? "PASS" : `FAIL (${failed.map((c) => c.name.toUpperCase()).join(", ")})`}`,
         peaks: a.scan.peak,
         seconds: a.duration,
         spans: sp.spans,
         longest,
         clips,
-        room: a.silent || !a.roomKnown || a.bed || mix ? null : a.noise,
+        room: room === null || mix ? null : room,
       }),
     );
     folder = out.finish();
@@ -570,6 +608,8 @@ function checkMarkdown(r) {
       if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${by.room.status === "fail" ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}.`);
       else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more, and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help.`);
+      // Known by its mark alone: what its cleaning did to the room is not known.
+      else if (made.denoised === null) fixes.push(`${roomTone}, and ${who} cleaned it already: a quieter room does more, or a speech model made for it.`);
       else fixes.push(`${roomTone} after ${who} took it down${made.roomDown >= 1 ? ` by ${Math.round(made.roomDown)} dB` : ""}: what is left needs a quieter room, or a speech model made for it.`);
     }
     if (by.hum && by.hum.status === "warn") {
@@ -616,12 +656,12 @@ function checkMarkdown(r) {
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
-  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz; digital silence before the first word or after the last, as a recorder or an editor leaves it, or between a fit's lines, is no room, nor is an edit left silent in a track whose pauses hold a room. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
-  lines.push("- Hum is looked for in the pauses (in a track with none, under the speech), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, two of them at least, or the line on 50 or 60 Hz alone, 15 dB over the sound around it; in a track over 20 s long, also in the pauses of each of its parts of 20 s or less whose own room tone is 6 dB or more over the track's, as when a hum comes on part way. Where music or another sound under the voice fills the pauses, its own tones would pass for such lines, and no hum is looked for.");
+  lines.push(`- The room tone is the level of the quietest moments between the words (the quietest 5 % of 50 ms stretches, or the pauses' own sound without the hum), above 80 Hz. Digital silence before the first word or after the last, as a recorder or an editor leaves it, is no room, nor is an edit left silent in a track whose pauses hold a room. In a fit's voice.wav the silence between the lines is the fit's, and the room is read in the lines alone: in the margins the fit keeps around each line's words and in the lines' own pauses of 0.25 s or more, as the quietest tenth of their 50 ms stretches. When the lines hold under half a second of it, or a hum the fit left in with no pause to tell the room from it, the room as the fit read it in the take stands in, from its cues.json. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.`);
+  lines.push("- Hum is looked for in the pauses (in a track with none, under the speech, and in a fit's voice.wav under its lines' words), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, two of them at least, or the line on 50 or 60 Hz alone, 15 dB over the sound around it; in a track over 20 s long, also in the pauses of each of its parts of 20 s or less whose own room tone is 6 dB or more over the track's, as when a hum comes on part way. Where music or another sound under the voice fills the pauses, its own tones would pass for such lines, and no hum is looked for. A hum a fit left in on request that check does not hear is given as the fit read it in the take.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");
   lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, fitLines, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

@@ -10,7 +10,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, probe, writeWav, loudness } = require("./ffmpeg");
+const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, run, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
@@ -439,8 +439,9 @@ async function fitVoice(inputs, options) {
     const voiceOut = await level.raw.all();
     if (level.raw.file) fs.rmSync(level.raw.file, { force: true });
     // The mark that tells check, wherever the file is copied, that its gaps
-    // are where the lines were placed.
-    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}`;
+    // are where the lines were placed, where each line has its words, and
+    // which steps --skip left out of the cleaning (see markTail).
+    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [] })}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
 
     // Captions from the script. A take split by its words times each

@@ -7,9 +7,9 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, MARK, probe, writeWav } = require("./ffmpeg");
+const { RATE, MARK, markTail, probe, writeWav } = require("./ffmpeg");
 const { analyse, settings, run, denoised } = require("./clean");
-const { speech, spansOf, quietRuns, hum, STEP, HOP } = require("./scan");
+const { speech, spansOf, quietRuns, fitRoom, hum, STEP, HOP } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
@@ -19,7 +19,7 @@ const { slug, claim, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./o
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
-const { timelineOf, fitAbove, fitLines } = require("./voice-check");
+const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -176,8 +176,8 @@ async function cleanVoice(input, options) {
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   // A fit's voice.wav has the silence the fit laid between its lines, which
-  // is no room of the take's (see fitLines).
-  const a = await analyse(file, { log, info, lines: fitLines(file) });
+  // is no room of the take's (see fitOf).
+  const a = await analyse(file, { log, info, fit: fitOf(file, info) });
   if (a.silent) throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
   const st = settings(a, { skip });
   const out = stage(plan);
@@ -192,7 +192,10 @@ async function cleanVoice(input, options) {
     // file has none; those frames are not the room, nor is digital silence
     // in a take that has a room (see silenceIn).
     const absent = a.absent;
-    const sp = speech(cleaned.levels, { absent, silent: a.silence });
+    // A fit's voice.wav has its room read in its lines alone, after as
+    // before (see fitRoom).
+    const inLines = a.lines ? fitRoom(cleaned.levels, a.fit.lines, { absent }) : null;
+    const sp = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null });
     // The room tone after, measured as before (and as check measures it) in
     // the same quiet stretches of the cleaned take, before anything is cut;
     // it is brought to the new loudness once that is set. Quiet stretches
@@ -334,7 +337,12 @@ async function cleanVoice(input, options) {
     // are where its lines go; cut, it is off that timeline, and says so.
     const sat = isVideo ? null : timelineOf(file, info);
     const timed = !cuts.length && tempoFactor <= 1.0005 && options.length === undefined;
-    const kept = sat && timed ? (MARK.test(info.comment) ? info.comment : sat.by === "clean" ? `voiceoverfit clean: the sound of ${sat.video}, on its timeline` : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`) : "";
+    // A fit's mark made here from its cues.json says where its lines have
+    // their words and the steps --skip left out of that fit's cleaning, as
+    // the fit's own mark does (see markTail).
+    const fitMade = sat && sat.by === "fit" ? madeBy(file, info) : null;
+    const fitLines = sat && sat.by === "fit" ? fitOf(file, info) : null;
+    const kept = sat && timed ? (MARK.test(info.comment) ? info.comment : sat.by === "clean" ? `voiceoverfit clean: the sound of ${sat.video}, on its timeline` : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}${markTail({ lines: fitLines && fitLines.lines, skipped: fitMade && fitMade.by === "fit" ? fitMade.skipped : [] })}`) : "";
     if (sat && !timed) warnings.push(`${name} sat on a video's timeline (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });

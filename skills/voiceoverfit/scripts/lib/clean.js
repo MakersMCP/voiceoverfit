@@ -10,7 +10,7 @@
 
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
-const { scan, channelMap, speech, quietRuns, silenceIn, gapsBetween, hum, sibilance, clockOf, HOP } = require("./scan");
+const { scan, channelMap, speech, quietRuns, silenceIn, fitRoom, hum, sibilance, clockOf, HOP } = require("./scan");
 const { powerSpectrum } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -18,43 +18,59 @@ const { ArgumentError } = require("./errors");
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 
 // Everything the cleaning decides from: the file, which channel holds the
-// voice, where it speaks, the room tone, hum, esses and clipping.
-async function analyse(file, { log = () => {}, info = null, lines = null } = {}) {
+// voice, where it speaks, the room tone, hum, esses and clipping. `fit` is
+// the fit a track is the voice of (see voice-check's fitOf), whose lines
+// lie on the timeline with the fit's silence between them: { lines, room,
+// hum }, the lines where its cues.json has them (else null, see fitRoom)
+// and the room and the hum as the fit read them in the take, when known.
+async function analyse(file, { log = () => {}, info = null, fit = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   log(`Reading ${name}`);
   const s = await scan(file, info);
   const map = channelMap(s);
-  // Digital silence in a take that has a room (a moment of it before the
-  // first word, an edit left silent, or what a fit lays between its lines,
-  // `lines` giving where each of them has its words) is no room (see
-  // silenceIn).
-  const silence = silenceIn(map.levels, s.absent, { gaps: lines ? gapsBetween(lines, map.levels.length) : null });
-  const sp = speech(map.levels, { absent: s.absent, silent: silence });
+  // A fit's track has its room read in its lines alone (see fitRoom); any
+  // other has its digital silence left out of the room when it holds a
+  // room of its own (see silenceIn).
+  const lines = fit ? fitRoom(map.levels, fit.lines, { absent: s.absent }) : null;
+  const silence = lines ? lines.silent : silenceIn(map.levels, s.absent);
+  // The room a fit's pauses are told by: as read in its lines, else as the
+  // fit read it in the take.
+  const given = lines ? (lines.known ? lines.room : fit.room) : null;
+  let sp = speech(map.levels, { absent: s.absent, silent: silence, room: given });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
-  const runs = silent ? [] : quietRuns(map.levels, sp.room, { absent: s.absent, silent: silence });
+  const runs = silent ? [] : lines ? lines.runs : quietRuns(map.levels, sp.room, { absent: s.absent, silent: silence });
   // A video's sound is read on the video's timeline, where the times are:
   // `timeline` is the start of its clock (see soundFrom), else false.
   const timeline = clockOf(info);
   // Music or another sound under the voice fills the quiet stretches the
   // hum is looked for in, and its notes would pass for a hum's lines: no
-  // hum is looked for there (`under`), as no room tone is measured.
-  const bed = silent ? null : soundUnder(map.levels, runs, sp.room, s.duration);
-  let h = silent || bed ? { found: false, noise: null, fromPauses: false, ...(bed ? { under: true } : {}) } : await hum(file, map, runs, s.duration, { timeline });
+  // hum is looked for there (`under`), as no room tone is measured. In a
+  // fit's lines, only their own pauses of 0.4 s or more tell it, never a
+  // line's edge or a breath.
+  const bed = silent ? null : soundUnder(map.levels, lines ? runs.filter((r) => r.to - r.from >= 0.4) : runs, sp.room, s.duration);
+  let h = silent || bed ? { found: false, noise: null, fromPauses: false, ...(bed ? { under: true } : {}) } : await hum(file, map, runs, s.duration, { timeline, under: lines ? lines.words : null });
   // A hum that comes on part way is looked for in that part's own pauses
-  // (see humInParts); the room tone stays the take's quietest.
-  if (!silent && !bed && !h.found) {
+  // (see humInParts); the room tone stays the take's quietest. A fit's
+  // lines have had the take's hum notched out of all of them, or left in.
+  if (!silent && !bed && !h.found && !lines) {
     const part = await humInParts(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration });
     if (part) h = { ...h, found: true, base: part.base, hz: part.hz, harmonics: part.harmonics, level: part.level, part: part.part };
   }
   // As the voice sounds before anything is done, from two speakers.
   const original = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
+  // In a fit's lines, with a hum there and no pause to hear the room apart
+  // from it in, the quietest moments are the hum's: its pauses are told by
+  // the room as the fit read it in the take, when that is known.
+  const hummed = Boolean(lines) && !h.fromPauses && (Boolean(h.found) || Boolean(fit.hum && !fit.hum.notched));
+  if (hummed && lines.known) sp = speech(map.levels, { absent: s.absent, silent: silence, room: fit.room });
   // The room tone without the hum: measured in the pauses when there are
   // any, else the quietest moments.
   const noise = Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
-  // Without a quiet stretch the quietest moments are soft words, not the room.
-  const roomKnown = runs.length > 0 || sp.room <= -100;
+  // Without a quiet stretch the quietest moments are soft words, not the
+  // room.
+  const roomKnown = lines ? lines.known && !hummed : runs.length > 0 || sp.room <= -100;
   return {
     bed,
     file,
@@ -74,6 +90,9 @@ async function analyse(file, { log = () => {}, info = null, lines = null } = {})
     timeline,
     absent: s.absent,
     silence,
+    // A fit's track: how much of the room its lines hold, and the fit's own
+    // reading of the take, for check to give when they hold too little.
+    ...(lines ? { lines: { known: lines.known, seconds: lines.seconds, hummed }, fit } : {}),
   };
 }
 
