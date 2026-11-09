@@ -1380,13 +1380,17 @@ const levelOfLines = (lines) => lines.filter((h) => h.k <= LOW_LINES || h.rise >
 // fundamental, and that fundamental: { harmonics, hz }. The frequency of
 // each of the first four lines divided by its number is a fundamental it
 // would have; the one most lines sit on (within 0.3 %, or half a hertz, or
-// a tenth of a bin of the spectrum, whichever is most) is taken, fitted to
-// them by least squares, and the lines on it kept: those within a tenth of
-// a percent of their multiple of it, or a quarter of a hertz, as a hum's
-// own lines sit, one of them its first, second or third. A fundamental more than 1 % off
-// 50 or 60 Hz is no mains frequency, and keeps none. Steady notes of music
-// fitted to a fundamental near 50 Hz sit each up to a few tenths of a
-// percent off their multiples of it, high up, with none of them that low.
+// a tenth of a bin of the spectrum, whichever is most) is taken. It is
+// fitted by least squares to the low lines among them alone, each by how
+// far it stands out, so that a weak line far up the multiples, which the
+// least squares would weigh by the square of its number, does not pull a
+// hum's strong low lines off it. The lines on it are kept: those within a
+// tenth of a percent of their multiple of it, or a quarter of a hertz, as
+// a hum's own lines sit, one of them its first, second or third. A
+// fundamental more than 1 % off 50 or 60 Hz is no mains frequency, and
+// keeps none. Steady notes of music fitted to a fundamental near 50 Hz sit
+// each up to a few tenths of a percent off their multiples of it, high up,
+// with none of them that low.
 function onOne(lines, base, binHz) {
   const near = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.5, 0.003 * h.k * f, 0.1 * binHz);
   const on = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.25, 0.001 * h.k * f);
@@ -1441,7 +1445,9 @@ function sibilance(high, sp) {
 // How strongly each of the quiet stretches `runs` holds a line at `hz`: the
 // first and the last of them, walking in from each end, that hold a tenth
 // of the power it has in `ref` (the stretches read loudest) or more, as
-// [from, to] in seconds, for where a hum is heard.
+// { from, to } in seconds, for where a hum is heard, with `whole` when the
+// first and the last of the stretches hold it. At most 2 s of a stretch is
+// read, so a long pause is not held whole.
 async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } = {}) {
   const powerOf = async (r) => tone(await pieceOf(file, r.from + 0.05, Math.min(r.to - 0.05, r.from + 2.05), { map, timeline }), hz);
   let top = 0;
@@ -1456,4 +1462,3 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
 }
 
 module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
-

@@ -251,7 +251,11 @@ const r2 = (x) => Math.round(x * 100) / 100;
 // digital silence, or near it, as an editor or a gate leaves it, or as a
 // fit lays it between two lines, is no quieter room. A stretch with under
 // 0.2 s of such frames is left out. Steady music, its soft passages all at
-// one level, reads as a room.
+// one level, reads as a room. So does a sound that fills most of a take
+// and leaves one part of it quieter: a hum that comes on or goes off there,
+// or a room that changes level. More of its stretches sit at the room tone
+// than under it, and those under it lie together in the take, with none at
+// the room tone between them, where music's rests come among its passages.
 function soundUnder(levels, runs, room, duration) {
   const at = [];
   for (const r of [...runs].sort((x, y) => x.from - y.from)) {
