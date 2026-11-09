@@ -191,6 +191,10 @@ function fitMark(file, info, st, sat) {
   return `${head}${markTail({ lines: fit && fit.lines, skipped, bed: Boolean(fit && fit.bed), cleaned: cleaned || ran.length > 0 })}`;
 }
 
+// A level (dB) at a gain: digital silence stays digital silence, whatever
+// the gain, which would have it read as a level in a quiet take.
+const atGain = (level, gain) => (level <= -100 ? level : level + gain);
+
 // A path from the folder of the take `file`, in forward slashes, as a
 // command run there takes it; null when it is on another drive.
 function fromTake(file, to) {
@@ -222,7 +226,7 @@ async function cleanVoice(input, options) {
     const absent = a.absent;
     // Where the voice speaks in the cleaned take, as it was read before: a
     // fit's voice.wav against the room its lines hold (see fitRoom).
-    const inLines = a.lines ? fitRoom(cleaned.levels, a.fit.lines, { absent }) : null;
+    const inLines = a.lines ? fitRoom(cleaned.levels, a.fit.lines, { absent, given: a.fit.room }) : null;
     const sp = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: a.lines ? PAUSE_UNDER_VOICE : null });
     // The room tone after, read as before (and as check reads it) in the
     // same stretches of the cleaned take, before anything is cut (see
@@ -386,19 +390,22 @@ async function cleanVoice(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters, ...(still ? {} : { start: info.start, pictureAt: info.video.offset }) });
     }
-    // The room tone after, at the level it was brought to.
-    const roomAfter = roomFloor === null ? null : roomFloor + level.gain;
+    // The room tone after, at the level it was brought to. Digital silence
+    // stays that at any loudness.
+    const roomAfter = roomFloor === null ? null : atGain(roomFloor, level.gain);
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
-    const roomBefore = measured ? (Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? a.noise + (level.after.integrated - a.original.integrated) : a.noise + level.gain) : null;
+    const roomBefore = measured ? atGain(a.noise, Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
     st.done = denoised(st, roomDown);
+    // The note on a loud room, as that says what became of it.
+    if (st.loud) notes[st.loud.at] = st.notes[st.loud.at];
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.
     const silentAfter = a.silence ? Uint8Array.from(after.levels, (v) => (v <= -90 ? 1 : 0)) : null;
     const spAfter = speech(after.levels, { absent: isVideo ? absent : null, silent: silentAfter });
-    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null, silent: silentAfter }), raw.frames / RATE) : null;
+    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null, silent: silentAfter }), raw.frames / RATE, { under: spAfter.spans }) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
     const result = {
       voiceoverfit: version,
@@ -425,7 +432,7 @@ async function cleanVoice(input, options) {
       // had nothing but the level changed, to compare with after.
       // With music or another sound under the voice, `bed` is how far (dB)
       // the quietest of its quiet stretches is under the room tone.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
@@ -433,6 +440,7 @@ async function cleanVoice(input, options) {
       steps: st.done,
       skipped: st.skipped,
       denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : null,
+      ...(st.uneven ? { uneven: true } : {}),
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(sp.pauses)), longestAfter: r2(longestOf(spAfter.pauses)), removed: r2(removed) },

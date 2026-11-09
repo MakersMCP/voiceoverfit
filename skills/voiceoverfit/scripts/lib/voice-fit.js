@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { humPieces, pieceOf, clockOf } = require("./scan");
+const { humPieces, pieceOf, clockOf, roomUnderHum } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy } = require("./voice-check");
@@ -62,6 +62,9 @@ function voiceFiles(inputs) {
   return { files: inputs.map((f) => path.resolve(f)), folder: null };
 }
 
+// A level (dB) at a gain: digital silence stays that at any loudness.
+const atGain = (level, gain) => (level <= -100 ? level : level + gain);
+
 // A take read (see analyse), refused when it holds no voice or is too long.
 async function readTake(file, { log, info = null }) {
   info = info || (await probe(file));
@@ -86,13 +89,14 @@ async function cleanTake(file, { clean, skip, log, info = null, a = null }) {
 // hum, heard in its own pauses or speech, is the same mains' and is theirs
 // too; else it is looked for under the speech of all of them together, as
 // one take's is under its speech: up to 8 s of it, a second at a time from
-// each file in turn, files with music or another sound under the voice left
-// out. Returns { hum (the hum, or null), short (those files' readings),
+// each file in turn. A file with music or another sound under the voice is
+// never one of them: it takes quiet stretches to tell that, and they are
+// where a hum is looked for. Returns { hum (the hum, or null), short (those files' readings),
 // together (whether it was found over them together), looked (whether
 // there was enough speech to look in) }, or null when no file is that
 // short.
 async function humAcross(reads) {
-  const short = reads.filter((a) => !a.bed && !a.hum.found && !a.hum.seconds);
+  const short = reads.filter((a) => !a.hum.found && !a.hum.seconds);
   if (!short.length) return null;
   const heard = reads.find((a) => a.hum.found);
   if (heard) return { hum: heard.hum, short, together: false, looked: true };
@@ -403,6 +407,13 @@ async function fitVoice(inputs, options) {
       }
       parts = s.parts;
       splitBy = hasText ? "pauses and the script" : "pauses";
+      // One line with most of the take and another under a second: the
+      // split may have gone by pauses that are not where the lines end, as
+      // over a loud steady sound the noise reduction left.
+      const lengths = s.parts.map((part) => part.to - part.from);
+      const most = lengths.indexOf(lengths.reduce((m, l) => Math.max(m, l), 0));
+      const brief = lengths.findIndex((l) => l < 1);
+      if (lengths.length >= 3 && lengths[most] >= 0.5 * take.a.duration && brief >= 0) splitNotes.push(`Line ${most + 1} took ${Math.round((lengths[most] / take.a.duration) * 100)} % of the take, and line ${brief + 1} is under a second: the pauses the split went by may not be where the lines end, as over a loud, steady sound left under the voice. Listen to where the lines start in wave.png, and give the ${hasText ? "" : "script with --script, or the "}word times with --words.`);
       // A cut at a short pause while a longer one is left inside a line
       // that is one sentence: the split may be off there.
       const weakest = s.cuts.reduce((m, p) => Math.min(m, p.to - p.from), Infinity);
@@ -443,7 +454,20 @@ async function fitVoice(inputs, options) {
       reads.push(await readTake(files[i], { log: () => {}, info: infos[i] }));
     }
     const across = await humAcross(reads);
-    if (across && across.hum) for (const a of across.short) a.hum = { ...across.hum };
+    // A hum given to a file too short to find it in alone: the file's room
+    // was read with the hum in it, so it is read again through notches on
+    // its lines before the noise reduction is set from it.
+    if (across && across.hum) {
+      for (const a of across.short) {
+        const { base, hz, harmonics, level, seconds } = across.hum;
+        a.hum = { found: true, base, hz, harmonics, level, seconds, fromPauses: false, noise: null };
+        const under = a.runs.length ? await roomUnderHum(a.file, a.runs, a.hum, { map: a.map, timeline: a.timeline }) : null;
+        if (under !== null) {
+          a.noise = Math.max(-120, Math.min(a.noise, under));
+          a.hum = { ...a.hum, noise: under, spans: a.runs };
+        }
+      }
+    }
     humTogether = Boolean(across && across.hum && across.together);
     // None looked for at all: said, naming the files.
     if (across && !across.looked && clean && !skip.includes("hum")) {
@@ -475,9 +499,18 @@ async function fitVoice(inputs, options) {
       lines[i].audio = trimmed.audio;
       lines[i].room = m.sp.room + gain;
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
+      // How far the noise reduction took this file's room down, read as one
+      // take's is (see clean's roomAfter), both at the loudness it was brought
+      // to; the step that says so is made over all the files (see cleanSummary).
+      let drop = null;
+      if (clean && t.st.denoise && t.a.roomKnown && !t.a.bed && gain !== 0 && Number.isFinite(t.a.original.integrated)) {
+        const after = await roomOfCleaned(t.a, t);
+        if (after !== null) drop = t.a.noise - t.a.original.integrated - 23 - (after + gain);
+      }
+      t.st.done = denoised(t.st, drop);
       // The file's loudness as given goes in the report; the cleaned one only
       // sets the gain that evens the lines out.
-      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null };
+      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null, drop };
       at += trimmed.audio.length / RATE + 0.25;
     }
   }
@@ -672,9 +705,9 @@ async function fitVoice(inputs, options) {
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
     // The take before and voice.wav after, as clean reports them.
-    const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? take.a.noise + (level.after.integrated - take.a.original.integrated) : null;
+    const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? atGain(take.a.noise, level.after.integrated - take.a.original.integrated) : null;
     // How far the denoiser took the take's room down, as measured.
-    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - (roomAfter + level.gain) : null);
+    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - atGain(roomAfter, level.gain) : null);
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
@@ -745,7 +778,7 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}) }
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
         : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
@@ -830,11 +863,35 @@ function cleanSummary(takes) {
   const skipped = new Set();
   let hum = null;
   for (const t of takes) {
-    for (const d of t.st.done) done.add(d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/, heard in the pauses from \d+(\.\d+)? s to \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim());
+    for (const d of t.st.done) done.add(d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/, heard (?:in the pauses|under the speech) from \d+(\.\d+)? s to \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim());
     for (const k of t.st.skipped) skipped.add(k);
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
-  return { steps: [...done], skipped: [...skipped], hum, room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null };
+  // Line files each have their own figure: one step gives them over all.
+  const drops = takes.filter((t) => t.st.denoise).map((t) => t.drop);
+  const steps = [...done];
+  const roomDown = takes.length > 1 && drops.some(Number.isFinite) ? r1(Math.max(...drops.filter(Number.isFinite))) : undefined;
+  if (takes.length > 1 && drops.length) {
+    const first = steps.findIndex((d) => /^Took the room noise down|^Ran noise reduction/.test(d));
+    steps[first] = denoiseAcross(drops);
+    for (let i = steps.length - 1; i > first; i--) if (/^Took the room noise down|^Ran noise reduction/.test(steps[i])) steps.splice(i, 1);
+  }
+  return { steps, skipped: [...skipped], hum, room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null, ...(roomDown !== undefined ? { roomDown } : {}), ...(takes.some((t) => t.st.uneven) ? { uneven: true } : {}) };
+}
+
+// The noise reduction over line files, each with its own drop (dB, or null
+// when its room was not measured): how far the room came down in those it
+// came down in, in one step. No figure known is said as such.
+function denoiseAcross(drops) {
+  const known = drops.filter(Number.isFinite);
+  if (!known.length) return "Ran noise reduction on the line files.";
+  const down = known.filter((d) => d >= 1).sort((a, b) => a - b);
+  if (!down.length) return "Ran noise reduction, but the room tone is no quieter after it in any line file.";
+  const lo = Math.round(down[0]);
+  const hi = Math.round(down[down.length - 1]);
+  const by = lo === hi ? `${hi} dB` : `${lo} to ${hi} dB`;
+  const rest = known.length - down.length;
+  return `Took the room noise down by ${by}${rest ? `, and in ${rest === 1 ? "one line file" : `${rest} line files`} the room tone is no quieter after it` : ""}.`;
 }
 
 // What each take's reading and cleaning say they left out, and why (see
@@ -893,4 +950,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, NAMES };

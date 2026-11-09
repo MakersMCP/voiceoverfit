@@ -271,3 +271,50 @@ test("a fit of a dense take over a loud, steady bed left in, 9 dB under its word
     if (to - from > 0.05) assert.ok(rms(voice, from, to) < -80, `sound from ${from.toFixed(2)} to ${to.toFixed(2)} s, before line ${heard[i].n}`);
   }
 });
+
+test("line files that hum and begin with a little of their room, too short to look in alone, have the room read again under the hum found over all of them: no note calls it loud, and the noise reduction takes no words down (D2, D8)", () => {
+  const humming = (seed) => {
+    const x = synth.voice(3.4, [[0.4, 3.3]], { seed });
+    synth.addNoise(x, { level: 0.0002, seed: seed + 1 });
+    return synth.addHum(x, { base: 50, level: 0.012, lines: [1, 2, 3] });
+  };
+  const lines = lineFiles("hum-lead-line-files", [11, 13, 15, 17, 19].map(humming));
+  const f = fit([lines], "fit-hum-lead", "--cues", "0,5,10,15,20", "--length", "25");
+  assert.equal(f.clean.hum, "50 Hz");
+  assert.ok(!f.notes.some((n) => /the room is loud|If that is music/.test(n)), f.notes.join("\n"));
+  const voice = decode(f.voice);
+  // The words keep their level: none taken down where the room's level, with
+  // the hum in it, was mistaken for noise to learn.
+  const line = f.lines[0];
+  assert.ok(rms(voice, line.start + 0.2, line.end - 0.2) > -30, `${rms(voice, line.start + 0.2, line.end - 0.2)} dB`);
+});
+
+test("short humming line files padded with digital silence are too short to look in alone, counted by their speech as the same files without the zeros, and are looked at together (A13 x D2), and one alone says the hum is not measured (A13 x D4)", () => {
+  const humming = (seed) => synth.pad(synth.addHum(synth.addNoise(synth.voice(2.5, [[0.05, 2.45]], { seed }), { level: 0.0004, seed: seed + 1 }), { base: 50, level: 0.007, lines: [1, 2, 3] }), 1.5, 1.5);
+  const lines = lineFiles("hum-padded-lines", [31, 33, 35, 37, 39].map(humming));
+  const f = fit([lines], "fit-hum-padded", "--cues", "0,4,8,12,16", "--length", "20");
+  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+  assert.equal(f.clean.hum, "50 Hz");
+  const one = check(path.join(lines, "01.wav"), "check-hum-padded-01");
+  assert.equal(one.row("hum").status, "info", one.row("hum").found);
+  assert.match(one.row("hum").found, /^not measured: no pause is long enough to listen for a hum in, and under 4 s of speech/);
+});
+
+test("line files have the noise reduction's drop given over all of them in one step of VOICE.md, as far as it is known (I1, the fit's line files)", () => {
+  const spans = [[0.4, 2.5], [3.2, 5.6], [6.3, 8.0], [8.7, 11.2]];
+  const files = lineFiles("noisy-drop-lines", [41, 43, 45].map((seed) => synth.addNoise(synth.voice(11.8, spans, { seed }), { level: 0.003, seed: seed + 1 })));
+  const f = fit([files], "fit-noisy-drop", "--cues", "0,13,26", "--length", "40");
+  assert.ok(f.clean.steps.some((s) => /^Took the room noise down by \d+( to \d+)? dB(, and in (one line file|\d+ line files) the room tone is no quieter after it)?\.$/.test(s)), f.clean.steps.join(" "));
+  assert.ok(Number.isFinite(f.clean.roomDown), JSON.stringify(f.clean));
+  assert.match(f.md, /took the room noise down by \d+( to \d+)? dB/);
+});
+
+test("a fit of a take split by its pauses with one line of most of it and another under a second says the split may be off, and points to the word times (the split under a loud bed)", () => {
+  const spans = [[0.3, 0.9], [1.7, 22.0], [22.8, 23.5], [24.2, 24.9]];
+  const x = synth.voice(25.2, spans, { seed: 51 });
+  synth.addNoise(x, { level: 0.002, seed: 52 });
+  const file = path.join(dir, "skewed-split.wav");
+  synth.wav(file, [x]);
+  const f = fit([file], "fit-skewed", "--cues", "0,6,12,18", "--length", "26");
+  assert.ok(f.notes.some((n) => /^Line \d+ took \d+ % of the take, and line \d+ is under a second: the pauses the split went by may not be where the lines end/.test(n) && /--script/.test(n) && /--words/.test(n)), f.notes.join("\n"));
+});

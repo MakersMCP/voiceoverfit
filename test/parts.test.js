@@ -964,6 +964,14 @@ test("a fit's room is read in its lines' steady pauses at their quietest 1 or 2 
   // A soft sound that comes and goes by 12 dB every 0.1 s: no room either.
   const soft = make((i) => -50 - 12 * (Math.floor(i / 10) % 2));
   assert.equal(fitRoom(soft.levels, soft.lines).known, false);
+  // Quiet enough to count as a quiet stretch, its 50 ms levels flat, but its
+  // 10 ms levels swing through 10 dB, as a pause a strong hum fills does.
+  const swing = make((i) => [-62, -62, -62, -52, -52][i % 5]);
+  assert.equal(fitRoom(swing.levels, swing.lines).known, false);
+  // A word's decay in the first and last 30 ms of a pause is left out of
+  // what has to hold steady.
+  const decays = make((i) => (i < 3 || i >= 47 ? -61 : [-62, -67.5, -65][i % 3]));
+  assert.equal(fitRoom(decays.levels, decays.lines).known, true);
   // The room in some lines' pauses, a held tone 20 dB over it in the rest:
   // the room is read, never the tone.
   const tone = make((i) => -62 - (i % 3));
@@ -1006,6 +1014,46 @@ test("with 0.2 to 0.6 s of pause, a 50 Hz line standing out both in the pauses a
   assert.ok(Math.abs(found.noise - levelIn(Float32Array.from(levels), runs)) <= 2, `${found.noise} against ${levelIn(Float32Array.from(levels), runs)}`);
   const low = await hum(take(false, 100), null, runs, 7.1);
   assert.equal(low.found, false, JSON.stringify(low));
+  // A line in the pauses alone or under the speech alone is no hum.
+  const partly = (where) => {
+    const x = synth.voice(7.1, spans, { seed: 5 });
+    synth.addNoise(x, { level: 0.001, seed: 6 });
+    for (const [from, to] of where) synth.addHum(x, { base: 50, level: 0.0037, lines: [1], from, to });
+    return new Raw({ data: x });
+  };
+  const inPauses = await hum(partly(runs.map((r) => [r.from, r.to])), null, runs, 7.1);
+  assert.equal(inPauses.found, false, JSON.stringify(inPauses));
+  const underWords = await hum(partly(spans), null, runs, 7.1);
+  assert.equal(underWords.found, false, JSON.stringify(underWords));
+  // A click in one of the pauses: the spectrum's floor is mean power and
+  // rises with it, the middle of the levels through the notches does not.
+  const click = () => {
+    const x = synth.voice(7.1, spans, { seed: 5 });
+    synth.addNoise(x, { level: 0.001, seed: 6 });
+    synth.addHum(x, { base: 50, level: 0.0037, lines: [1, 3, 5, 9] });
+    const rnd = synth.random(7);
+    for (let i = Math.round(3.1 * 48000); i < Math.round(3.14 * 48000); i++) x[i] += 0.008 * (rnd() * 2 - 1);
+    return new Raw({ data: x });
+  };
+  const c = await hum(click(), null, runs, 7.1);
+  assert.ok(c.found && c.both, JSON.stringify(c));
+  assert.ok(Math.abs(c.noise - levelIn(Float32Array.from(levels), runs)) <= 3, `${c.noise} against ${levelIn(Float32Array.from(levels), runs)}`);
+});
+
+test("two clear lines far up the multiples of 50 Hz and a faint one on it are no hum, as notes of music landing there are not: one of the clear lines is the first, second or third (rule 10, E5 on 4.4.2)", () => {
+  const { humPieces } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  const piece = (seconds, seed, lines) => {
+    const x = new Float32Array(Math.round(seconds * 48000));
+    synth.addNoise(x, { level: 0.001, seed });
+    for (const [hz, amp] of lines) for (let i = 0; i < x.length; i++) x[i] += amp * Math.sin((2 * Math.PI * hz * i) / 48000);
+    return x;
+  };
+  const notes = [[49.9, 0.00009], [399.9, 0.03], [699.1, 0.004]];
+  assert.equal(humPieces([piece(0.5, 31, notes), piece(0.45, 32, notes)], { fromPauses: true }).found, false);
+  // The same two clear lines over a clear line on 100 Hz are a hum.
+  const hum = [[100, 0.004], [399.9, 0.03], [699.1, 0.004]];
+  assert.equal(humPieces([piece(0.5, 33, hum), piece(0.45, 34, hum)], { fromPauses: true }).found, true);
 });
 
 test("a fit's mark says when its take had music under the voice and when it was not cleaned, and a mark without them, or with other text after its lines, reads as before", () => {
@@ -1037,7 +1085,7 @@ test("a pause in a line is 12 dB or more under its voice, so a line over a bed a
 
 test("clean's notes speak of the room check reads: not quiet only under 45 dB from the voice, a fit's track with no steady pause and one whose take had music each have their own, and none asks a line of text to speech for a room", () => {
   const { settings } = require(path.join(lib, "clean"));
-  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -20 }, hum: { found: false }, sibilance: null, runs: [], bed: null, roomKnown: true, noise: -66, ...over });
+  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -20, pauses: [] }, hum: { found: false }, sibilance: null, runs: [], bed: null, roomKnown: true, noise: -66, ...over });
   // 46 dB under the voice, no stretch to learn from: no note.
   assert.deepEqual(settings(base({ noise: -66 })).notes, []);
   // 40 dB under: the room is not quiet.
@@ -1105,4 +1153,201 @@ test("a words file's times are milliseconds when they are all whole numbers and 
   const whole = readWords(write("whole-seconds-2.json", { words: Array.from({ length: 40 }, (_, i) => ({ word: "word", start: i, end: i + 1 })) }));
   assert.equal(whole.unit, "s");
   assert.equal(whole.words[39].end, 40);
+});
+
+test("digital silence weighed against every quiet stretch of a take: a mute in a take that starts with its room is an edit, in a dense take with no quiet stretch one or two are edits unless the voice fades into them, three are a gate's, and dropouts cut out of its words do not outvote the pauses that hold its room (A12, A19, A20)", () => {
+  const { silenceIn } = require(path.join(lib, "scan"));
+  const word = (n) => Array.from({ length: n }, (_, i) => -10 - (i % 31));
+  const mute = (n) => new Array(n).fill(-120);
+  const room = (n, at = -60) => Array.from({ length: n }, (_, i) => at - (i % 3));
+  const make = (parts) => {
+    const levels = Float32Array.from(parts.flat());
+    return { levels, peaks: Float32Array.from(levels, (v) => (v <= -100 ? -120 : v + 6)) };
+  };
+  const read = ({ levels, peaks }) => silenceIn(levels, null, peaks);
+  // A second of its room before the first word, no pause, one mute.
+  const lead = read(make([room(100), word(300), mute(40), word(300)]));
+  assert.equal(lead.room, null);
+  assert.ok(lead.silent, "the mute is masked");
+  // A dense take with no quiet stretch of its own: one or two mutes are edits.
+  assert.equal(read(make([word(400), mute(40), word(400)])).room, null);
+  assert.equal(read(make([word(300), mute(40), word(300), mute(40), word(300)])).room, null);
+  // Three, as a gate leaves them, are the room.
+  assert.equal(read(make([word(300), mute(40), word(300), mute(40), word(300), mute(40), word(300)])).room, "between");
+  // One the voice fades into, as a model's does: 55 dB under its peaks next to it.
+  const fade = make([word(400), mute(40), word(400)]);
+  fade.peaks.fill(-75, 397, 400);
+  fade.peaks.fill(-75, 440, 443);
+  assert.equal(read(fade).room, "between");
+  // Sixteen dropouts in words, eight pauses that hold the room: not the room.
+  const parts = [];
+  for (let k = 0; k < 8; k++) parts.push(word(120), mute(20), word(120), mute(20), word(120), room(40));
+  assert.equal(read(make(parts)).room, null);
+  // Every pause silent but one or two a gate let a sound through in: the room.
+  const gated = [];
+  for (let k = 0; k < 8; k++) gated.push(word(150), k === 3 ? room(40) : mute(40));
+  gated.push(word(150));
+  assert.equal(read(make(gated)).room, "between");
+});
+
+test("a fit's lines have digital silence for their room only as a take's would, and never where the fit's cues.json gives the room in dBFS; a steady pause of exactly 0.25 s holds (A12, B4, H9, rule 7)", () => {
+  const { fitRoom } = require(path.join(lib, "scan"));
+  const word = (n) => Array.from({ length: n }, (_, i) => -10 - (i % 31));
+  const make = (mutes, pause = 0) => {
+    const out = [];
+    const lines = [];
+    for (let k = 0; k < 3; k++) {
+      for (let i = 0; i < 30; i++) out.push(-120);
+      const from = out.length * 0.01;
+      out.push(...word(200));
+      for (let m = 0; m < mutes; m++) out.push(...new Array(20).fill(-120), ...word(100));
+      if (pause) out.push(...Array.from({ length: pause }, (_, i) => -62 - (i % 3)), ...word(100));
+      lines.push({ from, to: out.length * 0.01 });
+    }
+    for (let i = 0; i < 30; i++) out.push(-120);
+    const levels = Float32Array.from(out);
+    return { levels, lines, peaks: Float32Array.from(levels, (v) => (v <= -100 ? -120 : v + 6)) };
+  };
+  // Three mutes in a line of no steady pause: a gate's, unless the fit says.
+  const m = make(1);
+  assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks }).known, true);
+  assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks, given: -48 }).known, false);
+  assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks, given: -48 }).room, null);
+  assert.equal(fitRoom(m.levels, m.lines, { peaks: m.peaks, given: -120 }).room, -120);
+  // One mute with no steady pause, or a copy away from cues.json: an edit.
+  const one = make(0);
+  one.levels.fill(-120, 80, 100);
+  one.peaks.fill(-120, 80, 100);
+  assert.equal(fitRoom(one.levels, one.lines, { peaks: one.peaks }).known, false);
+  // A steady pause of 0.25 s is one; of 0.24 s it is too short to tell.
+  const held = make(0, 25);
+  assert.equal(fitRoom(held.levels, held.lines).known, true);
+  const short = make(0, 24);
+  assert.equal(fitRoom(short.levels, short.lines).known, false);
+});
+
+test("the room at a take's edges: a fade is no room, a steady stretch is, and a track whose clean read the room at its edges keeps being read there, a soft sound in a pause or not (E12, A10, A21)", () => {
+  const { takeRoom, speech } = require(path.join(lib, "scan"));
+  const word = (n) => Array.from({ length: n }, (_, i) => -10 - (i % 31));
+  // No pause between the words, and a fade from -46 to -71 dB at the end.
+  const fade = Float32Array.from([...word(1500), ...Array.from({ length: 36 }, (_, i) => -46 - i * 0.7)]);
+  const f = takeRoom(fade, speech(fade));
+  assert.equal(f.known, false, JSON.stringify(f));
+  // A steady second of the room before the first word.
+  const lead = Float32Array.from([...Array.from({ length: 100 }, (_, i) => -60 - (i % 3)), ...word(1500)]);
+  const l = takeRoom(lead, speech(lead));
+  assert.equal(l.where, "edges");
+  assert.ok(Math.abs(l.level - -61) <= 1, String(l.level));
+  // The 0.3 s of it clean keeps, and one pause that holds a soft sound:
+  // read between the words, unless its clean said it read the room at the edges.
+  const kept = Float32Array.from([...Array.from({ length: 30 }, (_, i) => -62 - (i % 3)), ...word(400), ...Array.from({ length: 60 }, (_, i) => -50 - (i % 3)), ...word(400)]);
+  assert.equal(takeRoom(kept, speech(kept)).where, "between");
+  const k = takeRoom(kept, speech(kept), { roomAt: "edges" });
+  assert.equal(k.where, "edges", JSON.stringify(k.runs));
+  assert.ok(Math.abs(k.level - -63) <= 1, String(k.level));
+});
+
+test("digital silence read on the peaks as decoded takes in the frames a high-pass rings on into zeros, so they lengthen no quiet stretch before them (A13)", () => {
+  const { silenceMask } = require(path.join(lib, "scan"));
+  const levels = Float32Array.from([...Array.from({ length: 200 }, (_, i) => -10 - (i % 31)), -44, -53, -61, -70, -77, -88, ...new Array(100).fill(-120)]);
+  const peaks = Float32Array.from(levels, (v, i) => (i >= 200 ? -120 : v + 6));
+  const mask = silenceMask(levels, null, peaks);
+  for (let i = 200; i < 206; i++) assert.equal(mask[i], 1, `frame ${i}`);
+  assert.equal(mask[199], 0);
+});
+
+test("a take's own quiet is read by each stretch's level, wherever it lies, however far over the rest of the take's room (G4, G11)", () => {
+  const { ownQuiet } = require(path.join(lib, "scan"));
+  const word = (n) => Array.from({ length: n }, (_, i) => -10 - (i % 31));
+  const pause = (n, at) => Array.from({ length: n }, (_, i) => at - (i % 3));
+  const levels = Float32Array.from([...word(300), ...pause(50, -70), ...word(300), ...pause(50, -47), ...word(300), ...pause(50, -47), ...word(300)]);
+  const found = ownQuiet(levels, -32);
+  assert.equal(found.length, 3, JSON.stringify(found));
+  assert.ok(Math.abs(found[0].level - -71) <= 1.5, JSON.stringify(found));
+  assert.ok(found.slice(1).every((r) => Math.abs(r.level - -48) <= 1.5), JSON.stringify(found));
+  // A stretch over the limit, as a soft word is, is no quiet of its own.
+  const louder = Float32Array.from([...word(300), ...pause(50, -30), ...word(300)]);
+  assert.deepEqual(ownQuiet(louder, -32), []);
+});
+
+test("a hum under the speech alone is found block by block, where it is, and reported from where it is heard; a voice alone has none (G12)", async () => {
+  const { humInBlocks } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  const spans = [];
+  for (let t = 0.4; t < 38; t += 3.5) spans.push({ from: t, to: t + 2.8 });
+  const take = (hum, seed) => {
+    const x = synth.voice(40, spans.map((s) => [s.from, s.to]), { seed });
+    if (hum) synth.humPart(x, { from: 26, base: 50, level: 0.006, lines: [1, 2, 3] });
+    return new Raw({ data: x });
+  };
+  const found = await humInBlocks(take(true, 21), null, spans);
+  assert.ok(found && found.found, JSON.stringify(found));
+  assert.equal(found.base, 50);
+  assert.ok(found.part && found.part.words && found.part.from >= 22 && found.part.to >= 33, JSON.stringify(found.part));
+  assert.equal(await humInBlocks(take(false, 21), null, spans), null);
+});
+
+test("a hum under -80 dBFS heard in little pause is no hum to speak of (G6, the both-ways test)", () => {
+  const { bothWays } = require(path.join(lib, "scan"));
+  const tone = (seconds, level) => Float32Array.from({ length: Math.round(seconds * 48000) }, (_, i) => level * Math.sin((2 * Math.PI * 50 * i) / 48000));
+  assert.equal(bothWays([tone(0.5, 3e-5)], [tone(4.5, 3e-5)]), null);
+  assert.ok(bothWays([tone(0.5, 3e-3)], [tone(4.5, 3e-3)]), "a hum over -80 dBFS is one");
+});
+
+test("clean's notes say what became of a loud room once that is known, name pauses too uneven to learn from, and give what a fit found of a hum under music; a sound under the words is said whatever the room's status (A16, A17, E11, E3)", () => {
+  const { settings, denoised } = require(path.join(lib, "clean"));
+  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -20, pauses: [] }, hum: { found: false }, sibilance: null, runs: [], bed: null, roomKnown: true, noise: -66, ...over });
+  // A loud room the noise reduction leaves as it was.
+  const loud = settings(base({ noise: -40, runs: [{ from: 3, to: 4, between: true }] }));
+  assert.match(loud.notes[0], /^The room is loud, 20 dB under the voice\. If that is music or another sound under the voice/);
+  loud.done = denoised(loud, 0.4);
+  assert.equal(loud.notes[0], "The room is loud, 20 dB under the voice, and the noise reduction left it as it was.");
+  // Taken down by 8 dB: the note stands.
+  const down = settings(base({ noise: -40, runs: [{ from: 3, to: 4, between: true }] }));
+  down.done = denoised(down, 8);
+  assert.match(down.notes[0], /--skip denoise/);
+  // A pause of 0.6 s too uneven to learn from.
+  const uneven = settings(base({ noise: -55, speech: { voice: -20, pauses: [{ from: 1, to: 1.6 }] } }));
+  assert.deepEqual(uneven.notes, ["The room is not quiet, but the take's pauses are too uneven to learn its sound from, as under a strong low rumble, so no noise was taken out."]);
+  assert.equal(uneven.uneven, true);
+  // The fit notched a hum out under the music, and left one in.
+  const fitted = (hum) => settings(base({ noise: -40, roomKnown: false, bed: { below: null, byFit: true }, lines: { known: false }, fit: { hum } })).notes.join(" ");
+  assert.match(fitted({ base: 50, notched: true }), /The fit notched out the hum it found under that sound\.$/);
+  assert.match(fitted({ base: 50, notched: false }), /The fit found a hum under that sound and left it in on request/);
+  assert.match(fitted(null), /Whether a hum is under that sound cannot be told/);
+  // A sound far over the quiet between the words: said, and with no
+  // noise reduction that it stays.
+  const under = settings(base({ noise: -79, underWords: { level: -40 } }));
+  assert.match(under.notes.join(" "), /^A sound sits under the words at about -40 dBFS, 20 dB under the voice, while the quiet between them reads -79 dBFS\. If that is music or another sound under the voice and not a room, no noise reduction ran, so it stays\.$/);
+});
+
+test("a hum's fundamental is read off its low lines, however many of a voice's lines far up the scale sit near its multiples (the hum over line files together)", () => {
+  const { humPieces } = require(path.join(lib, "scan"));
+  // Lines at 50, 100 and 150 Hz, and two a voice can have by chance near
+  // multiples of a fundamental a third of a hertz higher, 11 and 20 up.
+  const noise = () => {
+    let s = 1234;
+    return () => {
+      s = (s * 16807) % 2147483647;
+      return s / 2147483647 - 0.5;
+    };
+  };
+  const rnd = noise();
+  const piece = () => Float32Array.from({ length: 48000 }, (_, i) => {
+    const t = i / 48000;
+    return 0.02 * Math.sin(2 * Math.PI * 50.01 * t) + 0.002 * Math.sin(2 * Math.PI * 100.17 * t + 1) + 0.002 * Math.sin(2 * Math.PI * 150.02 * t + 2) + 0.0015 * Math.sin(2 * Math.PI * 552.98 * t + 3) + 0.0012 * Math.sin(2 * Math.PI * 1005.98 * t + 4) + 0.0002 * rnd();
+  });
+  const h = humPieces(Array.from({ length: 10 }, piece), { fromPauses: false });
+  assert.ok(h.found, JSON.stringify(h));
+  assert.equal(h.base, 50);
+  assert.ok(Math.abs(h.hz - 50.01) <= 0.05, String(h.hz));
+});
+
+test("the noise reduction over line files gives its drop in one step, as far as it is known (I4)", () => {
+  const { denoiseAcross } = require(path.join(lib, "voice-fit"));
+  assert.equal(denoiseAcross([14.2, 8.1]), "Took the room noise down by 8 to 14 dB.");
+  assert.equal(denoiseAcross([8.1, 8.2]), "Took the room noise down by 8 dB.");
+  assert.equal(denoiseAcross([12, 0.3]), "Took the room noise down by 12 dB, and in one line file the room tone is no quieter after it.");
+  assert.equal(denoiseAcross([0.3, 0.1]), "Ran noise reduction, but the room tone is no quieter after it in any line file.");
+  assert.equal(denoiseAcross([null]), "Ran noise reduction on the line files.");
 });

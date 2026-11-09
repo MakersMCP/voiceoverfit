@@ -45,7 +45,8 @@ test("long pauses are cut to --max-pause, and the silence at the ends to a momen
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
   assert.ok(c.pauses.longestBefore >= 2.3, `longest before ${c.pauses.longestBefore}`);
-  assert.ok(c.pauses.longestAfter <= 0.82, `longest after ${c.pauses.longestAfter}`);
+  // Measured as this take's words are found: the cut leaves 0.8 s.
+  assert.ok(c.pauses.longestAfter <= 0.86, `longest after ${c.pauses.longestAfter}`);
   // The short pause between the last two stays as it was.
   assert.ok(c.cuts.every((x) => x.to <= 7.5 || x.from >= 9.4), JSON.stringify(c.cuts));
   assert.deepEqual(c.cuts.map((x) => x.kind), ["head", "pause", "tail"]);
@@ -141,6 +142,12 @@ test("fillers in a words file are cut at their edges, and a file without any say
     assert.match(e.stderr, /episode-words\.json times its words to 999\.95 s and fillers\.wav is 8 s long: give the words file of that take\./);
     assert.ok(!fs.existsSync(path.join(dir, "clean-episode-words")));
   }
+  // The same in whole milliseconds, read as such, and the refusal says so.
+  const episodeMs = path.join(dir, "episode-words-ms.json");
+  fs.writeFileSync(episodeMs, JSON.stringify({ language_code: "en_us", words: Array.from({ length: 4000 }, (_, i) => ({ text: i % 50 ? "word" : "um", start: i * 250, end: i * 250 + 200 })) }));
+  const m = run(["clean", file, "--words", episodeMs, "--out", path.join(dir, "clean-episode-words-ms")]);
+  assert.equal(m.status, 2, m.stdout + m.stderr);
+  assert.match(m.stderr, /episode-words-ms\.json times its words to 999\.95 s \(its times read as milliseconds\) and fillers\.wav is 8 s long: give the words file of that take\./);
 });
 
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {

@@ -635,13 +635,13 @@ test("a hum that comes on part way, its pauses well over the take's quietest, is
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const hum = read(path.join(dir, "check-late-hum", "check.json")).checks.find((c) => c.key === "hum");
   assert.equal(hum.status, "warn", hum.found);
-  // Heard in the last of its three parts, which holds the hum alone.
-  assert.match(hum.found, /^50 Hz hum with \d lines? \([^)]*\), at -\d+ dBFS, in the pauses from 27\.3\d s to 41\.00 s$/);
+  // Heard from the first of its own pauses, 1.45 s after it comes on, to the end.
+  assert.match(hum.found, /^50 Hz hum with \d lines? \([^)]*\), at -\d+ dBFS, in the pauses from 21\.4\d s to 41\.00 s$/);
   const c = run(["clean", file, "--out", path.join(dir, "clean-late-hum")]);
   assert.equal(c.status, 0, c.stderr);
   const j = read(path.join(dir, "clean-late-hum", "clean.json"));
   assert.ok(j.hum && j.hum.notched.length >= 1, JSON.stringify(j.hum));
-  assert.ok(j.steps.some((t) => /^Notched out the 50 Hz hum.*, heard in the pauses from 27\.3\d s to 41\.00 s\.$/.test(t)), j.steps.join(" "));
+  assert.ok(j.steps.some((t) => /^Notched out the 50 Hz hum.*, heard in the pauses from 21\.4\d s to 41\.00 s\.$/.test(t)), j.steps.join(" "));
   // A fit's report gives times on its timeline: where the take's hum was
   // heard in the take is left out of it.
   const fit = path.join(dir, "fit-late-hum");
@@ -1009,4 +1009,17 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   const again = run(args);
   assert.equal(again.status, 0, again.stderr);
   assert.ok(fs.existsSync(path.join(fit, "music", "check-mix", "CHECK.md")), "the check stays where it was written");
+});
+
+test("check's fix for a room says what the cleaning did: took it down by so much, left it as it was, or ran its noise reduction when no drop is known, as for line files of a room not read (I4)", () => {
+  const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const file = take("check-room-made.wav", { noise: 0.01 });
+  run(["check", file, "--out", path.join(dir, "check-room-made")]);
+  const c = read(path.join(dir, "check-room-made", "check.json"));
+  const room = c.checks.find((x) => x.key === "room");
+  assert.ok(["warn", "fail"].includes(room.status), room.found);
+  const fix = (roomDown, denoised = true) => checkMarkdown({ ...c, madeBy: { by: "fit", skipped: [], denoised, roomDown, notched: false } });
+  assert.match(fix(12), /after the fit took it down by 12 dB:/);
+  assert.match(fix(0.3), /the fit's noise reduction left it as loud as it was/);
+  assert.match(fix(null), /after the fit ran its noise reduction:/);
 });

@@ -25,6 +25,7 @@ const RULES = {
   truePeak: -1, // dBTP
   gapPass: 45, // dB between the voice and the room tone
   gapFail: 30,
+  humPass: 50, // dB between the voice and a hum, at which it is no fault
   pause: 2, // s, the longest pause before a warning
   sibilance: -3, // dB, the esses against the voice
 };
@@ -206,7 +207,8 @@ function madeBy(file, info = null) {
     const down = c.denoise && Number(c.denoise.roomDown);
     const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
     const left = c.hum && Array.isArray(c.hum.notched) && !c.hum.notched.length && [50, 60].includes(c.hum.base) ? { base: c.hum.base, level: Number.isFinite(c.hum.before) ? c.hum.before : null } : null;
-    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), settings: cleanSettings(c.settings) };
+    const where = c.room && typeof c.room.where === "string" ? c.room.where : null;
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -216,8 +218,11 @@ function madeBy(file, info = null) {
     const steps = Array.isArray(f.clean.steps) ? f.clean.steps : [];
     const down = Number(b.room) - Number(b.roomAfter);
     // The noise reduction ran when a step says so: it took the room down,
-    // or left it no quieter.
-    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), roomDown: Number.isFinite(down) ? r1(down) : null, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched) };
+    // or left it no quieter. Line files give the most it came down in any
+    // of them, a take its own figure.
+    const fromFiles = Number(f.clean.roomDown);
+    const roomDown = Number.isFinite(down) ? r1(down) : Number.isFinite(fromFiles) ? r1(fromFiles) : null;
+    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -337,7 +342,8 @@ async function checkVoice(input, options = {}) {
   const mix = Boolean(timeline && timeline.bed);
   // A fit's voice.wav has the silence the fit laid between its lines, which
   // is no room of the take's (see fitOf).
-  const a = await analyse(file, { log, info, fit: fitOf(file, info) });
+  const made = madeBy(file, info);
+  const a = await analyse(file, { log, info, fit: fitOf(file, info), roomAt: made && made.by === "clean" ? made.where : null });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
   const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
@@ -379,11 +385,10 @@ async function checkVoice(input, options = {}) {
   // silence, then stands in, from its cues.json. So does a hum the fit, or
   // clean, left in on request that check does not hear, as that run read it
   // in the take, and the hum the fit notched out says why there is none.
-  const made = madeBy(file, info);
   const byFit = !a.silent && !mix && a.lines ? a.fit : null;
   const takeRoom = byFit && !a.bed && !a.roomKnown && Number.isFinite(byFit.room) ? byFit.room : null;
-  const leftIn = byFit && byFit.hum && !byFit.hum.notched ? { ...byFit.hum, by: "the fit" } : made && made.leftHum ? { ...made.leftHum, by: "`voiceoverfit clean`" } : null;
-  const takeHum = !a.silent && !mix && !a.hum.found && !a.hum.under ? leftIn : null;
+  const leftIn = byFit && byFit.hum && !byFit.hum.notched ? { ...byFit.hum, by: "the fit" } : made && made.leftHum ? { ...made.leftHum, by: "voiceoverfit clean" } : null;
+  const takeHum = !a.silent && !mix && !a.hum.found ? leftIn : null;
   const notched = byFit && byFit.hum && byFit.hum.notched ? byFit.hum : null;
   const room = a.silent || a.bed ? null : a.roomKnown ? a.noise : takeRoom;
   if (!a.silent && !mix) {
@@ -399,22 +404,29 @@ async function checkVoice(input, options = {}) {
     // Where the digital silence that is the room was found: between the
     // words, or at both ends of a line that fades into it (see silenceIn).
     // The fit's reading says no more than that it was digital silence.
-    const silence = takeRoom !== null ? "digital silence" : a.roomWhere === "ends" ? "digital silence at both ends, which the voice fades into" : "digital silence between the words";
+    const silence = takeRoom !== null ? "digital silence" : a.roomWhere === "ends" ? "digital silence at both ends, which the voice fades into" : a.roomWhere === "between" || a.roomWhere === "lines" ? "digital silence between the words" : "digital silence";
     // Music or another sound under the voice: its soft moments are no room.
     // A fit's track whose take the fit found it in has it cut at each
     // line's edges, and the room is as little measured as in the take.
     if (a.bed && a.bed.byFit) add("room", "room tone", "info", "", `not measured: the fit found music or another sound under the voice in the take${Number.isFinite(a.bed.below) ? `, its quiet moments between the words ${Math.round(a.bed.below)} dB apart` : ""}`, { bed: Number.isFinite(a.bed.below) ? a.bed.below : null, byFit: true });
     else if (a.bed) add("room", "room tone", "info", "", `not measured: the quiet moments between the words are not at one level, as a room's are, but ${Math.round(a.bed.below)} dB apart, as music or another sound under the voice has them`, { bed: a.bed.below });
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : "not measured: no pause is long enough to hear the room in");
-    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}`, takeRoom !== null ? { byFit: true } : {});
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : "not measured: no pause is long enough to hear the room in");
+    // A room read far under what sits under the words: that sound is said.
+    else add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${a.underWords ? `; a sound sits under the words at about ${dbfs(a.underWords.level)}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(a.underWords ? { underWords: a.underWords.level } : {}) });
+    // How far under the voice a hum is: as far as the room's own bound
+    // holds it to the voice, it is no fault, and what notches left of one
+    // needs nothing.
+    const humGap = a.hum.found ? Math.floor(sp.voice - a.hum.level) : null;
+    const trace = a.hum.found && humGap >= RULES.humPass;
     // A hum heard in one part of the track alone says where.
-    if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, in the pauses from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
+    if (trace) add("hum", "hum", "pass", "no mains hum", `${made && made.notched ? `a trace of the ${a.hum.base} Hz hum after the notches` : `${a.hum.base} Hz hum`}, at ${dbfs(a.hum.level)}, ${humGap} dB under the voice`);
+    else if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
+    else if (takeHum) add("hum", "hum", "warn", "no mains hum", `${takeHum.base ? `${takeHum.base} Hz hum` : "mains hum"}, as ${takeHum.by} read it in the take${Number.isFinite(takeHum.level) ? ` (${dbfs(takeHum.level)} there)` : ""}, which it left in`, takeHum.by === "the fit" ? { byFit: true } : { byClean: true });
+    else if (notched) add("hum", "hum", "pass", "no mains hum", `none: the fit notched out the ${notched.base} Hz hum it found in the ${of}`, { byFit: true });
     // Looked for under music or another sound, and not found: that sound
     // may hide one.
     else if (a.hum.under) add("hum", "hum", "info", "", `not measured: none was found, but ${a.bed && a.bed.byFit ? "the fit found music or another sound under the voice in the take" : "the quiet moments between the words hold music or another sound under the voice"}, which can hide one`);
-    else if (takeHum) add("hum", "hum", "warn", "no mains hum", `${takeHum.base ? `${takeHum.base} Hz hum` : "mains hum"}, as ${takeHum.by} read it in the take${Number.isFinite(takeHum.level) ? ` (${dbfs(takeHum.level)} there)` : ""}, which it left in`, takeHum.by === "the fit" ? { byFit: true } : { byClean: true });
-    else if (notched) add("hum", "hum", "pass", "no mains hum", `none: the fit notched out the ${notched.base} Hz hum it found in the ${of}`, { byFit: true });
-    // Digital silence holds no hum.
+    // Digital silence holds no hum that under 4 s of speech could tell.
     else if (digital) add("hum", "hum", "pass", "no mains hum", "none");
     // Nothing to look in: no pause long enough, and too little speech.
     else if (!a.hum.seconds) add("hum", "hum", "info", "", `not measured: no pause ${a.lines ? "inside a line " : ""}is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines`);
@@ -642,16 +654,23 @@ function checkMarkdown(r) {
       const music = by.room.status === "fail";
       if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}${music ? ", unless that sound is music or another sound under the voice, which --skip denoise keeps" : ""}.`);
+      else if (made.denoised === false && made.uneven) fixes.push(`${roomTone}, and ${who} took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more.`);
       else if (made.denoised === false) fixes.push(`${roomTone}, and ${who} took none of it out: a quieter room does more, and so does a take that starts with a second of the room's own sound, recorded before the first word, for the noise reduction to learn it from; silence an editor puts there is no room and does not help.`);
       // Known by its mark alone: what its cleaning did to the room is not known.
       else if (made.denoised === null) fixes.push(`${roomTone}, and ${who} cleaned it already: a quieter room does more, or a speech model made for it.`);
       // Its noise reduction ran and left the room as it was, as ffmpeg 4.4's
       // can under a loud, steady sound.
       else if (made.roomDown !== null && made.roomDown < 1) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was: a quieter room does more, or a speech model made for it.`);
-      else fixes.push(`${roomTone} after ${who} took it down${made.roomDown >= 1 ? ` by ${Math.round(made.roomDown)} dB` : ""}: what is left needs a quieter room, or a speech model made for it.`);
+      else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, or a speech model made for it.`);
     }
+    // A sound under the words the room does not hold: whatever the room's
+    // status, it may be music, which a noise reduction would take down.
+    if (by.room && Number.isFinite(by.room.underWords)) fixes.push(`A sound sits under the words at about ${dbfs(by.room.underWords)}, over the quiet between them. If it is music or another sound under the voice rather than a room, ${made ? "the clean that made it keeps that sound with `--skip denoise`" : `give \`${clean}\` \`--skip denoise\`, or it takes that sound down where it is soft`}.`);
     if (by.hum && by.hum.status === "warn") {
-      if (!made) fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
+      // A hum that is the fit's reading stays the fit's to take out, whatever
+      // made the track since.
+      if (by.hum.byFit) fixes.push("Mains hum is in the track, and the fit left its notches out (`--skip hum`): run the fit again without it.");
+      else if (!made) fixes.push(`Mains hum is in the track; \`${clean}\` notches it out.`);
       else if (made.skipped.includes("hum")) fixes.push(`Mains hum is in the track, and ${skippedStep("hum", "its notches")}.`);
       // A fit that found no hum to notch out of the take or its line files.
       else if (made.by === "fit" && made.notched === false) fixes.push(`Mains hum is in the track, and the fit notched none out; \`${clean}\` notches it out.`);
@@ -696,8 +715,8 @@ function checkMarkdown(r) {
   }
   lines.push("## How it was measured", "");
   lines.push(`- Loudness and peaks with ffmpeg's EBU R128 meter; the true peak is read 4x oversampled.${r.audio.estimated ? " The track is under 0.4 s, too short for the meter's integrated loudness, so its loudness is the power of its loud part (the 10 ms stretches within 30 dB of the loudest), as clean and a fit level a track that short: about as much, give or take a dB or two." : ""}`);
-  lines.push("- The room tone is the level of the quiet stretches between the words (stretches of 0.25 s or more near the quietest 5 % of 50 ms stretches, read as the middle of their own levels, or the pauses' own sound without a hum's lines when that is lower), above 80 Hz. Stretches before the first word or after the last count only when there are none between. Digital silence, 0.15 s or more of it, is no room before the first word or after the last, or where an edit left it in a track whose other pauses hold a room; a track left silent in more of its pauses than hold a sound has that silence as its room, and so does a line silent at both ends, with no pause, whose voice fades into it and dips toward it between its sounds. In a fit's voice.wav the silence between the lines is the fit's, and the room is read in the lines' own steady pauses among their quietest moments, never in the margins around a line's words. When the lines hold none, or a hum fills them, the room as the fit read it stands in, from its cues.json. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.");
-  lines.push("- Hum is looked for in the pauses (with 0.2 to 0.6 s of them, as a line on 50 or 60 Hz standing out both in the pauses and under the speech; with less, under 4 s of speech or more, and in a fit's voice.wav under its lines' words), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, each within a tenth of a percent of its multiple and one of them the first, second or third, two of them at least, or the line on 50 or 60 Hz alone, 15 dB over the sound around it; in a track over 20 s long, also in the pauses of each of its parts of 20 s or less whose own room tone is 6 dB or more over the track's, as when a hum comes on part way. It is looked for under music or another sound under the voice too, since no note sits on those lines; none found there, or nothing to look in, is not measured. A hum a fit or clean left in on request that check does not hear is given as that run read it in the take.");
+  lines.push("- The room tone is the level of the quiet stretches between the words (stretches of 0.25 s or more near the quietest 5 % of 50 ms stretches, read as the middle of their own levels, or the pauses' own sound without a hum's lines when that is lower), above 80 Hz. Stretches before the first word or after the last count only when there are none between and they are not fading, or when the clean.json next to the track says the clean that made it read the room there. A room read 20 dB or more under the track's quietest 5 % leaves a sound under the words its pauses do not hold, as under music with one rest in it, and says so. The room is read near the track's quietest moments, so one that changes level during the track is given at its quieter level, and its louder part may count as speech. Digital silence, 0.15 s or more of it, is no room before the first word or after the last, or where an edit left it in a track whose pauses or edges hold a room; a track left silent in more of its pauses than hold a sound, a sound holding in no more than two of them or a third, has that silence as its room, and with no quiet stretch of sound at all it takes three pauses silent, as a gate leaves them, or a voice that fades into it or dips toward it between its sounds; so does a line silent at both ends, with no pause, whose voice fades into it and dips toward it between its sounds. In a fit's voice.wav the silence between the lines is the fit's, and the room is read in the lines' own steady pauses among their quietest moments, never in the margins around a line's words; digital silence among a line's words is the room as a take's would be, and never where its cues.json gives the room in dBFS. When the lines hold none, or a hum fills them, the room as the fit read it stands in, from its cues.json. A voice 45 dB or more over it passes; under 30 dB fails. A room's quiet stretches between the words sit at its room tone; when one sits there and two others more than 6 dB under it, they are taken for music or another sound under the voice, and the room is not measured.");
+  lines.push("- Hum is looked for in the pauses (with 0.2 to 0.6 s of them, as a line on 50 or 60 Hz standing out both in the pauses and under the speech; with less, under 4 s of speech or more, where the speech is, and in a fit's voice.wav under its lines' words), as lines standing out from the sound around them that hold from one pause to the next and sit on whole multiples of one frequency within 1 % of 50 or 60 Hz, each within a tenth of a percent of its multiple; two of them at least, one that stands out clearly being the first, second or third, or four of them, or the line on 50 or 60 Hz alone, 15 dB over the sound around it. Where those find none, in the track's own quiet read stretch by stretch by its level, wherever it lies and in a track of any length, as when a hum comes on part way, and then under the speech in blocks of 6 s of it through all of the track, as under a noise gate or a noise suppressor; none of that over digital silence. It is looked for under music or another sound under the voice too, since no note sits on those lines; none found there, or nothing to look in, is not measured. A hum a fit or clean left in on request that check does not hear is given as that run read it in the take, and a hum 50 dB or more under the voice passes, a trace of one after the notches included.");
   lines.push("- A pause is a stretch of at least 0.15 s more than 30 dB under the voice (or near the room tone, and in a fit's voice.wav at least 12 dB under the voice); the silence before the first word and after the last does not count.");
   lines.push("- Clipping is a run of samples at full scale, or of the same value at the track's very peak (a clipped recording turned down later). A WAV, FLAC or other lossless file is read for it at its own sample rate, since resampling rounds off flat tops.");
   lines.push("", "`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone. `check.json` has every number. A finished video's sound and picture are measured by `launch-film check`.");

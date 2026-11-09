@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, roomSentence } = require("./report");
 
 const STATUS = {
   fits: "fits",
@@ -126,7 +126,7 @@ function fitMarkdown(fit) {
     }
     // Why there is no room tone, when there is none: music or another sound
     // under the voice, or no pause long enough to hear the room in.
-    const room = b.room !== null && b.room !== undefined ? "The room tone is the level of the quiet stretches between the words, shown as it would be at the new loudness had only the level changed, so the two compare." : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
+    const room = b.room !== null && b.room !== undefined ? `${roomSentence(b.where, b.room)} It is shown as it would be at the new loudness had only the level changed, so the two compare.` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
     const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
