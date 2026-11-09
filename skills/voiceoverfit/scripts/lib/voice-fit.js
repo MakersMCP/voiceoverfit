@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, settings, run, denoised, STEPS } = require("./clean");
+const { analyse, settings, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, trim, landed, HEAD, TAIL } = require("./place");
@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, hum, clockOf } = require("./scan");
+const { humPieces, pieceOf, clockOf } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy } = require("./voice-check");
@@ -62,27 +62,61 @@ function voiceFiles(inputs) {
   return { files: inputs.map((f) => path.resolve(f)), folder: null };
 }
 
-// A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels.
-async function cleanTake(file, { clean, skip, log, info = null }) {
+// A take read (see analyse), refused when it holds no voice or is too long.
+async function readTake(file, { log, info = null }) {
   info = info || (await probe(file));
   if (info.duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const a = await analyse(file, { log, info });
   if (a.silent) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
   if (a.duration > MAX_SECONDS) throw new ArgumentError(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
+  return a;
+}
+
+// A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels,
+// from the take as read (`a`), or read here.
+async function cleanTake(file, { clean, skip, log, info = null, a = null }) {
+  a = a || (await readTake(file, { log, info }));
   const st = settings(a, { skip: clean ? skip : STEPS });
   const r = await run(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels };
 }
 
-// The room tone of a cleaned take, measured as clean and check measure it,
-// in the quiet stretches it was measured in before. Stretches that hold
-// music or another sound under the voice are no room (see analyse).
-async function roomOf(t) {
-  if (!t.a.roomKnown || t.a.bed) return null;
-  const sp = speech(t.levels, { absent: t.a.absent, silent: t.a.silence });
-  if (!t.a.runs.length) return sp.room;
-  const h = await hum(t.raw, null, t.a.runs, t.a.duration);
-  return Math.max(-120, h.fromPauses && Number.isFinite(h.noise) ? Math.min(h.noise, sp.room + 3) : sp.room);
+// A hum in line files too short to look for one in alone, with no pause
+// long enough and under 4 s of speech each (see hum). Another line file's
+// hum, heard in its own pauses or speech, is the same mains' and is theirs
+// too; else it is looked for under the speech of all of them together, as
+// one take's is under its speech: up to 8 s of it, a second at a time from
+// each file in turn, files with music or another sound under the voice left
+// out. Returns { hum (the hum, or null), short (those files' readings),
+// together (whether it was found over them together), looked (whether
+// there was enough speech to look in) }, or null when no file is that
+// short.
+async function humAcross(reads) {
+  const short = reads.filter((a) => !a.bed && !a.hum.found && !a.hum.seconds);
+  if (!short.length) return null;
+  const heard = reads.find((a) => a.hum.found);
+  if (heard) return { hum: heard.hum, short, together: false, looked: true };
+  // Each file's speech in seconds, one after another: its stretches of
+  // speech of 0.2 s or more, cut into pieces of a second at most.
+  const seconds = short.map((a) => {
+    const out = [];
+    for (const s of a.speech.spans) for (let t = s.from; s.to - t >= 0.2; t += 1) out.push({ a, from: t, to: Math.min(s.to, t + 1) });
+    return out;
+  });
+  const pieces = [];
+  let total = 0;
+  for (let round = 0; total < 8 - 1e-9 && seconds.some((list) => list.length > round); round++) {
+    for (const list of seconds) {
+      const x = list[round];
+      if (!x || total >= 8 - 1e-9) continue;
+      const to = Math.min(x.to, x.from + 8 - total);
+      pieces.push(await pieceOf(x.a.file, x.from, to, { map: x.a.map, timeline: x.a.timeline }));
+      total += to - x.from;
+    }
+  }
+  if (total < 4 - 1e-9) return { hum: null, short, together: false, looked: false };
+  const h = humPieces(pieces, { fromPauses: false });
+  return { hum: h.found ? h : null, short, together: true, looked: true };
 }
 
 // Everything a fit can tell before any sound is read: the voice files and
@@ -291,11 +325,13 @@ async function fitVoice(inputs, options) {
   let byWord = null;
   const splitNotes = [];
   let roomAfter = null;
+  // Whether a hum was found over line files together (see humAcross).
+  let humTogether = false;
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0] });
     // The room after cleaning, measured before the lines are cut from the
     // take and faded at their edges in place.
-    if (clean) roomAfter = await roomOf(take);
+    if (clean) roomAfter = await roomOfCleaned(take.a, take);
     // The video's own sound in another file, taken out of it or cleaned
     // from it, its pauses cut or not, is the same narration: its stretches
     // of speech are found in the video's sound one after another. Left in
@@ -388,18 +424,33 @@ async function fitVoice(inputs, options) {
       const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
       // The room the line was cut with, which it is measured against when
-      // it is placed and its own room shows no speech (see place).
+      // it is placed (see place).
       lines[i].room = m.sp.room;
       lines[i].source = { file: path.basename(files[0]), from: r3(from + Math.max(0, m.from - HEAD)), to: r3(from + Math.min(m.to + TAIL, audio.length / RATE)), at: from + Math.max(0, m.from - HEAD) };
     });
     splitAt = parts.slice(1).map((p, i) => (parts[i].to + p.from) / 2);
   } else {
     // One file per line, each cleaned and brought to the same loudness, so
-    // takes made apart sound as one.
+    // takes made apart sound as one. Every file is read before any is
+    // cleaned, so a hum in files too short to look for one in alone is
+    // looked for in them together (see humAcross), and notched out of them.
+    const reads = [];
+    for (let i = 0; i < files.length; i++) {
+      log(`Reading line ${i + 1}: ${path.basename(files[i])}`);
+      reads.push(await readTake(files[i], { log: () => {}, info: infos[i] }));
+    }
+    const across = await humAcross(reads);
+    if (across && across.hum) for (const a of across.short) a.hum = { ...across.hum };
+    humTogether = Boolean(across && across.hum && across.together);
+    // None looked for at all: said, naming the files.
+    if (across && !across.looked && clean && !skip.includes("hum")) {
+      const of = across.short.map((a) => a.name);
+      splitNotes.push(`${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
+    }
     let at = 0;
     for (let i = 0; i < files.length; i++) {
       log(`Line ${i + 1}: ${path.basename(files[i])}`);
-      const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i] });
+      const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i] });
       const m = measure(t.audio);
       if (!m) throw new Error(`${path.basename(files[i])} holds no speech`);
       const trimmed = trim(t.audio, m);
@@ -486,9 +537,11 @@ async function fitVoice(inputs, options) {
     const voiceOut = await level.raw.all();
     if (level.raw.file) fs.rmSync(level.raw.file, { force: true });
     // The mark that tells check, wherever the file is copied, that its gaps
-    // are where the lines were placed, where each line has its words, and
-    // which steps --skip left out of the cleaning (see markTail).
-    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [] })}`;
+    // are where the lines were placed, where each line has its words, which
+    // steps --skip left out of the cleaning, whether the take had music or
+    // another sound under the voice, and whether the fit cleaned at all
+    // (see markTail).
+    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
 
     // Captions from the script. A take split by its words times each
@@ -689,8 +742,8 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null },
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : roomAfter + level.gain), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}) }
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,
@@ -723,7 +776,11 @@ async function fitVoice(inputs, options) {
     // Whose fit or clean this one replaces is told as the files go in, so
     // one that ended there while this fit worked is named too.
     const folderChanges = out.finish({ kind: "fit", job: p.job, names: p.jobNames });
-    return { dir: out.dir, result, folder: folderChanges };
+    // The hum, as the summary gives it: what was done with it, and for line
+    // files whether it was found over them together.
+    const heardHum = takes.find((t) => t.a.hum.found);
+    const humLine = !heardHum ? null : `${heardHum.a.hum.base} Hz, ${takes.some((t) => t.st.notches.length) ? `${humTogether ? "found over the line files together, " : ""}notched out` : "left in on request"}`;
+    return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
     out.abort();
     throw err;
@@ -756,6 +813,10 @@ function concatPeaks(lines) {
   }
   return out;
 }
+
+// Whether every line file has digital silence for its room, as text to
+// speech leaves it (see silenceIn): the room of those line files.
+const roomsSilent = (lines) => lines.length > 0 && lines.every((l) => l.take && l.take.a.roomKnown && !l.take.a.bed && l.take.a.noise <= -100);
 
 // What the cleaning did, over every take, and the steps --skip left out
 // that a take would have had. The times a take's cleaning gives, where the

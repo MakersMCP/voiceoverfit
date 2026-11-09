@@ -181,29 +181,38 @@ test("a silent take is refused, and --skip leaves steps out", () => {
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "fit-skip-quiet", "VOICE.md"), "utf8"), /left out on request/);
 });
 
-test("a line of text to speech silent at both ends, with no quiet stretch of its own between them, keeps that silence as its room: clean and a fit of such lines ask for no room recorded before the first word", () => {
+test("a line of text to speech silent at both ends, whose voice fades into that silence and dips toward it between its sounds, keeps that silence as its room, and the same line with no fade, over a room 33 dB under it, has its room not measured: clean and a fit of such lines of text to speech ask for no room recorded before the first word (B3, A13)", () => {
   const synth = require("./synth");
-  // 2.4 s of words with a sound under them but no steady floor, as a
-  // text-to-speech model's soft syllables have, and 0.2 s of digital
-  // silence before them and after.
+  // 2.1 s of words from 0.25 s on, a model's floor under them faded in and
+  // out, and digital silence before and after, as a model's line has it.
   const lines = path.join(dir, "tts-lines");
   fs.mkdirSync(lines, { recursive: true });
-  for (const [i, seed] of [[1, 101], [2, 102], [3, 103]]) {
-    const x = synth.voice(2.8, [[0.2, 2.6]], { seed });
-    const rnd = synth.random(seed + 10);
-    for (let k = Math.round(0.2 * 48000); k < Math.round(2.6 * 48000); k++) x[k] += 0.004 * (rnd() * 2 - 1) * (0.5 + 0.5 * Math.sin(k / 900));
-    synth.wav(path.join(lines, `${i} line.wav`), [x], { float: true });
-  }
+  for (const [i, seed] of [[1, 101], [2, 102], [3, 103]]) synth.wav(path.join(lines, `${i} line.wav`), [synth.ttsLine(2.6, 0.25, 2.35, { seed })], { float: true });
   const one = path.join(lines, "1 line.wav");
   const r = run(["clean", one, "--out", path.join(dir, "clean-tts-line")]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Room {4}digital silence, before and after/);
-  assert.doesNotMatch(r.stdout, /second of the room's own sound|No pause in the take/);
+  assert.doesNotMatch(r.stdout, /Note|second of the room's own sound|No pause in the take/);
   run(["check", one, "--out", path.join(dir, "check-tts-line")]);
-  assert.equal(read(path.join(dir, "check-tts-line", "check.json")).checks.find((c) => c.key === "room").found, "digital silence between the words");
+  const k = read(path.join(dir, "check-tts-line", "check.json"));
+  const room = k.checks.find((c) => c.key === "room");
+  assert.equal(room.status, "pass", room.found);
+  assert.equal(room.found, "digital silence at both ends, which the voice fades into");
+  assert.equal(k.checks.find((c) => c.key === "hum").found, "none");
   const fit = run([lines, "--cues", "0,4,8", "--length", "12", "--out", path.join(dir, "fit-tts-lines")]);
   assert.equal(fit.status, 0, fit.stderr);
   assert.doesNotMatch(fit.stdout, /second of the room's own sound|No pause in the take|no pause in the take/);
+  // The same words with no fade, over a room 33 dB under them, with the
+  // same zeros at each end, as an editor exports a recorded line: the zeros
+  // are no room, and the line has no pause to hear its room in.
+  const recorded = path.join(dir, "recorded-line.wav");
+  synth.wav(recorded, [synth.ttsLine(2.6, 0.25, 2.35, { seed: 101, fade: 0, floor: -51 })], { float: true });
+  run(["check", recorded, "--out", path.join(dir, "check-recorded-line")]);
+  assert.equal(read(path.join(dir, "check-recorded-line", "check.json")).checks.find((c) => c.key === "room").found, "not measured: no pause is long enough to hear the room in");
+  const c = run(["clean", recorded, "--out", path.join(dir, "clean-recorded-line")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.doesNotMatch(c.stdout, /digital silence|Room/);
+  assert.match(c.stdout, /Note {4}No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran\. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\./);
 });
 
 test("a short take whose own pauses are brief, with one long edit left silent, has its room read without the edit, as the same take without it: checked, and cleaned of its noise", () => {
@@ -430,11 +439,12 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.equal(room.status, "info", room.found);
   assert.match(room.found, /^not measured: the quiet moments between the words are not at one level, as a room's are, but \d+ dB apart, as music or another sound under the voice has them$/);
   assert.equal(report.audio.room, null);
-  // Nor is a hum looked for there, where the music's tones would pass for
-  // its lines, and none is fixed.
+  // A hum is looked for there all the same, since a hum's lines sit on one
+  // frequency as no note does; none found there is not measured, as the
+  // music may hide one, and none is fixed.
   const hum = report.checks.find((c) => c.key === "hum");
   assert.equal(hum.status, "info", hum.found);
-  assert.equal(hum.found, "not measured: the quiet moments between the words, where it is looked for, hold music or another sound under the voice, whose own tones would pass for a hum's lines");
+  assert.equal(hum.found, "not measured: none was found, but the quiet moments between the words hold music or another sound under the voice, which can hide one");
   assert.equal(report.audio.hum, null);
   const checkMd = fs.readFileSync(path.join(dir, "check-over-music", "CHECK.md"), "utf8");
   assert.doesNotMatch(checkMd, /takes steady noise down|Mains hum is in the track/);
@@ -446,7 +456,7 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.ok(!c.steps.some((s) => /room noise|hum/.test(s)), c.steps.join(" "));
   assert.equal(c.hum, null);
   assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out/);
-  assert.match(c.notes.join(" "), /Nor was a hum looked for in them, since that sound's own tones would pass for a hum's lines\./);
+  assert.match(c.notes.join(" "), /Whether a hum is under that sound cannot be told, so none was notched out\./);
   assert.match(r.stdout, /Note    The quiet moments between the words are not at one level/);
   // No room tone in the table, the summary or the picture, as check gives
   // none: the music's soft passages are no room.
@@ -469,14 +479,14 @@ test("a narration over music with soft passages and rests is no room: check meas
 
 test("a 15 s piece of a narration over music, too short to show the music's rests, reads as a room, and check's fix and clean's notes say that such a loud room may be music, which --skip denoise keeps", () => {
   const synth = require("./synth");
-  // The narration over music above, its first 15 s, with one rest in it,
-  // the music some 20 dB under the voice, as a bed often is.
+  // The narration over music above, its first 15 s, the music some 20 dB
+  // under the voice, as a bed often is, with no rest in it: a rest, the
+  // room alone, would be read as the room.
   const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 14.6]];
   const x = synth.voice(15, spans, { seed: 71 });
   const notes = [523, 587, 659, 784, 659, 587, 523, 440];
   for (let i = 0; i < x.length; i++) {
     const t = i / 48000;
-    if (t >= 11.3 && t < 11.7) continue;
     const u = (t % 0.25) / 0.25;
     x[i] += 0.025 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
   }
@@ -567,7 +577,7 @@ test("a noisy take with no pause long enough to hear the room in, given with a s
   synth.addNoise(x, { level: 0.01 });
   const lead = new Float32Array(48000 + x.length);
   lead.set(x, 48000);
-  const note = "No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take that starts with a second of the room's own sound, recorded before the first word, can be cleaned of any noise; silence an editor puts there is no room and does not help.";
+  const note = "No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.";
   for (const [name, data] of [["plain", x], ["lead", lead]]) {
     const file = path.join(dir, `busy-${name}.wav`);
     synth.wav(file, [data]);

@@ -784,6 +784,243 @@ test("a short phrase drawn out keeps the pause after it, however few its letters
   assert.ok(late[0].to < 2.5, JSON.stringify(late));
 });
 
+test("the levels' eighth-order high-pass at 80 Hz filters chunks as it filters the samples one by one, takes a rumble at 40 Hz 48 dB down where it passes 160 Hz, and costs no more than half again the second-order filter the scan ran before", () => {
+  const { highpass80 } = require(path.join(lib, "scan"));
+  const { biquad } = require(path.join(lib, "dsp"));
+  const RATE = 48000;
+  const x = new Float64Array(RATE * 2);
+  for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * 0.01) * 0.3 + Math.sin(i * 0.37) * 0.2 + ((i * 7919) % 101) / 500 - 0.1;
+  // One sample at a time, through its four sections as biquads.
+  const one = [0.5098, 0.6013, 0.9, 2.5629].map((q) => biquad("highpass", 80, q, RATE));
+  const want = x.map((v) => one.reduce((y, f) => f(y), v));
+  const got = Float64Array.from(x);
+  const hp = highpass80();
+  for (let at = 0; at < got.length; at += 4801) hp(got.subarray(at, Math.min(got.length, at + 4801)));
+  let worst = 0;
+  for (let i = 0; i < x.length; i++) worst = Math.max(worst, Math.abs(got[i] - want[i]));
+  assert.ok(worst < 1e-6, String(worst));
+  const gain = (hz) => {
+    const y = new Float64Array(RATE);
+    for (let i = 0; i < y.length; i++) y[i] = Math.sin((2 * Math.PI * hz * i) / RATE);
+    highpass80()(y);
+    let e = 0;
+    for (let i = RATE / 2; i < RATE; i++) e += y[i] * y[i];
+    return 10 * Math.log10(e / (RATE / 4));
+  };
+  assert.ok(gain(40) < -45, String(gain(40)));
+  assert.ok(gain(160) > -0.5, String(gain(160)));
+  // Ten minutes of samples, through it as arrays and through the
+  // second-order filter one sample at a time, as the scan ran before; the
+  // quicker of three runs each.
+  const ten = new Float64Array(RATE * 600);
+  for (let i = 0; i < ten.length; i++) ten[i] = ((i * 7919) % 1001) / 1001 - 0.5;
+  const time = (fn) => {
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const t = process.hrtime.bigint();
+      fn();
+      best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e9);
+    }
+    return best;
+  };
+  const before = time(() => {
+    const f = biquad("highpass", 80, Math.SQRT1_2, RATE);
+    let s = 0;
+    for (let i = 0; i < ten.length; i++) s += f(ten[i]);
+    return s;
+  });
+  const after = time(() => {
+    const f = highpass80();
+    const y = new Float64Array(4800);
+    for (let at = 0; at < ten.length; at += 4800) {
+      y.set(ten.subarray(at, at + 4800));
+      f(y);
+    }
+  });
+  assert.ok(after <= 1.5 * before, `${after.toFixed(2)} s against ${before.toFixed(2)} s`);
+});
+
+test("digital silence is stretches of 0.15 s or more at -90 dBFS or under, and all of it at a file's ends: a quiet room's dips under -90 are its own; silence in every pause is the room, one edit among pauses that hold sound is not, however long, and silence at both ends only is no room", () => {
+  const { silenceMask, silenceIn } = require(path.join(lib, "scan"));
+  // 10 ms levels: words at -20 dB, pauses as given, a second of silence at
+  // each end.
+  const levels = (pause) => {
+    const out = [];
+    const push = (v, n) => {
+      for (let i = 0; i < n; i++) out.push(typeof v === "function" ? v(out.length) : v);
+    };
+    push(-120, 100);
+    for (let k = 0; k < 8; k++) {
+      push((i) => -10 - (i % 31), 150);
+      if (k < 7) push(pause(k), 40);
+    }
+    push(-120, 100);
+    return Float32Array.from(out);
+  };
+  const room = (i) => -70 - (i % 5);
+  // Ends only: masked, and the room is read in the pauses.
+  const ends = silenceIn(levels(() => room));
+  assert.ok(ends.silent && ends.silent[0] === 1 && ends.silent[ends.silent.length - 1] === 1);
+  assert.equal(ends.room, null);
+  // A quiet room whose 10 ms levels dip under -90 now and then: no mask.
+  const dips = levels(() => (i) => (i % 9 === 0 ? -95 : -80));
+  const quiet = silenceMask(dips);
+  for (let i = 100; i < dips.length - 100; i++) assert.equal(quiet[i], 0, `frame ${i}`);
+  // Digital silence in every pause, as a gate or a model leaves it: the room.
+  assert.equal(silenceIn(levels(() => -120)).room, "between");
+  // One long edit among pauses that hold the room: masked, no room.
+  const edited = levels((k) => (k === 3 ? -120 : room));
+  const long = Float32Array.from([...edited.slice(0, 900), ...new Float32Array(800).fill(-120), ...edited.slice(900)]);
+  for (const x of [edited, long]) {
+    const r = silenceIn(x);
+    assert.equal(r.room, null);
+    assert.ok(r.silent, "the edit is masked");
+  }
+});
+
+test("a line of text to speech fades into the digital silence at its ends and dips toward it between its sounds; a recorded line padded with zeros sits on its room up to them, and one faded into them still sits on its room between its words", () => {
+  const { fadesInto, dipsBetween, speech } = require(path.join(lib, "scan"));
+  // 10 ms peaks: 0.2 s of zeros at each end, the line's first and last 30
+  // ms at `edge`, and ten words of 0.15 s at -6 to -18 dBFS, each followed
+  // by a gap of 60 ms as given.
+  const peaks = ({ gap, edge }) => {
+    const out = [];
+    for (let i = 0; i < 20; i++) out.push(-120);
+    for (let i = 0; i < 3; i++) out.push(edge);
+    for (let k = 0; k < 10; k++) {
+      for (let i = 0; i < 15; i++) out.push(-6 - ((i * 7) % 13));
+      for (let i = 0; i < 6; i++) out.push(gap(k, i));
+    }
+    for (let i = 0; i < 3; i++) out.push(edge);
+    for (let i = 0; i < 20; i++) out.push(-120);
+    return Float32Array.from(out);
+  };
+  const read = (p) => {
+    const levels = Float32Array.from(p, (v) => (v <= -100 ? -120 : v - 6));
+    const sp = speech(levels, { silent: Uint8Array.from(p, (v) => (v <= -100 ? 1 : 0)) });
+    const first = Math.floor(sp.spans[0].from / 0.01);
+    const last = Math.ceil(sp.spans[sp.spans.length - 1].to / 0.01);
+    return { fades: fadesInto(p, sp), dips: dipsBetween(p, first, last) };
+  };
+  // A model's line: its ends 60 dB and more under its words, a deep dip in
+  // some gaps, softer sounds around it.
+  assert.deepEqual(read(peaks({ edge: -75, gap: (k, i) => (i === 3 && k % 3 === 0 ? -80 : -45) })), { fades: true, dips: true });
+  // A recorded line padded with zeros: its room, -45 dBFS, right up to them.
+  assert.equal(read(peaks({ edge: -45, gap: () => -45 })).fades, false);
+  // Faded into the zeros by an editor, still on its room between its words.
+  assert.deepEqual(read(peaks({ edge: -75, gap: () => -45 })), { fades: true, dips: false });
+});
+
+test("a take's room is read in its quiet stretches between the first word and the last, as the middle of their levels, and only with none there before the first word or after the last", () => {
+  const { takeRoom, speech } = require(path.join(lib, "scan"));
+  // Words at -10 to -40 dB, two pauses of 0.4 s at -60 dB, and a tail of
+  // 0.3 s that fades by 3 dB after the last word.
+  const out = [];
+  const push = (n, v) => {
+    for (let i = 0; i < n; i++) out.push(typeof v === "function" ? v(i) : v);
+  };
+  push(200, (i) => -10 - (i % 31));
+  push(40, (i) => -60 - (i % 3));
+  push(200, (i) => -10 - (i % 31));
+  push(40, (i) => -60 - (i % 3));
+  push(200, (i) => -10 - (i % 31));
+  push(30, (i) => -60 - i / 10);
+  const levels = Float32Array.from(out);
+  const r = takeRoom(levels, speech(levels));
+  assert.equal(r.where, "between");
+  assert.ok(Math.abs(r.level - -61) <= 1, String(r.level));
+  assert.ok(r.runs.slice(0, 2).every((x) => x.between), JSON.stringify(r.runs));
+  // With no pause between the words, the tail before the fade is read.
+  const tail = Float32Array.from([...Array.from({ length: 600 }, (_, i) => -10 - (i % 31)), ...Array.from({ length: 60 }, (_, i) => -60 - (i % 3))]);
+  const t = takeRoom(tail, speech(tail));
+  assert.equal(t.where, "edges");
+  assert.ok(Math.abs(t.level - -61) <= 1, String(t.level));
+});
+
+test("a fit's room is read in its lines' steady pauses at their quietest 1 or 2 %: a breath that swells and falls through 15 dB is no steady pause, nor is a soft sound that comes and goes, and a held tone louder than the room is never read", () => {
+  const { fitRoom } = require(path.join(lib, "scan"));
+  // Lines of words at -20 dB with a 0.5 s pause inside each, laid with the
+  // fit's digital silence between them.
+  const make = (pause) => {
+    const out = [];
+    const lines = [];
+    for (let k = 0; k < 4; k++) {
+      for (let i = 0; i < 30; i++) out.push(-120);
+      const from = out.length * 0.01;
+      for (let i = 0; i < 150; i++) out.push(-10 - (i % 31));
+      for (let i = 0; i < 50; i++) out.push(pause(i));
+      for (let i = 0; i < 150; i++) out.push(-10 - (i % 31));
+      lines.push({ from, to: out.length * 0.01 });
+    }
+    for (let i = 0; i < 30; i++) out.push(-120);
+    return { levels: Float32Array.from(out), lines };
+  };
+  const steady = make((i) => -62 - (i % 3));
+  const a = fitRoom(steady.levels, steady.lines);
+  assert.ok(a.known && Math.abs(a.room - -63) <= 1.5, JSON.stringify({ known: a.known, room: a.room }));
+  // A breath in the pause, swelling from -70 dB to -55 and falling again.
+  const breath = make((i) => -70 + 15 * Math.sin((Math.PI * i) / 50));
+  assert.equal(fitRoom(breath.levels, breath.lines).known, false);
+  // A soft sound that comes and goes by 12 dB every 0.1 s: no room either.
+  const soft = make((i) => -50 - 12 * (Math.floor(i / 10) % 2));
+  assert.equal(fitRoom(soft.levels, soft.lines).known, false);
+  // The room in some lines' pauses, a held tone 20 dB over it in the rest:
+  // the room is read, never the tone.
+  const tone = make((i) => -62 - (i % 3));
+  for (let k = 0; k < tone.lines.length; k += 2) {
+    const a = Math.round(tone.lines[k].from / 0.01) + 150;
+    for (let i = a; i < a + 50; i++) tone.levels[i] = -42 - (i % 2);
+  }
+  const t = fitRoom(tone.levels, tone.lines);
+  assert.ok(t.known && Math.abs(t.room - -63) <= 1.5, JSON.stringify({ known: t.known, room: t.room }));
+});
+
+test("with 0.2 to 0.6 s of pause, a 50 Hz line standing out both in the pauses and under the speech is a hum, the room under it read through its notches as without it, and a voice's own line at 100 Hz is none", async () => {
+  const { hum } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  // 7 s of speech with two pauses, of 0.3 and 0.4 s, in a quiet room.
+  const spans = [[0.2, 3.0], [3.3, 5.0], [5.4, 6.9]];
+  const runs = [{ from: 3.0, to: 3.3 }, { from: 5.0, to: 5.4 }];
+  const take = (withHum, pitch = 120) => {
+    const x = synth.voice(7.1, spans, { seed: 5, pitch });
+    synth.addNoise(x, { level: 0.001, seed: 6 });
+    if (withHum) synth.addHum(x, { base: 50, level: 0.0037, lines: [1, 3, 5, 9] });
+    return new Raw({ data: x });
+  };
+  const found = await hum(take(true), null, runs, 7.1);
+  assert.ok(found.found && found.both, JSON.stringify(found));
+  assert.equal(found.base, 50);
+  const plain = await hum(take(false), null, runs, 7.1);
+  assert.equal(plain.found, false, JSON.stringify(plain));
+  // The room under the hum, through notches on its lines, as the pauses'
+  // own sound reads without it.
+  const { levelIn } = require(path.join(lib, "scan"));
+  const quiet = new Float32Array(48000 * 8);
+  synth.addNoise(quiet, { level: 0.001, seed: 6 });
+  const levels = [];
+  for (let i = 0; i + 480 <= quiet.length; i += 480) {
+    let e = 0;
+    for (let j = i; j < i + 480; j++) e += quiet[j] * quiet[j];
+    levels.push(10 * Math.log10(e / 480));
+  }
+  assert.ok(Math.abs(found.noise - levelIn(Float32Array.from(levels), runs)) <= 2, `${found.noise} against ${levelIn(Float32Array.from(levels), runs)}`);
+  const low = await hum(take(false, 100), null, runs, 7.1);
+  assert.equal(low.found, false, JSON.stringify(low));
+});
+
+test("a fit's mark says when its take had music under the voice and when it was not cleaned, and a mark without them, or with other text after its lines, reads as before", () => {
+  const { markTail, markRead } = require(path.join(lib, "ffmpeg"));
+  const head = "voiceoverfit fit: the voice alone, on the timeline of its cues";
+  const lines = [{ from: 0.2, to: 2.5 }, { from: 3.4, to: 7.6 }];
+  const mark = head + markTail({ lines, skipped: ["hum"], bed: true, cleaned: false });
+  assert.equal(mark, `${head}; lines at 0.20-2.50, 3.40-7.60; left out on request: hum; music or another sound under the voice; not cleaned`);
+  assert.deepEqual(markRead(mark), { lines, skipped: ["hum"], bed: true, cleaned: false, head });
+  assert.deepEqual(markRead(`${head}; lines at 0.20-2.50`), { lines: [{ from: 0.2, to: 2.5 }], skipped: [], bed: false, cleaned: true, head });
+  const other = markRead(`${head}; lines at 0.20-2.50 and more`);
+  assert.equal(other.lines, null);
+  assert.equal(other.cleaned, true);
+});
+
 test("a pause in a line is 12 dB or more under its voice, so a line over a bed a few dB under its words shows them whole, while a line with no voice over its own sound shows none", () => {
   const { speech } = require(path.join(lib, "scan"));
   // Loud syllables at -16 dB and soft ones at -24, 0.2 s each, over a bed at
@@ -796,4 +1033,61 @@ test("a pause in a line is 12 dB or more under its voice, so a line over a bed a
   // No voice: the bed alone, every frame near its own room.
   const bed = Float32Array.from({ length: 300 }, (_, i) => -31 - (i % 3));
   assert.equal(speech(bed, { most: 12 }).spans.length, 0);
+});
+
+test("clean's notes speak of the room check reads: not quiet only under 45 dB from the voice, a fit's track with no steady pause and one whose take had music each have their own, and none asks a line of text to speech for a room", () => {
+  const { settings } = require(path.join(lib, "clean"));
+  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -20 }, hum: { found: false }, sibilance: null, runs: [], bed: null, roomKnown: true, noise: -66, ...over });
+  // 46 dB under the voice, no stretch to learn from: no note.
+  assert.deepEqual(settings(base({ noise: -66 })).notes, []);
+  // 40 dB under: the room is not quiet.
+  assert.match(settings(base({ noise: -60 })).notes.join(" "), /^The room is not quiet, but no pause in the take is long enough to learn its sound from/);
+  // No pause at all: worded for a recording and a line of text to speech alike.
+  assert.match(settings(base({ noise: -40, roomKnown: false })).notes.join(" "), /A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\.$/);
+  // A fit's track whose lines hold no steady pause.
+  assert.deepEqual(settings(base({ noise: -40, roomKnown: false, lines: { known: false }, fit: { files: false } })).notes, ["No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."]);
+  // A fit's track whose take had music under the voice.
+  const music = settings(base({ noise: -40, roomKnown: false, bed: { below: null, byFit: true }, lines: { known: false }, fit: {} })).notes;
+  assert.deepEqual(music, ["The fit found music or another sound under the voice in the take, so no noise was taken out, which would take that sound down wherever it is soft. Whether a hum is under that sound cannot be told, so none was notched out."]);
+});
+
+test("the hum search's floor is read in the stretches between the words when there are any, so a quieter stretch after the last word does not pull it down", async () => {
+  const { hum } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  // A second of a room at about -50 dBFS between the words, and four
+  // seconds of a room 20 dB under it after the last word.
+  const x = new Float32Array(48000 * 7);
+  const room = synth.addNoise(new Float32Array(48000), { level: 0.003, seed: 9 });
+  x.set(room, 48000);
+  const tail = synth.addNoise(new Float32Array(48000 * 4), { level: 0.0003, seed: 10 });
+  x.set(tail, 48000 * 3);
+  const rms = 10 * Math.log10(room.reduce((s, v) => s + v * v, 0) / room.length);
+  const runs = [{ from: 1, to: 2, between: true }, { from: 3, to: 7, between: false }];
+  const h = await hum(new Raw({ data: x }), null, runs, 7);
+  assert.ok(Math.abs(h.noise - rms) <= 2, `${h.noise} against ${rms}`);
+  // With no stretch between the words, the stretch there is, is the floor.
+  const edges = await hum(new Raw({ data: x }), null, [{ from: 3, to: 7, between: false }], 7);
+  assert.ok(edges.noise <= rms - 15, `${edges.noise} against ${rms}`);
+});
+
+test("check's fix after a clean or a fit whose noise reduction left the room no quieter says that, never that it took the room down", () => {
+  const { checkMarkdown } = require(path.join(lib, "voice-check"));
+  const md = (madeBy) =>
+    checkMarkdown({
+      file: "voice.wav",
+      path: "voice.wav",
+      pass: false,
+      warnings: [],
+      failed: ["room tone"],
+      audio: { seconds: 10, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] } },
+      timeline: null,
+      madeBy,
+      checks: [
+        { key: "speech", name: "voice", status: "info", expected: "", found: "70 % of the track is speech, in 5 stretches" },
+        { key: "room", name: "room tone", status: "fail", expected: "45 dB or more under the voice", found: "-31 dBFS, 15 dB under the voice" },
+      ],
+    });
+  assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 0.3 }), /The room tone is loud under the voice, and the noise reduction of `voiceoverfit clean` left it as loud as it was: a quieter room does more, or a speech model made for it\./);
+  assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: -0.4 }), /The room tone is loud under the voice, and the fit's noise reduction left it as loud as it was: a quieter room does more, or a speech model made for it\./);
+  assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by 6 dB: what is left needs a quieter room, or a speech model made for it\./);
 });

@@ -19,22 +19,40 @@ const MARK = /^voiceoverfit (fit|clean): /;
 // What a fit's mark says after its timeline, so that check reads a copy of
 // the file as it reads the fit's own: where each line has its words on the
 // timeline ("; lines at 0.20-2.48, 3.40-7.60"), which tells the fit's
-// silence from the take's own (see fitRoom), and the cleaning steps --skip
+// silence from the take's own (see fitRoom), the cleaning steps --skip
 // left out of the fit ("; left out on request: denoise, hum"), which the
-// fixes give the fit again without. A fit of more than 1,000 lines names
-// none, to keep the mark short enough for a command line.
+// fixes give the fit again without, that the fit found music or another
+// sound under the voice in its take ("; music or another sound under the
+// voice"), where the room and the hum are not measured, and that it
+// cleaned nothing ("; not cleaned", with --no-clean), which the fixes give
+// the clean of. A fit of more than 1,000 lines names none of its lines, to
+// keep the mark short enough for a command line.
 const MOST_MARKED = 1000;
-function markTail({ lines = null, skipped = [] } = {}) {
+const BED = "music or another sound under the voice";
+function markTail({ lines = null, skipped = [], bed = false, cleaned = true } = {}) {
   const spans = lines && lines.length && lines.length <= MOST_MARKED ? `; lines at ${lines.map((l) => `${(Math.floor(l.from * 100) / 100).toFixed(2)}-${(Math.ceil(l.to * 100) / 100).toFixed(2)}`).join(", ")}` : "";
-  return `${spans}${skipped && skipped.length ? `; left out on request: ${skipped.join(", ")}` : ""}`;
+  return `${spans}${skipped && skipped.length ? `; left out on request: ${skipped.join(", ")}` : ""}${bed ? `; ${BED}` : ""}${cleaned ? "" : "; not cleaned"}`;
 }
 // What a mark says after its timeline (see markTail), read from its end:
-// { lines (null when it names none), skipped }. A mark may come from anyone:
-// lines that are not in order, or not times, are none.
+// { lines (null when it names none), skipped, bed, cleaned, head (the mark
+// before all of that) }. A mark may come from anyone: lines that are not in
+// order, or not times, are none, and a mark without the last two parts
+// says the take had no such sound and was cleaned, as marks did before
+// they were written.
 function markRead(comment) {
   let rest = typeof comment === "string" ? comment : "";
-  const out = { lines: null, skipped: [] };
-  for (let k = 0; k < 2; k++) {
+  const out = { lines: null, skipped: [], bed: false, cleaned: true, head: rest };
+  for (let k = 0; k < 4; k++) {
+    if (rest.endsWith("; not cleaned") && out.cleaned && !out.bed && !out.skipped.length && !out.lines) {
+      out.cleaned = false;
+      rest = rest.slice(0, -"; not cleaned".length);
+      continue;
+    }
+    if (rest.endsWith(`; ${BED}`) && !out.bed && !out.skipped.length && !out.lines) {
+      out.bed = true;
+      rest = rest.slice(0, -`; ${BED}`.length);
+      continue;
+    }
     const m = /; (lines at|left out on request:) ([^;]*)$/.exec(rest);
     if (!m) break;
     if (m[1] === "left out on request:" && /^[a-z]+(?:, [a-z]+)*$/.test(m[2])) out.skipped = m[2].split(", ");
@@ -44,6 +62,7 @@ function markRead(comment) {
     }
     rest = rest.slice(0, m.index);
   }
+  out.head = rest;
   return out;
 }
 // A video's sound read on the video's own timeline: silence where the sound

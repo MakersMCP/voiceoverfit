@@ -5,9 +5,9 @@
 
 const TAU = 2 * Math.PI;
 
-// A second-order section (RBJ cookbook). Its state survives between calls,
-// so a stream can be fed to it chunk by chunk.
-function biquad(kind, freq, q, rate) {
+// A second-order section's coefficients (RBJ cookbook), divided through by
+// a0: [b0, b1, b2, a1, a2]. A notch is ffmpeg's bandreject.
+function coefficients(kind, freq, q, rate) {
   const w = (TAU * freq) / rate;
   const cos = Math.cos(w);
   const alpha = Math.sin(w) / (2 * q);
@@ -26,11 +26,52 @@ function biquad(kind, freq, q, rate) {
     b0 = alpha;
     b1 = 0;
     b2 = -alpha;
+  } else if (kind === "notch") {
+    b0 = 1;
+    b1 = -2 * cos;
+    b2 = 1;
   } else throw new Error(`unknown filter ${kind}`);
   const a0 = 1 + alpha;
-  const a1 = -2 * cos;
-  const a2 = 1 - alpha;
-  const [nb0, nb1, nb2, na1, na2] = [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+  return [b0 / a0, b1 / a0, b2 / a0, (-2 * cos) / a0, (1 - alpha) / a0];
+}
+
+// Second-order sections one after another, [[kind, freq, q], ...], run
+// over an array of samples in place: a Float64Array keeps every section's
+// output whole. Each section's state survives between calls, so a stream
+// can be fed to them chunk by chunk, as to a biquad one sample at a time.
+function sections(list, rate) {
+  const coef = list.map(([kind, freq, q]) => coefficients(kind, freq, q, rate));
+  const state = list.map(() => new Float64Array(4));
+  return (x) => {
+    for (let s = 0; s < coef.length; s++) {
+      const [b0, b1, b2, a1, a2] = coef[s];
+      const z = state[s];
+      let x1 = z[0];
+      let x2 = z[1];
+      let y1 = z[2];
+      let y2 = z[3];
+      for (let i = 0; i < x.length; i++) {
+        const v = x[i];
+        const y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = v;
+        y2 = y1;
+        y1 = y;
+        x[i] = y;
+      }
+      z[0] = x1;
+      z[1] = x2;
+      z[2] = y1;
+      z[3] = y2;
+    }
+    return x;
+  };
+}
+
+// A second-order section (RBJ cookbook). Its state survives between calls,
+// so a stream can be fed to it chunk by chunk.
+function biquad(kind, freq, q, rate) {
+  const [nb0, nb1, nb2, na1, na2] = coefficients(kind, freq, q, rate);
   let x1 = 0;
   let x2 = 0;
   let y1 = 0;
@@ -121,4 +162,4 @@ function median(values) {
   return percentile(values, 0.5);
 }
 
-module.exports = { biquad, fft, powerSpectrum, db, percentile, median };
+module.exports = { biquad, sections, coefficients, fft, powerSpectrum, db, percentile, median };

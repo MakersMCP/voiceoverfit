@@ -129,12 +129,114 @@ function addPink(x, { level = 0.003, seed = 5 } = {}) {
   return x;
 }
 
-function addHum(x, { base = 50, level = 0.01, lines = [1, 2, 3, 5], rate = 48000 } = {}) {
-  for (let i = 0; i < x.length; i++) {
+function addHum(x, { base = 50, level = 0.01, lines = [1, 2, 3, 5], rate = 48000, from = 0, to = Infinity } = {}) {
+  for (let i = Math.max(0, Math.round(from * rate)); i < Math.min(x.length, to * rate); i++) {
     const t = i / rate;
     let v = 0;
     for (const k of lines) v += Math.sin(TAU * base * k * t + k) / k;
     x[i] += v * level;
+  }
+  return x;
+}
+
+// A hum from `from` to `to` seconds alone, as a fridge or a charger brings
+// one in part way.
+const humPart = (x, { from = 0, to = Infinity, ...o } = {}) => addHum(x, { ...o, from, to });
+
+// Brown noise, low-passed twice at 50 Hz: a rumble, as a building or a
+// handled microphone gives, at `level` dBFS (its RMS).
+function brown(seconds, { level = -36, seed = 7, rate = 48000 } = {}) {
+  const rnd = random(seed);
+  const out = new Float32Array(Math.round(seconds * rate));
+  let b = 0;
+  for (let i = 0; i < out.length; i++) {
+    b = 0.998 * b + (rnd() * 2 - 1) * 0.0632;
+    out[i] = b;
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const w = (TAU * 50) / rate;
+    const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
+    const a0 = 1 + alpha;
+    const [b0, b1, b2, a1, a2] = [(1 - Math.cos(w)) / 2 / a0, (1 - Math.cos(w)) / a0, (1 - Math.cos(w)) / 2 / a0, (-2 * Math.cos(w)) / a0, (1 - alpha) / a0];
+    let [x1, x2, y1, y2] = [0, 0, 0, 0];
+    for (let i = 0; i < out.length; i++) {
+      const y = b0 * out[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = out[i];
+      y2 = y1;
+      y1 = y;
+      out[i] = y;
+    }
+  }
+  let e = 0;
+  for (const v of out) e += v * v;
+  const gain = 10 ** (level / 20) / Math.sqrt(e / Math.max(1, out.length) + 1e-30);
+  for (let i = 0; i < out.length; i++) out[i] *= gain;
+  return out;
+}
+
+// Zeros before and after a sound, `lead` and `trail` seconds of them.
+function pad(x, lead, trail, { rate = 48000 } = {}) {
+  const a = Math.round(lead * rate);
+  const out = new Float32Array(a + x.length + Math.round(trail * rate));
+  out.set(x, a);
+  return out;
+}
+
+// A steady tone with lines, as a drone or a pad under a voice has: `hz`
+// and its multiples `lines`, at `level` (dBFS, the RMS of the whole), from
+// the start until `until` seconds, then fading to silence over half a
+// second.
+function drone(seconds, { hz = 146.5, lines = [1, 2, 3, 4, 6], level = -30, until = Infinity, rate = 48000 } = {}) {
+  const out = new Float32Array(Math.round(seconds * rate));
+  const gain = (10 ** (level / 20) * Math.SQRT2) / Math.sqrt(lines.reduce((s, k) => s + 1 / (k * k), 0));
+  for (let i = 0; i < out.length; i++) {
+    const t = i / rate;
+    const fade = t <= until ? 1 : Math.max(0, 1 - (t - until) / 0.5);
+    if (!fade) continue;
+    let v = 0;
+    for (const k of lines) v += Math.sin(TAU * hz * k * t + k) / k;
+    out[i] = v * gain * fade;
+  }
+  return out;
+}
+
+// A line of text to speech, as a model makes it: speech with no room under
+// it, from `from` + `fade` to `to` - `fade` (seconds), and digital silence
+// before `from` and after `to`. Between those, a model's floor sounds
+// (white noise at `floor` dBFS), faded in and out over `fade` seconds; each
+// word decays into it over some 40 ms, and dips to it for one 10 ms frame
+// in the gap after it, as a model's line dips toward silence between its
+// sounds.
+function ttsLine(seconds, from, to, { seed = 21, floor = -85, fade = 0.2, rate = 48000 } = {}) {
+  const x = voice(seconds, [[from + fade, to - fade]], { seed, rate });
+  const rnd = random(seed + 1);
+  const a = Math.round(from * rate);
+  const b = Math.round(to * rate);
+  const hop = Math.round(0.01 * rate);
+  const dip = new Uint8Array(x.length);
+  for (let i = a, start = -1; i <= b; i++) {
+    const quiet = i < b && x[i] === 0;
+    if (quiet && start < 0) start = i;
+    if (!quiet && start >= 0) {
+      if (i - start > 0.03 * rate) {
+        const at = Math.floor((start + i) / 2 / hop) * hop;
+        for (let k = at; k < at + hop; k++) dip[k] = 1;
+      }
+      start = -1;
+    }
+  }
+  const noise = 10 ** (floor / 20) * Math.sqrt(3);
+  const decay = Math.exp(-1 / (0.04 * rate));
+  let tail = 0;
+  for (let i = a; i < b; i++) {
+    tail = Math.max(Math.abs(x[i]), tail * decay);
+    x[i] += (rnd() * 2 - 1) * (noise + (dip[i] ? 0 : tail * 0.063));
+  }
+  const f = Math.round(fade * rate);
+  for (let i = 0; i < f; i++) {
+    x[a + i] *= i / f;
+    x[b - 1 - i] *= i / f;
   }
   return x;
 }
@@ -169,4 +271,4 @@ function wav(file, channels, { rate = 48000, float = false } = {}) {
   fs.writeFileSync(file, buf);
 }
 
-module.exports = { voice, addNoise, addPink, addHum, wav, random };
+module.exports = { voice, addNoise, addPink, addHum, humPart, brown, pad, drone, ttsLine, wav, random };

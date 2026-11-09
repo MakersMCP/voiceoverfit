@@ -654,20 +654,19 @@ test("a hum that comes on part way, its pauses well over the take's quietest, is
 
 test("a fit's voice.wav whose lines hold little of the room, a breath in each and a soft sound under the words, has the room the fit read in the take, never the breath's, and no music under it, and a copy away from its cues.json has it read in the lines or not measured; a text-to-speech fit has digital silence, as its VOICE.md says", () => {
   const synth = require("./synth");
-  // Sentences of 5.5 s with a breath of 0.35 s in each, a soft sound under
-  // the words and through the breath, and 0.8 s of a quiet room between
-  // the sentences, which the fit leaves out.
+  // Sentences of 5.5 s with a breath of 0.35 s in each, which swells and
+  // falls as a breath does, a soft sound under the words, and 0.8 s of a
+  // quiet room between the sentences, which the fit leaves out.
   const spans = [];
-  const said = [];
   let t = 0.4;
   for (let k = 0; k < 6; k++) {
     spans.push([t, t + 2.6], [t + 2.95, t + 5.5]);
-    said.push([t, t + 5.5]);
     t += 6.3;
   }
   const x = synth.voice(t, spans, { seed: 81 });
   const rnd = synth.random(83);
-  for (const [a, b] of said) for (let i = Math.round(a * 48000); i < Math.round(b * 48000); i++) x[i] += 0.01 * (rnd() * 2 - 1);
+  for (const [a, b] of spans) for (let i = Math.round(a * 48000); i < Math.round(b * 48000); i++) x[i] += 0.01 * (rnd() * 2 - 1);
+  for (const [a] of spans.filter((_, i) => i % 2)) for (let i = Math.round((a - 0.35) * 48000); i < Math.round(a * 48000); i++) x[i] += 0.03 * Math.sin((Math.PI * (i / 48000 - a + 0.35)) / 0.35) ** 2 * (rnd() * 2 - 1);
   synth.addNoise(x, { level: 0.0006, seed: 82 });
   const file = path.join(dir, "breaths.wav");
   synth.wav(file, [x]);
@@ -688,7 +687,7 @@ test("a fit's voice.wav whose lines hold little of the room, a breath in each an
     assert.equal(k.checks.find((x) => x.key === "hum").status, "pass", name);
     if (k.audio.room === null) {
       assert.equal(name, "copy", room.found);
-      assert.equal(room.found, "not measured: no pause inside a line is long enough to hear the room in, and the gaps between the lines are silence the fit laid; the fit's VOICE.md gives the take's");
+      assert.equal(room.found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
     } else assert.ok(Math.abs(k.audio.room - c.before.roomAfter) <= 3, `${name}: ${k.audio.room} against ${c.before.roomAfter}: ${room.found}`);
   }
   // Beside its cues.json, the room as the fit read it in the take stands in.
@@ -715,7 +714,7 @@ test("a fit's voice.wav whose lines hold little of the room, a breath in each an
   run(["check", path.join(ttsFit, "voice.wav"), "--out", path.join(dir, "check-tts-lead-ins")]);
   const ttsRoom = read(path.join(dir, "check-tts-lead-ins", "check.json")).checks.find((x) => x.key === "room");
   assert.equal(ttsRoom.status, "pass", ttsRoom.found);
-  assert.match(ttsRoom.found, /^digital silence between the words/);
+  assert.match(ttsRoom.found, /^digital silence/);
 });
 
 test("a fit's voice.wav whose take's pauses add up to under a second, left noisy with --skip denoise, is checked the same as a copy known by its mark: the room the fit left, the fix that runs the fit again without --skip, and a clean with --max-pause 0 that takes the noise down", () => {

@@ -113,8 +113,12 @@ function fitMarkdown(fit) {
   const b = c.before;
   if (b && (b.loudness !== undefined || b.files)) {
     lines.push("## Before and after", "", `| | ${b.files ? `The ${b.files} line files` : "The take"} | voice.wav |`, "| --- | --- | --- |");
-    if (b.files) lines.push(`| Loudness | ${b.loudness ? (b.loudness[0] === b.loudness[1] ? lufs(b.loudness[0]) : `${lufs(b.loudness[0])} to ${lufs(b.loudness[1])}`) : "silent"} | ${lufs(c.loudness.integrated)} |`);
-    else {
+    if (b.files) {
+      lines.push(`| Loudness | ${b.loudness ? (b.loudness[0] === b.loudness[1] ? lufs(b.loudness[0]) : `${lufs(b.loudness[0])} to ${lufs(b.loudness[1])}`) : "silent"} | ${lufs(c.loudness.integrated)} |`);
+      // Line files whose rooms are all digital silence, as text to speech
+      // leaves them.
+      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${dbfs(b.roomAfter)} |`);
+    } else {
       lines.push(`| Loudness | ${lufs(b.loudness)} | ${lufs(c.loudness.integrated)} |`);
       lines.push(`| True peak | ${dbtp(b.truePeak)} | ${dbtp(c.loudness.truePeak)} |`);
       if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : dbfs(b.roomAfter)} |`);
@@ -122,8 +126,9 @@ function fitMarkdown(fit) {
     }
     // Why there is no room tone, when there is none: music or another sound
     // under the voice, or no pause long enough to hear the room in.
-    const room = b.room !== null && b.room !== undefined ? "The room tone is the level of the quietest moments between the words, shown as it would be at the new loudness had only the level changed, so the two compare." : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
-    lines.push("", b.files ? "Each line file was brought to the same loudness before the lines were placed." : `${room} The gaps between lines on the timeline are silence.`, "");
+    const room = b.room !== null && b.room !== undefined ? "The room tone is the level of the quiet stretches between the words, shown as it would be at the new loudness had only the level changed, so the two compare." : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
+    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}`;
+    lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 
   lines.push("## What was done", "");

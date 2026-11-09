@@ -1451,7 +1451,7 @@ test("a video whose own sound is the narration with music under all of it is war
   assert.match(t.warnings.join(" "), /The voice comes from bed-tts\.mp4's own sound, which has a steady sound under all of the voice: where the voice pauses that sound is at about -\d+ dBFS, \d+ dB under the voice, while the voice is silent in its own pauses\./);
 });
 
-test("a fit of a take with music under the voice says that sound is cut at each line's edges, why no noise was taken out and no hum looked for, and gives no room tone, and line files' notes name their files", () => {
+test("a fit of a take with music under the voice says that sound is cut at each line's edges, why no noise was taken out and that no hum was found under it, gives no room tone, and says so in its mark, and line files' notes name their files", () => {
   const synth = require("./synth");
   // The narration over music of clean's test: notes of a quarter second,
   // soft for two seconds and twice as loud for two, with rests.
@@ -1474,7 +1474,10 @@ test("a fit of a take with music under the voice says that sound is cut at each 
   const c = read(path.join(out, "cues.json"));
   const warning = "fit-over-music.wav has music or another sound under the voice: its quiet moments between the words are not at one level, as a room's are. The fit cuts that sound at the edges of each line and leaves voice.wav silent between the lines, so what fits is the voice without it. Fit the voice alone where you have it, and give the music with --music.";
   assert.ok(c.warnings.includes(warning), c.warnings.join("\n"));
-  assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\. Nor was a hum looked for in them/);
+  assert.match(c.notes.join(" "), /The quiet moments between the words are not at one level, as a room's are: the quietest of them is \d+ dB under the room tone, as music or another sound under the voice has them\. So no noise was taken out: noise reduction learned from one of those moments would take that sound down wherever it is soft\. Whether a hum is under that sound cannot be told, so none was notched out\./);
+  // Its mark says so, for check to read a copy as it reads this voice.wav.
+  const mark = require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=noprint_wrappers=1:nokey=1", path.join(out, "voice.wav")], { encoding: "utf8" }).stdout.trim();
+  assert.match(mark, /^voiceoverfit fit: the voice alone, on the timeline of its cues; lines at [\d.\-, ]+; music or another sound under the voice$/);
   assert.equal(c.before.room, null);
   assert.equal(c.before.hum, null);
   assert.ok(c.before.bed > 6, JSON.stringify(c.before));
@@ -1487,7 +1490,8 @@ test("a fit of a take with music under the voice says that sound is cut at each 
   // Line files: a note of one file's cleaning names it.
   const lines = path.join(dir, "fit-notes-lines");
   fs.mkdirSync(lines, { recursive: true });
-  synth.wav(path.join(lines, "01.wav"), [synth.voice(4, [[0.5, 3.5]], { seed: 3 })]);
+  // A line in a quiet room with a pause in it, which needs nothing.
+  synth.wav(path.join(lines, "01.wav"), [synth.addNoise(synth.voice(4, [[0.5, 1.8], [2.3, 3.5]], { seed: 3 }), { level: 0.0002, seed: 7 })]);
   // Speech with no pause long enough to hear the room in, in a noisy room.
   const busy = synth.voice(3, [[0.05, 2.95]], { seed: 4 });
   synth.addNoise(busy, { level: 0.006, seed: 5 });
@@ -1495,7 +1499,7 @@ test("a fit of a take with music under the voice says that sound is cut at each 
   const l = run([lines, "--cues", "0,5", "--out", path.join(dir, "fit-notes-out")]);
   assert.equal(l.status, 0, l.stderr);
   const ln = read(path.join(dir, "fit-notes-out", "cues.json"));
-  assert.ok(ln.notes.includes("Line file 02.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A take that starts with a second of the room's own sound, recorded before the first word, can be cleaned of any noise; silence an editor puts there is no room and does not help."), ln.notes.join("\n"));
+  assert.ok(ln.notes.includes("Line file 02.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out."), ln.notes.join("\n"));
   // --no-clean cleans nothing, and says nothing of what cleaning left out.
   const raw = run([lines, "--cues", "0,5", "--no-clean", "--out", path.join(dir, "fit-notes-raw")]);
   assert.equal(raw.status, 0, raw.stderr);

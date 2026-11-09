@@ -1,0 +1,273 @@
+"use strict";
+
+// The room and a hum in a fit's voice.wav: line files, text to speech, and
+// a dense take whose lines were tightened, as the fit writes them and as
+// check and clean read them again, one test for each shape, the row of
+// voiceoverfit's case table it stands for in brackets.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { dir, run, read, decode, rms } = require("./helpers");
+const synth = require("./synth");
+
+function check(file, name) {
+  const r = run(["check", file, "--out", path.join(dir, name)]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const k = read(path.join(dir, name, "check.json"));
+  return { ...k, row: (key) => k.checks.find((c) => c.key === key), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
+}
+
+function clean(file, name, ...flags) {
+  const r = run(["clean", file, "--out", path.join(dir, name), ...flags]);
+  assert.equal(r.status, 0, r.stderr);
+  return { ...read(path.join(dir, name, "clean.json")), stdout: r.stdout, voice: path.join(dir, name, "voice.wav") };
+}
+
+function fit(inputs, name, ...flags) {
+  const out = path.join(dir, name);
+  const r = run([...inputs, ...flags, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  return { ...read(path.join(out, "cues.json")), stdout: r.stdout, md: fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), voice: path.join(out, "voice.wav") };
+}
+
+function copyOf(voice, name) {
+  const to = path.join(dir, name);
+  fs.mkdirSync(to, { recursive: true });
+  fs.copyFileSync(voice, path.join(to, "voice.wav"));
+  return path.join(to, "voice.wav");
+}
+
+// A folder of line files, each written from its samples.
+function lineFiles(name, list) {
+  const at = path.join(dir, name);
+  fs.mkdirSync(at, { recursive: true });
+  list.forEach((x, i) => synth.wav(path.join(at, `0${i + 1}.wav`), [x]));
+  return at;
+}
+
+test("line files cut from one noisy take, each keeping its pauses, have the room read in the lines of the fit's voice.wav, beside its cues.json and in a copy, and with --skip denoise the room is warned of and the fit runs again without it (D1)", () => {
+  const spans = [[0.4, 2.5], [3.2, 5.6], [6.3, 8.0], [8.7, 11.2], [11.9, 14.0], [14.7, 17.2], [17.9, 19.6], [20.3, 22.8]];
+  const x = synth.voice(23.4, spans, { seed: 11 });
+  synth.addNoise(x, { level: 0.002, seed: 12 });
+  const cut = (a, b) => x.slice(Math.round(a * 48000), Math.round(b * 48000));
+  const lines = lineFiles("noisy-lines", [cut(0, 5.9), cut(5.9, 11.55), cut(11.55, 17.55), cut(17.55, 23.4)]);
+  for (const [name, flags] of [["clean", []], ["kept", ["--skip", "denoise"]]]) {
+    const f = fit([lines], `fit-noisy-lines-${name}`, "--cues", "0,7,14,21", "--length", "28", ...flags);
+    for (const [how, voice] of [["beside", f.voice], ["copy", copyOf(f.voice, `noisy-lines-${name}-copy`)]]) {
+      const k = check(voice, `check-noisy-lines-${name}-${how}`);
+      const room = k.row("room");
+      assert.ok(k.audio.room !== null && !room.byFit, `${name} ${how}: ${room.found}`);
+      if (name === "clean") assert.equal(room.status, "pass", `${how}: ${room.found}`);
+      else {
+        assert.ok(["warn", "fail"].includes(room.status), `${how}: ${room.found}`);
+        assert.match(k.md, /, and the fit left its noise reduction out \(`--skip denoise`\): run the fit again without it/, how);
+      }
+    }
+  }
+});
+
+test("a noisy take fitted on cues that keep its pauses checks in VOICE.md's band, beside its cues.json and as a copy; with --skip denoise it is warned of and the fit runs again without it; a clean that keeps its timing takes the room down, and check of it reads clean's After (H1, H2, H8)", () => {
+  // Pauses of a second, as a reader leaves them.
+  const spans = [[0.4, 2.5], [3.5, 5.9], [6.9, 8.6], [9.6, 12.1], [13.1, 15.2], [16.2, 18.7], [19.7, 21.4], [22.4, 24.9], [25.9, 28.0], [29.0, 31.5], [32.5, 34.2], [35.2, 37.7]];
+  const x = synth.voice(38.5, spans, { seed: 21 });
+  synth.addNoise(x, { level: 0.002, seed: 22 });
+  const file = path.join(dir, "noisy-wide.wav");
+  synth.wav(file, [x]);
+  const f = fit([file], "fit-noisy-wide", "--cues", "0,13,26,39", "--length", "52");
+  const band = f.before.roomAfter;
+  for (const [how, voice] of [["beside", f.voice], ["copy", copyOf(f.voice, "noisy-wide-copy")]]) {
+    const k = check(voice, `check-noisy-wide-${how}`);
+    assert.equal(k.row("room").status, "pass", `${how}: ${k.row("room").found}`);
+    assert.ok(Math.abs(k.audio.room - band) <= 6, `${how}: ${k.audio.room} against ${band}`);
+  }
+  const s = fit([file], "fit-noisy-wide-sd", "--cues", "0,13,26,39", "--length", "52", "--skip", "denoise");
+  const kept = check(s.voice, "check-noisy-wide-sd");
+  assert.equal(kept.row("room").status, "warn", kept.row("room").found);
+  assert.match(kept.md, /, and the fit left its noise reduction out \(`--skip denoise`\): run the fit again without it\./);
+  const c = clean(s.voice, "clean-noisy-wide-sd", "--max-pause", "0");
+  assert.ok(c.denoise && c.denoise.roomDown >= 2, JSON.stringify(c.denoise));
+  const after = check(c.voice, "check-clean-noisy-wide-sd");
+  assert.notEqual(after.audio.room, null, after.row("room").found);
+  assert.ok(Math.abs(after.audio.room - c.room.after) <= 2, `${after.audio.room} against ${c.room.after}`);
+});
+
+test("line files too short to look for a hum in alone, with no pause, have their hum looked for over all of them together and notched out of every line, which VOICE.md, the summary and cues.json say, and check of the fit's voice.wav says the fit notched it out; with --skip hum it is warned of and the fit runs again without it; files with too little speech together say none was looked for (D2, D3)", () => {
+  const spans = [[0.05, 2.45]];
+  const humming = (seed) => synth.addHum(synth.addNoise(synth.voice(2.5, spans, { seed }), { level: 0.0004, seed: seed + 1 }), { base: 50, level: 0.007, lines: [1, 2, 3] });
+  const lines = lineFiles("hum-lines", [11, 13, 15, 17, 19].map(humming));
+  const f = fit([lines], "fit-hum-lines", "--cues", "0,4,8,12,16", "--length", "20");
+  const v = check(f.voice, "check-fit-hum-lines");
+  assert.equal(v.row("hum").status, "pass", v.row("hum").found);
+  assert.equal(v.row("hum").found, "none: the fit notched out the 50 Hz hum it found in the line files");
+  assert.equal(f.clean.hum, "50 Hz");
+  assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum/);
+  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+  const s = fit([lines], "fit-hum-lines-kept", "--cues", "0,4,8,12,16", "--length", "20", "--skip", "hum");
+  const k = check(s.voice, "check-fit-hum-lines-kept");
+  assert.equal(k.row("hum").status, "warn", k.row("hum").found);
+  assert.match(k.md, /Mains hum is in the track, and the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
+  assert.doesNotMatch(k.md, /after the fit cleaned it/);
+  // Two files of 1.5 s: 3 s of speech between them.
+  const few = lineFiles("hum-lines-few", [21, 23].map((seed) => synth.addHum(synth.addNoise(synth.voice(1.6, [[0.05, 1.55]], { seed }), { level: 0.0004, seed: seed + 1 }), { base: 50, level: 0.007, lines: [1, 2, 3] })));
+  const n = fit([few], "fit-hum-lines-few", "--cues", "0,3", "--length", "6");
+  assert.ok(n.notes.includes("Line files 01.wav and 02.wav: none has a pause long enough to look for a hum in, and together they hold under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for."), n.notes.join("\n"));
+});
+
+test("one humming line file of 2.5 s with no pause, checked alone, has its hum not measured, never none (D4)", () => {
+  const x = synth.addHum(synth.addNoise(synth.voice(2.5, [[0.05, 2.45]], { seed: 31 }), { level: 0.0004, seed: 32 }), { base: 50, level: 0.007, lines: [1, 2, 3] });
+  const file = path.join(dir, "hum-line.wav");
+  synth.wav(file, [x]);
+  const k = check(file, "check-hum-line");
+  assert.equal(k.row("hum").status, "info", k.row("hum").found);
+  assert.equal(k.row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
+  assert.equal(k.audio.hum, null);
+});
+
+test("recorded line files with a room under their words and no pause, padded with digital silence, get the note that names them and says no pause is long enough to hear the room in (D5)", () => {
+  const padded = (seed) => synth.pad(synth.addNoise(synth.voice(3, [[0.05, 2.95]], { seed }), { level: 0.006, seed: seed + 1 }), 0.4, 0.4);
+  const lines = lineFiles("padded-lines", [41, 43, 45, 47].map(padded));
+  const f = fit([lines], "fit-padded-lines", "--cues", "0,5,10,15", "--length", "20");
+  assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav, 03\.wav and 04\.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran\./.test(n)), f.notes.join("\n"));
+  assert.doesNotMatch(f.md, /\| Room tone/);
+});
+
+test("line files of text to speech, each silent at both ends, give the fit's voice.wav digital silence for its room, in VOICE.md and in check as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
+  const lines = lineFiles("tts-line-files", [51, 52, 53].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
+  const f = fit([lines], "fit-tts-line-files", "--cues", "0,3,6", "--length", "9");
+  assert.match(f.md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  const v = check(f.voice, "check-fit-tts-line-files");
+  assert.equal(v.row("room").status, "pass", v.row("room").found);
+  assert.match(v.row("room").found, /^digital silence, as the fit read it in the line files: /);
+  const copy = check(copyOf(f.voice, "tts-line-files-copy"), "check-tts-line-files-copy");
+  assert.match(copy.row("room").found, /^not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid$/);
+  const busy = lineFiles("busy-line-files", [54, 55].map((seed) => synth.addNoise(synth.voice(3, [[0.05, 2.95]], { seed }), { level: 0.006, seed: seed + 1 })));
+  const b = fit([busy], "fit-busy-line-files", "--cues", "0,4", "--length", "8");
+  const k = check(b.voice, "check-fit-busy-line-files");
+  assert.equal(k.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
+  assert.doesNotMatch(k.md, /VOICE\.md gives/);
+});
+
+test("line files one of which has music under the voice give that file's note the loud room and the music, and check of the fit's voice.wav reads the room in the other lines (D7)", () => {
+  const spans = [[0.4, 2.6], [3.3, 5.8], [6.5, 8.2], [8.9, 11.4]];
+  const plain = synth.addNoise(synth.voice(12, spans, { seed: 61 }), { level: 0.0004, seed: 62 });
+  // A held chord under the second file's voice, steady in its pauses as a
+  // room would be, some 20 dB under the voice.
+  const music = synth.voice(12, spans, { seed: 63 });
+  for (let i = 0; i < music.length; i++) {
+    const t = i / 48000;
+    music[i] += 0.012 * (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 277.2 * t) + Math.sin(2 * Math.PI * 329.6 * t));
+  }
+  const other = synth.addNoise(synth.voice(12, spans, { seed: 64 }), { level: 0.0004, seed: 65 });
+  const lines = lineFiles("music-line-files", [plain, music, other]);
+  const f = fit([lines], "fit-music-line-files", "--cues", "0,13,26", "--length", "40");
+  assert.ok(f.notes.some((n) => /^Line file 02\.wav: the room is loud, \d+ dB under the voice\. If that is music or another sound under the voice/.test(n)), f.notes.join("\n"));
+  const v = check(f.voice, "check-fit-music-line-files");
+  assert.ok(v.audio.room !== null, v.row("room").found);
+});
+
+test("a text-to-speech take silent between its words, fitted on cues that leave its lines no pause, has digital silence in VOICE.md and in check as the fit read it in the take, and a copy has it not measured (B2)", () => {
+  // Three stretches of 3 s of words, 0.7 s apart, nothing between them.
+  const spans = [[0.3, 3.3], [4.0, 7.0], [7.7, 10.7]];
+  const file = path.join(dir, "tts-no-pause.wav");
+  synth.wav(file, [synth.voice(11, spans, { seed: 75 })], { float: true });
+  const f = fit([file], "fit-tts-no-pause", "--cues", "0,4,8", "--length", "12");
+  assert.match(f.md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  const v = check(f.voice, "check-fit-tts-no-pause");
+  assert.equal(v.row("room").status, "pass", v.row("room").found);
+  assert.equal(v.row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
+  assert.equal(v.row("hum").found, "none");
+  const copy = check(copyOf(f.voice, "tts-no-pause-copy"), "check-tts-no-pause-copy");
+  assert.equal(copy.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
+});
+
+test("a text-to-speech take whose pauses hold a model's floor, its words dipping to digital silence for 150 ms inside a line, fitted on cues that leave its lines no pause, checks with its room in dBFS as the fit read it, never digital silence, and a copy has it not measured (B4)", () => {
+  // Two lines of 3 s of words, 1.4 s apart, a model's floor at -85 dBFS
+  // under all of it, a decay into that floor around each line's words, as
+  // a model's sounds have, and in the middle of the second line's words
+  // 150 ms of digital silence, as a model leaves between two sounds. The
+  // margins the fit keeps around the words hold the decays, not the floor.
+  const spans = [[1.0, 4.0], [5.4, 8.4]];
+  const x = synth.voice(9.4, spans, { seed: 71 });
+  const rnd = synth.random(72);
+  const floor = 10 ** (-85 / 20) * Math.sqrt(3);
+  const near = (t) => Math.min(...spans.flat().map((e) => Math.abs(t - e)));
+  for (let i = Math.round(0.6 * 48000); i < Math.round(8.9 * 48000); i++) x[i] += (rnd() * 2 - 1) * (floor + 0.02 * Math.exp(-near(i / 48000) / 0.05));
+  x.fill(0, Math.round(6.825 * 48000), Math.round(6.975 * 48000));
+  const file = path.join(dir, "tts-floor.wav");
+  synth.wav(file, [x], { float: true });
+  const f = fit([file], "fit-tts-floor", "--cues", "0,2.8", "--length", "5.8");
+  assert.ok(f.lines.every((l) => l.speed > 1), JSON.stringify(f.lines.map((l) => [l.fit, l.tightened, l.speed])));
+  assert.ok(f.before.roomAfter > -100, JSON.stringify(f.before));
+  const v = check(f.voice, "check-fit-tts-floor");
+  assert.doesNotMatch(v.row("room").found, /digital silence/);
+  assert.ok(Math.abs(v.audio.room - f.before.roomAfter) <= 3, `${v.audio.room} against ${f.before.roomAfter}: ${v.row("room").found}`);
+  const copy = check(copyOf(f.voice, "tts-floor-copy"), "check-tts-floor-copy");
+  assert.doesNotMatch(copy.row("room").found, /digital silence/);
+});
+
+// A take whose pauses between its stretches of speech are 0.2 to 0.4 s,
+// over a drone 15 dB under the voice, as a dense narration over a steady
+// bed is: the gaps between stretches, and where the lines split.
+function droneTake(seconds, { level = -33 } = {}) {
+  const spans = [];
+  const steps = [0.42, 0.25, 0.33, 0.22, 0.38, 0.3, 0.28, 0.36];
+  for (let t = 0.3, k = 0; t < seconds - 3; k++) {
+    spans.push([t, t + 2.4]);
+    t += 2.4 + (k % 3 === 2 ? 1.0 : steps[k % steps.length]);
+  }
+  const x = synth.voice(seconds, spans, { seed: 81 });
+  // Where the voice itself is silent, between its words and its stretches,
+  // from its first word to its last (seconds).
+  let free = 0;
+  for (let i = Math.round(spans[0][0] * 48000); i < Math.round(spans[spans.length - 1][1] * 48000); i++) if (x[i] === 0) free++;
+  const bed = synth.drone(seconds, { level });
+  for (let i = 0; i < x.length; i++) x[i] += bed[i];
+  synth.addNoise(x, { level: 0.0003, seed: 82 });
+  return { x, spans, free: free / 48000 };
+}
+
+test("a fit of a dense take over a steady bed, its lines tightened until their pauses are gone, checks with the room as the fit read it and the speech it placed, a copy alike, and a clean of it that keeps its timing learns no noise inside a line's words (H4, H5)", () => {
+  const { x } = droneTake(45);
+  const file = path.join(dir, "dense-bed.wav");
+  synth.wav(file, [x]);
+  const f = fit([file], "fit-dense-bed", "--cues", "0,6,12,18,24", "--length", "31");
+  assert.ok(f.lines.every((l) => l.tightened > 0), JSON.stringify(f.lines.map((l) => [l.fit, l.tightened])));
+  const placed = f.lines.filter((l) => l.start !== null).reduce((s, l) => s + Math.min(f.length, l.end) - l.start, 0) / f.length;
+  const beside = check(f.voice, "check-dense-bed");
+  const copy = check(copyOf(f.voice, "dense-bed-copy"), "check-dense-bed-copy");
+  for (const [name, k] of [["beside", beside], ["copy", copy]]) assert.ok(Math.abs(k.audio.speechShare - placed) <= 0.05, `${name}: ${k.audio.speechShare} against ${placed.toFixed(2)}`);
+  const room = beside.row("room");
+  assert.ok(room.byFit || Math.abs(beside.audio.room - f.before.roomAfter) <= 3, `${room.found} against ${f.before.roomAfter}`);
+  if (room.byFit) assert.match(room.found, /, as the fit read it in the take: no pause inside a line here is long enough to hear the room in$/);
+  // The lines hold no steady pause: nothing to learn the noise from, and
+  // nothing learned from a line's soft words.
+  const c = clean(f.voice, "clean-dense-bed", "--max-pause", "0");
+  assert.equal(c.denoise, null, JSON.stringify(c.denoise));
+  assert.ok(c.notes.includes("No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."), c.notes.join(" "));
+});
+
+test("a fit of a dense take over a loud, steady bed left in, 9 dB under its words, as ffmpeg 4.4's noise reduction leaves such a bed, tightens no more of its lines than their pauses hold, and lays every line in its place, none over another (H4)", () => {
+  const { x, free } = droneTake(45, { level: -27 });
+  const file = path.join(dir, "dense-bed-kept.wav");
+  synth.wav(file, [x]);
+  const f = fit([file], "fit-dense-bed-kept", "--cues", "0,6,12,18,24", "--length", "31", "--skip", "denoise");
+  // What the lines lose when tightened is where the voice is silent, never
+  // its words: no more than all of that time.
+  const tightened = f.lines.reduce((s, l) => s + l.tightened, 0);
+  assert.ok(tightened <= free, `${tightened.toFixed(2)} s tightened, the voice silent for ${free.toFixed(2)} s`);
+  const heard = f.lines.filter((l) => l.start !== null);
+  for (let i = 1; i < heard.length; i++) assert.ok(heard[i].start >= heard[i - 1].end, `line ${heard[i].n} at ${heard[i].start} starts before line ${heard[i - 1].n} ends at ${heard[i - 1].end}`);
+  // Check reads a pause in the lines as the fit does, 12 dB under the voice:
+  // the speech it counts is what the fit placed, the bed under it or not.
+  const placed = heard.reduce((sum, l) => sum + Math.min(f.length, l.end) - l.start, 0) / f.length;
+  const k = check(f.voice, "check-dense-bed-kept");
+  assert.ok(Math.abs(k.audio.speechShare - placed) <= 0.05, `${k.audio.speechShare} against ${placed.toFixed(2)}`);
+  const voice = decode(f.voice);
+  for (let i = 1; i < heard.length; i++) {
+    const from = heard[i - 1].end + 0.3;
+    const to = heard[i].start - 0.1;
+    if (to - from > 0.05) assert.ok(rms(voice, from, to) < -80, `sound from ${from.toFixed(2)} to ${to.toFixed(2)} s, before line ${heard[i].n}`);
+  }
+});
