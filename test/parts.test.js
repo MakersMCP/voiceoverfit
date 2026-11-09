@@ -582,6 +582,14 @@ test("a hum is lines that hold through the pauses on one fundamental within 1 % 
   // A note as low held through every pause, G1, sits 2 % off 50 Hz.
   const low = await pauses([[49.0, 0.01]]);
   assert.equal(low.found, false, JSON.stringify(low));
+  // Steady notes of a synth bed high up, held through every pause, which a
+  // fundamental near 50 Hz takes within 0.3 % each, as launch-film's beds
+  // have them: each a few tenths of a percent off its multiple, and none
+  // as low as 50, 100 or 150 Hz.
+  for (const bed of [[349.7, 697.9, 799.8, 899.4], [697.4, 799.8, 999]]) {
+    const held = await pauses(bed.map((hz) => [hz, 0.004]));
+    assert.equal(held.found, false, `${bed.join(", ")}: ${JSON.stringify(held)}`);
+  }
 });
 
 test("a words file of 150,000 words, as a recording of some 14 hours gives, is read, and so many pauses and quiet stretches are taken, where a list spread into one call stops at some 125,000", () => {

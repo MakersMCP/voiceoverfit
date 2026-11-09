@@ -767,10 +767,15 @@ function tone(x, hz) {
 // frequency divided by its number is a fundamental it would have; the one
 // most lines sit on (within 0.3 %, or half a hertz, or a tenth of a bin of
 // the spectrum, whichever is most) is taken, fitted to them by least
-// squares, and the lines on it kept. A fundamental more than 1 % off 50 or
-// 60 Hz is no mains frequency, and keeps none.
+// squares, and the lines on it kept: those within a tenth of a percent of
+// their multiple of it, or a quarter of a hertz, as a hum's own lines sit,
+// one of them its first, second or third. A fundamental more than 1 % off
+// 50 or 60 Hz is no mains frequency, and keeps none. Steady notes of music
+// fitted to a fundamental near 50 Hz sit each up to a few tenths of a
+// percent off their multiples of it, high up, with none of them that low.
 function onOne(lines, base, binHz) {
   const near = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.5, 0.003 * h.k * f, 0.1 * binHz);
+  const on = (h, f) => Math.abs(h.hz - h.k * f) <= Math.max(0.25, 0.001 * h.k * f);
   const fit = (set) => set.reduce((s, h) => s + h.k * h.hz, 0) / set.reduce((s, h) => s + h.k * h.k, 0);
   const rise = (set) => set.reduce((s, h) => s + h.rise, 0);
   let best = [];
@@ -784,7 +789,14 @@ function onOne(lines, base, binHz) {
   const kept = lines.filter((x) => near(x, hz));
   if (kept.length) hz = fit(kept);
   if (!(Math.abs(hz - base) <= 0.01 * base)) return { harmonics: [], hz: null };
-  return { harmonics: kept.filter((x) => near(x, hz)), hz };
+  // Fitted again to the lines that sit on it, as a hum's do.
+  let held = kept.filter((x) => on(x, hz));
+  if (held.length) {
+    hz = fit(held);
+    held = kept.filter((x) => on(x, hz));
+  }
+  if (!held.some((x) => x.k <= 3) || !(Math.abs(hz - base) <= 0.01 * base)) return { harmonics: [], hz: null };
+  return { harmonics: held, hz };
 }
 
 function padTo(pieces, size) {
