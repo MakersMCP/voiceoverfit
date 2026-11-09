@@ -47,6 +47,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /--length <time> how long voice\.wav is when there is no video, 1 second to 30 minutes/);
   assert.match(flat, /--length <time> make it this long, 1 second to 4 hours/);
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
+  // An address is refused, as musicfit's help says it is.
+  assert.match(flat, /Any file ffmpeg reads works, a video's sound included, but a file, not an address\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);

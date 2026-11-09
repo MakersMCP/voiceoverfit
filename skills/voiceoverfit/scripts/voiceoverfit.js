@@ -125,12 +125,12 @@ exits with 1 when a check fails:
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05. Any file ffmpeg reads works, a video's
-sound included. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or
-newer for --music with musicfit 0.1.2 or older); set FFMPEG_PATH to pick
-it. Exits with 1 when the run fails or a check fails, and with 2 when an
-argument is wrong: a file that is not there or that ffmpeg cannot read,
-an --out it cannot write to, or one that does not suit the run, like
---length next to a video.`;
+sound included, but a file, not an address. Needs Node 22 or newer and
+ffmpeg 4.4 or newer (6 or newer for --music with musicfit 0.1.2 or older);
+set FFMPEG_PATH to pick it. Exits with 1 when the run fails or a check
+fails, and with 2 when an argument is wrong: a file that is not there or
+that ffmpeg cannot read, an --out it cannot write to, or one that does not
+suit the run, like --length next to a video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
