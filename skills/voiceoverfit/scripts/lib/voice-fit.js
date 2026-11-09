@@ -210,7 +210,7 @@ async function planFit(inputs, options) {
   // is told before any work; a script too long for the take, before it is read.
   const wordsAt = options.words && files.length === 1 ? { words: path.basename(options.words), take: path.basename(files[0]), duration: infos[0].duration } : null;
   if (wordsAt) scriptFits(plan, wordsAt);
-  const wordsRead = wordsAt ? wordsInside(readWords(path.resolve(options.words), { duration: infos[0].duration }), plan, wordsAt) : null;
+  const wordsRead = wordsAt ? wordsInside(readWords(path.resolve(options.words)), plan, wordsAt) : null;
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
@@ -262,7 +262,7 @@ function wordsInside(read, plan, { words: name, take, duration }) {
     const known = new Set(heard.map((h) => h.t));
     const first = read.words[0].start;
     const last = read.words.reduce((m, w) => Math.max(m, w.end), -Infinity);
-    if (!said.some((s) => known.has(s.t))) throw new ArgumentError(`${name} times its words from ${r2(first)} s to ${r2(last)} s and ${take} is ${r2(duration)} s long: none of the script's words is among those inside it. Give the words file of that take.`);
+    if (!said.some((s) => known.has(s.t))) throw new ArgumentError(`${name} times its words from ${r2(first)} s to ${r2(last)} s${read.unit === "ms" ? " (its times read as milliseconds)" : ""} and ${take} is ${r2(duration)} s long: none of the script's words is among those inside it. Give the words file of that take.`);
     const most = mostWords(duration);
     if (heard.length > most) throw new ArgumentError(`${name} has ${heard.length} words inside ${take}, which is ${r2(duration)} s long, more than about ${most} that can be said in it: give the words file of that take.`);
     if ((said.length + 1) * (heard.length + 1) > MOST_PAIRS) throw new ArgumentError(`The script has ${said.length} words and ${name} ${heard.length} inside ${take}: splitting by them would hold more than the ${MOST_PAIRS / 1e6} million pairs of words voiceoverfit takes. Split the take in two, or give one file per line.`);

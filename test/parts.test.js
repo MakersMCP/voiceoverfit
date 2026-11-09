@@ -627,7 +627,7 @@ test("a line too long for its room, whose pauses once cut leave too little of it
   await assert.rejects(place([{ n: 3, time: 0, audio: noise(3, 0.2) }], { end: 10 }), /^Error: Line 3 holds no speech that stands out from its own sound/);
 });
 
-test("a words file's times are milliseconds when they are all whole numbers that run past the take as seconds and end in its last half as milliseconds, and seconds otherwise, so a session's words or a whole episode's are not read as milliseconds of a short take", () => {
+test("a words file's times are milliseconds when they are all whole numbers and its middle word lasts 20 or more, and seconds otherwise, so a session's words or a whole episode's in seconds are not read as milliseconds of a short take", () => {
   // AssemblyAI's milliseconds, for a take of 12 s.
   const ms = readWords(write("ms-words.json", { words: [{ text: "one", start: 400, end: 900 }, { text: "two", start: 10500, end: 11800 }] }), { duration: 12 });
   assert.deepEqual(ms.words.map((w) => [w.start, w.end]), [[0.4, 0.9], [10.5, 11.8]]);
@@ -1090,4 +1090,19 @@ test("check's fix after a clean or a fit whose noise reduction left the room no 
   assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 0.3 }), /The room tone is loud under the voice, and the noise reduction of `voiceoverfit clean` left it as loud as it was: a quieter room does more, or a speech model made for it\./);
   assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: -0.4 }), /The room tone is loud under the voice, and the fit's noise reduction left it as loud as it was: a quieter room does more, or a speech model made for it\./);
   assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by 6 dB: what is left needs a quieter room, or a speech model made for it\./);
+});
+
+test("a words file's times are milliseconds when they are all whole numbers and its middle word lasts 20 or more, as AssemblyAI writes them, whatever the take's length: a take with a silent tail after its words, and a session's words for a take cut from its start", () => {
+  // AssemblyAI's words of a take whose speech ends at 12 s, and of a minute's
+  // session, in whole milliseconds under plain start and end keys.
+  const take = readWords(write("aai-take.json", { language_code: "en_us", words: Array.from({ length: 20 }, (_, i) => ({ text: "word", start: 500 + i * 550, end: 900 + i * 550 })) }));
+  assert.equal(take.unit, "ms");
+  assert.ok(Math.abs(take.words[19].end - 11.35) < 1e-9, String(take.words[19].end));
+  const session = readWords(write("aai-session.json", { words: Array.from({ length: 100 }, (_, i) => ({ text: "word", start: 400 + i * 600, end: 800 + i * 600 })) }));
+  assert.equal(session.unit, "ms");
+  assert.ok(Math.abs(session.words[99].end - 60.2) < 1e-9, String(session.words[99].end));
+  // Whole seconds, as a coarse model times them: each word 1 long.
+  const whole = readWords(write("whole-seconds-2.json", { words: Array.from({ length: 40 }, (_, i) => ({ word: "word", start: i, end: i + 1 })) }));
+  assert.equal(whole.unit, "s");
+  assert.equal(whole.words[39].end, 40);
 });

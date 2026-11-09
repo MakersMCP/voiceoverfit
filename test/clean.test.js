@@ -114,6 +114,15 @@ test("fillers in a words file are cut at their edges, and a file without any say
   const c = read(path.join(out, "clean.json"));
   assert.equal(c.fillers.found, 1);
   assert.ok(c.cuts.some((x) => x.kind === "filler" && x.from <= 2.55 && x.to >= 2.85), JSON.stringify(c.cuts));
+  // The same words as AssemblyAI writes them, in whole milliseconds, for the
+  // take with 18 s of silence after its last word: read as milliseconds
+  // all the same, and the filler cut where it is.
+  const tail = take("fillers-tail.wav", { seconds: 26, spans: [[0.5, 2], [2.5, 2.9], [3.4, 5.5]] });
+  const aai = path.join(dir, "fillers-aai.json");
+  fs.writeFileSync(aai, JSON.stringify({ language_code: "en_us", text: "so um then", words: [{ text: "so", start: 500, end: 2000 }, { text: "um,", start: 2500, end: 2900 }, { text: "then", start: 3400, end: 5500 }] }));
+  const t = run(["clean", tail, "--out", path.join(dir, "clean-fillers-tail"), "--words", aai]);
+  assert.equal(t.status, 0, t.stderr);
+  assert.ok(read(path.join(dir, "clean-fillers-tail", "clean.json")).cuts.some((x) => x.kind === "filler" && x.from <= 2.55 && x.to >= 2.85));
   const none = path.join(dir, "nofillers.srt");
   fs.writeFileSync(none, "1\n00:00:00,500 --> 00:00:05,500\nso then\n");
   const out2 = path.join(dir, "clean-nofillers");

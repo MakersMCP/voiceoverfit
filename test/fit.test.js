@@ -396,6 +396,22 @@ test("a words file of the session a take was cut from, from its start, splits th
     runs[name] = read(path.join(dir, `fit-session-${name}`, "cues.json")).lines.map((l) => [l.start, l.end]);
   }
   assert.deepEqual(runs.session, runs.own);
+  // The same words as AssemblyAI writes them, in whole milliseconds under
+  // plain start and end keys: the take's own, the session's, and the take's
+  // own for the take with 18 s of silence after its last word.
+  const ms = (list) => ({ language_code: "en_us", words: list.map((w) => ({ text: w.word, start: Math.round(w.start * 1000), end: Math.round(w.end * 1000) })) });
+  const aaiTake = path.join(dir, "session-take-aai.json");
+  const aaiSession = path.join(dir, "session-all-aai.json");
+  fs.writeFileSync(aaiTake, JSON.stringify(ms(own)));
+  fs.writeFileSync(aaiSession, JSON.stringify(ms([...own, ...later])));
+  const tail = path.join(dir, "session-take-tail.wav");
+  require("./synth").wav(tail, [require("./synth").pad(decode(file), 0, 18)]);
+  for (const [name, words, voice, length] of [["aai", aaiTake, file, "12"], ["aai-session", aaiSession, file, "12"], ["aai-tail", aaiTake, tail, "30"]]) {
+    const r = run([voice, "--cues", "0,3,6,9", "--length", length, "--script", script, "--words", words, "--out", path.join(dir, `fit-session-${name}`)]);
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(r.stdout, /\(20 of 20 script words found\)/, name);
+    assert.deepEqual(read(path.join(dir, `fit-session-${name}`, "cues.json")).lines.map((l) => [l.start, l.end]), runs.own, name);
+  }
   // A words file of another session, whose first 12 s hold none of the
   // script's words.
   const other = path.join(dir, "session-other.json");

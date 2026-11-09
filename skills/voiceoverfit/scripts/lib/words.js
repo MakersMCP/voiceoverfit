@@ -177,14 +177,18 @@ function isEnglish({ words, language }) {
 }
 
 // Reads a words file into [{ text, start, end }] in seconds, in order, with
-// the language it names (or null). `duration` (seconds) tells milliseconds
-// from seconds when the keys do not: times that are all whole numbers, as
-// AssemblyAI's are, which read as seconds run past the take and read as
-// milliseconds end in its last half (or without a duration, past 1000). A
-// time with a fraction is in seconds. `fillers` says the file is read for
-// clean, to cut fillers at their word times, which only a JSON words file
-// has: a refusal then names only that.
-function readWords(file, { duration = null, fillers = false } = {}) {
+// the language it names (or null), and `unit`, how its times were read:
+// "ms" or "s". A key that says so (start_ms, whisper.cpp's offsets) is in
+// milliseconds. Times that are all whole numbers, as AssemblyAI writes
+// them under plain start and end keys, are told by the words' own lengths:
+// a spoken word lasts a twentieth of a second to two seconds, which is 50
+// to 2000 in milliseconds and 0 to 2 in whole seconds, so times whose
+// middle word lasts 20 or more are milliseconds, whatever the length of
+// the take they come with (a session it was cut from, or a recording left
+// running after the last word). A time with a fraction is in seconds.
+// `fillers` says the file is read for clean, to cut fillers at their word
+// times, which only a JSON words file has: a refusal then names only that.
+function readWords(file, { fillers = false } = {}) {
   const takes = fillers ? "a speech-to-text JSON with a start and an end for each word, one that keeps the fillers" : "a speech-to-text JSON with a start and an end for each word, an SRT or a VTT";
   refuseLarge(file, { most: 64 * 1048576, kind: "a words file", what: `--words takes ${takes}` });
   let text;
@@ -198,6 +202,7 @@ function readWords(file, { duration = null, fillers = false } = {}) {
   let words;
   let source;
   let language = null;
+  let unit = "s";
   if (/^\s*WEBVTT/.test(text) || /-->/.test(text.slice(0, 2000))) {
     words = subtitles(text);
     source = /^\s*WEBVTT/.test(text) ? "vtt" : "srt";
@@ -213,11 +218,13 @@ function readWords(file, { duration = null, fillers = false } = {}) {
     if (!found) throw new ArgumentError(`${name} holds no words with times: ${takes} is needed`);
     words = found.words;
     source = found.at;
-    const max = words.reduce((m, w) => Math.max(m, w.end), -Infinity);
     const keyed = words[0].ms === true;
     const whole = words.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end));
-    const ms = keyed || (whole && (duration ? max > duration + 1 && max / 1000 >= duration / 2 && max / 1000 <= duration + 1 : max > 1000));
+    // The middle word's length, in the file's own unit.
+    const lasts = whole && !keyed ? Float64Array.from(words, (w) => w.end - w.start).sort() : null;
+    const ms = keyed || (whole && lasts[Math.floor((lasts.length - 1) / 2)] >= 20);
     if (ms) {
+      unit = "ms";
       for (const w of words) {
         w.start /= 1000;
         w.end /= 1000;
@@ -229,7 +236,7 @@ function readWords(file, { duration = null, fillers = false } = {}) {
   // would hold them twice.
   words = words.filter((w) => w.text && !w.event && w.end >= w.start).sort((a, b) => a.start - b.start);
   if (!words.length) throw new ArgumentError(`${name} holds no words with times`);
-  return { words, source, language };
+  return { words, source, language, unit };
 }
 
 const bare = (text) =>
