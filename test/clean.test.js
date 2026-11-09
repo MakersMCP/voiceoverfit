@@ -120,6 +120,18 @@ test("fillers in a words file are cut at their edges, and a file without any say
   const r2 = run(["clean", file, "--out", out2, "--words", none]);
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(fs.readFileSync(path.join(out2, "VOICE.md"), "utf8"), /has no um or uh in it/);
+  // A whole episode's words, in seconds, given for this take of 8 s: they
+  // run far past its end, and are another recording's, so the file is
+  // refused before any work, in the dry run too, rather than read as
+  // milliseconds and cut where the take has speech.
+  const episode = path.join(dir, "episode-words.json");
+  fs.writeFileSync(episode, JSON.stringify({ language: "en", word_segments: Array.from({ length: 4000 }, (_, i) => ({ word: i % 50 ? "word" : "um", start: i * 0.25, end: i * 0.25 + 0.2 })) }));
+  for (const dry of [[], ["--dry-run"]]) {
+    const e = run(["clean", file, "--words", episode, "--out", path.join(dir, "clean-episode-words"), ...dry]);
+    assert.equal(e.status, 2, e.stdout + e.stderr);
+    assert.match(e.stderr, /episode-words\.json times its words to 999\.95 s and fillers\.wav is 8 s long: give the words file of that take\./);
+    assert.ok(!fs.existsSync(path.join(dir, "clean-episode-words")));
+  }
 });
 
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {

@@ -121,11 +121,9 @@ function byPauses(levels, count, texts = null, { absent = null, silent = null } 
   return { cuts, parts, pauses };
 }
 
-// Word-level alignment of the script to the words heard (edit distance on
-// bare words). Returns, for each script line, the index range of the words
-// heard that belong to it.
-function byWords(words, texts) {
-  const heard = words.map((w) => bare(w.text)).map((t, i) => ({ t, i })).filter((x) => x.t);
+// The script's words as the alignment reads them, bare (see words.js), with
+// the line each is in: [{ t, line }].
+function saidOf(texts) {
   const said = [];
   texts.forEach((text, line) => {
     const seg = typeof Intl.Segmenter === "function" ? [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)].filter((s) => s.isWordLike).map((s) => s.segment) : text.split(/\s+/);
@@ -134,9 +132,28 @@ function byWords(words, texts) {
       if (t) said.push({ t, line });
     }
   });
+  return said;
+}
+
+// The words heard, bare, with where each is in the words file: [{ t, i }].
+const heardOf = (words) => words.map((w) => bare(w.text)).map((t, i) => ({ t, i })).filter((x) => x.t);
+
+// How many pairs of a script word and a word heard the alignment takes, a
+// byte each: 100 million, about 100 MB, holds 9,000 words against as many
+// heard, more than a fast reader says in 30 minutes. A fit refuses more
+// before any work (see voice-fit's planFit).
+const MOST_PAIRS = 1e8;
+
+// Word-level alignment of the script to the words heard (edit distance on
+// bare words). Returns, for each script line, the index range of the words
+// heard that belong to it.
+function byWords(words, texts) {
+  const heard = heardOf(words);
+  const said = saidOf(texts);
   const n = said.length;
   const m = heard.length;
   if (!n || !m) return null;
+  if ((n + 1) * (m + 1) > MOST_PAIRS) throw new Error(`Splitting by the words takes ${n} script words against ${m} heard, past the ${MOST_PAIRS / 1e6} million pairs voiceoverfit holds`);
   // Edit distance, keeping where each script word lands. Each row of costs
   // needs only the row before, so two are kept; the moves, a byte each, are
   // kept whole to walk back along: 20 MB for a 30 minute script of 4,500
@@ -198,4 +215,4 @@ function byWords(words, texts) {
   return { ranges, matched, of: n };
 }
 
-module.exports = { byPauses, byWords, weight, choose };
+module.exports = { byPauses, byWords, saidOf, heardOf, weight, choose, MOST_PAIRS };

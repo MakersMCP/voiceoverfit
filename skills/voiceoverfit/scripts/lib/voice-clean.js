@@ -127,6 +127,13 @@ async function planClean(input, options) {
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
   const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { duration: info.duration, fillers: true }) : null;
+  // Words that start after the take ends are no word of it: the file is
+  // another recording's, or a longer one's, and its fillers would be cut
+  // where this take has speech.
+  if (words && Number.isFinite(info.duration) && words.words.some((w) => w.start > info.duration + 0.5)) {
+    const last = words.words.reduce((m, w) => Math.max(m, w.end), -Infinity);
+    throw new ArgumentError(`${path.basename(options.words)} times its words to ${r2(last)} s and ${name} is ${r2(info.duration)} s long: give the words file of that take.`);
+  }
   // The job: the recording, where it is from the folder. A clean there of
   // another one, or a fit, is replaced, and the summary says whose.
   const job = { input: jobOf([file], dir) };

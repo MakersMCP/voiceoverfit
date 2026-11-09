@@ -621,6 +621,18 @@ test("a line too long for its room, whose pauses once cut leave too little of it
   await assert.rejects(place([{ n: 3, time: 0, audio: noise(3, 0.2) }], { end: 10 }), /^Error: Line 3 holds no speech that stands out from its own sound/);
 });
 
+test("a words file's times are milliseconds when they are all whole numbers that run past the take as seconds and end in its last half as milliseconds, and seconds otherwise, so a session's words or a whole episode's are not read as milliseconds of a short take", () => {
+  // AssemblyAI's milliseconds, for a take of 12 s.
+  const ms = readWords(write("ms-words.json", { words: [{ text: "one", start: 400, end: 900 }, { text: "two", start: 10500, end: 11800 }] }), { duration: 12 });
+  assert.deepEqual(ms.words.map((w) => [w.start, w.end]), [[0.4, 0.9], [10.5, 11.8]]);
+  // A session's words in seconds, a minute of them, for a take of 12 s cut from its start.
+  const session = readWords(write("session-words.json", { words: Array.from({ length: 100 }, (_, i) => ({ word: "word", start: i * 0.6, end: i * 0.6 + 0.4 })) }), { duration: 12 });
+  assert.ok(Math.abs(session.words[99].end - 59.8) < 1e-9, String(session.words[99].end));
+  // Whole seconds, as a coarse model times them, past three times the take.
+  const whole = readWords(write("whole-seconds.json", { words: Array.from({ length: 40 }, (_, i) => ({ word: "word", start: i, end: i + 1 })) }), { duration: 12 });
+  assert.equal(whole.words[39].end, 40);
+});
+
 test("a words file of 150,000 words, as a recording of some 14 hours gives, is read, and so many pauses and quiet stretches are taken, where a list spread into one call stops at some 125,000", () => {
   const { readWords } = require(path.join(lib, "words"));
   const { tighten } = require(path.join(lib, "edit"));

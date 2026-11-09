@@ -340,6 +340,64 @@ test("a fit says whose fit or clean it replaced, also a take of the same name fr
   }
 });
 
+test("a words file of the session a take was cut from, from its start, splits the take by the words inside it as the take's own words file does, and one with none of the script's words inside the take is refused before any work, in the dry run too", () => {
+  // Four lines of five words in a take of 12 s, each word 0.3 s long.
+  const lines = [["alpha", "bravo", "charlie", "delta", "echo"], ["foxtrot", "golf", "hotel", "india", "juliet"], ["kilo", "lima", "mike", "november", "oscar"], ["papa", "quebec", "romeo", "sierra", "tango"]];
+  const starts = [0.4, 3.3, 6.2, 9.1];
+  const file = take("session-take.wav", { seconds: 12, spans: starts.map((t) => [t, t + 2.3]), seed: 21 });
+  const script = path.join(dir, "session-script.md");
+  fs.writeFileSync(script, lines.map((l) => `${l.join(" ")}.`).join("\n") + "\n");
+  const own = lines.flatMap((l, i) => l.map((word, k) => ({ word, start: Math.round((starts[i] + k * 0.45) * 100) / 100, end: Math.round((starts[i] + k * 0.45 + 0.3) * 100) / 100 })));
+  // The session runs on to a minute, its words after the take's own.
+  const later = Array.from({ length: 80 }, (_, k) => ({ word: ["uniform", "victor", "whiskey", "xray"][k % 4], start: Math.round((12.5 + k * 0.58) * 100) / 100, end: Math.round((12.5 + k * 0.58 + 0.3) * 100) / 100 }));
+  const takeWords = path.join(dir, "session-take-only.json");
+  const sessionWords = path.join(dir, "session-all.json");
+  fs.writeFileSync(takeWords, JSON.stringify({ words: own }));
+  fs.writeFileSync(sessionWords, JSON.stringify({ words: [...own, ...later] }));
+  const args = (words, out) => [file, "--cues", "0,3,6,9", "--length", "12", "--script", script, "--words", words, "--out", path.join(dir, out)];
+  assert.equal(run([...args(sessionWords, "fit-session-dry"), "--dry-run"]).status, 0);
+  const runs = {};
+  for (const [name, words] of [["own", takeWords], ["session", sessionWords]]) {
+    const r = run(args(words, `fit-session-${name}`));
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(r.stdout, /\(20 of 20 script words found\)/, name);
+    runs[name] = read(path.join(dir, `fit-session-${name}`, "cues.json")).lines.map((l) => [l.start, l.end]);
+  }
+  assert.deepEqual(runs.session, runs.own);
+  // A words file of another session, whose first 12 s hold none of the
+  // script's words.
+  const other = path.join(dir, "session-other.json");
+  fs.writeFileSync(other, JSON.stringify({ words: later.map((w) => ({ ...w, start: w.start - 12.4, end: w.end - 12.4 })) }));
+  for (const dry of [[], ["--dry-run"]]) {
+    const r = run([...args(other, "fit-session-other"), ...dry]);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /session-other\.json times its words from 0\.1 s to 46\.22 s and session-take\.wav is 12 s long: none of the script's words is among those inside it\. Give the words file of that take\./);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "fit-session-other")));
+});
+
+test("a script of 4,500 words with a words file of 140,000 for a take of 30 s is refused before any work, in a moment and well under 150 MB, where splitting by them held hundreds of megabytes", () => {
+  const vocab = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "then", "runs", "away"];
+  const file = take("many-words-take.wav", { seconds: 30, spans: Array.from({ length: 10 }, (_, k) => [k * 3 + 0.3, k * 3 + 2.6]) });
+  const script = path.join(dir, "many-words-script.md");
+  fs.writeFileSync(script, Array.from({ length: 10 }, (_, l) => Array.from({ length: 450 }, (_, k) => vocab[(l * 450 + k) % vocab.length]).join(" ")).join("\n") + "\n");
+  const words = path.join(dir, "many-words.json");
+  fs.writeFileSync(words, JSON.stringify({ language: "en", words: Array.from({ length: 140000 }, (_, i) => ({ word: vocab[i % vocab.length], start: Math.round(i * 30) / 100, end: Math.round(i * 30 + 20) / 100 })) }));
+  const preload = path.join(__dirname, "fixtures", "maxrss.js");
+  const { CLI } = require("./helpers");
+  const started = Date.now();
+  const r = require("node:child_process").spawnSync(process.execPath, ["--require", preload, CLI, file, "--cues", "0,3,6,9,12,15,18,21,24,27", "--length", "30", "--script", script, "--words", words, "--out", path.join(dir, "fit-many-words")], { cwd: dir, encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /The script has 4500 words and many-words-take\.wav is 30 s long, too short to say more than about 260 of them: give the script of that take\./);
+  assert.ok(Date.now() - started < 20000, `${Date.now() - started} ms`);
+  const kb = Number(/maxrss (\d+)/.exec(r.stderr)[1]);
+  assert.ok(kb < 150 * 1024, `${Math.round(kb / 1024)} MB`);
+  // Within its bounds, the alignment of a script to a words file that
+  // holds more pairs of words than it takes is refused, not held.
+  const { byWords } = require("../skills/voiceoverfit/scripts/lib/split");
+  assert.throws(() => byWords(Array.from({ length: 12000 }, (_, i) => ({ text: vocab[i % vocab.length], start: i, end: i + 0.5 })), [Array.from({ length: 9000 }, (_, k) => vocab[k % vocab.length]).join(" ")]), /past the 100 million pairs voiceoverfit holds/);
+});
+
 test("two demos fitted from one folder each get a folder of their own, named after easyscreenshotkit's, and a new take on a fit's cues.json goes in without --out", () => {
   const voice = take("pair-demo-take.wav", { seconds: 8, spans: SPANS });
   const steps = (site) => {

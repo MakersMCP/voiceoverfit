@@ -23,16 +23,21 @@ const FILLERS = new Set(["um", "umm", "uhm", "uh", "uhh", "erm", "er", "hmm", "h
 // tell an English take when the words file names no language.
 const ENGLISH = new Set(["the", "and", "of", "you", "that", "this", "it", "with", "are", "have", "be", "they", "what", "your", "can", "just", "not", "but", "if", "there", "here", "about", "our", "how", "when", "would", "could", "should", "which", "their", "from", "been", "has", "does", "then", "don't", "it's", "i'm", "that's", "let's", "we're", "you're"]);
 
-const pick = (o, keys) => {
-  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return [k, o[k]];
-  return [null, undefined];
+// The first of `keys` that `o` has a value for, or null: a name, not a pair
+// that would be thrown away again for each of 140,000 words.
+const keyOf = (o, keys) => {
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return k;
+  return null;
 };
 
 function asWord(o) {
   if (!o || typeof o !== "object" || Array.isArray(o)) return null;
-  let [tk, text] = pick(o, TEXT_KEYS);
-  let [sk, start] = pick(o, START_KEYS);
-  let [, end] = pick(o, END_KEYS);
+  const tk = keyOf(o, TEXT_KEYS);
+  let sk = keyOf(o, START_KEYS);
+  const ek = keyOf(o, END_KEYS);
+  const text = tk === null ? undefined : o[tk];
+  let start = sk === null ? undefined : o[sk];
+  let end = ek === null ? undefined : o[ek];
   // whisper.cpp: { offsets: { from, to } } in ms.
   if ((start === undefined || end === undefined) && o.offsets && typeof o.offsets === "object") {
     start = o.offsets.from;
@@ -44,7 +49,12 @@ function asWord(o) {
   end = Number(end);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
   if (o.type === "spacing") return null;
-  return { text: text.trim(), start, end, key: tk, startKey: sk, event: o.type === "audio_event" };
+  // The word as readWords gives it, marked when its key says milliseconds,
+  // and when it is an event (ElevenLabs' laughter), which is no word.
+  const w = { text: text.trim(), start, end };
+  if (sk === "start_ms" || sk === "offsets") w.ms = true;
+  if (o.type === "audio_event") w.event = true;
+  return w;
 }
 
 // How deep in the JSON a list of words is looked for: Deepgram's, the
@@ -55,23 +65,37 @@ const DEPTH = 12;
 // Every list of word-like objects in the JSON, grouped by where it sits
 // (segments[*].words is one place), with the most words winning. Nothing
 // deeper than DEPTH is walked, so JSON nested deeper still holds no words.
+// Only what holds a list or an object is walked into, so the words of a
+// list of 140,000 are read once, not walked one by one as well.
 function collect(json) {
   const groups = new Map();
   const walk = (node, at, depth = 0) => {
     if (depth > DEPTH) return;
     if (Array.isArray(node)) {
-      const words = node.map(asWord).filter(Boolean);
+      const words = [];
+      for (const item of node) {
+        const w = asWord(item);
+        if (w) words.push(w);
+      }
       if (words.length && words.length >= node.length / 2) {
-        const g = groups.get(at) || [];
+        const g = groups.get(at);
         // One by one: spread into one call, a list of some 125,000 words
         // or more passes what a call takes.
-        for (const w of words) g.push(w);
-        groups.set(at, g);
+        if (g) for (const w of words) g.push(w);
+        else groups.set(at, words);
       }
-      node.forEach((item) => walk(item, `${at}[*]`, depth + 1));
+      const inner = `${at}[*]`;
+      for (const item of node) if (holds(item)) walk(item, inner, depth + 1);
     } else if (node && typeof node === "object") {
-      for (const [k, v] of Object.entries(node)) walk(v, `${at}.${k}`, depth + 1);
+      for (const k of Object.keys(node)) if (node[k] !== null && typeof node[k] === "object") walk(node[k], `${at}.${k}`, depth + 1);
     }
+  };
+  // Whether a value is a list, or an object that holds a list or an object.
+  const holds = (v) => {
+    if (Array.isArray(v)) return true;
+    if (v === null || typeof v !== "object") return false;
+    for (const k in v) if (Object.hasOwn(v, k) && v[k] !== null && typeof v[k] === "object") return true;
+    return false;
   };
   walk(json, "$");
   let best = null;
@@ -154,7 +178,10 @@ function isEnglish({ words, language }) {
 
 // Reads a words file into [{ text, start, end }] in seconds, in order, with
 // the language it names (or null). `duration` (seconds) tells milliseconds
-// from seconds when the keys do not. `fillers` says the file is read for
+// from seconds when the keys do not: times that are all whole numbers, as
+// AssemblyAI's are, which read as seconds run past the take and read as
+// milliseconds end in its last half (or without a duration, past 1000). A
+// time with a fraction is in seconds. `fillers` says the file is read for
 // clean, to cut fillers at their word times, which only a JSON words file
 // has: a refusal then names only that.
 function readWords(file, { duration = null, fillers = false } = {}) {
@@ -187,14 +214,20 @@ function readWords(file, { duration = null, fillers = false } = {}) {
     words = found.words;
     source = found.at;
     const max = words.reduce((m, w) => Math.max(m, w.end), -Infinity);
-    const keyed = words[0].startKey;
-    const ms = keyed === "start_ms" || keyed === "offsets" || (duration ? max > duration * 3 && max / 1000 <= duration * 1.5 + 1 : words.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end)) && max > 1000);
-    if (ms) for (const w of words) Object.assign(w, { start: w.start / 1000, end: w.end / 1000 });
+    const keyed = words[0].ms === true;
+    const whole = words.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end));
+    const ms = keyed || (whole && (duration ? max > duration + 1 && max / 1000 >= duration / 2 && max / 1000 <= duration + 1 : max > 1000));
+    if (ms) {
+      for (const w of words) {
+        w.start /= 1000;
+        w.end /= 1000;
+      }
+    }
+    if (keyed) words = words.map(({ ms: _, ...w }) => w);
   }
-  words = words
-    .filter((w) => w.text && !w.event && w.end >= w.start)
-    .map((w) => ({ text: w.text, start: w.start, end: w.end, ...(w.estimated ? { estimated: true } : {}), ...(w.opens ? { opens: true } : {}), ...(w.closes ? { closes: true } : {}) }))
-    .sort((a, b) => a.start - b.start);
+  // The words themselves, each as it was read: a copy of each of 140,000
+  // would hold them twice.
+  words = words.filter((w) => w.text && !w.event && w.end >= w.start).sort((a, b) => a.start - b.start);
   if (!words.length) throw new ArgumentError(`${name} holds no words with times`);
   return { words, source, language };
 }

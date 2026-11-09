@@ -172,8 +172,11 @@ async function planFit(inputs, options) {
   if (files.length === 1 && infos[0].duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(files[0])} is ${span(infos[0].duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
   if (files.length > 1 && held > MAX_SECONDS + 1) throw new ArgumentError(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
-  // The words file, read now so one that holds no words is told before any work.
-  const wordsRead = options.words && files.length === 1 ? readWords(path.resolve(options.words), { duration: infos[0].duration }) : null;
+  // The words file, read now so one that holds no words, or another take's,
+  // is told before any work; a script too long for the take, before it is read.
+  const wordsAt = options.words && files.length === 1 ? { words: path.basename(options.words), take: path.basename(files[0]), duration: infos[0].duration } : null;
+  if (wordsAt) scriptFits(plan, wordsAt);
+  const wordsRead = wordsAt ? wordsInside(readWords(path.resolve(options.words), { duration: infos[0].duration }), plan, wordsAt) : null;
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
   const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
@@ -193,6 +196,44 @@ async function planFit(inputs, options) {
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
   return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, musicLater, warnings, notes };
+}
+
+// A words file's words for a take `duration` seconds long, as the take is
+// split by them: those that start inside it, since the words file of a
+// session a take was cut from holds the words of what came after it too.
+// Before any work, a words file none of whose words inside the take is a
+// word of the script is refused as another take's, and so is a script, or
+// a words file inside the take, with more words than the take can hold (8
+// a second, as a fast reader or a words file that times each character of
+// Chinese or Japanese has them, and 20 more), or more pairs of the two than
+// the split holds (see split's MOST_PAIRS).
+const PER_SECOND = 8;
+const mostWords = (duration) => Math.ceil(PER_SECOND * duration) + 20;
+// Whether the take is split by the script's words: lines from one take,
+// each with its words.
+const splitsByWords = (plan) => plan.lines.length > 1 && plan.lines.every((l) => l.text);
+function scriptFits(plan, { take, duration }) {
+  if (!Number.isFinite(duration) || !(duration > 0) || !splitsByWords(plan)) return;
+  const said = require("./split").saidOf(plan.lines.map((l) => l.text));
+  const most = mostWords(duration);
+  if (said.length > most) throw new ArgumentError(`The script has ${said.length} words and ${take} is ${r2(duration)} s long, too short to say more than about ${most} of them: give the script of that take.`);
+}
+function wordsInside(read, plan, { words: name, take, duration }) {
+  if (!Number.isFinite(duration) || !(duration > 0)) return read;
+  const inside = read.words.filter((w) => w.start < duration);
+  if (splitsByWords(plan)) {
+    const { saidOf, heardOf, MOST_PAIRS } = require("./split");
+    const said = saidOf(plan.lines.map((l) => l.text));
+    const heard = heardOf(inside);
+    const known = new Set(heard.map((h) => h.t));
+    const first = read.words[0].start;
+    const last = read.words.reduce((m, w) => Math.max(m, w.end), -Infinity);
+    if (!said.some((s) => known.has(s.t))) throw new ArgumentError(`${name} times its words from ${r2(first)} s to ${r2(last)} s and ${take} is ${r2(duration)} s long: none of the script's words is among those inside it. Give the words file of that take.`);
+    const most = mostWords(duration);
+    if (heard.length > most) throw new ArgumentError(`${name} has ${heard.length} words inside ${take}, which is ${r2(duration)} s long, more than about ${most} that can be said in it: give the words file of that take.`);
+    if ((said.length + 1) * (heard.length + 1) > MOST_PAIRS) throw new ArgumentError(`The script has ${said.length} words and ${name} ${heard.length} inside ${take}: splitting by them would hold more than the ${MOST_PAIRS / 1e6} million pairs of words voiceoverfit takes. Split the take in two, or give one file per line.`);
+  }
+  return { ...read, words: inside };
 }
 
 // The music track, read as the voice and the video are, before any work: a
