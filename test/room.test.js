@@ -357,6 +357,34 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   assert.equal(c.room.underWords !== undefined, true, JSON.stringify(c.room));
 });
 
+test("a mute of 0.2 s in a dense take is seen on the samples as decoded, where the 80 Hz filter rings on into it and leaves it too short (A19, rule 2)", () => {
+  const x = synth.voice(6, [[0.05, 5.95]], { seed: 141 });
+  synth.addNoise(x, { level: 0.0065, seed: 142 });
+  x.fill(0, Math.round(3 * 48000), Math.round(3.2 * 48000));
+  const k = check(write("dense-short-mute.wav", x), "check-dense-short-mute");
+  assert.match(k.row("room").found, /^not measured: the track's only pauses are digital silence/);
+});
+
+test("clean's After is read above 80 Hz as its Before is, so a rumble left in with --skip highpass does not count as the room (rule 1)", () => {
+  // Pauses too short together for the spectrum's floor to speak for them.
+  const spans = [[0.02, 5.5], [5.77, 10.5], [10.77, 15.48]];
+  const x = synth.voice(15.5, spans, { seed: 143 });
+  synth.addNoise(x, { level: 0.002, seed: 144 });
+  for (let i = 0; i < x.length; i++) x[i] += 0.05 * Math.sin((2 * Math.PI * 40 * i) / 48000);
+  const c = clean(write("rumble-kept.wav", x), "clean-rumble-kept", "--skip", "highpass");
+  assert.ok(c.room.after <= c.room.before + 1, JSON.stringify(c.room));
+});
+
+test("clean learns the noise from a pause between the words, not from a longer stretch of the room before the first word (rule 6)", () => {
+  const spans = [[1.5, 4.5], [5.3, 8.5], [9.3, 12.5]];
+  const x = synth.voice(13, spans, { seed: 145 });
+  synth.addNoise(x, { level: 0.003, seed: 146 });
+  const c = clean(write("noise-learned-between.wav", x), "clean-noise-learned-between");
+  const at = c.stdout.match(/learned from the quiet stretch at ([\d.]+) s/);
+  assert.ok(at, c.stdout);
+  assert.ok(Number(at[1]) >= 4.5 && Number(at[1]) < 9.3, c.stdout);
+});
+
 test("what clean made of a take whose room it read in the second before the first word keeps being read there, as clean's After is, a pause between the words holding a soft sound or not (A10, A21)", () => {
   // A second of the room before the first word and none after the last, a
   // sound under the words so the gaps between them are no quieter, and one

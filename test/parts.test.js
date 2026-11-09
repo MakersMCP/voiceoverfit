@@ -1056,6 +1056,23 @@ test("two clear lines far up the multiples of 50 Hz and a faint one on it are no
   assert.equal(humPieces([piece(0.5, 33, hum), piece(0.45, 34, hum)], { fromPauses: true }).found, true);
 });
 
+test("a line on 50 Hz standing out under the speech and not out of the sound in the pauses, a broad noise there, is no hum both ways (rule 10)", () => {
+  const { bothWays } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  const piece = (seconds, seed, hum) => {
+    const x = new Float32Array(Math.round(seconds * 48000));
+    synth.addNoise(x, { level: 0.05, seed });
+    if (hum) synth.addHum(x, { base: 50, level: 0.03, lines: [1] });
+    return x;
+  };
+  const pauses = [piece(0.3, 11, false), piece(0.4, 12, false)];
+  const speech = Array.from({ length: 8 }, (_, k) => piece(1, 20 + k, true));
+  assert.equal(bothWays(pauses, speech), null);
+  // In the pauses as well it is one.
+  const held = bothWays([piece(0.3, 13, true), piece(0.4, 14, true)], speech);
+  assert.ok(held && held.found && held.base === 50, JSON.stringify(held));
+});
+
 test("a fit's mark says when its take had music under the voice and when it was not cleaned, and a mark without them, or with other text after its lines, reads as before", () => {
   const { markTail, markRead } = require(path.join(lib, "ffmpeg"));
   const head = "voiceoverfit fit: the voice alone, on the timeline of its cues";
@@ -1188,6 +1205,115 @@ test("digital silence weighed against every quiet stretch of a take: a mute in a
   for (let k = 0; k < 8; k++) gated.push(word(150), k === 3 ? room(40) : mute(40));
   gated.push(word(150));
   assert.equal(read(make(gated)).room, "between");
+});
+
+test("a fit's track has its speech read against the room its lines hold, not against the quietest 5 % of its sound, where the room is less of it than that (rule 7, H3)", async () => {
+  const { analyse } = require(path.join(lib, "clean"));
+  const synth = require("./synth");
+  // Four lines of 8 s with digital silence between them, a steady pause of
+  // 0.27 s in each, 3.4 % of the sound, and a soft sound under the words
+  // alone that stops in the pause, so the quietest 5 % is that sound.
+  const x = new Float32Array(Math.round(34.5 * 48000));
+  const lines = [];
+  for (let k = 0; k < 4; k++) {
+    const from = 0.5 + k * 8.5;
+    const v = synth.voice(8, [[0, 3.865], [4.135, 8]], { seed: 160 + k });
+    const rnd = synth.random(180 + k);
+    for (let i = 0; i < v.length; i++) if (i < 3.865 * 48000 || i >= 4.135 * 48000) v[i] += 0.008 * (rnd() * 2 - 1);
+    synth.addNoise(v, { level: 0.0003, seed: 170 + k });
+    x.set(v, Math.round(from * 48000));
+    lines.push({ from, to: from + 8 });
+  }
+  const file = path.join(dir, "fit-speech-against-room.wav");
+  synth.wav(file, [x]);
+  const a = await analyse(file, { fit: { lines, room: null, hum: null, bed: false } });
+  assert.equal(a.roomKnown, true);
+  assert.ok(Math.abs(a.speech.room - a.noise) <= 3, `speech ${a.speech.room} against the room ${a.noise}`);
+});
+
+test("clean's After, where the room was read through a hum's notches, is the lowest of the level, the spectrum's floor and the notch reading, and no higher than the level (rule 14)", async () => {
+  const { roomAfter } = require(path.join(lib, "clean"));
+  const synth = require("./synth");
+  const x = new Float32Array(48000 * 5);
+  synth.addNoise(x, { level: 0.002, seed: 150 });
+  const spans = [{ from: 1, to: 1.7, between: true }, { from: 3, to: 3.7, between: true }];
+  const a = { roomKnown: true, bed: null, runs: spans, duration: 5, map: null, absent: null, silence: null, hum: { found: true, hz: 50, spans, harmonics: [{ k: 1 }, { k: 2 }, { k: 3 }] } };
+  const after = await roomAfter(a, { raw: new Raw({ data: x }), levels: new Float32Array(500).fill(-70) });
+  assert.ok(after <= -69.5, String(after));
+});
+
+test("a line is placed by the room it was cut with, so soft words at or under the line's own quietest 5 % still count as speech (rule 15)", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  const audio = synth.voice(5.5, [[0.02, 5.48]], { seed: 190 });
+  // Soft words at the start, 20 dB under the rest.
+  for (let i = 0; i < 0.5 * 48000; i++) audio[i] *= 0.1;
+  // And a sound under all of it that fills the gaps between the words, so
+  // the line's own quietest 5 % is that sound, about as loud as those words.
+  synth.addNoise(audio, { level: 0.02, seed: 191 });
+  const against = (room) => place([{ n: 1, time: 5, audio, maxSpeed: 1.1, ...(room === null ? {} : { room }) }], { end: null });
+  const [own] = await against(null);
+  const [cut] = await against(-70);
+  assert.ok(cut.head <= 0.1, String(cut.head));
+  assert.ok(own.head >= 0.3, String(own.head));
+});
+
+test("the room beside the hum search's reading: through a hum's notches only when that is lower than the level, the spectrum's floor of 0.6 s of pause when it is under the level plus 3 dB, and else the level (rule 5, G15)", () => {
+  const { floorWith } = require(path.join(lib, "clean"));
+  const spans = [{ from: 1, to: 2 }];
+  assert.equal(floorWith({ noise: -40, spans, fromPauses: true }, -50), -50);
+  assert.equal(floorWith({ noise: -60, spans, fromPauses: true }, -50), -60);
+  assert.equal(floorWith({ noise: -48, fromPauses: true }, -50), -48);
+  assert.equal(floorWith({ noise: -40, fromPauses: true }, -50), -47);
+  assert.equal(floorWith({ noise: -60, fromPauses: false }, -50), -50);
+  assert.equal(floorWith({ noise: null, fromPauses: true }, -50), -50);
+});
+
+test("digital silence at both ends of a line is its room only where the line has no quiet stretch of sound and its voice fades into the silence and dips toward it between its sounds (rule 4, B3, A13)", () => {
+  const { silenceIn } = require(path.join(lib, "scan"));
+  const word = (n, by = 0) => Array.from({ length: n }, (_, i) => -10 - by - (i % 31));
+  const mute = (n) => new Array(n).fill(-120);
+  const make = (parts) => {
+    const levels = Float32Array.from(parts.flat());
+    return { levels, peaks: Float32Array.from(levels, (v) => (v <= -100 ? -120 : v + 6)) };
+  };
+  const line = (parts, ...marks) => {
+    const m = make(parts);
+    for (const mark of marks) mark(m.peaks);
+    return silenceIn(m.levels, null, m.peaks);
+  };
+  const fades = (p, at = -75) => {
+    p.fill(at, 30, 33);
+    p.fill(at, p.length - 33, p.length - 30);
+  };
+  const dips = (at) => (p) => {
+    for (let i = 50; i < p.length - 50; i += 40) p[i] = at;
+  };
+  const words = [mute(30), word(800), mute(30)];
+  // A model's line: it fades into the silence and dips toward it.
+  const model = line(words, fades, dips(-70));
+  assert.equal(model.room, "ends");
+  assert.equal(model.silent, null);
+  // A recorded line padded with zeros: its sound stops at them, however it dips.
+  assert.equal(line(words, dips(-70)).room, null);
+  // Faded into them by an editor: its pauses never dip, not by the 8 dB here.
+  assert.equal(line(words, fades, dips(-41)).room, null);
+  // A quiet stretch of sound of its own is the room, faded and dipping or not.
+  const held = Array.from({ length: 60 }, (_, i) => -60 - (i % 3));
+  assert.equal(line([mute(30), word(400), held, word(400), mute(30)], fades, dips(-70)).room, null);
+  // A voice so quiet that 55 dB under it is under -85 dBFS fades to that.
+  assert.equal(line([mute(30), word(800, 31), mute(30)], (p) => fades(p, -87), dips(-80)).room, "ends");
+});
+
+test("a stretch of the room before the first word and after the last counts against the mutes between the words, as many of them as of the mutes, whatever the voice does between its sounds (rule 3)", () => {
+  const { silenceIn } = require(path.join(lib, "scan"));
+  const word = (n) => Array.from({ length: n }, (_, i) => -10 - (i % 31));
+  const mute = (n) => new Array(n).fill(-120);
+  const room = (n) => Array.from({ length: n }, (_, i) => -60 - (i % 3));
+  const levels = Float32Array.from([room(100), word(300), mute(40), word(300), mute(40), word(300), room(100)].flat());
+  const peaks = Float32Array.from(levels, (v) => (v <= -100 ? -120 : v + 6));
+  for (let i = 150; i < peaks.length - 150; i += 40) if (peaks[i] > -100) peaks[i] = -70;
+  assert.equal(silenceIn(levels, null, peaks).room, null);
 });
 
 test("a fit's lines have digital silence for their room only as a take's would, and never where the fit's cues.json gives the room in dBFS; a steady pause of exactly 0.25 s holds (A12, B4, H9, rule 7)", () => {

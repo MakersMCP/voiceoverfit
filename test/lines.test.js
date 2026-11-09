@@ -115,6 +115,36 @@ test("line files too short to look for a hum in alone, with no pause, have their
   assert.ok(n.notes.includes("Line files 01.wav and 02.wav: none has a pause long enough to look for a hum in, and together they hold under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for."), n.notes.join("\n"));
 });
 
+test("a line file too short to look for a hum in takes the hum another line file found, with no note that none was looked for (rule 12, D2)", () => {
+  const hum = (x) => synth.addHum(x, { base: 50, level: 0.007, lines: [1, 2, 3] });
+  const long = hum(synth.addNoise(synth.voice(6.4, [[0.1, 2.3], [3.2, 6.3]], { seed: 31 }), { level: 0.0004, seed: 32 }));
+  const short = (seed) => hum(synth.addNoise(synth.voice(1.6, [[0.05, 1.55]], { seed }), { level: 0.0004, seed: seed + 1 }));
+  const lines = lineFiles("hum-lines-taken", [long, short(33), short(35)]);
+  const f = fit([lines], "fit-hum-lines-taken", "--cues", "0,8,12", "--length", "16");
+  assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join("\n"));
+  const v = check(f.voice, "check-fit-hum-lines-taken");
+  assert.equal(v.row("hum").status, "pass", v.row("hum").found);
+});
+
+test("line files brought to one loudness are measured against their room at that loudness, so a line placed is as long as the line cut (rule 15)", () => {
+  // A quiet recording, its room 30 dB under its voice, with a breath just
+  // before the first word that the room and the voice put among the words.
+  const quiet = (seed) => {
+    const x = synth.voice(6.2, [[0.6, 2.9], [3.5, 5.6]], { seed, peak: 0.05 });
+    synth.addNoise(x, { level: 0.0006, seed: seed + 1 });
+    const rnd = synth.random(seed + 2);
+    for (let i = Math.round(0.45 * 48000); i < Math.round(0.6 * 48000); i++) x[i] += 0.00144 * (rnd() * 2 - 1);
+    return x;
+  };
+  const lines = lineFiles("quiet-lines", [41, 44].map(quiet));
+  const f = fit([lines], "fit-quiet-lines", "--cues", "0,8", "--length", "16", "--no-clean");
+  const { measure } = require("../skills/voiceoverfit/scripts/lib/place");
+  f.lines.forEach((l, i) => {
+    const own = measure(decode(path.join(lines, `0${i + 1}.wav`)));
+    assert.ok(Math.abs(l.length - (own.to - own.from)) <= 0.03, `line ${l.n}: ${l.length} placed, ${own.to - own.from} cut`);
+  });
+});
+
 test("one humming line file of 2.5 s with no pause, checked alone, has its hum not measured, never none (D4)", () => {
   const x = synth.addHum(synth.addNoise(synth.voice(2.5, [[0.05, 2.45]], { seed: 31 }), { level: 0.0004, seed: 32 }), { base: 50, level: 0.007, lines: [1, 2, 3] });
   const file = path.join(dir, "hum-line.wav");

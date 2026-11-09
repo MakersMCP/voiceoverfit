@@ -422,6 +422,12 @@ test("a words file of the session a take was cut from, from its start, splits th
     assert.match(r.stderr, /session-other\.json times its words from 0\.1 s to 46\.22 s and session-take\.wav is 12 s long: none of the script's words is among those inside it\. Give the words file of that take\./);
   }
   assert.ok(!fs.existsSync(path.join(dir, "fit-session-other")));
+  // The same in whole milliseconds, read as such, and the refusal says so.
+  const otherMs = path.join(dir, "session-other-ms.json");
+  fs.writeFileSync(otherMs, JSON.stringify(ms(later.map((w) => ({ ...w, start: w.start - 12.4, end: w.end - 12.4 })))));
+  const refused = run(args(otherMs, "fit-session-other-ms"));
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /session-other-ms\.json times its words from 0\.1 s to 46\.22 s \(its times read as milliseconds\) and session-take\.wav is 12 s long: none of the script's words is among those inside it\. Give the words file of that take\./);
 });
 
 test("a script of 4,500 words with a words file of 140,000 for a take of 30 s is refused before any work, in a moment and well under 150 MB, where splitting by them held hundreds of megabytes", () => {

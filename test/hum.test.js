@@ -197,6 +197,63 @@ test("a hum a fit left in on request is warned of beside the fit's cues.json and
   assert.doesNotMatch(after.md, /Mains hum/);
 });
 
+test("check reads in a fit's cues.json whether its noise reduction ran and whether it notched a hum out, and its fixes say so (rules 11 and 16)", () => {
+  const spans = [[0.5, 2.8], [3.6, 5.8], [6.6, 8.8]];
+  const x = synth.voice(9.3, spans, { seed: 57 });
+  synth.addNoise(x, { level: 0.01, seed: 58 });
+  synth.addHum(x, { base: 50, level: 0.01, lines: [1, 2, 3, 5] });
+  const at = path.join(dir, "fit-by-hand");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = path.join(at, "voice.wav");
+  synth.wav(voice, [x]);
+  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: [{ start: 0.5, end: 8.8 }], before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }));
+  const k = check(voice, "check-fit-by-hand");
+  assert.match(k.md, /and the fit took none of it out/);
+  assert.match(k.md, /Mains hum is in the track, and the fit notched none out; `voiceoverfit clean [^`]*` notches it out\./);
+});
+
+test("a clean of what a fit given --no-clean made takes \"not cleaned\" off the fit's mark once it ran a step (rule 9, H7)", () => {
+  const x = synth.voice(9.3, [[0.5, 2.8], [3.6, 5.8], [6.6, 8.8]], { seed: 59 });
+  synth.addNoise(x, { level: 0.002, seed: 60 });
+  const f = fit(write("no-clean-marked.wav", x), "fit-no-clean-marked", "--cues", "0,3,6", "--length", "10", "--no-clean");
+  assert.match(markOf(f.voice), /; not cleaned$/);
+  const c = clean(f.voice, "clean-no-clean-marked", "--max-pause", "0");
+  assert.doesNotMatch(markOf(c.voice), /not cleaned/);
+});
+
+test("a hum the fit left in, in lines with no pause and under 4 s of speech to look for one in, and the room a hum fills, are given as the fit read them in the take, the hum at the level in its cues.json (G8)", () => {
+  const spans = [[0.5, 1.7], [2.5, 3.7], [4.5, 5.7]];
+  const x = synth.voice(6.2, spans, { seed: 51 });
+  synth.addNoise(x, { level: 0.0003, seed: 52 });
+  synth.addHum(x, { base: 50, level: 0.008, lines: [1, 2, 3, 5] });
+  const f = fit(write("hum-left-short.wav", x), "fit-hum-left-short", "--cues", "0,2,4", "--length", "6", "--skip", "hum");
+  const k = check(f.voice, "check-hum-left-short");
+  const hum = k.row("hum");
+  assert.equal(hum.byFit, true, hum.found);
+  assert.equal(hum.found, `50 Hz hum, as the fit read it in the take (${Math.round(f.before.hum.level)} dBFS there), which it left in`);
+  const room = k.row("room");
+  assert.equal(room.byFit, true, room.found);
+  assert.match(room.found, /, as the fit read it in the take: a hum fills the quiet moments in the lines here, and no pause in them is long enough to hear the room apart from it$/);
+  // A clean with too little of it to hear leaves the hum, and the fit's fix.
+  const c = clean(f.voice, "clean-hum-left-short", "--max-pause", "0");
+  assert.equal(c.hum, null, JSON.stringify(c.hum));
+  const after = check(c.voice, "check-clean-hum-left-short");
+  assert.equal(after.row("hum").status, "warn", after.row("hum").found);
+  assert.match(after.md, /the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
+  assert.doesNotMatch(after.md, /after `voiceoverfit clean` cleaned it/);
+});
+
+test("check's fix for a take whose clean learned nothing, its pauses too uneven to learn from, says that (rule 13, A17)", () => {
+  const at = path.join(dir, "made-uneven");
+  fs.mkdirSync(at, { recursive: true });
+  const x = synth.voice(9, [[0.5, 2.8], [3.6, 5.8], [6.6, 8.8]], { seed: 77 });
+  synth.addNoise(x, { level: 0.01, seed: 78 });
+  synth.wav(path.join(at, "voice.wav"), [x]);
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, uneven: true, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  const m = check(path.join(at, "voice.wav"), "check-made-uneven");
+  assert.match(m.md, /took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more\./);
+});
+
 test("a fit of a take with music under the voice has its voice.wav and a copy of it checked with no room or hum measured, as the fit found the music, and a clean of it that keeps its timing says why it took no noise out, with no word of a room to record (E3, E4)", () => {
   const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
   const x = addMusic(synth.voice(30, spans, { seed: 71 }), { rests: [[11.3, 11.7], [23.4, 23.8]] });
@@ -336,6 +393,20 @@ test("a hum under a take whose pauses a noise gate left silent, or a suppressor 
   y.fill(0, 0, Math.round(0.38 * 48000));
   y.fill(0, Math.round(2.92 * 48000));
   assert.match(check(write("hum-gated-short.wav", y), "check-hum-gated-short").row("hum").found, /^(none|not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines)$/);
+});
+
+test("a hum found under the speech, the one pause too short to look in, has the room read through its notches in that pause, as without it (G15)", () => {
+  const spans = [[0.05, 5.5], [5.74, 11.5]];
+  const take = (name, humming) => {
+    const x = synth.voice(11.6, spans, { seed: 75 });
+    synth.addNoise(x, { level: 0.0006, seed: 76 });
+    if (humming) synth.addHum(x, { base: 50, level: 0.012, lines: [1, 2, 3] });
+    return check(write(`${name}.wav`, x), `check-${name}`);
+  };
+  const humming = take("hum-one-short-pause", true);
+  const quiet = take("no-hum-one-short-pause", false);
+  assert.match(humming.row("hum").found, /^50 Hz hum/);
+  assert.ok(Math.abs(humming.audio.room - quiet.audio.room) <= 4, `${humming.audio.room} against ${quiet.audio.room}`);
 });
 
 test("a hum under the speech is looked for where the speech is: at its own stretches, not the middle of the file, so a take that starts late or has an edit left silent has it found (A9, G14)", () => {
