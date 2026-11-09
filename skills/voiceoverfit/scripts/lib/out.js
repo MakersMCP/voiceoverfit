@@ -458,8 +458,10 @@ function keepAside(work, stuck) {
 }
 
 const live = new Set();
-// The folders a run of this process claimed (see claim), as they were given.
+// The folders a run of this process claimed (see claim), as they were given,
+// until its files are in, and those its files went into (see finish).
 const claimed = new Set();
+const filled = new Set();
 let hooked = false;
 
 // Written at once, as the process ends next: a pipe can be asynchronous.
@@ -481,10 +483,12 @@ function hook({ json = false } = {}) {
   hooked = true;
   const stop = (code) => {
     children.stopAll();
-    // The folder of the run being made, else of the run planned.
+    // The folder of the run being made, else of the run planned. Once its
+    // files are in, the stop leaves them there and says so.
     const dirs = [...new Set(live.size ? [...live].map((s) => s.named) : claimed)];
     for (const s of [...live]) s.abort();
-    for (const message of dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : ["stopped"]) {
+    const said = dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : filled.size ? [...filled].map((d) => `stopped, with the run's files in ${d}`) : ["stopped"];
+    for (const message of said) {
       if (json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
       say(2, `voiceoverfit: ${require("./report").terminal(message)}\n`);
     }
@@ -595,6 +599,12 @@ function stage(plan) {
   fs.mkdirSync(work);
   const temp = path.join(work, ".work");
   fs.mkdirSync(temp);
+  // The files are in: a stop from here on leaves them.
+  const filledIn = () => {
+    live.delete(state);
+    claimed.delete(String(plan.dir));
+    filled.add(String(plan.dir));
+  };
   const state = {
     dir: target,
     // The folder as it was given, which a stop names.
@@ -614,7 +624,7 @@ function stage(plan) {
       if (!fs.existsSync(target)) {
         if (!fs.existsSync(temp)) {
           rename(work, target);
-          live.delete(state);
+          filledIn();
           return { removed: [], ...also };
         }
         fs.mkdirSync(target);
@@ -723,7 +733,7 @@ function stage(plan) {
       // leaves the folder behind, for the next run here to sweep, rather
       // than fail a run that has done its work.
       remove(work);
-      live.delete(state);
+      filledIn();
       return replacedBy({ removed, ...also }, replaces);
     },
     abort() {

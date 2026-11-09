@@ -1107,6 +1107,29 @@ test("the work folder of a run killed outright is removed by a later run, once i
   assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
 });
 
+test("a signal once a run's files are in its folder says they are there, not that the folder is as it was", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("late-signal.wav", { seconds: 4, spans: [[0.3, 1.8], [2.4, 3.6]], noise: 0.002 });
+  const lib = path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib");
+  for (const json of [false, true]) {
+    const out = path.join(dir, `late-signal-${json ? "json" : "text"}`);
+    // The check ends well, then a SIGTERM comes before the process exits.
+    const script = `
+      const out = require(${JSON.stringify(path.join(lib, "out"))});
+      const { checkVoice } = require(${JSON.stringify(path.join(lib, "voice-check"))});
+      out.hook({ json: ${json} });
+      checkVoice(${JSON.stringify(voice)}, { out: ${JSON.stringify(out)} }).then(() => {
+        process.kill(process.pid, "SIGTERM");
+        setTimeout(() => {}, 2000);
+      });`;
+    const r = spawnSync(process.execPath, ["-e", script], { cwd: dir, encoding: "utf8", timeout: 60000 });
+    assert.equal(r.status, 143, r.stderr);
+    assert.equal(r.stderr, `voiceoverfit: stopped, with the run's files in ${out}\n`);
+    assert.equal(r.stdout, json ? `${JSON.stringify({ ok: false, error: `stopped, with the run's files in ${out}` })}\n` : "");
+    assert.deepEqual(fs.readdirSync(out).sort(), ["CHECK.md", "check.json", "wave.png"]);
+  }
+});
+
 test("a run stopped while it reads, before its work folder is made, stops its ffmpeg too", async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
