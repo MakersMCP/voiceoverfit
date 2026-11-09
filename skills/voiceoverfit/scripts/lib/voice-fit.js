@@ -346,6 +346,9 @@ async function fitVoice(inputs, options) {
       if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) holds no speech`);
       const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
+      // The room the line was cut with, which it is measured against when
+      // it is placed and its own room shows no speech (see place).
+      lines[i].room = m.sp.room;
       lines[i].source = { file: path.basename(files[0]), from: r3(from + Math.max(0, m.from - HEAD)), to: r3(from + Math.min(m.to + TAIL, audio.length / RATE)), at: from + Math.max(0, m.from - HEAD) };
     });
     splitAt = parts.slice(1).map((p, i) => (parts[i].to + p.from) / 2);
@@ -368,11 +371,14 @@ async function fitVoice(inputs, options) {
         for (let k = 0; k < trimmed.audio.length; k++) e += trimmed.audio[k] * trimmed.audio[k];
         heard = 10 * Math.log10(e / Math.max(1, trimmed.audio.length) + 1e-30) + 3;
       }
+      let gain = 0;
       if (Number.isFinite(heard) && heard > -90) {
-        const g = 10 ** ((-23 - heard) / 20);
+        gain = -23 - heard;
+        const g = 10 ** (gain / 20);
         for (let k = 0; k < trimmed.audio.length; k++) trimmed.audio[k] *= g;
       }
       lines[i].audio = trimmed.audio;
+      lines[i].room = m.sp.room + gain;
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
       // The file's loudness as given goes in the report; the cleaned one only
       // sets the gain that evens the lines out.

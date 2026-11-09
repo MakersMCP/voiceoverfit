@@ -592,6 +592,35 @@ test("a hum is lines that hold through the pauses on one fundamental within 1 % 
   }
 });
 
+test("a line too long for its room, whose pauses once cut leave too little of its room to tell its speech by, is measured against the room it had and placed, and one that never shows speech is named", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  const RATE = 48000;
+  const rnd = synth.random(9);
+  const noise = (seconds, level) => Float32Array.from({ length: Math.round(seconds * RATE) }, () => level * (rnd() * 2 - 1));
+  const join = (parts) => {
+    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+  // Six stretches of 4 s of a dense, loud sound with 0.6 s 20 dB under it
+  // between them: a twelfth of the line is quiet, and once those pauses are
+  // cut to 0.15 s, under a twentieth.
+  const parts = [noise(0.08, 0.02)];
+  for (let k = 0; k < 6; k++) parts.push(noise(4, 0.2), noise(k < 5 ? 0.6 : 0.15, 0.02));
+  const dense = join(parts);
+  const placed = await place([{ n: 1, time: 0, audio: dense }, { n: 2, time: 10, audio: join([noise(0.08, 0.02), noise(2, 0.2), noise(0.15, 0.02)]) }], { end: 20 });
+  assert.equal(placed[0].fit, "over");
+  assert.ok(placed[0].tightened > 2, JSON.stringify({ tightened: placed[0].tightened, speed: placed[0].speed }));
+  assert.ok(placed[0].end - placed[0].start > 20 && placed[0].end - placed[0].start < 24, `${placed[0].start} to ${placed[0].end}`);
+  // A line that is all one sound has no speech to place.
+  await assert.rejects(place([{ n: 3, time: 0, audio: noise(3, 0.2) }], { end: 10 }), /^Error: Line 3 holds no speech that stands out from its own sound/);
+});
+
 test("a words file of 150,000 words, as a recording of some 14 hours gives, is read, and so many pauses and quiet stretches are taken, where a list spread into one call stops at some 125,000", () => {
   const { readWords } = require(path.join(lib, "words"));
   const { tighten } = require(path.join(lib, "edit"));

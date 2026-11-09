@@ -29,12 +29,19 @@ function levelsOf(x) {
   return out;
 }
 
-// A line's sound with its edges: where its speech starts and ends inside it.
-function measure(audio) {
-  const sp = speech(levelsOf(audio));
+// A line's sound with its edges: where its speech starts and ends inside it,
+// against its own room tone, or `room` (dB) when given: the room a line had
+// before its pauses were cut, which a dense line, its pauses gone, no
+// longer shows.
+function measure(audio, { room = null } = {}) {
+  const sp = speech(levelsOf(audio), { room });
   if (!sp.spans.length) return null;
   return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp };
 }
+
+// A line's edges once it plays `speed` times as fast: as measured, else as
+// they were before, moved by the speed.
+const sped = (m, speed) => ({ ...m, from: m.from / speed, to: m.to / speed, pauses: m.pauses.map((p) => ({ from: p.from / speed, to: p.to / speed })) });
 
 // Cut down to the speech with HEAD and TAIL around it, and faded at both
 // ends so no edge clicks. With `copy` off the line is a view of `audio`,
@@ -52,32 +59,42 @@ function trim(audio, span, { copy = true } = {}) {
   return { audio: out, head: span.from - a / RATE };
 }
 
-async function fitLine(line, available) {
+// `m` is the line as measured (see measure), which a line too long for
+// `available` seconds is measured again after each change against: its
+// room stays the room it had, its pauses cut or not.
+async function fitLine(line, available, m = measure(line.audio)) {
   let audio = line.audio;
-  let m = measure(audio);
+  const first = m;
+  const room = first.sp.room;
   let length = m.to - m.from;
   // The cuts made in the line's own time, which with the speed tell where
   // a moment of it lands once it is fitted.
   const result = { tightened: 0, speed: 1, cuts: [] };
   if (length <= available) return { ...result, audio, m, length };
-  // Pauses inside the line, down to 0.15 s each.
+  // Pauses inside the line, down to 0.15 s each. A line that shows no
+  // speech against its room once they are cut keeps them.
   const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
   if (t.removed > 0.005) {
-    audio = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
-    m = measure(audio);
-    result.tightened = t.removed;
-    result.cuts = t.cuts;
-    length = m.to - m.from;
+    const cut = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
+    const after = measure(cut, { room });
+    if (after) {
+      audio = cut;
+      m = after;
+      result.tightened = t.removed;
+      result.cuts = t.cuts;
+      length = m.to - m.from;
+    }
   }
   if (length <= available + 0.005) return { ...result, audio, m, length };
   // Faster, measured again after, since atempo's length is near but not
   // exact; a second try makes up what the first missed.
   const tightened = audio;
+  const before = m;
   let factor = 1;
   for (let round = 0; round < 3 && length > available + 0.005 && factor < line.maxSpeed - 0.0005; round++) {
     factor = Math.min(line.maxSpeed, factor * (length / available) * (round ? 1.002 : 1));
     audio = await (await tempo(new Raw({ data: tightened }), factor)).all();
-    m = measure(audio) || m;
+    m = measure(audio, { room }) || sped(before, factor);
     result.speed = factor;
     length = m.to - m.from;
   }
@@ -106,7 +123,14 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const slotEnd = next === null ? Infinity : last ? next - 0.2 : next - gap;
     const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - 0.1;
     const spaces = SPACE * (group.length - 1);
-    const measured = group.map((l) => measure(l.audio));
+    // Each line against its own room, else the room it was cut with
+    // (`room`, see voice-fit), which a line whose pauses are short may not
+    // show alone.
+    const measured = group.map((l) => {
+      const m = measure(l.audio) || (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null);
+      if (!m) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
+      return m;
+    });
     const lengths = measured.map((m) => m.to - m.from);
     const total = lengths.reduce((a, b) => a + b, 0);
     const earliest = Math.max(cue + lead, prevEnd + SPACE);
@@ -128,7 +152,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
       // without a line before running over into it.
       const fromCue = relaxed && group.length > 1 ? Math.max(0.05, ((hardEnd - cue - spaces) * lengths[j]) / total) : null;
       let fitted = { tightened: 0, speed: 1, cuts: [], audio: line.audio, m: measured[j], length: lengths[j] };
-      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, share);
+      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, share, measured[j]);
       const start = at;
       const finish = start + fitted.length;
       const last = j === group.length - 1;
