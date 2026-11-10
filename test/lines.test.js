@@ -416,4 +416,49 @@ test("a take whose pauses leave no speech between them for every line says so, i
   const r = run([write("blips.wav", x), "--cues", "0,1,2,3,4,5,6,7", "--length", "12", "--out", path.join(dir, "fit-blips")]);
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /pauses for 8 lines, too few with speech between them to split it\. Give one file per line/);
+  // With no script, word times go with the script's words, which --words is refused without.
+  assert.match(r.stderr, /a take with a clear pause between lines, or the script with --script, and with it the word times with --words\n/);
+  const script = path.join(dir, "blips.md");
+  fs.writeFileSync(script, `${["One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven.", "Eight."].join("\n")}\n`);
+  const s = run([path.join(dir, "blips.wav"), "--cues", "0,1,2,3,4,5,6,7", "--length", "12", "--script", script, "--out", path.join(dir, "fit-blips-script")]);
+  assert.equal(s.status, 1, s.stdout);
+  assert.match(s.stderr, /a take with a clear pause between lines, or word times with --words\n/);
+});
+
+test("a take over a loud steady sound split by its script and word times lays each line as long as its words at the least, whole with a note where its words do not stand out from that sound, never a stray syllable of it (H12, the blocker)", () => {
+  const spans = [[0.3, 7.6], [8.3, 15.6], [16.3, 23.6], [24.3, 31.6]];
+  const x = synth.voice(32.5, spans, { seed: 61 });
+  synth.addPink(x, { level: 0.05, seed: 62 });
+  const file = write("words-over-pink.wav", x);
+  // Fourteen words to a line, evenly over its speech, as a speech-to-text model would time them.
+  const said = "the board shows every card one place and how work moves along this week".split(" ");
+  const words = [];
+  const script = spans.map(([a, b], line) => {
+    const t = [];
+    for (let k = 0; k < 14; k++) {
+      const from = a + (k / 14) * (b - a);
+      const text = said[(line * 14 + k) % said.length];
+      t.push(text);
+      words.push({ word: text, start: Number(from.toFixed(3)), end: Number((from + ((b - a) / 14) * 0.8).toFixed(3)) });
+    }
+    return `${t.join(" ")}.`;
+  });
+  fs.writeFileSync(path.join(dir, "words-over-pink.md"), `${script.join("\n")}\n`);
+  fs.writeFileSync(path.join(dir, "words-over-pink.json"), JSON.stringify({ words }));
+  const f = fit([file], "fit-words-over-pink", "--cues", "0,8,16,24", "--length", "33", "--script", path.join(dir, "words-over-pink.md"), "--words", path.join(dir, "words-over-pink.json"), "--skip", "denoise");
+  f.lines.forEach((l, i) => {
+    const words = spans[i][1] - spans[i][0];
+    assert.ok(l.end - l.start >= 0.8 * words, `line ${l.n}: ${l.start} to ${l.end} for ${words} s of words`);
+  });
+  // Lines whose words do not stand out are laid whole and named.
+  const whole = f.notes.filter((n) => /^Line \d \([^)]*\) shows no speech that stands out from the sound under it/.test(n));
+  assert.ok(whole.length >= 1, f.notes.join("\n"));
+});
+
+test("a split by pauses that gave one line most of the take and another far under an even share says so once the lines are measured, though every part is a second long or more (rule 15, H4 on ffmpeg 4.4)", () => {
+  const spans = [[0.3, 1.6], [2.3, 3.6], [4.3, 35.0], [35.7, 37.0], [37.7, 39.0], [39.7, 41.0]];
+  const x = synth.voice(41.5, spans, { seed: 63 });
+  synth.addNoise(x, { level: 0.002, seed: 64 });
+  const f = fit([write("one-long-line.wav", x)], "fit-one-long-line", "--cues", "0,5,10,15,20,25", "--length", "60");
+  assert.ok(f.notes.some((n) => /^Line 3 took \d+ % of the take, and line \d holds only \d+(\.\d)? s of it: the pauses the split went by may not be where the lines end/.test(n)), f.notes.join("\n"));
 });

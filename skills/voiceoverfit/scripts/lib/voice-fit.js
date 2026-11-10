@@ -65,16 +65,31 @@ function voiceFiles(inputs) {
 // A level (dB) at a gain: digital silence stays that at any loudness.
 const atGain = (level, gain) => (level <= -100 ? level : level + gain);
 
-// The note on a split where one line took most of the take and another is
-// under a second: it may have gone by pauses that are not where the lines
-// end, as over a loud steady sound the noise reduction left. Null otherwise.
-function splitOff(parts, duration, hasText) {
-  const lengths = parts.map((part) => part.to - part.from);
-  const most = lengths.indexOf(lengths.reduce((m, l) => Math.max(m, l), 0));
-  const brief = lengths.findIndex((l) => l < 1);
-  if (lengths.length < 3 || lengths[most] < 0.5 * duration || brief < 0) return null;
-  return `Line ${most + 1} took ${Math.round((lengths[most] / duration) * 100)} % of the take, and line ${brief + 1} is under a second: the pauses the split went by may not be where the lines end, as over a loud, steady sound left under the voice. Listen to where the lines start in wave.png, and give ${hasText ? "the word times with --words" : "the script with --script, and with it the word times with --words if the split is still off"}.`;
+// The note on a split by pauses where, once the lines are measured, one
+// took most of the take and the shortest of the others holds under a second
+// of it, or under a fifth of an even share: it may have gone by pauses that are not where the
+// lines end, as over a loud steady sound. `lengths` are how long each
+// line's words last as measured (a line laid whole, all of it), in seconds.
+// Null otherwise.
+function splitOff(lengths, duration, hasText) {
+  if (lengths.length < 3) return null;
+  const most = lengths.reduce((m, l, i) => (l > lengths[m] ? i : m), 0);
+  const share = duration / lengths.length;
+  const brief = lengths.reduce((m, l, i) => (i !== most && (m < 0 || l < lengths[m]) ? i : m), -1);
+  if (lengths[most] < 0.5 * duration || brief < 0 || !(lengths[brief] < 1 || lengths[brief] < share / 5)) return null;
+  const short = lengths[brief] < 1 ? "is under a second" : `holds only ${r1(lengths[brief])} s of it`;
+  return `Line ${most + 1} took ${Math.round((lengths[most] / duration) * 100)} % of the take, and line ${brief + 1} ${short}: the pauses the split went by may not be where the lines end, as over a loud, steady sound left under the voice. Listen to where the lines start in wave.png, and give ${hasText ? "the word times with --words" : "the script with --script, and with it the word times with --words if the split is still off"}.`;
 }
+
+// How the take is to be split again, in words, with a script or without:
+// word times go with the script's words.
+const byTheWords = (hasText) => (hasText ? "word times with --words" : "the script with --script, and with it the word times with --words");
+
+// A reading of a line's words that covers under half of the stretch it was
+// cut for (`spoken`, seconds) is none: over a loud steady sound a stray
+// syllable or two stand out from the rest of a line, and laid as the line
+// they would leave its words out.
+const fair = (m, spoken) => Boolean(m) && m.to - m.from >= 0.5 * spoken;
 
 // A take read (see analyse), refused when it holds no voice or is too long.
 async function readTake(file, { log, info = null }) {
@@ -398,7 +413,11 @@ async function fitVoice(inputs, options) {
     }
     let parts = null;
     if (lines.length === 1) {
-      const m = measure(take.audio) || measure(take.audio, { room: speech(take.levels, { absent: take.a.absent, silent: take.a.silence }).room }) || whole(take.audio, take.a.speech.room);
+      // Where the take speaks as it was read (see analyse), which a reading
+      // of the cleaned take has to cover half of to be its words.
+      const read = take.a.speech.spans;
+      const said = { from: read[0].from, to: read[read.length - 1].to };
+      const m = [measure(take.audio), measure(take.audio, { room: speech(take.levels, { absent: take.a.absent, silent: take.a.silence }).room })].find((x) => fair(x, said.to - said.from)) || said;
       parts = [{ from: m.from, to: m.to }];
       splitBy = "one line";
     } else if (options.words) {
@@ -418,12 +437,10 @@ async function fitVoice(inputs, options) {
       if (!s) {
         const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence });
         const heard = found ? found.pauses.length : 0;
-        throw new Error(`The take has ${heard} pauses for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or word times with --words`);
+        throw new Error(`The take has ${heard} pauses for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
       parts = s.parts;
       splitBy = hasText ? "pauses and the script" : "pauses";
-      const offNote = splitOff(s.parts, take.a.duration, hasText);
-      if (offNote) splitNotes.push(offNote);
       // A cut at a short pause while a longer one is left inside a line
       // that is one sentence: the split may be off there.
       const weakest = s.cuts.reduce((m, p) => Math.min(m, p.to - p.from), Infinity);
@@ -432,8 +449,8 @@ async function fitVoice(inputs, options) {
         const k = s.parts.findIndex((part) => p.from >= part.from && p.to <= part.to);
         return k >= 0 && !(hasText && /[.!?;:,\u3001\u3002\uff0c\uff01\uff1f]\s*\S/u.test(texts[k].trim()));
       });
-      if (weakest < 0.1) splitNotes.push(`A line starts at a gap of only ${r2(weakest)} s in the take, between two words rather than at a pause: listen to where the lines start in wave.png, or give word times with --words.`);
-      else if (suspect) splitNotes.push(`One line ends at a pause of ${r2(weakest)} s while a pause of ${r2(suspect.to - suspect.from)} s (at ${r2(suspect.from)} s in the take) stays inside a line: listen to where the lines start in wave.png, and give word times with --words if one is off.`);
+      if (weakest < 0.1) splitNotes.push(`A line starts at a gap of only ${r2(weakest)} s in the take, between two words rather than at a pause: listen to where the lines start in wave.png, or give ${byTheWords(hasText)}.`);
+      else if (suspect) splitNotes.push(`One line ends at a pause of ${r2(weakest)} s while a pause of ${r2(suspect.to - suspect.from)} s (at ${r2(suspect.from)} s in the take) stays inside a line: listen to where the lines start in wave.png, and give ${byTheWords(hasText)} if one is off.`);
     }
     // The room of the cleaned take, for a line that shows none of its own.
     let cleanedRoom = null;
@@ -451,10 +468,14 @@ async function fitVoice(inputs, options) {
       const audio = take.audio.subarray(Math.round(from * RATE), Math.round(to * RATE));
       // Against its own quietest moments, else the take's: a line cut from a
       // loud steady sound may hold nothing that stands out from the rest of
-      // itself. With none either way it is kept whole, where its words are
-      // not being known, unless it is a sliver, which holds no words.
-      const m = measure(audio) || measure(audio, { room: takeRoom() }) || (to - from >= 0.2 ? whole(audio, takeRoom()) : null);
-      if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) is too short to hold speech: the split left it none. Give the script with --script, the word times with --words along with it, or one file per line`);
+      // itself, or a stray syllable or two (see fair). With no fair reading
+      // either way it is kept whole, where its words are not being known,
+      // unless it is a sliver, which holds no words.
+      const spoken = p.to - p.from;
+      const own = measure(audio);
+      const against = fair(own, spoken) ? null : measure(audio, { room: takeRoom() });
+      const m = fair(own, spoken) ? own : fair(against, spoken) ? against : spoken >= 0.2 && to - from >= 0.2 ? whole(audio, takeRoom()) : null;
+      if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) is too short to hold speech: the split left it none. ${options.words ? "Give one file per line" : hasText ? "Give the word times with --words, or one file per line" : "Give the script with --script, the word times with --words along with it, or one file per line"}`);
       if (m.whole) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line.`);
@@ -465,8 +486,15 @@ async function fitVoice(inputs, options) {
       // it is placed (see place).
       lines[i].room = m.sp.room;
       lines[i].source = { file: path.basename(files[0]), from: r3(from + Math.max(0, m.from - HEAD)), to: r3(from + Math.min(m.to + TAIL, audio.length / RATE)), at: from + Math.max(0, m.from - HEAD) };
+      lines[i].laid = m.to - m.from;
     });
     splitAt = parts.slice(1).map((p, i) => (parts[i].to + p.from) / 2);
+    // Whether the pauses the take was split by may be the wrong ones, told
+    // by the lines as measured, which a line cut at the wrong place shows.
+    if (splitBy === "pauses" || splitBy === "pauses and the script") {
+      const offNote = splitOff(lines.map((l) => l.laid), take.a.duration, hasText);
+      if (offNote) splitNotes.push(offNote);
+    }
   } else {
     // One file per line, each cleaned and brought to the same loudness, so
     // takes made apart sound as one. Every file is read before any is

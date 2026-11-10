@@ -64,6 +64,12 @@ const whole = (audio, room) => ({ from: 0, to: audio.length / RATE, pauses: [], 
 // they were before, moved by the speed.
 const sped = (m, speed) => ({ ...m, from: m.from / speed, to: m.to / speed, pauses: m.pauses.map((p) => ({ from: p.from / speed, to: p.to / speed })) });
 
+// Whether a reading of a line covers half of how long its words were known
+// to last (`length`, seconds) or more: over a loud steady sound, a reading
+// that finds a stray syllable or two and nothing else is no reading of its
+// words (see voice-fit).
+const fair = (m, length) => Boolean(m) && m.to - m.from >= 0.5 * length;
+
 // Cut down to the speech with HEAD and TAIL around it, and faded at both
 // ends so no edge clicks. With `copy` off the line is a view of `audio`,
 // faded in place: the lines of one take do not overlap, so the take is
@@ -98,7 +104,7 @@ async function fitLine(line, available, m = measure(line.audio)) {
   if (t.removed > 0.005) {
     const cut = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
     const after = measure(cut, { room });
-    if (after) {
+    if (fair(after, length - t.removed)) {
       audio = cut;
       m = after;
       result.tightened = t.removed;
@@ -115,7 +121,10 @@ async function fitLine(line, available, m = measure(line.audio)) {
   for (let round = 0; round < 3 && length > available + 0.005 && factor < line.maxSpeed - 0.0005; round++) {
     factor = Math.min(line.maxSpeed, factor * (length / available) * (round ? 1.002 : 1));
     audio = await (await tempo(new Raw({ data: tightened }), factor)).all();
-    m = measure(audio, { room }) || sped(before, factor);
+    // A line laid whole has no words of its own to measure: it is as long
+    // as all of it, at the speed it plays.
+    const again = line.whole ? null : measure(audio, { room });
+    m = fair(again, (before.to - before.from) / factor) ? again : sped(before, factor);
     result.speed = factor;
     length = m.to - m.from;
   }
@@ -146,11 +155,18 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const spaces = SPACE * (group.length - 1);
     // Each line against the room it was cut with (`room`, see voice-fit),
     // never against the trimmed line's own quietest moments, which in a
-    // dense line are its soft words; else against its own room.
+    // dense line are its soft words; else against its own room. A line laid
+    // whole is all of it, and so is one whose reading here finds a stray
+    // syllable or two of what voice-fit measured, as over a loud steady
+    // sound (see fair); one with none at all is named.
     const measured = group.map((l) => {
-      const m = (Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null) || measure(l.audio) || (l.whole ? whole(l.audio, l.room) : null);
-      if (!m) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
-      return m;
+      if (l.whole) return whole(l.audio, l.room);
+      const kept = l.audio.length / RATE - HEAD - TAIL;
+      const readings = [Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null, measure(l.audio)];
+      const m = readings.find((x) => fair(x, kept));
+      if (m) return m;
+      if (!readings.some(Boolean)) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
+      return whole(l.audio, l.room);
     });
     const lengths = measured.map((m) => m.to - m.from);
     const total = lengths.reduce((a, b) => a + b, 0);

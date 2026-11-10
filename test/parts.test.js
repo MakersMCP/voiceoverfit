@@ -1932,13 +1932,32 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null })), /changes level/);
 });
 
-test("the note on a split that went by the wrong pauses names the script first where there is none, since word times go with one (rule 13, the limit on ffmpeg 4.4)", () => {
+test("the note on a split that went by the wrong pauses names the script first where there is none, since word times go with one, and is told by the lines as measured, a line under a second or a fifth of an even share beside one over half the take (rule 13, rule 15, the limit on ffmpeg 4.4)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
-  const parts = [{ from: 0, to: 0.5 }, { from: 1, to: 91 }, { from: 92, to: 95 }];
-  assert.match(splitOff(parts, 100, false), /give the script with --script, and with it the word times with --words if the split is still off\.$/);
-  assert.match(splitOff(parts, 100, true), /give the word times with --words\.$/);
-  assert.equal(splitOff([{ from: 0, to: 40 }, { from: 41, to: 80 }, { from: 81, to: 100 }], 100, false), null);
-  assert.equal(splitOff([{ from: 0, to: 0.5 }, { from: 1, to: 99 }], 100, false), null);
+  const lengths = [0.5, 90, 3];
+  assert.match(splitOff(lengths, 100, false), /^Line 2 took 90 % of the take, and line 1 is under a second: .*give the script with --script, and with it the word times with --words if the split is still off\.$/);
+  assert.match(splitOff(lengths, 100, true), /give the word times with --words\.$/);
+  assert.equal(splitOff([40, 39, 19], 100, false), null);
+  assert.equal(splitOff([0.5, 98], 100, false), null);
+  // H4 on 4.4.2: no line under a second, eight lines over 245 s, one of them most of it.
+  assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245, false), /^Line 7 took 84 % of the take, and line 3 holds only 1\.3 s of it/);
+  assert.equal(splitOff([20, 25, 30, 130, 40], 245, false), null);
+});
+
+test("a line laid whole is placed whole, faster as a whole when it is too long for its room, and a reading after a change that finds a stray part of a line is no reading of it (rule 15)", async () => {
+  const { place, measure, levelsOf } = require(path.join(lib, "place"));
+  const { speech } = require(path.join(lib, "scan"));
+  const synth = require("./synth");
+  // A line over a loud, steady sound, with the room it was cut with: what
+  // stands out of it against that room is a syllable or two.
+  const x = synth.voice(8, [[0.3, 7.7]], { seed: 65 });
+  synth.addPink(x, { level: 0.05, seed: 66 });
+  const room = speech(levelsOf(x)).room;
+  const m = measure(x, { room });
+  assert.ok(m && m.to - m.from < 0.5 * 7.4, JSON.stringify(m && { from: m.from, to: m.to }));
+  const [p] = await place([{ n: 1, time: 0, audio: x, whole: true, room }], { lead: 0.2, gap: 0.3, maxSpeed: 1.1, end: 6 });
+  assert.ok(Math.abs(p.end - p.start - 8 / p.speed) < 0.05, `${p.start} to ${p.end} at ${p.speed}`);
+  assert.equal(p.fit, "over");
 });
 
 test("what a fit says of its noise reduction over line files reaches check's fix, and a fit's mark of a take read as digital silence keeps it (rule 16, I4)", () => {
