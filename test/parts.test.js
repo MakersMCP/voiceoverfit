@@ -1857,6 +1857,22 @@ test("a sound sits under the words only where it holds there: two stretches near
   assert.equal(typeof analyse, "function");
 });
 
+test("a quietest 5 % within 12 dB of the voice is the voice's own soft syllables, never a sound under the words, however it holds (rule 5, E13 on ffmpeg 4.4)", () => {
+  const { underWordsAt } = require(path.join(lib, "clean"));
+  const { speech } = require(path.join(lib, "scan"));
+  const flat = (n, v) => new Array(n).fill(v);
+  const words = (n) => Array.from({ length: n }, (_, i) => -14 + 4 * Math.sin(i / 2.3));
+  // A fifth of a second of the room at -60 dBFS, then words with two
+  // stretches of 0.3 s that hold at `soft` between them.
+  const take = (soft) => Float32Array.from([...flat(20, -60), ...words(300), ...flat(30, soft), ...words(300), ...flat(30, soft), ...words(300)]);
+  for (const [soft, said] of [[-21, false], [-40, true]]) {
+    const levels = take(soft);
+    const sp = speech(levels);
+    const got = underWordsAt(levels, sp, { known: true, level: -60 }, {});
+    assert.equal(Boolean(got), said, `${soft}: ${JSON.stringify(got)}, room ${sp.room}, voice ${sp.voice}`);
+  }
+});
+
 test("a pause held on its 50 ms levels is what a noise is learned from when no stretch sits near one level on its 10 ms ones; speech never is (rule 6, A17)", () => {
   const { settings, heldPauses } = require(path.join(lib, "clean"));
   const { speech } = require(path.join(lib, "scan"));

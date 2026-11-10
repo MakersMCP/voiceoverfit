@@ -146,8 +146,8 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   const roomKnown = read.known && !hummed;
   // A room read far under the take's quietest 5 %, in a rest or a pause its
   // words do not share: what sits at that 5 % is a sound under the words,
-  // music say, that the room does not hold (see SOUND_UNDER_WORDS).
-  const underWords = !silent && !lines && read.known && read.level > -100 && sp.room - read.level >= FAR_UNDER && holdsAt(map.levels, sp.room, { absent: s.absent, silent: silence }) ? { level: r1(sp.room) } : null;
+  // music say, that the room does not hold (see underWordsAt).
+  const underWords = !silent && !lines ? underWordsAt(map.levels, sp, read, { absent: s.absent, silent: silence }) : null;
   // A room whose 10 ms levels swing more than 4 dB about it, as a room heavy
   // in low sound just above 80 Hz has them, holds no stretch of 0.3 s near
   // one level on those. Its pauses, held on their 50 ms levels (see
@@ -265,6 +265,14 @@ function heldPauses(levels, sp, marks) {
 // % is its soft syllables, which come and go and hold no such stretch.
 const FAR_UNDER = 20;
 const holdsAt = (levels, level, marks) => ownQuiet(levels, level + 8, marks).filter((r) => Math.abs(r.level - level) <= 6).length >= 2;
+
+// A sound under the words of a take (`sp`, see speech) whose room was read
+// in its quiet stretches (`read`, see takeRoom): its quietest 5 %, 20 dB or
+// more over that room, where it holds (see holdsAt) and sits 12 dB or more
+// under the voice, as music under a voice does. Within 12 dB of the voice
+// it is the voice's own soft syllables, as a dense take's, whose clean may
+// leave two of them holding near one level. Returns { level } or null.
+const underWordsAt = (levels, sp, read, marks) => (read.known && read.level > -100 && sp.room - read.level >= FAR_UNDER && sp.voice - sp.room >= PAUSE_UNDER_VOICE && holdsAt(levels, sp.room, marks) ? { level: r1(sp.room) } : null);
 
 const r1 = (x) => Math.round(x * 10) / 10;
 // How many seconds of `spans` ([{ from, to }]) the hum search reads under
@@ -893,4 +901,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
+module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
