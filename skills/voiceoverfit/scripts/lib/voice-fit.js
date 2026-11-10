@@ -149,7 +149,7 @@ async function humAcross(reads) {
   const h = humPieces(pieces, { fromPauses: false });
   // A voice held at one pitch has lines of its own there (see heldPitch).
   const voice = Math.max(...short.map((a) => a.speech.voice));
-  return { hum: h.found && !heldPitch(h, voice) ? h : null, short, together: true, looked: true };
+  return { hum: h.found && !heldPitch(h, voice) ? { ...h, words: true } : null, short, together: true, looked: true };
 }
 
 // Everything a fit can tell before any sound is read: the voice files and
@@ -511,8 +511,8 @@ async function fitVoice(inputs, options) {
     // its lines before the noise reduction is set from it.
     if (across && across.hum) {
       for (const a of across.short) {
-        const { base, hz, harmonics, level, seconds } = across.hum;
-        a.hum = { found: true, base, hz, harmonics, level, seconds, fromPauses: false, noise: null };
+        const { base, hz, harmonics, level, seconds, words } = across.hum;
+        a.hum = { found: true, base, hz, harmonics, level, seconds, fromPauses: false, noise: null, ...(words ? { words } : {}) };
         const under = a.runs.length ? await roomUnderHum(a.file, a.runs, a.hum, { map: a.map, timeline: a.timeline }) : null;
         if (under !== null) {
           a.noise = Math.max(-120, Math.min(a.noise, under));

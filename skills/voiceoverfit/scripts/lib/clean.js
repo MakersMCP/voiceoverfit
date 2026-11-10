@@ -85,14 +85,18 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // lines, held at one pitch near a multiple of 50 or 60 Hz (see heldPitch).
   const humHeard = (x) => (x && x.found && !x.fromPauses && heldPitch(x, sp.voice) ? { found: false, noise: x.noise, fromPauses: false, seconds: x.seconds } : x);
   let h = silent ? { found: false, noise: null, fromPauses: false, seconds: 0 } : humHeard(await hum(file, map, digitalRoom ? [] : runs, s.duration, { timeline, under: lines ? lines.words : sp.spans }));
+  // Heard under the speech, where the voice hides all but its strongest
+  // lines (`words`, see settings).
+  if (h.found && !h.fromPauses) h = { ...h, words: true };
   // Where those found none, a hum that comes on part way, heard in the
   // pauses that sit over the room wherever they lie (see humOverRoom), or
   // one under the words alone (see humInBlocks). A fit's lines have had
   // the take's hum notched out of all of them, or left in, and only their
   // words are read for it, unless the fit already said what became of it.
   if (!silent && !h.found && !(fit && fit.hum)) {
-    const more = (!bed && !lines ? await humOverRoom(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration }) : null) || humHeard(await humInBlocks(file, map, lines ? lines.words : sp.spans, { timeline }));
-    if (more && more.found !== false) h = { ...h, found: true, base: more.base, hz: more.hz, harmonics: more.harmonics, level: more.level, ...(more.part ? { part: more.part } : {}), seconds: h.seconds || more.seconds };
+    const over = !bed && !lines ? await humOverRoom(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration }) : null;
+    const more = over || humHeard(await humInBlocks(file, map, lines ? lines.words : sp.spans, { timeline }));
+    if (more && more.found !== false) h = { ...h, found: true, base: more.base, hz: more.hz, harmonics: more.harmonics, level: more.level, ...(more.part ? { part: more.part } : {}), ...(over ? {} : { words: true }), seconds: h.seconds || more.seconds };
   }
   // A hum found at once may have come on part way too: where in the take's
   // quiet stretches it is heard, when the first or the last of them does
@@ -322,11 +326,17 @@ function settings(a, { skip = [] } = {}) {
   if (a.hum.found) {
     if (off.has("hum")) st.skipped.push("hum");
     else {
-      st.notches = a.hum.harmonics.map((h) => Math.round(h.k * a.hum.hz * 100) / 100).filter((hz) => hz <= 1000);
+      // On each line it was heard on, and for a hum heard under the speech
+      // on its first three as well: the voice hides all but its strongest
+      // lines there, and a notch where no line is takes next to nothing.
+      const ks = [...new Set([...a.hum.harmonics.map((h) => h.k), ...(a.hum.words ? [1, 2, 3] : [])])].sort((x, y) => x - y);
+      st.notches = ks.map((k) => Math.round(k * a.hum.hz * 100) / 100);
       // In whole hertz in the words; the notches sit on the hum's own lines.
       // One notch on the hum's own frequency needs no more said of it.
       const hz = (x) => Math.round(x);
-      const lines = st.notches.length === 1 ? (hz(st.notches[0]) === a.hum.base ? "" : ` (one line, at ${hz(st.notches[0])} Hz)`) : ` (${st.notches.length} lines from ${hz(st.notches[0])} to ${hz(st.notches[st.notches.length - 1])} Hz)`;
+      const heard = a.hum.harmonics.map((h) => hz(h.k * a.hum.hz));
+      const only = st.notches.length > heard.length ? `, of which under the speech only ${heard.length === 1 ? `the one at ${heard[0]} Hz` : `those at ${heard.slice(0, -1).join(", ")} and ${heard[heard.length - 1]} Hz`} stood out` : "";
+      const lines = st.notches.length === 1 ? (hz(st.notches[0]) === a.hum.base ? "" : ` (one line, at ${hz(st.notches[0])} Hz)`) : ` (${st.notches.length} lines from ${hz(st.notches[0])} to ${hz(st.notches[st.notches.length - 1])} Hz${only})`;
       // One heard in a part of the take alone (see humOverRoom, humInBlocks) says where.
       const part = a.hum.part ? `, heard ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${a.hum.part.from.toFixed(2)} s to ${a.hum.part.to.toFixed(2)} s` : "";
       st.done.push(`Notched out the ${a.hum.base} Hz hum${lines}${part}.`);

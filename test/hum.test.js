@@ -563,6 +563,20 @@ test("a mains hum 12 to 15 dB under the voice of a take with no pause, under a g
   assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
 });
 
+test("a hum heard under the speech, where the voice hides one of its first three lines, is notched on all three, and clean says which stood out (rule 10, G25)", () => {
+  // A gate's silence between the words, a voice at 150 Hz over the hum's third line.
+  const spans = [[0.3, 3.1], [3.8, 6.9], [7.6, 10.2], [10.9, 14.0], [14.7, 17.5], [18.2, 21.6]];
+  const x = synth.voice(22, spans, { seed: 73, pitch: 150 });
+  synth.addNoise(x, { level: 0.0005, seed: 74 });
+  synth.addHum(x, { base: 50, level: 0.006, lines: [1, 2, 3] });
+  for (let i = 0; i < x.length; i++) if (!spans.some(([a, b]) => i >= a * 48000 && i < b * 48000)) x[i] = 0;
+  const c = clean(write("hum-third-hidden.wav", x), "clean-hum-third-hidden");
+  assert.deepEqual(c.hum.lines.map((h) => h.k), [1, 2]);
+  assert.equal(c.hum.notched.length, 3);
+  assert.ok(Math.abs(c.hum.notched[2] - 3 * c.hum.hz) < 0.05, JSON.stringify(c.hum));
+  assert.match(c.stdout, /Notched out the 50 Hz hum \(3 lines from 50 to 150 Hz, of which under the speech only those at 50 and 100 Hz stood out\)/);
+});
+
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {
   // A sawtooth at one pitch through two vowel filters, syllable after syllable.
   const robot = (seconds, pitch) => {

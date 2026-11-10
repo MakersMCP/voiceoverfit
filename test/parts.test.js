@@ -571,6 +571,17 @@ test("the hum's step gives its notches in whole hertz, and does not name a singl
   assert.equal(step(50.02, [1]), "Notched out the 50 Hz hum.");
   assert.equal(step(50.02, [2]), "Notched out the 50 Hz hum (one line, at 100 Hz).");
   assert.equal(step(50.004, [1, 2, 3, 4, 5]), "Notched out the 50 Hz hum (5 lines from 50 to 250 Hz).");
+  // Every line heard is notched, however high: a buzz's twentieth sits a
+  // hundredth of a hertz times twenty over 1000 Hz.
+  const buzz = settings({ ...a, hum: { found: true, base: 50, hz: 50.01, harmonics: Array.from({ length: 20 }, (_, i) => ({ k: i + 1 })) } });
+  assert.equal(buzz.notches.length, 20);
+  assert.equal(buzz.notches[19], 1000.2);
+  // Heard under the speech, where the voice hides all but its strongest
+  // lines: its first three are notched whether each stood out or not.
+  const under = settings({ ...a, hum: { found: true, words: true, base: 50, hz: 50.02, harmonics: [{ k: 1 }] } });
+  assert.deepEqual(under.notches, [50.02, 100.04, 150.06]);
+  assert.equal(under.done.find((x) => /hum/.test(x)), "Notched out the 50 Hz hum (3 lines from 50 to 150 Hz, of which under the speech only the one at 50 Hz stood out).");
+  assert.deepEqual(settings({ ...a, hum: { found: true, base: 50, hz: 50.02, harmonics: [{ k: 1 }] } }).notches, [50.02]);
 });
 
 test("a hum is lines that hold through the pauses on one fundamental within 1 % of 50 or 60 Hz, or that fundamental alone standing out clearly, so the tones of music near its multiples are none, and a real one is found whole also in short pauses", async () => {
