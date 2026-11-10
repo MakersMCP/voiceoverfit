@@ -1579,6 +1579,50 @@ function sibilance(high, sp) {
   return Math.round((percentile(values, 0.98) - sp.voice) * 10) / 10;
 }
 
+// The power of a line at `hz` (see tone) in each of the stretches `ranges`,
+// read from 0.05 s into it, at most 2 s of it, in one pass over the file
+// through its channel map: one ffmpeg, and no more than one stretch's
+// samples held at a time.
+async function tonesIn(file, ranges, hz, { map = null, timeline = false } = {}) {
+  const spans = ranges.map((r, k) => ({ k, a: Math.max(0, Math.round((r.from + 0.05) * RATE)), b: Math.max(0, Math.round(Math.min(r.to - 0.05, r.from + 2.05) * RATE)) })).sort((x, y) => x.a - y.a || x.b - y.b);
+  const out = new Array(ranges.length).fill(0);
+  if (!spans.length) return out;
+  // A sound held in memory (a Raw) is read where each stretch is.
+  if (typeof file !== "string") {
+    for (const s of spans) out[s.k] = tone(file.read(s.a, Math.max(0, s.b - s.a)), hz);
+    return out;
+  }
+  // Overlapping stretches (a reference among the runs) each get a buffer.
+  const open = new Map();
+  let next = 0;
+  let at = 0;
+  await decode(file, {
+    channels: 1,
+    filter: mapFilter(map),
+    timeline,
+    onChunk: (x) => {
+      const end = at + x.length;
+      while (next < spans.length && spans[next].a < end) {
+        const s = spans[next++];
+        open.set(s, { buf: new Float32Array(Math.max(0, s.b - s.a)), got: 0 });
+      }
+      for (const [s, o] of open) {
+        const from = Math.max(s.a, at);
+        const to = Math.min(s.b, end);
+        if (to > from) o.buf.set(x.subarray(from - at, to - at), from - s.a);
+        if (s.b <= end) {
+          out[s.k] = tone(o.buf, hz);
+          open.delete(s);
+        }
+      }
+      at = end;
+    },
+  });
+  // What runs past the end of the file is read as far as it goes.
+  for (const [s, o] of open) out[s.k] = tone(o.buf.subarray(0, Math.max(0, Math.min(o.buf.length, at - s.a))), hz);
+  return out;
+}
+
 // How strongly each of the quiet stretches `runs` holds a line at `hz`: the
 // first and the last of them, walking in from each end, that hold a tenth
 // of the power it has in `ref` (the stretches read loudest) or more, as
@@ -1586,15 +1630,17 @@ function sibilance(high, sp) {
 // first and the last of the stretches hold it. At most 2 s of a stretch is
 // read, so a long pause is not held whole.
 async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } = {}) {
-  const powerOf = async (r) => tone(await pieceOf(file, r.from + 0.05, Math.min(r.to - 0.05, r.from + 2.05), { map, timeline }), hz);
-  let top = 0;
-  for (const r of ref) top = Math.max(top, await powerOf(r));
-  const heard = async (r) => (await powerOf(r)) >= top / 10;
   const sorted = [...runs].sort((a, b) => a.from - b.from);
+  // Every stretch read in one pass over the file, which a long take with a
+  // hum that comes on late, its quiet stretches in the hundreds, needs: one
+  // ffmpeg for each would cost more than the scan.
+  const power = await tonesIn(file, [...ref, ...sorted], hz, { map, timeline });
+  const top = power.slice(0, ref.length).reduce((m, p) => Math.max(m, p), 0);
+  const heard = (k) => power[ref.length + k] >= top / 10;
   let a = 0;
-  while (a < sorted.length - 1 && !(await heard(sorted[a]))) a++;
+  while (a < sorted.length - 1 && !heard(a)) a++;
   let b = sorted.length - 1;
-  while (b > a && !(await heard(sorted[b]))) b--;
+  while (b > a && !heard(b)) b--;
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 

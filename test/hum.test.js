@@ -598,6 +598,27 @@ test("a hum heard under the speech, where the voice hides one of its first three
   assert.match(c.stdout, /Notched out the 50 Hz hum \(3 lines from 50 to 150 Hz, of which under the speech only those at 50 and 100 Hz stood out\)/);
 });
 
+test("where a hum found in the take's own quiet is heard is read in one pass over the take, so a hum that comes on late costs no more ffmpeg runs than one that comes on early, one for every quiet stretch before it (rule 10, R3)", () => {
+  const spans = [];
+  for (let t = 0.4; t < 59; t += 2.0) spans.push([t, t + 1.4]);
+  const calls = (from) => {
+    const x = synth.voice(60, spans, { seed: 341 });
+    synth.addNoise(x, { level: 0.0004, seed: 342 });
+    synth.humPart(x, { from, to: 60, level: 0.01, lines: [1, 2, 3] });
+    const log = path.join(dir, `ffmpeg-late-${from}.log`);
+    const r = run(["check", write(`late-hum-${from}.wav`, x), "--out", path.join(dir, `check-late-hum-${from}`)], { env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    const k = read(path.join(dir, `check-late-hum-${from}`, "check.json"));
+    assert.match(k.checks.find((c) => c.key === "hum").found, new RegExp(`^50 Hz hum with 3 lines \\(50, 100 and 150 Hz\\), at -\\d+ dBFS, in the pauses from ${from}\\.00 s to 60\\.00 s$`));
+    return fs.readFileSync(log, "utf8").trim().split("\n").length;
+  };
+  const early = calls(10);
+  const late = calls(50);
+  assert.ok(Math.abs(late - early) <= 3, `${early} ffmpeg runs for a hum from 10 s, ${late} for one from 50 s`);
+  // Not one for each of its 29 quiet stretches either: about 43 in all.
+  assert.ok(Math.max(early, late) <= 55, `${early} and ${late} ffmpeg runs`);
+});
+
 test("a hum loud enough to fill the levels above 80 Hz hides none of the speech it is looked for under: a take with no pause, and short line files looked at together, are read above 300 Hz for where the voice speaks (rule 10, rule 12, D10)", () => {
   const x = synth.voice(12, [[0.2, 11.8]], { seed: 77 });
   synth.addNoise(x, { level: 0.0005, seed: 78 });
