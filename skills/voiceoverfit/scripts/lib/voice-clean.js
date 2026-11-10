@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, settings, run, denoised, roomAfter: roomOfCleaned } = require("./clean");
+const { analyse, settings, run, denoised, roomAfter: roomOfCleaned, stillSilent } = require("./clean");
 const { speech, spansOf, quietRuns, fitRoom, hum, STEP, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -391,8 +391,9 @@ async function cleanVoice(input, options) {
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters, ...(still ? {} : { start: info.start, pictureAt: info.video.offset }) });
     }
     // The room tone after, at the level it was brought to. Digital silence
-    // stays that at any loudness.
-    const roomAfter = roomFloor === null ? null : atGain(roomFloor, level.gain);
+    // stays that at any loudness, and so does a room of digital silence that
+    // the filters rang into a little (see stillSilent).
+    const roomAfter = roomFloor === null ? null : stillSilent(a, atGain(roomFloor, level.gain));
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
     const roomBefore = measured ? atGain(a.noise, Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain) : null;

@@ -694,6 +694,12 @@ async function roomAfter(a, cleaned) {
   return Math.max(-120, floorWith(after, level));
 }
 
+// The room after a clean of a take whose room was digital silence (`a`, see
+// analyse), at the new loudness (`after`, dB): what the filters ring into
+// that silence, or what a codec left in it, under -85 dBFS, is no room, and
+// it stays digital silence.
+const stillSilent = (a, after) => (a.roomKnown && a.noise <= -100 && Number.isFinite(after) && after < -85 ? -120 : after);
+
 // The room's level read in its quiet stretches (`level`, dB), or what the
 // hum search read there instead (`h`, see hum): under a hum, through its
 // notches, when that is lower than the level, or the spectrum's floor of a
@@ -873,4 +879,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, heldPitch, soundUnder, holdsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
+module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };

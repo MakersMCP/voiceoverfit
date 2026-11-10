@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, settings, heldPitch, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
+const { analyse, settings, heldPitch, stillSilent, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, landed, HEAD, TAIL } = require("./place");
@@ -756,8 +756,11 @@ async function fitVoice(inputs, options) {
       }
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
     }
-    // The take before and voice.wav after, as clean reports them.
+    // The take before and voice.wav after, as clean reports them; a room of
+    // digital silence the filters rang into a little stays that (see
+    // stillSilent).
     const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? atGain(take.a.noise, level.after.integrated - take.a.original.integrated) : null;
+    if (take && roomAfter !== null && stillSilent(take.a, atGain(roomAfter, level.gain)) <= -100) roomAfter = -120;
     // How far the denoiser took the take's room down, as measured.
     if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - atGain(roomAfter, level.gain) : null);
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);

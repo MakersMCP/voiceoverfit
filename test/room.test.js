@@ -558,3 +558,26 @@ test("a sound under the words is said from 20 dB over the room read, and not und
   assert.doesNotMatch(near.row("room").found, /a sound sits under the words/, near.row("room").found);
   assert.ok(near.row("room").found.includes("dBFS"), near.row("room").found);
 });
+
+test("a take of text to speech whose room is digital silence keeps it after the clean and the fit, where the gain and the filters lift what lay under -100 dBFS to under -85 (rule 18, B7)", () => {
+  // Three model lines, quiet, a model's floor at -105 dBFS where they are silent.
+  const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];
+  const x = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    x.set(p, at);
+    at += p.length;
+  }
+  const rnd = synth.random(5);
+  const floor = 10 ** (-105 / 20) * Math.sqrt(3);
+  for (let i = 0; i < x.length; i++) x[i] = x[i] === 0 ? floor * (rnd() * 2 - 1) : x[i] * 0.25;
+  const file = path.join(dir, "tts-floor-105.wav");
+  synth.wav(file, [x], { float: true });
+  const c = clean(file, "clean-tts-floor-105");
+  assert.match(c.stdout, /Room {4}digital silence, before and after/);
+  assert.equal(c.room.after, -120);
+  const out = path.join(dir, "fit-tts-floor-105");
+  const r = run([file, "--cues", "0,3,6", "--length", "9", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+});
