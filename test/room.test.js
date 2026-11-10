@@ -593,6 +593,24 @@ test("a sound under the words is said from 20 dB over the room read, and not und
   assert.ok(near.row("room").found.includes("dBFS"), near.row("room").found);
 });
 
+test("check of what clean made of a take it found music under says the room and the hum are not measured, as that clean found, though its compression brings the music's quiet moments nearer one level (rule 5, E1)", () => {
+  // A track that reads as a room on its own, next to a clean.json that says
+  // the clean found music under the voice in the take, 11 dB apart.
+  const at = path.join(dir, "made-music");
+  fs.mkdirSync(at, { recursive: true });
+  const x = synth.voice(14, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [8.8, 11.4], [12.1, 13.6]], { seed: 155 });
+  synth.addNoise(x, { level: 0.001, seed: 156 });
+  synth.wav(path.join(at, "voice.wav"), [x, x]);
+  const k0 = check(path.join(at, "voice.wav"), "check-made-music-alone");
+  assert.match(k0.row("room").found, /^-\d+ dBFS, \d+ dB under the voice$/);
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, room: { recorded: null, before: null, after: null, bed: 11.1 }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  const k = check(path.join(at, "voice.wav"), "check-made-music");
+  assert.equal(k.row("room").found, "not measured: the clean that made it found music or another sound under the voice in the take, its quiet moments between the words 11 dB apart");
+  assert.equal(k.row("hum").found, "not measured: none was found, but the clean that made it found music or another sound under the voice in the take, which can hide one");
+  // No fix for a room it does not measure.
+  assert.doesNotMatch(k.md.split("## How")[0], /The room tone is/);
+});
+
 test("a dense loud narration in a live room, its echoes filling the gaps between its words, has no sound under the words: its quietest 5 % is soft syllables that hold nowhere (rule 5, E13)", () => {
   // Half a second of the room, then words with no pause, each followed by
   // its echoes off the walls 50, 110 and 190 ms later.

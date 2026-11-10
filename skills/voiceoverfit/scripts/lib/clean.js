@@ -27,7 +27,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // the voice there. `roomAt` is where the clean that made the track read its
 // room, for a track a clean.json is next to, and `roomNear` the level it
 // read there (see takeRoom).
-async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null } = {}) {
+async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
@@ -69,8 +69,12 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // In a fit's lines, only their own pauses of 0.4 s or more tell it, never
   // a line's edge or a breath; a fit's track whose take the fit found such
   // a sound under (its cues.json or its mark says so) has it, as the fit
-  // found, since the fit cut the sound at each line's edges.
-  const fitBed = fit && fit.bed ? { below: Number.isFinite(fit.bed) ? fit.bed : null, byFit: true } : null;
+  // found, since the fit cut the sound at each line's edges. What a clean
+  // made of a take it found such a sound under (`madeBed`, the dB its
+  // quiet moments were apart, from the clean.json next to it) has it too:
+  // the compression brings those moments nearer one level than the take
+  // had them.
+  const fitBed = fit && fit.bed ? { below: Number.isFinite(fit.bed) ? fit.bed : null, byFit: true } : Number.isFinite(madeBed) ? { below: madeBed, byClean: true } : null;
   const bed = silent ? null : fitBed || soundUnder(map.levels, lines ? runs.filter((r) => r.to - r.from >= 0.4) : read.all, sp.room, s.duration);
   // A hum is looked for under such a sound all the same: a hum's lines sit
   // on one frequency to a tenth of a percent and hold, as notes seldom do (see
