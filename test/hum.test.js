@@ -529,6 +529,40 @@ test("a lone line on 50 or 60 Hz in a short take with few pauses is found both w
   }
 });
 
+test("a mains hum 12 to 15 dB under the voice of a take with no pause, under a gate's words or in short line files is a hum, its strongest line holding from one part of the speech to the next where a held voice's swings with its syllables (rule 10, G22, G24)", () => {
+  // No pause at all, the hum at 15 and at 12 dB under the voice.
+  for (const level of [0.03, 0.045]) {
+    const x = synth.voice(20, [[0.2, 19.8]], { seed: 71 });
+    synth.addNoise(x, { level: 0.0005, seed: 72 });
+    synth.addHum(x, { base: 50, level, lines: [1, 2, 3] });
+    const file = write(`loud-hum-nopause-${level}.wav`, x);
+    const k = check(file, `check-loud-hum-nopause-${level}`);
+    assert.match(k.row("hum").found, /^50 Hz hum with 3 lines \(50, 100 and 150 Hz\), at -\d+ dBFS$/);
+    assert.ok(k.audio.voice - k.audio.hum.level < 16, `${k.audio.voice} and ${k.audio.hum.level}`);
+    const c = clean(file, `clean-loud-hum-nopause-${level}`);
+    assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
+  }
+  // A gate: digital silence between the words, the hum under them alone.
+  const spans = [[0.3, 3.1], [3.8, 6.9], [7.6, 10.2], [10.9, 14.0], [14.7, 17.5], [18.2, 21.6]];
+  const g = synth.voice(22, spans, { seed: 73 });
+  synth.addNoise(g, { level: 0.0005, seed: 74 });
+  synth.addHum(g, { base: 50, level: 0.03, lines: [1, 2, 3] });
+  for (let i = 0; i < g.length; i++) if (!spans.some(([a, b]) => i >= a * 48000 && i < b * 48000)) g[i] = 0;
+  const gated = check(write("loud-hum-gated.wav", g), "check-loud-hum-gated");
+  assert.match(gated.row("hum").found, /^50 Hz hum with 3 lines/);
+  // Line files of 2.6 s each with no pause, looked at together.
+  const at = path.join(dir, "loud-hum-lines");
+  fs.mkdirSync(at, { recursive: true });
+  for (let k = 0; k < 5; k++) {
+    const x = synth.voice(2.6, [[0.1, 2.5]], { seed: 81 + k });
+    synth.addNoise(x, { level: 0.0005, seed: 91 + k });
+    synth.addHum(x, { base: 50, level: 0.03, lines: [1, 2, 3] });
+    synth.wav(path.join(at, `0${k + 1}.wav`), [x]);
+  }
+  const f = fit(at, "fit-loud-hum-lines", "--cues", "0,4,8,12,16", "--length", "20");
+  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+});
+
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {
   // A sawtooth at one pitch through two vowel filters, syllable after syllable.
   const robot = (seconds, pitch) => {

@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, settings, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
+const { analyse, settings, heldPitch, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, landed, HEAD, TAIL } = require("./place");
@@ -147,9 +147,9 @@ async function humAcross(reads) {
   }
   if (total < 4 - 1e-9) return { hum: null, short, together: false, looked: false };
   const h = humPieces(pieces, { fromPauses: false });
-  // Within 16 dB of the voice it is the voice's own lines (see analyse).
+  // A voice held at one pitch has lines of its own there (see heldPitch).
   const voice = Math.max(...short.map((a) => a.speech.voice));
-  return { hum: h.found && h.level <= voice - 16 ? h : null, short, together: true, looked: true };
+  return { hum: h.found && !heldPitch(h, voice) ? h : null, short, together: true, looked: true };
 }
 
 // Everything a fit can tell before any sound is read: the voice files and

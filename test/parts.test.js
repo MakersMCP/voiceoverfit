@@ -36,6 +36,19 @@ test("an ffmpeg that fails is named by the line that says why, in what ffmpeg 4.
   assert.equal(lastLine("Conversion failed!\n", "ffmpeg exited with 1"), "ffmpeg exited with 1");
 });
 
+test("a hum heard under the speech alone within 16 dB of the voice is the voice's own only where its strongest line swings 3 dB or more from one part of the speech to the next (rule 10, G22, G24)", () => {
+  const { heldPitch } = require(path.join(lib, "clean"));
+  assert.equal(heldPitch({ level: -30, swing: 6 }, -18), true);
+  assert.equal(heldPitch({ level: -30, swing: 1.2 }, -18), false);
+  assert.equal(heldPitch({ level: -40, swing: 6 }, -18), false);
+  // humPieces gives the swing of the strongest line over the parts.
+  const { humPieces } = require(path.join(lib, "scan"));
+  const steadyHum = Float32Array.from({ length: 48000 * 6 }, (_, i) => 0.02 * Math.sin((2 * Math.PI * 50 * i) / 48000) + 0.01 * Math.sin((2 * Math.PI * 100 * i) / 48000));
+  const held = humPieces([steadyHum], { fromPauses: false });
+  assert.equal(held.found, true);
+  assert.ok(held.swing < 1, String(held.swing));
+});
+
 test("word times are read from each speech-to-text model's shape", () => {
   const shapes = {
     "openai.json": { text: "hi um there", words: [{ word: "hi", start: 0.1, end: 0.3 }, { word: "um", start: 0.4, end: 0.6 }, { word: "there", start: 0.7, end: 1.0 }] },

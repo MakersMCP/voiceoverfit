@@ -81,10 +81,9 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // and a gated hum is under the words alone.
   const digitalRoom = read.known && read.level !== null && read.level <= -100;
   // A hum heard under the speech alone that sits within 16 dB of the voice
-  // is the voice's own lines, held at one pitch near a multiple of 50 or 60
-  // Hz: a mains hum that loud is heard in the pauses, and one under a gate's
-  // words sits 20 dB under them or more.
-  const humHeard = (x) => (x && x.found && !x.fromPauses && x.level > sp.voice - 16 ? { found: false, noise: x.noise, fromPauses: false, seconds: x.seconds } : x);
+  // and whose strongest line swings with the speech is the voice's own
+  // lines, held at one pitch near a multiple of 50 or 60 Hz (see heldPitch).
+  const humHeard = (x) => (x && x.found && !x.fromPauses && heldPitch(x, sp.voice) ? { found: false, noise: x.noise, fromPauses: false, seconds: x.seconds } : x);
   let h = silent ? { found: false, noise: null, fromPauses: false, seconds: 0 } : humHeard(await hum(file, map, digitalRoom ? [] : runs, s.duration, { timeline, under: lines ? lines.words : sp.spans }));
   // Where those found none, a hum that comes on part way, heard in the
   // pauses that sit over the room wherever they lie (see humOverRoom), or
@@ -211,6 +210,15 @@ async function humOverRoom(file, map, levels, sp, { absent = null, silent = null
   }
   return null;
 }
+
+// Whether a hum heard under the speech alone (`h`, see hum) is a voice's own
+// lines, held at one pitch near a multiple of 50 or 60 Hz: within 16 dB of
+// the voice (`voice`, dB), its strongest line swinging 3 dB or more from one
+// part of the speech to the next, as a voice's does with its syllables. A
+// mains hum that loud holds its lines within a dB or two, in a take with no
+// pause to hear it in as under a gate's words.
+const HELD_SWING = 3;
+const heldPitch = (h, voice) => h.level > voice - 16 && h.swing >= HELD_SWING;
 
 // A take's pauses that hold at its room tone on their 50 ms levels (see
 // ownQuiet): 0.3 s or more, within 6 dB of themselves, within 4 dB of the
@@ -841,4 +849,4 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, soundUnder, holdsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
+module.exports = { STEPS, analyse, settings, heldPitch, soundUnder, holdsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };

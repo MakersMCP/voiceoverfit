@@ -1168,6 +1168,7 @@ function humPieces(pieces, { fromPauses, clearer = 12, top = 1000, firstAlone = 
   const humPowerAll = levelOfLines(best.harmonics);
   const found = Boolean(clear) && db(humPowerAll / 3) > -80;
   const humPower = found ? humPowerAll : 0;
+  const strongest = found ? best.harmonics.reduce((m, h) => (h.rise > m.rise ? h : m), best.harmonics[0]) : null;
   return {
     found: Boolean(found),
     base: found ? best.base : null,
@@ -1178,7 +1179,19 @@ function humPieces(pieces, { fromPauses, clearer = 12, top = 1000, firstAlone = 
     noise: floorOf(spec, found ? best.harmonics : []),
     seconds: Math.round(seconds * 100) / 100,
     fromPauses,
+    // How far its strongest line swings from part to part (see swingOf).
+    ...(strongest ? { swing: Math.round(swingOf(parts, strongest.hz) * 10) / 10 } : {}),
   };
+}
+
+// How far a line at `hz` swings over `parts` of sound, in dB: its power's
+// ninetieth percentile against its tenth. A mains hum holds its lines within
+// a dB or two from one part of the speech to the next; a voice held at one
+// pitch rises and falls with its syllables, 5 dB and more.
+function swingOf(parts, hz) {
+  const p = parts.map((x) => tone(x, hz)).sort((a, b) => a - b);
+  if (!p.length) return 0;
+  return 10 * Math.log10((p[Math.floor(0.9 * (p.length - 1))] + 1e-30) / (p[Math.floor(0.1 * (p.length - 1))] + 1e-30));
 }
 
 // The broadband floor of a spectrum (see spectrumOf): everything from 100 Hz
