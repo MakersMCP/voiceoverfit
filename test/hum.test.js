@@ -641,6 +641,21 @@ test("a file of more than two channels, a film's 5.1 with the voice and its hum 
   assert.ok(Math.abs(k.audio.room - stereo.audio.room) <= 3, `${k.audio.room} against ${stereo.audio.room}`);
 });
 
+test("steady notes on whole multiples of 50 Hz with none on 50 Hz itself are notched as a hum, and clean says --skip hum keeps them if they are music; a hum on its own fundamental with a quiet room gets no such note (rule 10, G22)", () => {
+  const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [8.8, 11.4], [12.1, 14.2], [14.9, 17.4], [18.1, 19.6], [20.3, 22.8]];
+  const x = synth.voice(23.5, spans, { seed: 107 });
+  synth.addNoise(x, { level: 0.0004, seed: 108 });
+  synth.addHum(x, { base: 50, level: 0.006, lines: [2, 4, 6] });
+  const c = clean(write("tuned-bed.wav", x), "clean-tuned-bed");
+  assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
+  assert.ok(c.notes.some((n) => /^Notes of music on whole multiples of 50 Hz read as a hum and are notched out with it: if what was notched is music under the voice rather than a hum, run it again with --skip hum to keep it\.$/.test(n)), c.notes.join(" "));
+  const y = synth.voice(23.5, spans, { seed: 107 });
+  synth.addNoise(y, { level: 0.0004, seed: 108 });
+  synth.addHum(y, { base: 50, level: 0.006, lines: [1, 2, 3] });
+  const h = clean(write("plain-hum.wav", y), "clean-plain-hum");
+  assert.ok(!h.notes.some((n) => /Notes of music/.test(n)), h.notes.join(" "));
+});
+
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {
   // A sawtooth at one pitch through two vowel filters, syllable after syllable.
   const robot = (seconds, pitch) => {

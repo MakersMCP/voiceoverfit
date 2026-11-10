@@ -357,6 +357,13 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   const c = clean(file, "clean-music-one-rest");
   assert.ok(c.notes.some((n) => /^A sound sits under the words at about -\d+ dBFS, \d+ dB under the voice, while the quiet between them reads -\d+ dBFS\./.test(n)), c.notes.join(" "));
   assert.equal(c.room.underWords !== undefined, true, JSON.stringify(c.room));
+  assert.ok(!c.notes.some((n) => /the fit cuts it/.test(n)), c.notes.join(" "));
+  // A fit cuts each line out of the take, and that sound with it: said.
+  const out = path.join(dir, "fit-music-one-rest");
+  const r = run([file, "--cues", "0,4,8,12", "--length", "16", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const fit = read(path.join(out, "cues.json"));
+  assert.ok(fit.notes.some((n) => /^A sound sits under the words .*, under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music\.$/.test(n)), fit.notes.join(" "));
 });
 
 test("a mute of 0.2 s in a dense take is seen on the samples as decoded, where the 80 Hz filter rings on into it and leaves it too short (A19, rule 2)", () => {

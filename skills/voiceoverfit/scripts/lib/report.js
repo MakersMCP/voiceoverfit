@@ -78,6 +78,8 @@ function roomSentence(where, recorded) {
 
 // What a noise reduction learned in one stretch leaves, said wherever one ran.
 const ROOM_CHANGES = "The room is read near the take's quietest moments, and the noise is learned in one stretch of it, so a room that changes level during the take comes down in that part of it and keeps its level in the other.";
+// The same for line files, each cleaned alone.
+const ROOM_CHANGES_FILES = "Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so a room that changes level during a file comes down in that part of it and keeps its level in the other.";
 
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.
@@ -152,4 +154,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, clippingLine, streamsLine, cleanMarkdown, roomSentence };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, streamsLine, cleanMarkdown, roomSentence };

@@ -343,6 +343,8 @@ test("line files have the noise reduction's drop given over all of them in one s
   assert.ok(f.clean.steps.some((s) => /^Took the room noise down by \d+( to \d+)? dB(, and in (one line file|\d+ line files) the room tone is no quieter after it)?\.$/.test(s)), f.clean.steps.join(" "));
   assert.ok(Number.isFinite(f.clean.roomDown), JSON.stringify(f.clean));
   assert.match(f.md, /took the room noise down by \d+( to \d+)? dB/);
+  // What a noise reduction does with a room that changes level, as a take's VOICE.md says it.
+  assert.match(f.md, /Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so a room that changes level during a file comes down in that part of it and keeps its level in the other\./);
 });
 
 test("a fit of a take split by its pauses with one line of most of it and another under a second says the split may be off, and points to the word times (the split under a loud bed)", () => {

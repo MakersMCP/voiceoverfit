@@ -106,7 +106,7 @@ async function readTake(file, { log, info = null }) {
 // from the take as read (`a`), or read here.
 async function cleanTake(file, { clean, skip, log, info = null, a = null }) {
   a = a || (await readTake(file, { log, info }));
-  const st = settings(a, { skip: clean ? skip : STEPS });
+  const st = settings(a, { skip: clean ? skip : STEPS, fit: true });
   const r = await run(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels };
 }

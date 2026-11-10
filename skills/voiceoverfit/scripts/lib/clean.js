@@ -328,8 +328,9 @@ const ONLY_SILENCE = "The take's only pauses are digital silence, as an edit lea
 // The same for a fit's track whose lines hold no steady pause.
 const noPauseInLines = (a) => `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the ${a.fit && a.fit.files ? "line files' pauses, or they had none" : "take's pauses. The take itself, cleaned before the fit, has them"}.`;
 
-// What to do to this take, and why, in words for the report.
-function settings(a, { skip = [] } = {}) {
+// What to do to this take, and why, in words for the report. `fit` when
+// the take is a fit's, whose lines are cut out of it.
+function settings(a, { skip = [], fit = false } = {}) {
   const off = new Set(skip);
   const sp = a.speech;
   const st = { pan: a.map.pan, layout: a.info.audio.channels > 2 ? "stereo" : a.info.audio.channels === 1 ? "mono" : "", pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
@@ -427,8 +428,14 @@ function settings(a, { skip = [] } = {}) {
   }
   if (a.underWords) {
     const voice = Math.round(sp.voice - a.underWords.level);
-    st.notes.push(`A sound sits under the words at about ${Math.round(a.underWords.level)} dBFS, ${voice} dB under the voice, while the quiet between them reads ${Math.round(a.noise)} dBFS. If that is music or another sound under the voice and not a room, ${st.denoise ? "the noise reduction learned from that quiet takes it down with the room wherever it is soft: run it again with --skip denoise to keep that sound" : "no noise reduction ran, so it stays"}.`);
+    // A fit cuts each line out of the take, and that sound with it.
+    const cut = fit ? ", under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music" : "";
+    st.notes.push(`A sound sits under the words at about ${Math.round(a.underWords.level)} dBFS, ${voice} dB under the voice, while the quiet between them reads ${Math.round(a.noise)} dBFS. If that is music or another sound under the voice and not a room, ${st.denoise ? `the noise reduction learned from that quiet takes it down with the room wherever it is soft: run ${fit ? "the fit" : "it"} again with --skip denoise to keep that sound` : "no noise reduction ran, so it stays"}${cut}.`);
   }
+  // Notes of a bed tuned to whole multiples of 50 or 60 Hz read as a hum:
+  // where what was notched has no line on the mains frequency itself, or
+  // sits under a room as loud as music under a voice is, or under music.
+  if (st.notches.length && (!a.hum.harmonics.some((h) => h.k === 1) || (a.roomKnown && snr < 30) || a.bed)) st.notes.push(`Notes of music on whole multiples of ${a.hum.base} Hz read as a hum and are notched out with it: if what was notched is music under the voice rather than a hum, run ${fit ? "the fit" : "it"} again with --skip hum to keep it.`);
   if (a.sibilance !== null && a.sibilance > -8) {
     if (off.has("deess")) st.skipped.push("deess");
     else {
