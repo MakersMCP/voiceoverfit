@@ -401,6 +401,15 @@ test("a fit given --no-clean over a DC offset finds the speech the scan found ab
   assert.equal(one.lines.length, 1);
   const two = fit([file], "fit-dc-two", "--cues", "0,6", "--length", "13", "--no-clean");
   assert.equal(two.lines.length, 2);
+  for (const f of [one, two]) assert.ok(!f.notes.some((n) => /laid as the line/.test(n)), f.notes.join(" "));
+  // A pause inside a line over that offset is found, and a line too long
+  // for its room is tightened there, where the offset would hide it.
+  const y = synth.voice(13, [[0.5, 3.0], [3.7, 6.0], [6.8, 12.4]], { seed: 241 });
+  synth.addNoise(y, { level: 0.0005, seed: 242 });
+  for (let i = 0; i < y.length; i++) y[i] += 0.1;
+  const tight = fit([write("dc-pause.wav", y)], "fit-dc-pause", "--cues", "0,4.6", "--length", "13", "--no-clean");
+  assert.ok(tight.lines[0].tightened > 0.3, JSON.stringify(tight.lines[0]));
+  assert.notEqual(tight.lines[0].fit, "over");
 });
 
 test("a take whose pauses leave no speech between them for every line says so, in the words of any refusal to split it (rule 15, E14)", () => {

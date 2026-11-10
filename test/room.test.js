@@ -460,31 +460,41 @@ test("two or three mutes in a recording that starts with its room are edits: the
   }
 });
 
-test("a room heavy in low sound, its 10 ms levels swinging over pauses long enough, is learned from those pauses on their 50 ms levels and taken down (rule 6, R8)", () => {
+test("a room heavy in low sound, its 10 ms levels swinging over pauses long enough, is learned from those pauses on their 50 ms levels and taken down (rule 6, R8, A22)", () => {
   const spans = [[0.5, 3.0], [3.6, 6.2], [6.8, 9.4], [10.0, 12.5], [13.1, 15.4]];
   const x = synth.voice(16, spans, { seed: 133 });
-  const room = synth.addPink ? new Float32Array(x.length) : null;
-  // Noise low-passed so its 10 ms levels above 80 Hz swing: a low-weighted room.
+  // Brown noise, a rumble at -48 dBFS above 80 Hz whose level flutters by
+  // half twelve times a second, as an engine's does: its 10 ms levels there
+  // swing too much to hold near one level for 0.3 s, its 50 ms ones hold.
+  const room = new Float64Array(x.length);
   let b = 0;
   const rnd = synth.random(134);
   for (let i = 0; i < x.length; i++) {
     b = 0.998 * b + (rnd() * 2 - 1) * 0.02;
-    room[i] = b;
+    room[i] = b * (1 + 0.5 * Math.sin((2 * Math.PI * 12 * i) / 48000));
   }
+  const { highpass80 } = require("../skills/voiceoverfit/scripts/lib/scan");
+  const above = Float64Array.from(room);
+  highpass80()(above);
   let e = 0;
-  for (const v of room) e += v * v;
-  const gain = 10 ** (-50 / 20) / Math.sqrt(e / room.length);
+  for (const v of above) e += v * v;
+  const gain = 10 ** (-48 / 20) / Math.sqrt(e / above.length);
   for (let i = 0; i < x.length; i++) x[i] += room[i] * gain;
   const c = clean(write("brown-room.wav", x), "clean-brown-room");
   assert.ok(c.denoise, c.notes.join(" "));
+  // Learned in a pause between the words, whose last syllable ends a little
+  // before its stretch does.
+  assert.ok(spans.some(([, end], k) => k + 1 < spans.length && c.denoise.learnedFrom[0] >= end - 0.1 && c.denoise.learnedFrom[1] <= spans[k + 1][0]), JSON.stringify(c.denoise));
   assert.ok(c.denoise.roomDown >= 3, JSON.stringify(c.denoise));
 });
 
-test("what clean made of a dense take is read at the lead it kept, the room heard before the first word, not in the first word's onset or the tail's decay (A10, A21)", () => {
+test("what clean made of a dense take is read at the lead it kept, the room heard before the first word, not in the first word's onset or a sound held after the last (A10, A21, A23)", () => {
   const x = synth.voice(14, [[1.0, 13.3]], { seed: 135 });
   synth.addNoise(x, { level: 0.0002, seed: 136 });
-  // The last word decays into the tail clean keeps.
-  const decay = synth.addNoise(new Float32Array(x.length), { level: 0.002, seed: 137 });
+  // A soft sound holds after the last word, 10 dB over the room, through
+  // the half second clean keeps there: read with the lead it kept, it would
+  // lift the room 10 dB.
+  const decay = synth.addNoise(new Float32Array(x.length), { level: 0.0006, seed: 137 });
   for (let i = Math.round(13.3 * 48000); i < Math.round(13.9 * 48000); i++) x[i] += decay[i];
   const c = clean(write("dense-lead.wav", x), "clean-dense-lead");
   assert.equal(c.room.where, "edges", JSON.stringify(c.room));

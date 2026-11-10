@@ -512,13 +512,15 @@ test("a hum a fit left in on tightened lines keeps the fit's fix after a clean t
 });
 
 test("a lone line on 50 or 60 Hz in a short take with few pauses is found both ways, and with no hum none is (G3, G19)", () => {
-  // Two pauses of 0.4 s: under four parts of pause, 0.6 s of it or more.
+  // Two pauses of 0.4 s: under four parts of pause, 0.6 s of it or more. The
+  // line stands 15 to 25 dB out under the speech, where the blocks' search
+  // takes a first line alone only from 25 dB out.
   const spans = [[0.05, 6.0], [6.4, 12.0], [12.4, 13.45]];
-  for (const [base, name] of [[50, "lone50"], [60, "lone60"]]) {
+  for (const [base, name, level] of [[50, "lone50", 0.001], [60, "lone60", 0.0015]]) {
     const x = synth.voice(13.5, spans, { seed: 201 });
     synth.addNoise(x, { level: 0.0005, seed: 202 });
     const plain = Float32Array.from(x);
-    synth.addHum(x, { base, level: 0.014, lines: [1] });
+    synth.addHum(x, { base, level, lines: [1] });
     const file = write(`${name}-short.wav`, x);
     const k = check(file, `check-${name}-short`);
     assert.equal(k.row("hum").status, "warn", k.row("hum").found);
@@ -706,14 +708,19 @@ test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under 
 });
 
 test("a hum over most of a take, or one that ends part way, is no music: the room is read, the hum is notched and where it is heard is given (G20, C8)", () => {
-  // Twelve stretches of 2.6 s with pauses of 0.7 s; the hum stops before the last two.
-  const spans = Array.from({ length: 12 }, (_, k) => [0.3 + 3.3 * k, 2.9 + 3.3 * k]);
-  const x = synth.voice(40, spans, { seed: 205 });
+  // Eleven stretches of 2.6 s with pauses of 0.7 s under the hum, then two
+  // short ones with pauses of 0.5 s after it stops: the take's quietest 5 %
+  // sits at the hum, and the two pauses after it, more than 6 dB under it,
+  // lie together at the end, as a hum that stops part way leaves them.
+  const spans = Array.from({ length: 11 }, (_, k) => [0.3 + 3.3 * k, 2.9 + 3.3 * k]);
+  spans.push([36.4, 37.4], [37.9, 39.5]);
+  const x = synth.voice(39.8, spans, { seed: 205 });
   synth.addNoise(x, { level: 0.0008, seed: 206 });
-  synth.addHum(x, { base: 50, level: 0.006, lines: [1, 2, 3], from: 0, to: 33.3 });
+  synth.addHum(x, { base: 50, level: 0.006, lines: [1, 2, 3], from: 0, to: 35.9 });
   const file = write("hum-most.wav", x);
   const k = check(file, "check-hum-most");
   assert.equal(k.row("hum").status, "warn", k.row("hum").found);
+  assert.match(k.row("hum").found, /in the pauses from 0\.00 s to 3\d\.\d+ s$/, k.row("hum").found);
   assert.doesNotMatch(k.row("room").found, /not measured/, k.row("room").found);
   const c = clean(file, "clean-hum-most", "--max-pause", "0");
   assert.ok(c.hum && c.hum.notched.length >= 2, JSON.stringify(c.hum));
@@ -721,17 +728,18 @@ test("a hum over most of a take, or one that ends part way, is no music: the roo
 });
 
 test("a hum found at once in a take's quiet stretches is given its place when the first or last of them does not hold it, and none when it runs through (G11, rule 10)", () => {
-  // One short pause before the hum comes on, more after it, so the quietest
-  // 5 % of the take sits at the hum.
-  const spans = [[0.1, 2.7], [2.95, 5.4], [6.0, 8.2], [8.9, 11.0], [11.6, 13.7], [14.3, 14.95]];
+  // The hum comes on late in the first pause, which holds the room alone
+  // in most of it; the five after it hold the hum, so the search of the
+  // pauses finds it at once, and the first pause says where it starts.
+  const spans = [[0.1, 2.5], [3.2, 5.4], [6.1, 8.2], [8.9, 11.0], [11.7, 13.7], [14.4, 16.5], [17.2, 19.9]];
   const take = (from) => {
-    const x = synth.voice(15, spans, { seed: 207 });
+    const x = synth.voice(20, spans, { seed: 207 });
     synth.addNoise(x, { level: 0.0002, seed: 208 });
     synth.addHum(x, { base: 60, level: 0.006, lines: [1, 2, 3], from });
     return x;
   };
-  const a = check(write("found-part.wav", take(5.5)), "check-found-part");
-  assert.match(a.row("hum").found, /(in the pauses|under the speech) from [5-6]\.\d+ s to 1[0-5]\.\d+ s/, a.row("hum").found);
+  const a = check(write("found-part.wav", take(3.0)), "check-found-part");
+  assert.match(a.row("hum").found, /in the pauses from 5\.\d+ s to 1[6-9]\.\d+ s$/, a.row("hum").found);
   const b = check(write("found-all.wav", take(0)), "check-found-all");
   assert.doesNotMatch(b.row("hum").found, /pauses from/, b.row("hum").found);
 });
@@ -749,12 +757,23 @@ test("the times of a hum under the speech of a long take are walked out from the
 
 test("a short gated line holds no room to say none of a hum under its words, as a model's silence does (rule 11, G12, G23)", () => {
   // Four words, three silent pauses: under 4 s of speech, a gate's silence.
+  // The gate opens in 5 ms where the voice is over a threshold, holds 60 ms
+  // and closes in 30 ms, so the voice falls away into its silence, which is
+  // the room, and the hum is under the words alone.
   const spans = [[0.1, 0.9], [1.25, 2.05], [2.4, 3.2], [3.55, 4.35]];
   const x = synth.voice(4.5, spans, { seed: 211 });
+  const key = Float32Array.from(x);
   synth.addNoise(x, { level: 0.001, seed: 212 });
   synth.addHum(x, { base: 50, level: 0.01, lines: [1, 2, 3] });
-  for (const [a, b] of [[0, 0.1], [0.9, 1.25], [2.05, 2.4], [3.2, 3.55], [4.35, 4.5]]) x.fill(0, Math.round(a * 48000), Math.round(b * 48000));
+  const open = Array.from({ length: Math.floor(x.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((s, v) => s + v * v, 0) / 480) > 0.01);
+  const held = open.map((_, k) => open.slice(Math.max(0, k - 5), k + 1).some(Boolean));
+  let g = 0;
+  for (let i = 0; i < x.length; i++) {
+    g = held[Math.min(held.length - 1, Math.floor(i / 480))] ? Math.min(1, g + 1 / 240) : Math.max(0, g - 1 / 1440);
+    x[i] *= g;
+  }
   const k = check(write("gated-short.wav", x), "check-gated-short");
+  assert.equal(k.row("room").found, "digital silence between the words");
   assert.match(k.row("hum").found, /^not measured/, k.row("hum").found);
   // A model's silence around a line of the same length: none.
   const tts = synth.ttsLine(2.6, 0.25, 2.35);
