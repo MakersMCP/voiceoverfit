@@ -1744,6 +1744,14 @@ test("a hum in part of a take: the first and the last stretch that hold a tenth 
   assert.equal(where.whole, false);
   const all = await whereHeard(raw, runs.slice(5), 50, [runs[8]], {});
   assert.equal(all.whole, true, JSON.stringify(all));
+  // A hum through all of the take is given no part, though the stretches
+  // it was found in lie in one part of it: the take's own quiet at both
+  // ends holds it, as a dense take's three pauses in one place leave it.
+  const through = take({ from: 0 });
+  const tsp = speech(through.lv);
+  const whole = await humOverRoom(through.raw, null, through.lv, { ...tsp, room: tsp.room - 20 }, { duration: 30 });
+  assert.ok(whole && whole.base === 50, JSON.stringify(whole));
+  assert.equal(whole.part, undefined, JSON.stringify(whole.part));
   // Its level over the room is what brings it here, 6 dB or more of it.
   const faint = take({ level: 0.00015 });
   const fsp = speech(faint.lv);

@@ -197,8 +197,9 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
 // within 4 dB of one another, the loudest first and six groups at most, of
 // 0.6 s or more, none with music or another sound under the voice in it
 // (see soundUnder). The hum found first is the take's, with `part` ({ from,
-// to } in seconds) where the first and the last of its pauses are that hold
-// it: its notches take nothing where it is not.
+// to } in seconds) where the first and the last of the take's own quiet
+// stretches are that hold it, when that is not all of them: its notches
+// take nothing where it is not.
 async function humOverRoom(file, map, levels, sp, { absent = null, silent = null, timeline = false, duration }) {
   const quiet = ownQuiet(levels, sp.voice - PAUSE_UNDER_VOICE, { absent, silent });
   const over = quiet.filter((r) => r.level >= sp.room + 6).sort((x, y) => y.level - x.level);
@@ -216,11 +217,13 @@ async function humOverRoom(file, map, levels, sp, { absent = null, silent = null
     // These are held at one level already, so less is left off their ends.
     const h = await hum(file, map, g, duration, { timeline, pausesOnly: true, margin: 0.02 });
     if (h.found && h.fromPauses) {
-      // Where it is heard: the first and the last of the group's stretches
-      // that hold its strongest line, as a breath of that level does not.
+      // Where it is heard: the first and the last of all of the take's own
+      // quiet stretches that hold its strongest line, as a breath of the
+      // group's level does not; none where the first and the last of them
+      // hold it, as a hum through all of the take does.
       const line = h.harmonics.reduce((m, x) => (x.rise > m.rise ? x : m), h.harmonics[0]);
-      const at = await whereHeard(file, g, line.hz, g.slice(0, 3), { map, timeline });
-      return { base: h.base, hz: h.hz, harmonics: h.harmonics, level: h.level, seconds: h.seconds, part: { from: r2(at.from), to: r2(at.to) } };
+      const at = await whereHeard(file, quiet, line.hz, g.slice(0, 3), { map, timeline });
+      return { base: h.base, hz: h.hz, harmonics: h.harmonics, level: h.level, seconds: h.seconds, ...(at.whole ? {} : { part: { from: r2(at.from), to: r2(at.to) } }) };
     }
   }
   return null;
