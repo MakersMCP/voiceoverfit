@@ -192,12 +192,10 @@ async function planFit(inputs, options) {
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
   if (options.music) await musicTrack(options.music);
-  // What can be told of musicfit only once npx has fetched it, which a dry
-  // run leaves for later.
-  let musicLater = null;
+  // The musicfit that would run, there and able to run on this ffmpeg.
   if (options.music) {
     commands(options.musicfit);
-    musicLater = await musicfitRuns(options.musicfit, { fetch: !options.dryRun });
+    await musicfitRuns(options.musicfit);
   }
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
@@ -293,7 +291,7 @@ async function planFit(inputs, options) {
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, musicLater, warnings, notes };
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
 // A words file's words for a take `duration` seconds long, as the take is

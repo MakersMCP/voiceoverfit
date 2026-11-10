@@ -34,10 +34,10 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
-  --musicfit <cmd>    the musicfit to run for --music: a command, or the
-                      path of its scripts/musicfit.js (default:
-                      VOICEOVERFIT_MUSICFIT, musicfit on PATH, else npx
-                      musicfit@latest, which downloads it)
+  --musicfit <file>   the musicfit to run for --music: the path of its
+                      scripts/musicfit.js, run with this node (default:
+                      VOICEOVERFIT_MUSICFIT, the musicfit installed with
+                      voiceoverfit, else musicfit on PATH)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is when there is no video, 1
                       second to 30 minutes, e.g. 30, 900f or 1:05
@@ -341,8 +341,7 @@ async function dryRun(o) {
     if (o.music) {
       const { commands, musicfitRuns } = require("./lib/musicfit");
       commands(o.musicfit);
-      const music = await musicfitRuns(o.musicfit, { fetch: false });
-      if (music) later.push(music);
+      await musicfitRuns(o.musicfit);
     }
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
@@ -385,7 +384,6 @@ async function dryRun(o) {
     writes = describe(p.writes);
     notes.push(...p.warnings, ...p.notes);
     notes.push(...replacesNote(p.replaces, p.dir));
-    if (p.musicLater && !later.includes(p.musicLater)) later.push(p.musicLater);
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
   } else {

@@ -43,5 +43,8 @@
     "claude-code",
     "codex",
     "cursor"
-  ]
+  ],
+  "dependencies": {
+    "musicfit": "^0.2.0"
+  }
 }

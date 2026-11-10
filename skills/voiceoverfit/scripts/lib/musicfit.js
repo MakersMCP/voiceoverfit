@@ -2,13 +2,13 @@
 
 // The music goes through musicfit: it fits the original track to the
 // video's length and ducks it under voice.wav (musicfit --voice), so the
-// ducking stays in one place and the track is fitted once. The musicfit run
-// is the one given (a command, or the path of its scripts/musicfit.js),
-// else VOICEOVERFIT_MUSICFIT, else musicfit on PATH, else npx musicfit@latest.
-//
-// On Windows the musicfit on PATH and npx are .cmd files, which Node starts
-// only through a shell, so the script behind each is run with node instead
-// when it can be found.
+// ducking stays in one place and the track is fitted once. musicfit is a
+// script, run with this node: the one --musicfit names, else
+// VOICEOVERFIT_MUSICFIT, as the path of its scripts/musicfit.js or of an
+// installed musicfit that leads to it; else the musicfit installed with
+// voiceoverfit, its one dependency; else a musicfit on PATH. Nothing runs
+// through a shell, nothing is split on spaces, and nothing is fetched while
+// a run works: with none of them, --music is refused before any work.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,104 +40,87 @@ function scriptBehind(cmd) {
   return fs.existsSync(script) ? script : null;
 }
 
-function npx() {
-  if (!WINDOWS) return ["npx"];
-  // npx is npm's npx-cli.js, next to node.exe in a Windows install.
-  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js");
-  return fs.existsSync(cli) ? [process.execPath, cli] : ["npx.cmd"];
+// The script a file given for musicfit leads to: itself when it is a
+// JavaScript file, the file it links to (npm's link to musicfit.js), or, on
+// Windows, the script behind npm's musicfit.cmd. Null for anything else, a
+// program of another kind or a shell script, which is not run.
+function scriptAt(file) {
+  const full = path.resolve(file);
+  if (SCRIPT.test(full)) return full;
+  let real = null;
+  try {
+    real = fs.realpathSync(full);
+  } catch {
+    return null;
+  }
+  if (SCRIPT.test(real)) return real;
+  return WINDOWS && BATCH.test(full) ? scriptBehind(full) : null;
 }
 
-// A program as a command line names it: a path, or a name looked up on PATH,
-// on Windows with the endings PATHEXT gives unless it has one of them
-// already, as cmd.exe looks one up: a file of the bare name (the shell
-// script Node puts next to npx.cmd for Git Bash) is no program there.
-function program(name) {
-  if (/[\\/]/.test(name)) return fs.existsSync(name) && fs.statSync(name).isFile() ? name : null;
-  const pathext = String(process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean);
-  const ends = WINDOWS ? (pathext.some((e) => name.toLowerCase().endsWith(e.toLowerCase())) ? [""] : pathext) : [""];
-  for (const end of ends) {
-    const found = onPath(name + end);
-    if (found) return found;
+// The musicfit installed with voiceoverfit, found as Node finds a package
+// from here: in voiceoverfit's own node_modules, or in the one npm put it in
+// beside voiceoverfit. Its script is the one its package.json names.
+function installed() {
+  for (const dir of require.resolve.paths("musicfit") || []) {
+    const folder = path.join(dir, "musicfit");
+    let meta = null;
+    try {
+      meta = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const bin = meta && (typeof meta.bin === "string" ? meta.bin : meta.bin && meta.bin.musicfit);
+    const script = typeof bin === "string" ? path.join(folder, bin) : null;
+    if (script && fs.existsSync(script)) return script;
   }
   return null;
 }
 
-// A program PATH gave on Windows, as Node can start it: Node starts only
-// .exe and .com files without a shell, so npm's .cmd for musicfit runs as
-// the script behind it, and its npx as npm's npx-cli.js next to it, with
-// this node; any other .cmd or .bat runs through cmd.exe (see start), by
-// the path that was found, and anything else as it is.
-function startable(found) {
-  if (!BATCH.test(found)) return [found];
-  const script = scriptBehind(found);
-  if (script) return [process.execPath, script];
-  const cli = path.join(path.dirname(found), "node_modules", "npm", "bin", "npx-cli.js");
-  if (/^npx\.cmd$/i.test(path.basename(found)) && fs.existsSync(cli)) return [process.execPath, cli];
-  return [found];
-}
-
-// The command to run, as [program, ...arguments]. A value that names a
-// file is one argument, spaces and all; a .js file runs with this node. A
-// value with spaces that names no file is a command, like "node
-// /opt/musicfit/scripts/musicfit.js". What is not there is told now,
-// before any work, by the name the value came from.
+// The command to run, as [program, ...arguments]: this node and musicfit's
+// script. A value that names no file, or a file that leads to no script, is
+// told now, before any work, by the name the value came from.
 function commands(given = "") {
   const from = given ? "--musicfit" : "VOICEOVERFIT_MUSICFIT";
   const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
   if (raw) {
-    const asFile = fs.existsSync(raw) && fs.statSync(raw).isFile();
-    if (SCRIPT.test(raw) && (asFile || !/\s/.test(raw))) {
-      if (!asFile) throw new ArgumentError(`${from} ${raw}: no such file`);
-      return [[process.execPath, path.resolve(raw)]];
+    let file = false;
+    try {
+      file = fs.statSync(raw).isFile();
+    } catch {
+      file = false;
     }
-    if (asFile) {
-      const script = WINDOWS && BATCH.test(raw) ? scriptBehind(path.resolve(raw)) : null;
-      return [script ? [process.execPath, script] : [path.resolve(raw)]];
-    }
-    if (/[\\/]/.test(raw) && !/\s/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
-    const words = raw.split(/\s+/).filter(Boolean);
-    // A script's path in a folder with a space in its name, mistyped, is a
-    // file that is not there, not a command whose first word is missing.
-    const found = program(words[0]);
-    if (!found && SCRIPT.test(raw) && /[\\/]/.test(raw)) throw new ArgumentError(`${from} ${raw}: no such file`);
-    if (!found) throw new ArgumentError(`${from} ${raw}: ${/[\\/]/.test(words[0]) ? `${words[0]} is not there` : `${words[0]} is not on PATH`}`);
-    return [WINDOWS ? [...startable(found), ...words.slice(1)] : words];
+    const takes = "takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it";
+    if (!file) throw new ArgumentError(`${from} ${raw}: no such file${/\s/.test(raw) && !fs.existsSync(raw) ? `; it ${takes}, not a command` : ""}`);
+    const script = scriptAt(raw);
+    if (!script) throw new ArgumentError(`${from} ${raw}: no script of musicfit's; it ${takes}`);
+    return [[process.execPath, script]];
   }
-  const installed = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
-  if (installed) {
-    const script = WINDOWS ? scriptBehind(installed) : null;
-    return [script ? [process.execPath, script] : [installed]];
-  }
-  return [[...npx(), "-y", "musicfit@latest"]];
+  const own = installed();
+  if (own) return [[process.execPath, own]];
+  const found = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
+  const script = found ? scriptAt(found) : null;
+  if (script) return [[process.execPath, script]];
+  throw new ArgumentError(`--music runs musicfit, and none is installed${found ? `: ${found} on PATH leads to no script of musicfit's` : ""}. ${HOW}`);
 }
 
-const HOW = "Install musicfit (npm install -g musicfit), or point VOICEOVERFIT_MUSICFIT (or --musicfit) at its scripts/musicfit.js.";
+const HOW = "Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.";
 
 function describe(cmd) {
   return cmd.map((p) => (p === process.execPath ? "node" : p)).join(" ");
 }
 
-// A .cmd file runs only through cmd.exe, which takes one line: each
-// argument is quoted for it, and Node puts the line in the quotes cmd.exe
-// /s takes off.
-const quoted = (arg) => `"${String(arg).replace(/"/g, '""')}"`;
-
 // musicfit runs in the process group the run is in: a supervisor that
 // stops the group (makersmcp's, a terminal's Ctrl-C) stops it too, and one
 // that keeps only the groups of the jobs still running (the hosted worker's
-// sweep) leaves it alone. A run that is stopped stops it, and what npx
+// sweep) leaves it alone. A run that is stopped stops it, and what it
 // started under it, by their process numbers (see children.js).
 function start(cmd, args) {
-  if (WINDOWS && BATCH.test(cmd[0])) {
-    const line = [cmd[0], ...cmd.slice(1), ...args].map(quoted).join(" ");
-    return spawn(line, { shell: true, stdio: ["ignore", "pipe", "pipe"] });
-  }
   return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 // The name of the signal a process ended by: given, or as a shell gives
-// it in an exit code of 128 and its number (npx running a musicfit that
-// was killed exits with 137).
+// it in an exit code of 128 and its number (a program whose own child was
+// killed may exit with 137).
 function signalOf(code, signal) {
   if (signal) return signal;
   if (!(code > 128 && code < 160)) return null;
@@ -166,40 +149,21 @@ async function meterTakesQuiet() {
 
 const QUIET = "asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6.0 (4.4 and 5 have none)";
 
-// The script a musicfit command runs, when it can be told: the .js file it
-// names, or the one its program is a link to (npm's link to musicfit.js).
-function scriptOf(cmd) {
-  const named = cmd.find((part, i) => i > 0 && SCRIPT.test(part) && fs.existsSync(part));
-  if (named) return named;
-  try {
-    const real = fs.realpathSync(cmd[0]);
-    return SCRIPT.test(real) ? real : null;
-  } catch {
-    return null;
-  }
-}
-
 // Whether the musicfit a command runs asks the meter for framelog=quiet, as
 // musicfit 0.1.2 and older do: by the lib/audio.js next to its script, else
-// by the version it gives, which npx gives only once it has fetched it, and
-// which `fetch` lets it. { needs: true, false, or null when it cannot be
+// by the version it gives. { needs: true, false, or null when it cannot be
 // told; version }.
-function needsQuiet(cmd, { fetch = true } = {}) {
-  const script = scriptOf(cmd);
-  if (script) {
-    try {
-      return { needs: /framelog=quiet/.test(fs.readFileSync(path.join(path.dirname(script), "lib", "audio.js"), "utf8")), version: null };
-    } catch {
-      // Not musicfit's own folder: its version says.
-    }
+function needsQuiet(cmd) {
+  const script = cmd[1];
+  try {
+    return { needs: /framelog=quiet/.test(fs.readFileSync(path.join(path.dirname(script), "lib", "audio.js"), "utf8")), version: null };
+  } catch {
+    // Not musicfit's own folder: its version says.
   }
-  const npx = cmd.some((part) => /^musicfit@/.test(part));
-  if (npx && !fetch) return { needs: null, version: null };
   const { spawnSync } = require("node:child_process");
-  const args = [...cmd.slice(1), "--version"];
   let said = "";
   try {
-    const r = WINDOWS && BATCH.test(cmd[0]) ? spawnSync([cmd[0], ...args].map(quoted).join(" "), { shell: true, encoding: "utf8", timeout: npx ? 300000 : 30000 }) : spawnSync(cmd[0], args, { encoding: "utf8", timeout: npx ? 300000 : 30000 });
+    const r = spawnSync(cmd[0], [...cmd.slice(1), "--version"], { encoding: "utf8", timeout: 30000 });
     said = r.status === 0 ? String(r.stdout || "") : "";
   } catch {
     said = "";
@@ -212,14 +176,12 @@ function needsQuiet(cmd, { fetch = true } = {}) {
 
 // Refused before any work when the musicfit that would run asks the ffmpeg
 // in use for what it does not have. The ffmpeg is asked first: one of 6.0
-// or newer runs any musicfit. Returns what can be told only once npx has
-// fetched musicfit, which a dry run (`fetch` off) leaves for later, or null.
-async function musicfitRuns(given = "", { fetch = true } = {}) {
-  if (await meterTakesQuiet()) return null;
+// or newer runs any musicfit.
+async function musicfitRuns(given = "") {
+  if (await meterTakesQuiet()) return;
   const [cmd] = commands(given);
-  const { needs, version } = needsQuiet(cmd, { fetch });
-  if (needs === false) return null;
-  if (needs === null) return fetch ? null : `whether the musicfit that ${describe(cmd)} fetches runs on this ffmpeg, which has no framelog=quiet, once it is fetched`;
+  const { needs, version } = needsQuiet(cmd);
+  if (needs !== true) return;
   const { ffmpegPath, versionOf } = require("./ffmpeg");
   const ff = versionOf(ffmpegPath());
   throw new ArgumentError(`--music runs musicfit${version ? ` ${version}` : ""} (${describe(cmd)}), and that musicfit ${QUIET}: this ffmpeg${ff ? ` (${ff})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it) or a musicfit newer than 0.1.2 (--musicfit picks it), or leave it out and put the music under the video afterwards.`);
@@ -232,7 +194,7 @@ async function runMusicfit(track, options) {
   try {
     return await fitMusic(track, options);
   } catch (err) {
-    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(commands(options.command)[0], { fetch: false }).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
+    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(commands(options.command)[0]).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
     throw err;
   }
 }
@@ -280,8 +242,6 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
       // Stopped from outside: its last progress line is not why.
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
-      const npm = /^npm (?:error|ERR!) .+/m.exec(said);
-      if (npm) return reject(new Error(`musicfit could not be fetched (${npm[0].trim()}). ${HOW}`));
       const why = said.trim().split("\n").filter(Boolean).filter((l) => /musicfit:/.test(l)).pop() || said.trim().split("\n").filter(Boolean).pop() || `exit ${code}`;
       reject(Object.assign(new Error(`musicfit failed: ${why.replace(/^musicfit:\s*/, "").replace(/[.!\s]+$/, "")}`), { musicfit: true }));
     });

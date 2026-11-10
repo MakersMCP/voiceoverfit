@@ -4,10 +4,10 @@
 // that is stopped stops them too. A signal sent to node alone does not reach
 // them, and one that writes a file would go on writing into a folder that
 // is being removed. A program that starts programs of its own (with `tree`,
-// as musicfit is, which npx runs under a shell of its own) is stopped with
-// all it started: each process below it, found with ps, or on Windows by
-// taskkill. It stays in the process group the run is in, as a supervisor
-// that stops the group, or keeps only its group alive, expects.
+// as musicfit is, which runs ffmpeg) is stopped with all it started: each
+// process below it, found with ps, or on Windows by taskkill. It stays in
+// the process group the run is in, as a supervisor that stops the group, or
+// keeps only its group alive, expects.
 
 const { spawnSync } = require("node:child_process");
 

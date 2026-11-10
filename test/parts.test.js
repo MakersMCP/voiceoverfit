@@ -307,7 +307,7 @@ test("one long line is timed quickly, and a long take with few lines splits", ()
   assert.ok(Math.abs(s.cuts[0].from - (100 + 200 * 104) * 0.01) < 0.1, JSON.stringify(s.cuts[0]));
 });
 
-test("the musicfit to run: a file is one argument, spaces and all, and a missing one is told", () => {
+test("the musicfit to run: a script is one argument, spaces and all, run with this node; a file that leads to no script, a command and a missing file are told (L8)", () => {
   const { commands } = require(path.join(lib, "musicfit"));
   const spaced = path.join(dir, "my tools");
   fs.mkdirSync(spaced, { recursive: true });
@@ -316,13 +316,18 @@ test("the musicfit to run: a file is one argument, spaces and all, and a missing
   fs.writeFileSync(script, "");
   fs.writeFileSync(program, "");
   assert.deepEqual(commands(script), [[process.execPath, script]]);
-  assert.deepEqual(commands(program), [[program]]);
-  assert.deepEqual(commands("npx -y musicfit@0.1.2"), [["npx", "-y", "musicfit@0.1.2"]]);
-  assert.throws(() => commands(path.join(dir, "nope", "musicfit.js")), /no such file/);
-  assert.throws(() => commands("/nope/musicfit"), /no such file/);
+  // A link to the script, as npm's bin is, leads to it.
+  const link = path.join(spaced, "musicfit-link");
+  fs.symlinkSync(script, link);
+  assert.deepEqual(commands(link), [[process.execPath, script]]);
+  // A program of another kind, or a command, is never run.
+  assert.throws(() => commands(program), (err) => err.message === `--musicfit ${program}: no script of musicfit's; it takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it`);
+  assert.throws(() => commands("npx -y musicfit@0.1.2"), (err) => err.message === "--musicfit npx -y musicfit@0.1.2: no such file; it takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it, not a command");
+  assert.throws(() => commands(path.join(dir, "nope", "musicfit.js")), /no such file$/);
+  assert.throws(() => commands("/nope/musicfit"), /no such file$/);
   // Mistyped in a folder with a space in its name, as home folders on
   // macOS and Windows often are: the file is not there, whatever its words.
-  assert.throws(() => commands(path.join(spaced, "musicfit-typo.js")), (err) => err.message === `--musicfit ${path.join(spaced, "musicfit-typo.js")}: no such file`);
+  assert.throws(() => commands(path.join(spaced, "musicfit-typo.js")), (err) => err.message === `--musicfit ${path.join(spaced, "musicfit-typo.js")}: no such file; it takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it, not a command`);
   assert.throws(() => commands(path.join(dir, "My Tools", "musicfit.js")), /My Tools\/musicfit\.js: no such file/);
 });
 
@@ -567,16 +572,16 @@ test("a recording clipped all the way through is held as one clipped place, not 
   assert.ok(grown < 40e6, `${Math.round(grown / 1e6)} MB`);
 });
 
-test("a --musicfit command that runs musicfit's script with node is taken as a command", () => {
+test("a --musicfit command line, even one that runs musicfit's script with node, is refused, never split on its spaces and run (L8)", () => {
   const { commands } = require(path.join(lib, "musicfit"));
   const script = path.join(dir, "mf tools", "musicfit.js");
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.writeFileSync(script, "");
-  assert.deepEqual(commands("node /opt/musicfit/skills/musicfit/scripts/musicfit.js"), [["node", "/opt/musicfit/skills/musicfit/scripts/musicfit.js"]]);
-  assert.deepEqual(commands("node --no-warnings /opt/musicfit.js"), [["node", "--no-warnings", "/opt/musicfit.js"]]);
-  // A script's own path, spaces and all, is still one argument.
+  assert.throws(() => commands(`node ${script}`), /not a command$/);
+  assert.throws(() => commands("node --no-warnings /opt/musicfit.js"), /not a command$/);
+  // A script's own path, spaces and all, is one argument.
   assert.deepEqual(commands(script), [[process.execPath, script]]);
-  assert.throws(() => commands("/nope/musicfit.js"), /no such file/);
+  assert.throws(() => commands("/nope/musicfit.js"), /no such file$/);
 });
 
 test("the hum's step gives its notches in whole hertz, and does not name a single notch on the hum's own frequency twice", () => {

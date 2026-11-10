@@ -593,38 +593,41 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
-test("on Windows a --musicfit command whose program PATH gives as a .cmd starts by the path found, npx through npm's npx-cli.js next to it", () => {
+test("on Windows a musicfit.cmd that PATH gives runs the script npm put behind it with this node, never through cmd.exe, and one with no script behind it is not run (L8)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
-  // A folder whose path the shell standing in for cmd.exe reads nothing in.
   const home = plainDir("cmd");
   const voice = take("cmd-take.wav", { at: home });
   const track = path.join(home, "cmd-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  // A PATH with ffmpeg and ffprobe, npm's shims and nothing else: no npx
-  // that Node could start without them.
+  // A PATH with ffmpeg and ffprobe, npm's musicfit.cmd and a cmd.exe that
+  // fails the run if anything goes through it.
   const bin = path.join(home, "cmd-bin");
   const tools = path.join(home, "cmd-tools");
-  fs.mkdirSync(path.join(bin, "node_modules", "npm", "bin"), { recursive: true });
+  const behind = path.join(bin, "node_modules", "musicfit", "skills", "musicfit", "scripts");
+  fs.mkdirSync(behind, { recursive: true });
   fs.mkdirSync(tools, { recursive: true });
   for (const tool of ["ffmpeg", "ffprobe"]) fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(tools, tool));
   const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
-  // musicfit.cmd, as a shell runs it here; npx.cmd, with the npx-cli.js
-  // next to it that a Windows install of Node has.
-  fs.writeFileSync(path.join(bin, "musicfit.cmd"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "npx.cmd"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
-  // The shell Node starts a .cmd through: on a path of this machine's kind
-  // Node gives it -c and the line, as to sh.
-  fs.writeFileSync(path.join(bin, "cmd.exe"), '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "node_modules", "npm", "bin", "npx-cli.js"), `require("node:child_process").spawn(process.execPath, [${JSON.stringify(fake)}, ...process.argv.slice(2).filter((a) => a !== "-y" && !/^musicfit@/.test(a))], { stdio: "inherit" }).on("exit", (c) => process.exit(c === null ? 1 : c));\n`);
+  fs.copyFileSync(fake, path.join(behind, "musicfit.js"));
+  fs.writeFileSync(path.join(bin, "musicfit.cmd"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "cmd.exe"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
   const env = { ...process.env, PATH: [bin, tools].join(path.delimiter), PATHEXT: ".cmd", comspec: path.join(bin, "cmd.exe") };
+  delete env.VOICEOVERFIT_MUSICFIT;
   const win32 = path.join(__dirname, "fixtures", "win32.js");
-  for (const [name, command] of [["musicfit", "musicfit"], ["npx", "npx -y musicfit@0.2.0"]]) {
+  // From PATH, and given as --musicfit.
+  for (const [name, extra] of [["path", []], ["given", ["--musicfit", path.join(bin, "musicfit.cmd")]]]) {
     const out = path.join(home, `cmd-${name}`);
-    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", command, "--out", out], { cwd: home, encoding: "utf8", timeout: 300000, env });
+    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, ...extra, "--out", out], { cwd: home, encoding: "utf8", timeout: 300000, env });
+    if (r.status === 2 && /none is installed/.test(r.stderr)) assert.fail(`${name}: ${r.stderr}`);
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")), name);
   }
+  // A musicfit.cmd with no script behind it is no musicfit this runs.
+  fs.rmSync(path.join(bin, "node_modules"), { recursive: true });
+  const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(bin, "musicfit.cmd"), "--out", path.join(home, "cmd-none")], { cwd: home, encoding: "utf8", timeout: 300000, env });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /musicfit\.cmd: no script of musicfit's/);
 });
 
 test("on Windows a rename refused for a moment, as a virus scanner holds a file just written, is tried again, into a new folder and into one that is there", () => {
@@ -941,10 +944,6 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
     const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(copy, "musicfit.js"), "--out", path.join(dir, `old-music-${meter}`)], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.1.0" } });
     assert.equal(r.status, status, `${meter}: ${r.stderr}`);
   }
-  // The dry run of musicfit through npx leaves that for once npx has fetched it.
-  const npxDry = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { env: { ...env, VOICEOVERFIT_MUSICFIT: "npx -y musicfit@latest" } });
-  assert.equal(npxDry.status, 0, npxDry.stderr);
-  assert.match(npxDry.stdout, /later     whether the musicfit that npx -y musicfit@latest fetches runs on this ffmpeg, which has no framelog=quiet, once it is fetched/);
 });
 
 test("mistakes that need no sound to find exit with 2, and the dry run finds them as the run does", () => {
