@@ -1241,3 +1241,21 @@ test("a dry run of a folder of line files with --words is refused as the run ref
   assert.equal(r.status, 2, r.stdout);
   assert.match(r.stderr, /--words splits one take; with one file per line there is nothing to split/);
 });
+
+test("with --json, a wrong argument found while the arguments are read prints its error as JSON on stdout too, as any other failure does, with the usage on stderr (R5)", () => {
+  const voice = take("json-args.wav");
+  for (const [args, said] of [
+    [["clean", voice, "--lufs", "-3", "--json"], /^--lufs takes -40 to -5, not -3$/],
+    [["clean", voice, "--bogus", "--json"], /--bogus/],
+    [["--json", "check", voice, "--max-pause", "-1"], /--max-pause/],
+  ]) {
+    const r = run(args);
+    assert.equal(r.status, 2, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.ok, false);
+    assert.match(out.error, said);
+    assert.match(r.stderr, /Usage|usage|voiceoverfit/);
+  }
+  // Without --json, nothing on stdout.
+  assert.equal(run(["clean", voice, "--lufs", "-3"]).stdout, "");
+});

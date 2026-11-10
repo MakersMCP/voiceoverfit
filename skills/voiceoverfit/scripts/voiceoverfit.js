@@ -575,6 +575,9 @@ async function main() {
   try {
     options = parse(process.argv.slice(2));
   } catch (err) {
+    // Asked for JSON, a caller reading stdout gets it for a wrong argument
+    // too, as for any other failure; the usage stays on stderr.
+    if (process.argv.slice(2).includes("--json")) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
     process.stderr.write(`voiceoverfit: ${terminal(err.message)}\n\n${USAGE}\n`);
     process.exit(2);
   }
