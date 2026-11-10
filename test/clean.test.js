@@ -45,7 +45,7 @@ test("long pauses are cut to --max-pause, and the silence at the ends to a momen
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
   assert.ok(c.pauses.longestBefore >= 2.3, `longest before ${c.pauses.longestBefore}`);
-  // Measured as this take's words are found: the cut leaves 0.8 s.
+  // The pause as the cut left it: 0.8 s.
   assert.ok(c.pauses.longestAfter <= 0.86, `longest after ${c.pauses.longestAfter}`);
   // The short pause between the last two stays as it was.
   assert.ok(c.cuts.every((x) => x.to <= 7.5 || x.from >= 9.4), JSON.stringify(c.cuts));

@@ -673,7 +673,9 @@ test("a fit's voice.wav whose lines hold little of the room, a breath in each an
   const fit = path.join(dir, "fit-breaths");
   assert.equal(run([file, "--cues", "0,5.5,11,16.5,22,27.5", "--length", "34", "--out", fit]).status, 0);
   const c = read(path.join(fit, "cues.json"));
-  assert.ok(c.lines.some((l) => l.tightened > 0), JSON.stringify(c.lines.map((l) => [l.fit, l.tightened])));
+  // Too long for their cues, the lines were tightened or sped up, and keep
+  // little of the room between their sentences.
+  assert.ok(c.lines.filter((l) => l.tightened > 0 || l.speed > 1).length >= 4, JSON.stringify(c.lines.map((l) => [l.fit, l.tightened, l.speed])));
   const copy = path.join(dir, "fit-breaths-copy");
   fs.mkdirSync(copy, { recursive: true });
   fs.copyFileSync(path.join(fit, "voice.wav"), path.join(copy, "voice.wav"));

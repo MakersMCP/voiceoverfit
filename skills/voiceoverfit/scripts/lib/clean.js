@@ -27,7 +27,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // the voice there. `roomAt` is where the clean that made the track read its
 // room, for a track a clean.json is next to, and `roomNear` the level it
 // read there (see takeRoom).
-async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null } = {}) {
+async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, wasNear = false } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
@@ -148,6 +148,14 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // words do not share: what sits at that 5 % is a sound under the words,
   // music say, that the room does not hold (see underWordsAt).
   const underWords = !silent && !lines ? underWordsAt(map.levels, sp, read, { absent: s.absent, silent: silence }) : null;
+  // Where the voice speaks and pauses as clean cuts its pauses (see
+  // voice-clean) and check counts them: a pause 12 dB or more under the
+  // voice, and over a loud steady sound where that sound holds, so a soft
+  // word under a threshold near the voice is no pause; not over music or
+  // another sound under the voice, which is no steady sound, and whose
+  // notes would read as words; with `wasNear`, as over such a sound that a
+  // clean took down (see speech).
+  const spoken = silent ? sp : speech(map.levels, { absent: s.absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear });
   // A room whose 10 ms levels swing more than 4 dB about it, as a room heavy
   // in low sound just above 80 Hz has them, holds no stretch of 0.3 s near
   // one level on those. Its pauses, held on their 50 ms levels (see
@@ -169,6 +177,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     scan: s,
     map,
     speech: sp,
+    spoken,
     runs,
     hum: h,
     sibilance: silent ? null : sibilance(s.high, sp),

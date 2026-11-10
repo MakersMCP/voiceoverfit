@@ -26,6 +26,12 @@ const CLIP = 0.999;
 // How far under a line's voice a pause lies, at the least (see speech's
 // `most`), in a fit's lines and in a track made of them.
 const PAUSE_UNDER_VOICE = 12;
+// A room within this many dB of the voice is a loud, steady sound under the
+// words, as an air conditioner or a drone the noise reduction left is (see
+// speech's `held`): the threshold, 8 dB over the room, sits within 22 dB of
+// the voice there, and a word said 15 dB softer than the rest, as a reader
+// lets the end of a sentence fall, can sink under it.
+const NEAR_VOICE = 30;
 
 // The levels are read above 80 Hz through an eighth-order Butterworth
 // high-pass, four second-order sections, 48 dB an octave: a rumble under
@@ -322,7 +328,48 @@ function channelMap(s) {
 // speech nor as the room; frames marked `silent` (digital silence in a take
 // that has a room, see silenceIn) are no room either, but are part of the
 // take.
-function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null } = {}) {
+//
+// With `held`, over a room within NEAR_VOICE dB of the voice, a pause is
+// where the room holds, not where the level falls under the threshold: a
+// reader lets a word fall at the end of a line or a sentence, a few dB over
+// a steady sound under the voice and under a threshold that sits within 16
+// dB of the voice there. So a frame whose 50 ms level stands RISE dB or more
+// over the room around it is speech too (see roomsAround), which a room that
+// rises over a long take, as a drone or an air conditioner can, keeps to the
+// level it has there. A room's own 50 ms levels keep within about 3.5 dB of
+// its room tone: pink noise, a drone, and the rooms of the case table's
+// takes; a rumble heavy just above 80 Hz swings more, and a pause in it may
+// then read as shorter than it is.
+const RISE = 4;
+
+// The room around each frame, for `held` (see speech): the quietest 5 % of
+// the 50 ms levels (`smooth`) within AROUND seconds of it, read every
+// second on a histogram slid along them, never under `room`, the room of
+// all of them. Returns the room at frame i.
+const AROUND = 3;
+function roomsAround(smooth, room, roomy) {
+  const n = smooth.length;
+  const reach = Math.round(AROUND / STEP);
+  const every = Math.round(1 / STEP);
+  const BIN = 0.25;
+  const LOW = -120;
+  const bins = new Int32Array(Math.round(-LOW / BIN) + 1);
+  const bin = (v) => Math.max(0, Math.min(bins.length - 1, Math.round((v - LOW) / BIN)));
+  const marks = new Float32Array(Math.ceil(n / every));
+  let count = 0;
+  let a = 0;
+  let b = 0;
+  for (let m = 0; m < marks.length; m++) {
+    const at = m * every;
+    for (const end = Math.min(n, at + reach); b < end; b++) if (roomy(b)) bins[bin(smooth[b])]++, count++;
+    for (const start = Math.max(0, at - reach); a < start; a++) if (roomy(a)) bins[bin(smooth[a])]--, count--;
+    let k = 0;
+    if (count) for (let seen = 0, want = Math.floor(0.05 * (count - 1)); k < bins.length; k++) if ((seen += bins[k]) > want) break;
+    marks[m] = count ? Math.max(room, LOW + k * BIN) : room;
+  }
+  return (i) => marks[Math.min(marks.length - 1, Math.round(i / every))];
+}
+function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
   const roomy = (i) => present(i) && !(silent && silent[i]);
@@ -350,8 +397,22 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   // `most` holds only where a voice stands out: a sound with none, all of
   // it near its own room, shows no speech.
   const threshold = Math.min(Math.max(room + 8, voice - 30, -90), Number.isFinite(most) && voice > room + 10 ? voice - most : Infinity);
+  // Held where the room around a frame sits within NEAR_VOICE dB of the
+  // voice and 10 dB or more under it, or anywhere 10 dB or more under it
+  // where the room sat that near as the take was read (`wasNear`): a noise
+  // reduction that took that room down took soft words a few dB over it
+  // down with it, and they stand over what it left about as they stood
+  // over the room.
+  const around = held && voice > room + 10 ? roomsAround(smooth, room, roomy) : null;
+  const close = (r) => voice > r + 10 && (wasNear || voice - r < NEAR_VOICE);
+  let near = false;
   const on = new Uint8Array(n);
-  for (let i = 0; i < n; i++) on[i] = present(i) && levels[i] > threshold ? 1 : 0;
+  for (let i = 0; i < n; i++) {
+    const r = around ? around(i) : room;
+    const by = Boolean(around) && roomy(i) && close(r);
+    near = near || by;
+    on[i] = present(i) && (levels[i] > threshold || (by && smooth[i] > r + RISE)) ? 1 : 0;
+  }
   // Clicks out, gaps between words in.
   const runsOf = (value) => {
     const out = [];
@@ -378,8 +439,17 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     for (let i = 0; i < n; i++) spoken += on[i];
     sp.share = there ? spoken / there : 0;
   }
-  return { room, voice, threshold, ...sp };
+  return { room, voice, threshold, ...sp, ...(near ? { held: true } : {}) };
 }
+
+// Whether a take's room, as clean's analyse read it in the take's pauses
+// before it was cleaned (`a.noise`, where `a.roomWhere` says it was read),
+// sat within NEAR_VOICE dB of its voice: its pauses are held to that room
+// once cleaned too, where a noise reduction took it down, and a reader's
+// soft words a few dB over it with it (see speech's `wasNear`). A take whose
+// pauses hold no room, digital silence only, has none: the quietest 5 % of
+// the rest of it is its own soft speech.
+const nearRoom = (a) => a.roomWhere !== null && a.roomWhere !== undefined && a.noise > -100 && a.speech.voice - a.noise < NEAR_VOICE;
 
 // Spans of speech and the pauses between them, from a frame-by-frame
 // on/off list.
@@ -1514,4 +1584,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, nearRoom, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

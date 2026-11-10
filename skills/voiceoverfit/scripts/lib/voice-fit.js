@@ -14,12 +14,12 @@ const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, heldPitch, stillSilent, run, roomAfter: roomOfCleaned, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
-const { place, lay, reach, measure, whole, trim, landed, HEAD, TAIL } = require("./place");
+const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, humPieces, pieceOf, clockOf, roomUnderHum } = require("./scan");
+const { speech, humPieces, pieceOf, clockOf, roomUnderHum, STEP, nearRoom } = require("./scan");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy } = require("./voice-check");
@@ -86,11 +86,18 @@ function splitOff(lengths, duration, hasText) {
 // word times go with the script's words.
 const byTheWords = (hasText) => (hasText ? "word times with --words" : "the script with --script, and with it the word times with --words");
 
-// A reading of a line's words that covers under half of the stretch it was
-// cut for (`spoken`, seconds) is none: over a loud steady sound a stray
-// syllable or two stand out from the rest of a line, and laid as the line
-// they would leave its words out.
-const fair = (m, spoken) => Boolean(m) && m.to - m.from >= 0.5 * spoken;
+// All of a take's sound (see analyse), from its first 10 ms of sound to its
+// last, past the digital silence at its ends and where a video's file has
+// none: { from, to } in seconds.
+function soundOf(a) {
+  const p = a.scan.peak;
+  const none = (i) => !(p[i] > -90) || Boolean(a.absent && a.absent[i]);
+  let first = 0;
+  while (first < p.length - 1 && none(first)) first++;
+  let last = p.length - 1;
+  while (last > first && none(last)) last--;
+  return { from: first * STEP, to: Math.min(a.duration, (last + 1) * STEP) };
+}
 
 // A take read (see analyse), refused when it holds no voice or is too long.
 async function readTake(file, { log, info = null }) {
@@ -413,13 +420,29 @@ async function fitVoice(inputs, options) {
       }
     }
     let parts = null;
+    // A room within NEAR_VOICE dB of the voice as the take was read: a noise
+    // reduction that took it down took a reader's soft words near it down
+    // with it, so a pause is read on the cleaned take as over that room
+    // (see speech's `wasNear`), and the cleaned line, though it can read as
+    // on a quiet room, keeps its word times as over a loud one.
+    const wasNear = nearRoom(take.a);
     if (lines.length === 1) {
       // Where the take speaks as it was read (see analyse), which a reading
-      // of the cleaned take has to cover half of to be its words.
+      // of the cleaned take has to cover half of to be its words, or stand
+      // on a quiet room; with neither, the take holds no voice that stands
+      // out from the sound under it, as over a loud steady sound with
+      // --skip denoise, and all of its sound is the line (see below).
       const read = take.a.speech.spans;
       const said = { from: read[0].from, to: read[read.length - 1].to };
-      const m = [measure(take.audio), measure(take.audio, { room: speech(take.levels, { absent: take.a.absent, silent: take.a.silence }).room })].find((x) => fair(x, said.to - said.from)) || said;
-      parts = [{ from: m.from, to: m.to }];
+      // Music or another sound under the voice is no steady sound: a reading
+      // of it is taken as it comes (see the lines below).
+      const music = Boolean(take.a.bed || take.a.underWords);
+      const m = [measure(take.audio, { held: !music, wasNear }), measure(take.audio, { room: speech(take.levels, { absent: take.a.absent, silent: take.a.silence }).room, held: !music, wasNear })].find((x) => (music ? fair(x, said.to - said.from) : usable(x, said.to - said.from)));
+      const one = m ? { from: m.from, to: m.to } : music ? said : soundOf(take.a);
+      // Word times given with one line say where its words are as well:
+      // over a loud room it keeps them all (see widen).
+      const timed = p.wordsRead && p.wordsRead.words.length ? p.wordsRead.words : null;
+      parts = [timed ? { from: Math.min(one.from, timed[0].start), to: Math.min(take.a.duration, Math.max(one.to, timed.reduce((t, w) => Math.max(t, w.end), 0))) } : one];
       splitBy = "one line";
     } else if (options.words) {
       const { words } = p.wordsRead;
@@ -434,9 +457,17 @@ async function fitVoice(inputs, options) {
       const inside = matched.ranges.map((r, i) => ({ n: i + 1, r })).filter(({ n, r }) => (n > 1 && words[r.first].estimated && !words[r.first].opens) || (n < matched.ranges.length && words[r.last].estimated && !words[r.last].closes)).map(({ n }) => n);
       if (inside.length) splitNotes.push(`${inside.length === 1 ? "Line" : "Lines"} ${list(inside.map(String))} ${inside.length === 1 ? "starts or ends" : "start or end"} inside a caption of ${path.basename(options.words)}, which times its captions and not its words, so ${inside.length === 1 ? "that edge is" : "those edges are"} estimated from the words' lengths: listen there in wave.png, or give a JSON words file with a time for each word.`);
     } else {
-      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence });
+      // With a script, over a loud steady sound the pauses are where that
+      // sound holds, so a reader's soft words at a sentence's end neither
+      // lengthen the pause after it nor pass for one between lines: the
+      // shares of the script's letters carry the choice. Without one the
+      // split has the pauses' lengths alone to go by, and the plain reading,
+      // which counts a sentence's last sound fading into its pause, keeps the
+      // pauses between sentences ahead of those inside them.
+      const held = hasText;
+      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear });
       if (!s) {
-        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence });
+        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear });
         const heard = found ? found.pauses.length : 0;
         throw new Error(`The take has ${heard} pauses for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
@@ -460,7 +491,14 @@ async function fitVoice(inputs, options) {
       return cleanedRoom;
     };
     // Each line's stretch of the take, margins included, never reaching
-    // into the middle of the pause it shares with the next.
+    // into the middle of the pause it shares with the next. With a script,
+    // over a loud steady sound the split went by pauses where that sound
+    // holds (see split's candidates), so a reader's soft words at a line's
+    // end are in its stretch.
+    // Music or another sound under the voice is no steady sound: its notes
+    // would read as words, so its lines are read as they come, a reading
+    // that covers half of a line's stretch standing for its words.
+    const music = Boolean(take.a.bed || take.a.underWords);
     parts.forEach((p, i) => {
       const prev = i > 0 ? (parts[i - 1].to + p.from) / 2 : 0;
       const next = i + 1 < parts.length ? (p.to + parts[i + 1].from) / 2 : take.a.duration;
@@ -469,23 +507,35 @@ async function fitVoice(inputs, options) {
       const audio = take.audio.subarray(Math.round(from * RATE), Math.round(to * RATE));
       // Against its own quietest moments, else the take's: a line cut from a
       // loud steady sound may hold nothing that stands out from the rest of
-      // itself, or a stray syllable or two (see fair). With no fair reading
+      // itself, or a stray syllable or two (see usable). With no reading
       // either way it is kept whole, where its words are not being known,
-      // unless it is a sliver, which holds no words.
+      // unless it is a sliver, which holds no words. Over a loud room the
+      // line keeps at least what the split gave it, its words by their word
+      // times or the speech between the pauses it was cut at: a reader's
+      // soft word at a line's start or end can sink into that sound and
+      // read as a pause (see widen). On a quiet room its reading is where
+      // its words are, even where word times put the first of them earlier,
+      // and reaches as far into its word times as there is sound there (see
+      // reachTimed), unless the noise reduction made that room quiet.
       const spoken = p.to - p.from;
-      const own = measure(audio);
-      const against = fair(own, spoken) ? null : measure(audio, { room: takeRoom() });
-      const m = fair(own, spoken) ? own : fair(against, spoken) ? against : spoken >= 0.2 && to - from >= 0.2 ? whole(audio, takeRoom()) : null;
-      if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) is too short to hold speech: the split left it none. ${options.words ? "Give one file per line" : hasText ? "Give the word times with --words, or one file per line" : "Give the script with --script, the word times with --words along with it, or one file per line"}`);
+      const ok = (x) => (music ? fair(x, spoken) : usable(x, spoken));
+      const own = measure(audio, { held: !music, wasNear });
+      const against = ok(own) ? null : measure(audio, { room: takeRoom(), held: !music, wasNear });
+      const read = ok(own) ? own : ok(against) ? against : null;
+      const timed = Boolean(options.words) && (splitBy === "words" || splitBy === "one line");
+      const onQuiet = (x) => (timed ? reachTimed(x, audio, p.from - from, p.to - from) : x);
+      const m = read ? (music ? read : quiet(read) && !(timed && wasNear) ? onQuiet(read) : widen(read, p.from - from, p.to - from)) : spoken >= 0.2 && to - from >= 0.2 ? whole(audio, takeRoom()) : null;
+      if (!m) throw new Error(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) is too short to hold speech: the split left it none. ${options.words ? `The word times in ${path.basename(options.words)} put it where the take has no speech: check that they are this take's and that line's times, or give one file per line` : hasText ? "Give the word times with --words, or one file per line" : "Give the script with --script, the word times with --words along with it, or one file per line"}`);
       if (m.whole) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line.`);
       }
       const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
-      // The room the line was cut with, which it is measured against when
-      // it is placed (see place).
+      // The room the line was cut with, and the reading it was cut by, which
+      // it is placed by (see place).
       lines[i].room = m.sp.room;
+      lines[i].m = within(m, t.head);
       lines[i].source = { file: path.basename(files[0]), from: r3(from + Math.max(0, m.from - HEAD)), to: r3(from + Math.min(m.to + TAIL, audio.length / RATE)), at: from + Math.max(0, m.from - HEAD) };
       lines[i].laid = m.to - m.from;
     });
@@ -531,8 +581,20 @@ async function fitVoice(inputs, options) {
     for (let i = 0; i < files.length; i++) {
       log(`Line ${i + 1}: ${path.basename(files[i])}`);
       const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i] });
-      const m = measure(t.audio);
-      if (!m) throw new Error(`${path.basename(files[i])} holds no speech`);
+      const music = Boolean(reads[i].bed || reads[i].underWords);
+      const own = measure(t.audio, { held: !music, wasNear: nearRoom(t.a) });
+      if (!own) throw new Error(`${path.basename(files[i])} holds no speech`);
+      // Where the file speaks as it was read (see analyse), which the reading
+      // of the cleaned file has to cover half of, or stand on a quiet room,
+      // to be where its words are; else all of the file is the line, as a
+      // line of a take is laid whole (see usable). A file with music under
+      // its voice is read as it comes.
+      const read = reads[i].speech.spans;
+      const m = music || usable(own, read.length ? read[read.length - 1].to - read[0].from : 0) ? own : whole(t.audio, own.sp.room);
+      if (m.whole) {
+        lines[i].whole = true;
+        splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file was laid as the line.`);
+      }
       const trimmed = trim(t.audio, m);
       const level = await loudness(trimmed.audio, { channels: 1, dualMono: true });
       // A line under 0.4 s has no integrated loudness; its speech's power
@@ -551,6 +613,9 @@ async function fitVoice(inputs, options) {
       }
       lines[i].audio = trimmed.audio;
       lines[i].room = m.sp.room + gain;
+      // The reading it was cut by, at the loudness it was brought to, which
+      // it is placed by (see place).
+      lines[i].m = within({ ...m, sp: { ...m.sp, room: m.sp.room + gain, ...(Number.isFinite(m.sp.voice) ? { voice: m.sp.voice + gain } : {}) } }, trimmed.head);
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
       // How far the noise reduction took this file's room down, read as one
       // take's is (see clean's roomAfter), both at the loudness it was brought

@@ -8,7 +8,7 @@
 // over and is flagged, and the lines after it move along.
 
 const { RATE } = require("./ffmpeg");
-const { speech, highpass80, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { speech, highpass80, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { Raw } = require("./raw");
 const { applyCuts, collect, tighten, tempo, mapper } = require("./edit");
 const { Sink } = require("./raw");
@@ -48,11 +48,16 @@ function levelsOf(x) {
 // where its words start and end and for tightening, is 12 dB or more under
 // its voice as well (see speech's `most`): over a loud, steady sound a few
 // dB under the words, the quietest moments of the line are soft syllables,
-// and a threshold over them would cut words as pauses.
-function measure(audio, { room = null } = {}) {
-  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE });
+// and a threshold over them would cut words as pauses. Over such a sound a
+// pause is where the room holds (see speech's `held`), unless `held` is off,
+// as for a take with music or another sound under the voice, which is no
+// steady sound: its notes would read as words. With `wasNear`, such a sound
+// sat under the take as it was read, and a noise reduction that took it
+// down took soft words with it (see speech).
+function measure(audio, { room = null, held = true, wasNear = false } = {}) {
+  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE, held, wasNear });
   if (!sp.spans.length) return null;
-  return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp };
+  return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp, ...(wasNear ? { wasNear } : {}) };
 }
 
 // A line taken whole: where its words start and end is not known, since
@@ -70,6 +75,67 @@ const sped = (m, speed) => ({ ...m, from: m.from / speed, to: m.to / speed, paus
 // words (see voice-fit).
 const fair = (m, length) => Boolean(m) && m.to - m.from >= 0.5 * length;
 
+// Whether a reading stands on a quiet room: its voice NEAR_VOICE dB or more
+// over the room it was read against, so its threshold sits 22 dB or more
+// under the voice and a soft word stands over it. Its edges are where the
+// words start and end, as read, even where word times put a word earlier,
+// as a speech-to-text model can into the silence before it. Over a louder
+// room a soft word can sink into the sound under it, so the edges a line
+// was cut by are kept (see voice-fit).
+const quiet = (m) => Boolean(m) && !m.whole && m.sp.voice - m.sp.room >= NEAR_VOICE;
+
+// Whether a reading has a voice that stands out at all, 10 dB or more over
+// the room it was read against, as speech's `most` asks before it holds:
+// under that, what it finds is the sound under the voice as much as the
+// words, and check finds no voice there either.
+const STANDS_OUT = 10;
+const heard = (m) => Boolean(m) && !m.whole && m.sp.voice - m.sp.room >= STANDS_OUT;
+
+// A reading that can stand for where a line's words are, its words known
+// to last about `length` seconds: one on a quiet room, or one with a voice
+// that covers half of them or more.
+const usable = (m, length) => quiet(m) || (heard(m) && fair(m, length));
+
+// A reading over a loud room, kept to `from` and `to` (seconds) at the
+// least, where the split put the line's words: by their word times, or by
+// the pauses the take was split at. Its edges are kept (`kept`), and move
+// with the speed when the line is played faster (see fitLine).
+const widen = (m, from, to) => ({ ...m, from: Math.min(m.from, from), to: Math.max(m.to, to), kept: true });
+
+// A reading on a quiet room, reaching from its edges to `from` and `to`
+// (seconds), where word times put the line's first and last words, as far
+// as there is sound there: a run of 50 ms or more 10 dB or more over the
+// room, as a soft word is that a noise reduction took down with the room
+// under it (ffmpeg 4.4's runs over its own output can). Silence before an
+// early word time, as a speech-to-text model can put the first word into
+// the pause before it, adds nothing.
+function reachTimed(m, audio, from, to) {
+  const levels = levelsOf(audio);
+  const step = HOP / RATE;
+  const loud = (k) => levels[k] > m.sp.room + 10;
+  const runs = [];
+  const last = Math.min(levels.length, Math.ceil(to / step));
+  let start = -1;
+  for (let k = Math.max(0, Math.floor(from / step)); k <= last; k++) {
+    const on = k < last && loud(k);
+    if (on && start < 0) start = k;
+    if (!on && start >= 0) {
+      if (k - start >= 5) runs.push([start * step, k * step]);
+      start = -1;
+    }
+  }
+  const before = runs.filter(([a]) => a < m.from);
+  const after = runs.filter(([, b]) => b > m.to);
+  return { ...m, from: before.length ? Math.min(m.from, before[0][0]) : m.from, to: after.length ? Math.max(m.to, after[after.length - 1][1]) : m.to, kept: true };
+}
+
+// A reading moved through `cuts` made inside the line (see edit's mapper):
+// what is left of each pause, and the edges where they land.
+function through(m, cuts) {
+  const at = mapper(cuts);
+  return { ...m, from: at(m.from), to: at(m.to), pauses: m.pauses.map((p) => ({ from: at(p.from), to: at(p.to) })).filter((p) => p.to - p.from > 0.005) };
+}
+
 // Cut down to the speech with HEAD and TAIL around it, and faded at both
 // ends so no edge clicks. With `copy` off the line is a view of `audio`,
 // faded in place: the lines of one take do not overlap, so the take is
@@ -86,9 +152,16 @@ function trim(audio, span, { copy = true } = {}) {
   return { audio: out, head: span.from - a / RATE };
 }
 
-// `m` is the line as measured (see measure), which a line too long for
-// `available` seconds is measured again after each change against: its
-// room stays the room it had, its pauses cut or not.
+// `m` is the line as it was cut (see voice-fit), or as measured (see
+// measure). A line too long for `available` seconds has its pauses cut,
+// and its edges and what is left of its pauses move with the cuts (see
+// through). Played faster, a line read on a quiet room (see quiet) is
+// measured again, against the room it had, since atempo's length is near
+// but not exact; over a louder room, one a noise reduction took down (see
+// speech's `wasNear`), laid whole, or with its edges kept where its word
+// times or the split put them (see widen and reachTimed), its edges move
+// with the speed instead, as measured again there a soft word at an edge
+// could sink into the sound under it.
 async function fitLine(line, available, m = measure(line.audio)) {
   let audio = line.audio;
   const first = m;
@@ -98,33 +171,25 @@ async function fitLine(line, available, m = measure(line.audio)) {
   // a moment of it lands once it is fitted.
   const result = { tightened: 0, speed: 1, cuts: [] };
   if (length <= available) return { ...result, audio, m, length };
-  // Pauses inside the line, down to 0.15 s each. A line that shows no
-  // speech against its room once they are cut keeps them.
+  // Pauses inside the line, down to 0.15 s each.
   const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
   if (t.removed > 0.005) {
-    const cut = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
-    const after = measure(cut, { room });
-    if (fair(after, length - t.removed)) {
-      audio = cut;
-      m = after;
-      result.tightened = t.removed;
-      result.cuts = t.cuts;
-      length = m.to - m.from;
-    }
+    audio = await (await collect(applyCuts(new Raw({ data: audio }), t.cuts, { fade: 0.015 }), new Sink({}))).all();
+    m = through(m, t.cuts);
+    result.tightened = t.removed;
+    result.cuts = t.cuts;
+    length = m.to - m.from;
   }
   if (length <= available + 0.005) return { ...result, audio, m, length };
-  // Faster, measured again after, since atempo's length is near but not
-  // exact; a second try makes up what the first missed.
+  // Faster, measured again after where it can be; a second try makes up
+  // what the first missed.
   const tightened = audio;
   const before = m;
   let factor = 1;
   for (let round = 0; round < 3 && length > available + 0.005 && factor < line.maxSpeed - 0.0005; round++) {
     factor = Math.min(line.maxSpeed, factor * (length / available) * (round ? 1.002 : 1));
     audio = await (await tempo(new Raw({ data: tightened }), factor)).all();
-    // A line laid whole has no words of its own to measure: it is as long
-    // as all of it, at the speed it plays.
-    const again = line.whole ? null : measure(audio, { room });
-    m = fair(again, (before.to - before.from) / factor) ? again : sped(before, factor);
+    m = (quiet(first) && !first.kept && !first.wasNear && measure(audio, { room })) || sped(before, factor);
     result.speed = factor;
     length = m.to - m.from;
   }
@@ -153,17 +218,22 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const slotEnd = next === null ? Infinity : last ? next - 0.2 : next - gap;
     const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - 0.1;
     const spaces = SPACE * (group.length - 1);
-    // Each line against the room it was cut with (`room`, see voice-fit),
-    // never against the trimmed line's own quietest moments, which in a
-    // dense line are its soft words; else against its own room. A line laid
-    // whole is all of it, and so is one whose reading here finds a stray
-    // syllable or two of what voice-fit measured, as over a loud steady
-    // sound (see fair); one with none at all is named.
+    // Each line by the reading it was cut by (`m`, see voice-fit), so it is
+    // laid where its words were found, never by a second reading of the
+    // trimmed line, which over a loud steady sound can start a second later
+    // and leave what comes before it to play before the line's start. A
+    // line given here without one is measured against the room it was cut
+    // with (`room`), never against the trimmed line's own quietest moments,
+    // which in a dense line are its soft words, else against its own room.
+    // A line laid whole is all of it, and so is one whose reading finds a
+    // stray syllable or two, as over a loud steady sound (see usable); one
+    // with none at all is named.
     const measured = group.map((l) => {
+      if (l.m) return l.m;
       if (l.whole) return whole(l.audio, l.room);
       const kept = l.audio.length / RATE - HEAD - TAIL;
       const readings = [Number.isFinite(l.room) ? measure(l.audio, { room: l.room }) : null, measure(l.audio)];
-      const m = readings.find((x) => fair(x, kept));
+      const m = readings.find((x) => usable(x, kept));
       if (m) return m;
       if (!readings.some(Boolean)) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
       return whole(l.audio, l.room);
@@ -260,4 +330,8 @@ function lay(placed, seconds) {
   return voice;
 }
 
-module.exports = { place, lay, reach, measure, whole, trim, levelsOf, landed, HEAD, TAIL };
+// A reading of a line before it was trimmed to it (see trim, which keeps
+// `head` seconds before its first word), in the line's own time.
+const within = (m, head) => ({ ...m, from: head, to: head + (m.to - m.from), pauses: m.pauses.map((p) => ({ from: p.from - m.from + head, to: p.to - m.from + head })) });
+
+module.exports = { place, lay, reach, measure, whole, trim, within, levelsOf, landed, fair, quiet, heard, usable, widen, reachTimed, HEAD, TAIL };

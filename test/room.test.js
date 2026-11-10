@@ -363,6 +363,10 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   const r = run([file, "--cues", "0,4,8,12", "--length", "16", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   const fit = read(path.join(out, "cues.json"));
+  // Music under the words is no steady sound: each line is read as it comes,
+  // not to the split's parts nor where that sound holds, so the music
+  // between the lines stays out of them (rule 15).
+  assert.ok(fit.lines[1].source.to < 7.9 && fit.lines[2].source.from > 8.3, JSON.stringify(fit.lines.map((l) => l.source)));
   assert.ok(fit.notes.some((n) => /^A sound sits under the words .*, under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music\.$/.test(n)), fit.notes.join(" "));
 });
 
@@ -651,4 +655,116 @@ test("a take of text to speech whose room is digital silence keeps it after the 
   const r = run([file, "--cues", "0,3,6", "--length", "9", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+});
+
+// A take of four sentences over a drone, each sentence's last 40 % (or with
+// `head`, its first) said `soft` dB softer, with `gap` seconds between them:
+// where its words are.
+function fallingOverDrone(name, { drone = -32, soft = 8, gap = 1.6, head = false } = {}) {
+  const spans = [];
+  let t = 0.5;
+  for (const len of [4.2, 3.6, 4.8, 3.9]) {
+    spans.push([t, t + len]);
+    t += len + gap;
+  }
+  const x = synth.voice(t, spans, { seed: 331 });
+  for (const [a, b] of spans) for (let i = Math.round((head ? a : a + 0.6 * (b - a)) * 48000); i < Math.round((head ? a + 0.4 * (b - a) : b) * 48000); i++) x[i] *= 10 ** (-soft / 20);
+  const d = synth.drone(t, { level: drone });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  return { file: write(`${name}.wav`, x), spans };
+}
+
+test("clean over a steady sound it leaves cuts no word that falls a few dB over it as a pause, and check's pauses are the ones it would cut; where the voice rises under 12 dB over that sound, nothing is cut and a note says why (rule 15 for a take, D1)", () => {
+  const t = fallingOverDrone("drone-falling");
+  const c = clean(t.file, "clean-drone-falling", "--skip", "denoise");
+  // Each cut lies between the words, in a pause, never over a sentence.
+  for (const cut of c.cuts) for (const [a, b] of t.spans) assert.ok(cut.to <= a + 0.02 || cut.from >= b - 0.02, `${JSON.stringify(cut)} over ${a} to ${b}`);
+  // The three pauses of 1.6 s come down to a second, the half second before
+  // the first word to 0.3 s and the 1.6 s after the last to half a second,
+  // and that is all.
+  assert.ok(Math.abs(c.length.before - c.length.after - (3 * 0.6 + 0.2 + 1.1)) < 0.4, `${c.length.before} to ${c.length.after}`);
+  // The longest pause after is read as the pauses it cut were: a second.
+  assert.ok(c.pauses.longestAfter <= 1.05, JSON.stringify(c.pauses));
+  const k = check(t.file, "check-drone-falling");
+  assert.ok(k.audio.longestPause && k.audio.longestPause.seconds < 1.8, JSON.stringify(k.audio.longestPause));
+  // A drone near the voice: no pause is cut, and the note says why.
+  const near = fallingOverDrone("drone-near", { drone: -24, soft: 0, gap: 1.2 });
+  const n = clean(near.file, "clean-drone-near", "--skip", "denoise");
+  assert.equal(n.cuts.length, 0, JSON.stringify(n.cuts));
+  assert.ok(n.notes.some((x) => /^The voice rises (only \d+ dB|less than 10 dB) over the steady sound under it once cleaned, too little to tell its soft words from that sound, so no pause was cut/.test(x)), n.notes.join("\n"));
+});
+
+test("clean over a steady sound within 30 dB of the voice that its noise reduction takes down cuts no word as a pause where the reader's soft words went down with it, at a sentence's start or its end (rule 15, A29)", () => {
+  for (const head of [false, true]) {
+    // The first or last 40 % of each sentence said 12 dB softer, 6 dB over a
+    // drone 18 dB under the voice.
+    const t = fallingOverDrone(`drone-taken-${head ? "head" : "tail"}`, { drone: -36, soft: 12, head });
+    const c = clean(t.file, `clean-drone-taken-${head}`);
+    assert.ok(c.denoise, "the noise reduction ran");
+    for (const cut of c.cuts) for (const [a, b] of t.spans) assert.ok(cut.to <= a + 0.02 || cut.from >= b - 0.02, `${head ? "head" : "tail"}: ${JSON.stringify(cut)} over ${a} to ${b}`);
+    // The pauses are cut all the same, and none longer than a second is left,
+    // as check of what clean made reads them too, by its clean.json.
+    assert.ok(c.cuts.filter((cut) => cut.kind === "pause").length >= 3, JSON.stringify(c.cuts));
+    assert.ok(c.pauses.longestAfter <= 1.05, JSON.stringify(c.pauses));
+    const k = check(c.voice, `check-drone-taken-${head}`);
+    assert.ok(k.audio.longestPause && k.audio.longestPause.seconds <= 1.1, JSON.stringify(k.audio.longestPause));
+  }
+});
+
+test("on a quiet room a faint sound in a pause, 6 dB over the room and far under the voice, is no word: clean cuts that pause to a second, the pauses held to the room only where it sits within 30 dB of the voice (rule 15)", () => {
+  const spans = [[0.5, 3.0], [5.4, 8.0], [9.0, 11.5]];
+  const x = synth.voice(12.1, spans, { seed: 481 });
+  synth.addNoise(x, { level: 0.0004, seed: 482 });
+  // 0.3 s in the middle of the 2.4 s pause, the room 6 dB louder.
+  synth.addNoise(x.subarray(Math.round(4.05 * 48000), Math.round(4.35 * 48000)), { level: 0.0007, seed: 483 });
+  const c = clean(write("quiet-faint.wav", x), "clean-quiet-faint", "--skip", "denoise");
+  assert.ok(c.cuts.some((cut) => cut.kind === "pause" && cut.from < 4.05 && cut.to > 4.35 && cut.seconds >= 1.2), JSON.stringify(c.cuts));
+});
+
+test("over a steady sound that rises part way through a take, a pause is where the sound holds around it: clean cuts the long pauses of the louder part too, and check counts them, where the room of all of the take would take that part's pauses for words (rule 15, A31)", () => {
+  // Eight sentences with 1.8 s between them, over a drone that rises 5.5 dB
+  // in the pause after the fourth, with --skip denoise as ffmpeg 4.4's noise
+  // reduction would leave it.
+  const spans = [];
+  let t = 0.5;
+  for (let k = 0; k < 8; k++) {
+    spans.push([t, t + 3.4]);
+    t += 3.4 + 1.8;
+  }
+  const x = synth.voice(t, spans, { seed: 421 });
+  const quiet = synth.drone(t, { level: -40 });
+  const loud = synth.drone(t, { level: -34.5 });
+  const step = Math.round((spans[3][1] + 0.9) * 48000);
+  for (let i = 0; i < x.length; i++) x[i] += i < step ? quiet[i] : loud[i];
+  const file = write("rising-drone.wav", x);
+  const c = clean(file, "clean-rising-drone", "--skip", "denoise");
+  // Each of the seven pauses comes down from 1.8 s to a second, those of the
+  // louder part as well.
+  for (let k = 4; k < 7; k++) assert.ok(c.cuts.some((cut) => cut.from > spans[k][1] - 0.1 && cut.to < spans[k + 1][0] + 0.1 && cut.to - cut.from > 0.6), `pause ${k + 1}: ${JSON.stringify(c.cuts)}`);
+  const k = check(file, "check-rising-drone");
+  assert.ok(k.audio.longestPause && k.audio.longestPause.seconds > 1.6, JSON.stringify(k.audio.longestPause));
+});
+
+test("a take over music with two rests and a hum left in, its notes plucked and twice as loud every other two seconds, is split at the pauses between its lines, with no script by their plain lengths (rule 15, E14)", () => {
+  // The narration over music of the fit's music test, a 50 Hz hum under it.
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
+  const x = synth.voice(30, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const rests = [[11.3, 11.7], [23.4, 23.8]];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (rests.some(([a, b]) => t >= a && t < b)) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += 0.009 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  synth.addHum(x, { base: 50, level: 0.0025, lines: [1, 2, 3, 5] });
+  const out = path.join(dir, "fit-plucked-music");
+  const r = run([write("plucked-music.wav", x), "--cues", "0,4,8,12,16,20,24,28", "--length", "31", "--skip", "hum", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const fit = read(path.join(out, "cues.json"));
+  assert.ok(Number.isFinite(fit.before.bed), JSON.stringify(fit.before));
+  // Each line from its own stretch of the take, the music next to it read
+  // as part of it at most.
+  fit.lines.forEach((l, i) => assert.ok(l.source.from > spans[i][0] - 1 && l.source.to < spans[i][1] + 1, `line ${i + 1}: ${JSON.stringify(l.source)} for ${spans[i]}`));
 });

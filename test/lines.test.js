@@ -487,5 +487,233 @@ test("word times that give a line a tenth of a second of the take's room leave i
   fs.writeFileSync(words, JSON.stringify({ words: [...timed(0.3, 3.0, ["one", "two", "three", "four"]), { word: "go", start: 3.55, end: 3.65 }, ...timed(4.2, 7.0, ["five", "six", "seven", "eight"])] }));
   const r = run([file, "--cues", "0,4,8", "--length", "12", "--script", script, "--words", words, "--out", path.join(dir, "fit-sliver")]);
   assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stderr, /Line 2 \(3\.55 to 3\.65 s in the take\) is too short to hold speech: the split left it none\. Give one file per line\n/);
+  assert.match(r.stderr, /Line 2 \(3\.55 to 3\.65 s in the take\) is too short to hold speech: the split left it none\. The word times in sliver\.json put it where the take has no speech: check that they are this take's and that line's times, or give one file per line\n/);
+});
+
+// A take of three lines over a drone 16 dB under the voice, the last 40 %
+// of each line said 8 dB softer, as a reader lets a sentence fall: where
+// each line's words are, and the script and the word times for them.
+function fallingTake(name, { soft = 8, drone = -34, head = false } = {}) {
+  const spans = [[0.6, 6.6], [7.6, 12.6], [13.6, 17.8]];
+  const x = synth.voice(18.4, spans, { seed: 271 });
+  const g = 10 ** (-soft / 20);
+  for (const [a, b] of spans) {
+    const from = head ? a : a + 0.6 * (b - a);
+    const to = head ? a + 0.4 * (b - a) : b;
+    for (let i = Math.round(from * 48000); i < Math.round(to * 48000); i++) x[i] *= g;
+  }
+  const d = synth.drone(18.4, { level: drone });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  const file = write(`${name}.wav`, x);
+  const said = "the board shows every card in one place and how the work moves along this week when each team tells how much was done".split(" ");
+  const words = [];
+  let k = 0;
+  const script = spans.map(([a, b]) => {
+    const n = Math.round((b - a) / 0.33);
+    const line = [];
+    for (let j = 0; j < n; j++) {
+      const w = said[k++ % said.length];
+      line.push(w);
+      words.push({ word: w, start: Number((a + (j * (b - a)) / n + 0.02).toFixed(3)), end: Number((a + ((j + 1) * (b - a)) / n - 0.02).toFixed(3)) });
+    }
+    return `${line.join(" ")}.`;
+  });
+  fs.writeFileSync(path.join(dir, `${name}.md`), `${script.join("\n")}\n`);
+  fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ words }));
+  return { file, spans, script: path.join(dir, `${name}.md`), words: path.join(dir, `${name}.json`) };
+}
+
+// How much of a stretch of the take each line of a fit left out of voice.wav.
+const leftOut = (f, spans) => f.lines.map((l, i) => Math.max(0, l.source.from - spans[i][0]) + Math.max(0, spans[i][1] - l.source.to));
+
+test("over a steady sound the noise reduction leaves, lines whose last words fall a few dB over it keep them: split by the word times, by the pauses and the script, and as one line, with --skip denoise (rule 15, R1)", () => {
+  for (const head of [false, true]) {
+    const t = fallingTake(`falling-${head ? "head" : "tail"}`, { head });
+    const words = fit([t.file], `fit-falling-words-${head}`, "--cues", "0,8,16", "--length", "24", "--script", t.script, "--words", t.words, "--skip", "denoise");
+    leftOut(words, t.spans).forEach((lost, i) => assert.ok(lost < 0.05, `by words, ${head ? "head" : "tail"}, line ${i + 1}: ${JSON.stringify(words.lines[i].source)} for ${t.spans[i]}`));
+    const pauses = fit([t.file], `fit-falling-pauses-${head}`, "--cues", "0,8,16", "--length", "24", "--script", t.script, "--skip", "denoise");
+    leftOut(pauses, t.spans).forEach((lost, i) => assert.ok(lost < 0.25, `by pauses, ${head ? "head" : "tail"}, line ${i + 1}: ${JSON.stringify(pauses.lines[i].source)} for ${t.spans[i]}`));
+  }
+  const t = fallingTake("falling-one");
+  const one = fit([t.file], "fit-falling-one", "--cues", "0", "--length", "24", "--skip", "denoise");
+  const s = one.lines[0].source;
+  assert.ok(s.from <= t.spans[0][0] + 0.1 && s.to >= t.spans[2][1] - 0.25, JSON.stringify(s));
+  // Words said 16 dB softer sink into the drone; with their times, the one
+  // line keeps them all the same.
+  const soft = fallingTake("falling-one-soft", { soft: 16 });
+  const timed = fit([soft.file], "fit-falling-one-words", "--cues", "0", "--length", "24", "--words", soft.words, "--skip", "denoise");
+  assert.ok(timed.lines[0].source.to >= soft.spans[2][1], JSON.stringify(timed.lines[0].source));
+});
+
+test("line files whose last words fall a few dB over a steady sound under them keep them, with --skip denoise (rule 15, R1)", () => {
+  const files = [];
+  for (let n = 0; n < 3; n++) {
+    const x = synth.voice(5.2, [[0.5, 4.7]], { seed: 281 + n });
+    for (let i = Math.round(3.0 * 48000); i < Math.round(4.7 * 48000); i++) x[i] *= 10 ** (-12 / 20);
+    const d = synth.drone(5.2, { level: -34 });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    files.push(x);
+  }
+  const f = fit([lineFiles("falling-lines", files)], "fit-falling-lines", "--cues", "0,6,12", "--length", "18", "--skip", "denoise");
+  f.lines.forEach((l) => assert.ok(l.source.from <= 0.55 && l.source.to >= 4.6, `line ${l.n}: ${JSON.stringify(l.source)}`));
+});
+
+test("a take fitted as one line whose voice rises under 10 dB over a loud steady sound once cleaned, a drone kept with --skip denoise, is laid whole with the note, never cut to a few bursts, and one over pink noise a little more than 10 dB under it is laid by its reading, which covers it (rule 15, H18)", () => {
+  const drone = synth.voice(12, [[0.4, 11.4]], { seed: 291 });
+  const d = synth.drone(12, { level: -24 });
+  for (let i = 0; i < drone.length; i++) drone[i] += d[i];
+  const pink = synth.voice(12, [[0.4, 11.4]], { seed: 291 });
+  synth.addPink(pink, { level: 0.044, seed: 292 });
+  for (const [name, x, said] of [["drone", drone, true], ["pink", pink, false]]) {
+    const f = fit([write(`one-${name}.wav`, x)], `fit-one-${name}`, "--cues", "0", "--length", "14", "--skip", "denoise");
+    const s = f.lines[0].source;
+    assert.ok(s.from <= 0.45 && s.to >= 11.35, `${name}: ${JSON.stringify(s)}`);
+    assert.equal(f.notes.some((n) => /^Line 1 \([^)]*\) shows no speech that stands out from the sound under it/.test(n)), said, `${name}: ${f.notes.join("\n")}`);
+  }
+  // Given as a line file, it is laid whole too.
+  const lines = lineFiles("one-drone-lines", [drone, synth.voice(4, [[0.3, 3.7]], { seed: 293 })]);
+  const g = fit([lines], "fit-one-drone-lines", "--cues", "0,14", "--length", "20", "--skip", "denoise");
+  assert.ok(g.lines[0].source.from <= 0.45 && g.lines[0].source.to >= 11.35, JSON.stringify(g.lines[0].source));
+  assert.ok(g.notes.some((n) => /^Line 1 \(01\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file was laid as the line\.$/.test(n)), g.notes.join("\n"));
+});
+
+test("word times that start a short line early in a silent pause, as a speech-to-text model can, leave the line where its voice is heard on a quiet room, with no note that its words are not known (rule 15, C1)", () => {
+  // Line 2's word is 0.9 s of speech after a pause of 2.5 s of a quiet room.
+  const x = synth.voice(9.6, [[0.3, 2.6], [5.1, 6.0], [6.8, 9.2]], { seed: 301 });
+  synth.addNoise(x, { level: 0.0004, seed: 302 });
+  const file = write("early-word.wav", x);
+  fs.writeFileSync(path.join(dir, "early-word.md"), "One two three four.\nNow.\nFive six seven eight.\n");
+  const timed = (a, b, list) => list.map((word, k) => ({ word, start: Number((a + ((b - a) * k) / list.length).toFixed(3)), end: Number((a + ((b - a) * (k + 0.8)) / list.length).toFixed(3)) }));
+  // The word "now" timed from 3.2 s, 1.9 s before it is said.
+  fs.writeFileSync(path.join(dir, "early-word.json"), JSON.stringify({ words: [...timed(0.3, 2.6, ["one", "two", "three", "four"]), { word: "now", start: 3.2, end: 6.0 }, ...timed(6.8, 9.2, ["five", "six", "seven", "eight"])] }));
+  const f = fit([file], "fit-early-word", "--cues", "0,4,8", "--length", "12", "--script", path.join(dir, "early-word.md"), "--words", path.join(dir, "early-word.json"));
+  const l = f.lines[1];
+  assert.ok(l.source.from >= 4.9, JSON.stringify(l.source));
+  assert.ok(!f.notes.some((n) => /^Line 2 .*shows no speech that stands out/.test(n)), f.notes.join("\n"));
+});
+
+test("a take over a steady sound the noise reduction leaves, split by its pauses and its script, goes by the pauses between its sentences, not by a pause inside one that its soft last words lengthen (rule 15, H16)", () => {
+  // Three sentences over a drone 16 dB under the voice, the last 40 % of each
+  // said 8 dB softer, the first with a pause of its own of half a second.
+  const lines = [[[0.6, 3.4], [3.9, 6.6]], [[7.6, 12.6]], [[13.6, 17.8]]];
+  const x = synth.voice(18.4, lines.flat(), { seed: 431 });
+  for (const parts of lines) {
+    const a = parts[0][0];
+    const b = parts[parts.length - 1][1];
+    for (let i = Math.round((a + 0.6 * (b - a)) * 48000); i < Math.round(b * 48000); i++) x[i] *= 10 ** (-8 / 20);
+  }
+  const d = synth.drone(18.4, { level: -34 });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  const file = write("inner-pause.wav", x);
+  const script = path.join(dir, "inner-pause.md");
+  fs.writeFileSync(script, "The board shows every card in one place, and how the work moves along.\nEach team tells how much was done this week.\nSo the chart can grow again next week.\n");
+  const f = fit([file], "fit-inner-pause", "--cues", "0,8,16", "--length", "24", "--script", script, "--skip", "denoise");
+  const spans = lines.map((parts) => [parts[0][0], parts[parts.length - 1][1]]);
+  leftOut(f, spans).forEach((lost, i) => assert.ok(lost < 0.25, `line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${spans[i]}`));
+});
+
+test("a take over a loud steady room kept with --skip denoise, split by its pauses with no script, goes by the pauses between its sentences, which each sentence's last sound fading into them lengthens, not by the longer quiet inside a sentence (rule 15, G7)", () => {
+  // Five sentences of two parts with 0.85 s of the room between the parts;
+  // each sentence ends in a sound 6 dB over the room for 0.3 s, then 0.75 s
+  // of the room alone. The room sits 24 dB under the voice.
+  const sentences = [];
+  let t = 0.4;
+  for (let k = 0; k < 5; k++) {
+    sentences.push([[t, t + 1.6], [t + 2.45, t + 4.0]]);
+    t += 4.0 + 0.3 + 0.75;
+  }
+  const seconds = t;
+  const x = synth.voice(seconds, sentences.flat(), { seed: 461 });
+  synth.addNoise(x, { level: 0.017, seed: 462 });
+  const tail = synth.addNoise(new Float32Array(x.length), { level: 0.029, seed: 463 });
+  for (const parts of sentences) {
+    const end = parts[1][1];
+    for (let i = Math.round(end * 48000); i < Math.round((end + 0.3) * 48000); i++) x[i] += tail[i];
+  }
+  const file = write("fading-ends.wav", x);
+  const f = fit([file], "fit-fading-ends", "--cues", "0,5,10,15,20", "--length", String(Math.ceil(seconds) + 1), "--skip", "denoise");
+  f.lines.forEach((l, i) => assert.ok(l.source.from > sentences[i][0][0] - 0.3 && l.source.to < sentences[i][1][1] + 0.6, `line ${i + 1}: ${JSON.stringify(l.source)} for ${JSON.stringify(sentences[i])}`));
+});
+
+test("on a quiet room a line split by its word times keeps the sound those times reach into past its reading, a word said far softer than the rest as a noise reduction leaves one, and gains nothing where they reach into silence (rule 15, H19)", () => {
+  // Three lines in a quiet room; the last 1.2 s of line 2 said 36 dB softer,
+  // under the reading's threshold 30 dB under the voice but well over the room.
+  const spans = [[0.4, 3.2], [4.0, 8.0], [8.8, 11.6]];
+  const x = synth.voice(12.2, spans, { seed: 471 });
+  for (let i = Math.round(6.8 * 48000); i < Math.round(8.0 * 48000); i++) x[i] *= 10 ** (-36 / 20);
+  synth.addNoise(x, { level: 0.00005, seed: 472 });
+  const file = write("quiet-soft-end.wav", x);
+  const script = path.join(dir, "quiet-soft-end.md");
+  fs.writeFileSync(script, "One two three four.\nFive six seven eight nine ten.\nEleven twelve thirteen.\n");
+  const timed = (a, b, list) => list.map((word, k) => ({ word, start: Number((a + ((b - a) * k) / list.length).toFixed(3)), end: Number((a + ((b - a) * (k + 0.9)) / list.length).toFixed(3)) }));
+  const words = path.join(dir, "quiet-soft-end.json");
+  fs.writeFileSync(words, JSON.stringify({ words: [...timed(0.4, 3.2, ["one", "two", "three", "four"]), ...timed(4.0, 8.0, ["five", "six", "seven", "eight", "nine", "ten"]), ...timed(8.8, 11.6, ["eleven", "twelve", "thirteen"])] }));
+  const f = fit([file], "fit-quiet-soft-end", "--cues", "0,5,10", "--length", "16", "--script", script, "--words", words);
+  assert.ok(f.lines[1].source.to >= 7.9, JSON.stringify(f.lines[1].source));
+});
+
+test("a take whose steady sound within 30 dB of the voice the noise reduction took down, its soft words with it, keeps each line's words by their word times, at a line's end or its start, split by them or fitted as one line (rule 15, H16)", () => {
+  for (const head of [false, true]) {
+    // Words said 16 dB softer, a few dB over a drone 16 dB under the voice.
+    const t = fallingTake(`taken-down-${head ? "head" : "tail"}`, { soft: 16, head });
+    const words = fit([t.file], `fit-taken-down-${head}`, "--cues", "0,8,16", "--length", "24", "--script", t.script, "--words", t.words);
+    leftOut(words, t.spans).forEach((lost, i) => assert.ok(lost < 0.05, `by words, ${head ? "head" : "tail"}, line ${i + 1}: ${JSON.stringify(words.lines[i].source)} for ${t.spans[i]}`));
+    const one = fit([t.file], `fit-taken-down-one-${head}`, "--cues", "0", "--length", "24", "--words", t.words);
+    const s = one.lines[0].source;
+    assert.ok(s.from <= t.spans[0][0] && s.to >= t.spans[2][1], `as one line, ${head ? "head" : "tail"}: ${JSON.stringify(s)}`);
+  }
+});
+
+// Whether a fit's noise reduction took the room down 10 dB or more, as
+// ffmpeg 8's takes a drone down; ffmpeg 4.4's leaves one as it was, and soft
+// words within about 4 dB of it with it, a limit README's Limits states.
+const tookDown = (f) => f.before.room - f.before.roomAfter >= 10;
+
+test("a take whose steady sound within 30 dB of the voice the noise reduction took down, split by its pauses and its script, keeps the soft words that went down with it at each line's end or start (rule 15, H16)", (ctx) => {
+  for (const head of [false, true]) {
+    // Words said 16 dB softer, a few dB over a drone 20 dB under the voice.
+    const t = fallingTake(`taken-down-pauses-${head ? "head" : "tail"}`, { soft: 16, drone: -38, head });
+    const f = fit([t.file], `fit-taken-down-pauses-${head}`, "--cues", "0,8,16", "--length", "24", "--script", t.script);
+    if (!tookDown(f)) {
+      ctx.diagnostic(`the noise reduction left the drone at ${f.before.roomAfter} dBFS, as ffmpeg 4.4's does: the soft words stay within about 4 dB of it`);
+      continue;
+    }
+    leftOut(f, t.spans).forEach((lost, i) => assert.ok(lost < 0.1, `${head ? "head" : "tail"}, line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${t.spans[i]}`));
+  }
+});
+
+test("a line played faster to fit keeps its soft words in its length: from a take whose steady sound within 30 dB of the voice the noise reduction took down, its edges moving with the speed, by its word times or its pauses, and on a quiet room where its word times reached past its reading (rule 15, H16)", (ctx) => {
+  // By word times, words a few dB over a drone 16 dB under the voice; by
+  // the pauses and the script, over one 20 dB under it, which they stand
+  // 4 dB or more over once cleaned. Two lines have too little room, and
+  // with their pauses kept they play faster.
+  for (const [by, drone] of [["words", -34], ["pauses", -38]]) {
+    const t = fallingTake(`faster-${by}`, { soft: 16, drone });
+    const f = fit([t.file], `fit-faster-${by}`, "--cues", "0,5.2,10.2", "--length", "14.4", "--script", t.script, "--skip", "pauses", ...(by === "words" ? ["--words", t.words] : []));
+    if (by === "pauses" && !tookDown(f)) {
+      ctx.diagnostic(`the noise reduction left the drone at ${f.before.roomAfter} dBFS, as ffmpeg 4.4's does: the soft words stay within about 4 dB of it`);
+      continue;
+    }
+    const faster = f.lines.filter((l) => l.speed > 1.001);
+    assert.ok(faster.length >= 2, JSON.stringify(f.lines.map((l) => [l.speed, l.length])));
+    for (const l of faster) {
+      const said = t.spans[l.n - 1][1] - t.spans[l.n - 1][0];
+      assert.ok(l.length >= said / l.speed - 0.15, `by ${by}, line ${l.n}: ${l.length} s at ${l.speed} for ${said} s of words`);
+    }
+  }
+  // A quiet room, the last 1.2 s of line 2 said 36 dB softer, which only
+  // its word times reach.
+  const spans = [[0.4, 3.2], [4.0, 8.0], [8.8, 11.6]];
+  const x = synth.voice(12.2, spans, { seed: 471 });
+  for (let i = Math.round(6.8 * 48000); i < Math.round(8.0 * 48000); i++) x[i] *= 10 ** (-36 / 20);
+  synth.addNoise(x, { level: 0.00005, seed: 472 });
+  const file = write("faster-quiet.wav", x);
+  const script = path.join(dir, "faster-quiet.md");
+  fs.writeFileSync(script, "One two three four.\nFive six seven eight nine ten.\nEleven twelve thirteen.\n");
+  const timed = (a, b, list) => list.map((word, k) => ({ word, start: Number((a + ((b - a) * k) / list.length).toFixed(3)), end: Number((a + ((b - a) * (k + 0.9)) / list.length).toFixed(3)) }));
+  const words = path.join(dir, "faster-quiet.json");
+  fs.writeFileSync(words, JSON.stringify({ words: [...timed(0.4, 3.2, ["one", "two", "three", "four"]), ...timed(4.0, 8.0, ["five", "six", "seven", "eight", "nine", "ten"]), ...timed(8.8, 11.6, ["eleven", "twelve", "thirteen"])] }));
+  const q = fit([file], "fit-faster-quiet", "--cues", "0,3.4,7.2", "--length", "11", "--script", script, "--words", words, "--skip", "pauses");
+  const l = q.lines[1];
+  assert.ok(l.speed > 1.001 && l.length >= 4.0 / l.speed - 0.15, `${l.length} s at ${l.speed}`);
 });

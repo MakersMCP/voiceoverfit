@@ -2088,3 +2088,39 @@ test("groups of quiet stretches by their own level: a hum in the second group is
   const music = await over([{ from: 10, to: 10.8, level: -50, hum: true }, { from: 14, to: 14.6, level: -60 }, { from: 18, to: 18.8, level: -50, hum: true }, { from: 22, to: 22.6, level: -60 }, { from: 26, to: 26.8, level: -50, hum: true }]);
   assert.equal(music, null);
 });
+
+test("a line is placed by the reading it was cut by, never by a second reading of the trimmed line, which over a loud steady sound starts later and would leave what comes before it to play before the line's start (rule 15, R2)", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  // Its first second soft words over a drone: a reading of the line alone
+  // starts a second in.
+  const audio = synth.voice(6, [[0.08, 5.8]], { seed: 311 });
+  for (let i = 0; i < 1.1 * 48000; i++) audio[i] *= 0.05;
+  const d = synth.drone(6, { level: -30 });
+  for (let i = 0; i < audio.length; i++) audio[i] += d[i];
+  const m = { from: 0.08, to: 5.8, pauses: [], sp: { room: -30, voice: -14 } };
+  const [p] = await place([{ n: 1, time: 2, audio, m }], { end: 20 });
+  assert.equal(p.head, 0.08);
+  assert.ok(Math.abs(p.start - 2.2) < 0.001 && Math.abs(p.end - p.start - 5.72) < 0.001, `${p.start} to ${p.end}`);
+});
+
+test("a line over a loud steady sound, too long for its room, has its pauses cut and its tempo raised with its edges moved by them, never read again into a stray syllable of it (rule 15, the blocker's shape on es-drone-28)", async () => {
+  const { place, measure } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  // Words a few dB over a drone, with one loud syllable and two real pauses
+  // where the drone holds alone: what stands out of the line read again is
+  // that syllable.
+  const audio = synth.voice(8, [[0.1, 3.0], [3.6, 5.6], [6.2, 7.9]], { seed: 321, peak: 0.02 });
+  const burst = synth.voice(8, [[4.0, 4.25]], { seed: 322, peak: 0.5 });
+  const d = synth.drone(8, { level: -40 });
+  for (let i = 0; i < audio.length; i++) audio[i] += burst[i] + d[i];
+  const m = { from: 0.1, to: 7.9, pauses: [{ from: 3.0, to: 3.6 }, { from: 5.6, to: 6.2 }], sp: { room: -40, voice: -26 } };
+  // Read alone after a change, the line is the burst.
+  const alone = measure(audio, { room: -40 });
+  assert.ok(alone && alone.to - alone.from < 1, JSON.stringify(alone && { from: alone.from, to: alone.to }));
+  const [p] = await place([{ n: 1, time: 0, audio, m, maxSpeed: 1.1 }], { end: 6.6 });
+  // Both pauses cut to 0.15 s, then 5 % faster, the line as long as that.
+  assert.ok(Math.abs(p.tightened - 0.9) < 0.01, String(p.tightened));
+  assert.ok(p.speed > 1.04, String(p.speed));
+  assert.ok(Math.abs(p.end - p.start - (7.8 - 0.9) / p.speed) < 0.01, `${p.start} to ${p.end} at ${p.speed}`);
+});
