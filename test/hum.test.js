@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, run, read } = require("./helpers");
+const { dir, run, read, decode } = require("./helpers");
 const synth = require("./synth");
 
 function check(file, name) {
@@ -595,6 +595,36 @@ test("a hum loud enough to fill the levels above 80 Hz hides none of the speech 
   const f = fit(at, "fit-hum-hides-lines", "--cues", "0,4,8,12,16", "--length", "20");
   assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
   assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join("\n"));
+});
+
+test("what a clean's notches left of a loud hum gets the clean of the track with its notches alone, at the loudness that clean gave it, and only what that leaves gets the recording made again (rule 16, G14, G26)", () => {
+  const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [8.8, 11.4], [12.1, 14.2], [14.9, 17.4], [18.1, 19.6], [20.3, 22.8]];
+  const x = synth.voice(23.5, spans, { seed: 101 });
+  synth.addNoise(x, { level: 0.0004, seed: 102 });
+  synth.addHum(x, { base: 50, level: 0.06, lines: [1, 2, 3, 4, 5, 6, 7] });
+  const c = clean(write("loud-hum-left.wav", x), "clean-loud-hum-left", "--lufs", "-14");
+  const k = check(c.voice, "check-loud-hum-left");
+  assert.equal(k.row("hum").status, "warn", k.row("hum").found);
+  const fix = /`(voiceoverfit clean [^`]*)` notches that out with nothing else done again/.exec(k.md);
+  assert.ok(fix, k.md);
+  assert.match(fix[1], / --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14$/);
+  assert.doesNotMatch(k.md, /cleaned it: what is left needs the recording made again/);
+  // That clean takes it out; a hum over what it made gets the recording.
+  const again = clean(c.voice, "clean-loud-hum-again", "--max-pause", "0", "--skip", "highpass,denoise,deess,compress", "--lufs", "-14");
+  assert.match(again.stdout, /Hum {5}50 Hz, notched out/);
+  assert.notEqual(check(again.voice, "check-loud-hum-again").row("hum").status, "warn");
+  const y = decode(again.voice);
+  synth.addHum(y, { base: 50, level: 0.02, lines: [1, 2, 3] });
+  synth.wav(again.voice, [y, y]);
+  assert.match(check(again.voice, "check-loud-hum-again-2").md, /Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums\./);
+  // A hum clean found none of: the same clean, at the loudness that clean gave it.
+  const plain = synth.voice(23.5, spans, { seed: 103 });
+  synth.addNoise(plain, { level: 0.0004, seed: 104 });
+  const none = clean(write("no-hum-14.wav", plain), "clean-no-hum-14", "--lufs", "-14");
+  const z = decode(none.voice);
+  synth.addHum(z, { base: 50, level: 0.01, lines: [1, 2] });
+  synth.wav(none.voice, [z, z]);
+  assert.match(check(none.voice, "check-no-hum-14").md, /found none to notch out; `voiceoverfit clean [^`]* --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches it out\./);
 });
 
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {

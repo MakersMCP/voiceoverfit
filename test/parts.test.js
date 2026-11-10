@@ -1913,8 +1913,15 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   const humRow = (extra = {}) => [{ key: "hum", name: "hum", status: "warn", expected: "no mains hum", found: "50 Hz hum", ...extra }];
   // A clean that notched nothing: a clean of what it made notches it, and nothing else twice.
   assert.match(md({ by: "clean", skipped: [], denoised: false, notched: false }, humRow()), /Mains hum is in the track, and `voiceoverfit clean` found none to notch out; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out\./);
-  // One that did: the recording made again.
-  assert.match(md({ by: "clean", skipped: [], denoised: false, notched: true }, humRow()), /Mains hum is in the track after `voiceoverfit clean` cleaned it: what is left needs the recording made again/);
+  // One that did: what its notches left of a louder hum, by a clean of the
+  // track with its notches alone, at the loudness that clean gave it; after
+  // such a clean, the recording made again.
+  assert.match(md({ by: "clean", skipped: [], denoised: false, notched: true }, humRow()), /Mains hum is in the track after `voiceoverfit clean` cleaned it, what its notches left of a louder hum; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches that out with nothing else done again/);
+  const notchesOnly = { lufs: -14, maxPause: 0, length: null, maxSpeed: 1.1, words: null, out: null, skip: ["highpass", "denoise", "deess", "compress"] };
+  assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoised: false, notched: true, settings: { ...notchesOnly, skip: ["deess"] } }, humRow()), /`voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches that out/);
+  assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoise: false, notched: true, settings: notchesOnly }, humRow()), /Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums\./);
+  // A fit's at the fit's own loudness.
+  assert.match(md({ by: "fit", skipped: [], denoised: true, notched: true, lufs: -14 }, humRow()), /`voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches that out/);
   // A fit given --no-clean names that flag, and the one given --skip hum names that.
   assert.match(md(null, humRow({ byFit: true })), /the fit cleaned nothing \(`--no-clean`\): run the fit again without that flag\./);
   assert.match(md({ by: "fit", skipped: ["hum"], denoised: false, notched: false }, humRow({ byFit: true })), /the fit left its notches out \(`--skip hum`\): run the fit again without it\./);

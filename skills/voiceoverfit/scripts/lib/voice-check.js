@@ -222,7 +222,8 @@ function madeBy(file, info = null) {
     // of them, a take its own figure.
     const fromFiles = Number(f.clean.roomDown);
     const roomDown = Number.isFinite(down) ? r1(down) : Number.isFinite(fromFiles) ? r1(fromFiles) : null;
-    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}) };
+    const target = f.loudness && typeof f.loudness.target === "number" && f.loudness.target >= -40 && f.loudness.target <= -5 ? f.loudness.target : null;
+    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -611,6 +612,11 @@ function checkMarkdown(r) {
   const into = settings && settings.out ? "puts what it makes in place of what that clean made" : "puts what it makes in a folder of its own next to it, and leaves what that clean made as it is";
   // With no voice found, cleaning has nothing to work on.
   const voiced = !(by.speech && by.speech.status === "fail");
+  // A clean of the track with every step but the notches left out, for a hum
+  // the cleaning that made it left: at the loudness the check asked for, else
+  // at the one that cleaning gave it, so nothing but the hum changes.
+  const madeLufs = settings ? settings.lufs : made && Number.isFinite(made.lufs) ? made.lufs : null;
+  const notchOnly = `voiceoverfit clean ${given} --max-pause 0 --skip highpass,denoise,deess,compress${level || (madeLufs !== null && madeLufs !== -16 ? ` --lufs ${madeLufs}` : "")}`;
   if (t && t.bed) {
     // A mix is made again by the fit, not cleaned: the music is not noise.
     // One the fit left under the loudness it was asked for, over a quiet
@@ -687,8 +693,11 @@ function checkMarkdown(r) {
       // A clean that found no hum to notch out, which a clean of what it
       // made can hear: with its other steps left out, so nothing else is
       // done twice.
-      else if (made.by === "clean" && made.notched === false) fixes.push(`Mains hum is in the track, and \`voiceoverfit clean\` found none to notch out; \`voiceoverfit clean ${given} --max-pause 0 --skip highpass,denoise,deess,compress${level}\` notches it out.`);
-      else fixes.push(`Mains hum is in the track after ${who} cleaned it: what is left needs the recording made again away from what hums.`);
+      else if (made.by === "clean" && made.notched === false) fixes.push(`Mains hum is in the track, and \`voiceoverfit clean\` found none to notch out; \`${notchOnly}\` notches it out.`);
+      // What notches left of a louder hum, which a clean of the track with
+      // its notches alone takes out; after such a clean, the recording.
+      else if (made.by === "clean" && settings && ["highpass", "denoise", "deess", "compress"].every((k) => settings.skip.includes(k))) fixes.push("Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums.");
+      else fixes.push(`Mains hum is in the track after ${who} cleaned it, what its notches left of a louder hum; \`${notchOnly}\` notches that out with nothing else done again, and what a clean of that leaves needs the recording made again away from what hums.`);
     }
     // What clean made from a take of a plain name: that clean again, every
     // pause held to the bound. What voiceoverfit cleaned without such a
