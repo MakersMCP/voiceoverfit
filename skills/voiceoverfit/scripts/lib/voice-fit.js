@@ -1093,4 +1093,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, splitOff, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, splitOff, humAcross, NAMES };

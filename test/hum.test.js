@@ -849,3 +849,39 @@ test("a short gated line holds no room to say none of a hum under its words, as 
   const t = check(write("tts-short.wav", tts), "check-tts-short");
   assert.equal(t.row("hum").found, "none", t.row("hum").found);
 });
+
+test("a hum the search under the speech in blocks finds, in a dense take where it comes on part way, is notched on its first three lines whether each stood out or not, as one found under the speech at once is (rule 10, G25 through the blocks)", () => {
+  const x = synth.voice(30, [[0.3, 29.7]], { seed: 381 });
+  synth.humPart(x, { base: 50, lines: [1], level: 0.01, from: 20, to: 30 });
+  synth.addNoise(x, { level: 0.002, seed: 382 });
+  const c = clean(write("blocks-hum.wav", x), "clean-blocks-hum");
+  assert.equal(c.hum.part.words, true, JSON.stringify(c.hum.part));
+  assert.deepEqual(c.hum.notched.map(Math.round), [50, 100, 150]);
+  assert.ok(c.steps.some((s) => /^Notched out the 50 Hz hum \(3 lines from 50 to 150 Hz, of which under the speech only /.test(s)), c.steps.join(" "));
+});
+
+test("a hum found over short line files looked at together is heard under their speech, where the voice hides all but its strongest lines, and is notched on its first three lines (rule 12, G25 over line files)", async () => {
+  const { analyse, settings } = require("../skills/voiceoverfit/scripts/lib/clean");
+  const { humAcross } = require("../skills/voiceoverfit/scripts/lib/voice-fit");
+  const reads = [];
+  for (let n = 0; n < 5; n++) {
+    const y = synth.voice(2.5, [[0.1, 2.4]], { seed: 391 + n });
+    synth.addHum(y, { base: 50, lines: [1, 2], level: 0.01 });
+    synth.addNoise(y, { level: 0.002, seed: 401 + n });
+    reads.push(await analyse(write(`words-lines-0${n + 1}.wav`, y)));
+  }
+  const across = await humAcross(reads);
+  assert.ok(across && across.together && across.hum, JSON.stringify(across && { together: across.together, looked: across.looked }));
+  assert.equal(across.hum.words, true);
+  const st = settings({ ...reads[0], hum: { ...across.hum, found: true } }, { fit: true });
+  assert.deepEqual(st.notches.map(Math.round), [50, 100, 150]);
+});
+
+test("a real hum under a room within 30 dB of the voice gets the note that notes of music on the mains' multiples read as a hum, since such a room may be music, and --skip hum keeps them (rule 13, G22)", () => {
+  const x = synth.voice(16, [[0.5, 3.0], [3.8, 6.4], [7.2, 9.9], [10.7, 13.1], [13.9, 15.6]], { seed: 411 });
+  synth.addNoise(x, { level: 0.012, seed: 412 });
+  synth.addHum(x, { base: 50, lines: [1, 2, 3], level: 0.03 });
+  const c = clean(write("hum-loud-room.wav", x), "clean-hum-loud-room");
+  assert.ok(c.hum && c.hum.notched.length, JSON.stringify(c.hum));
+  assert.ok(c.notes.some((n) => /^Notes of music on whole multiples of 50 Hz read as a hum and are notched out with it/.test(n)), c.notes.join("\n"));
+});
