@@ -84,9 +84,35 @@ function ffprobePath() {
   return "ffprobe";
 }
 
-// The last line ffmpeg wrote that says something, for an error message.
+// What ffmpeg prints once it has given up, after the line that says why:
+// how it stopped, which says nothing of the cause. ffmpeg 4.4 ends with the
+// first four; 6.1 says it could not set up the filters after a filter said
+// why, and 6.1 and newer that they could not open the output, after the
+// line that says what was wrong with it.
+const CLOSING = [
+  /^Conversion failed!?$/,
+  /^Error while processing the decoded data/,
+  /^Failed to inject frame into filter network/,
+  /^Error reinitializing filters!?$/,
+  /^Error initializing a simple filtergraph$/,
+  /^Error opening (input|output) files?\b/,
+  /^Error selecting an encoder$/,
+  /^Error closing file\b/,
+  /^Error muxing a packet$/,
+  /^Task finished with error code/,
+  /^Terminating thread with return code/,
+  /^Last message repeated \d+ times?$/,
+];
+
+// The last line ffmpeg wrote that says something, for an error message:
+// without the closing lines, and without the [name @ 0x...] a line starts
+// with, as an input's or an output's own lines and a filter's do.
 function lastLine(stderr, fallback) {
-  const lines = String(stderr || "").trim().split("\n").map((l) => l.trim()).filter((l) => l && !/^\[(out|in)#/.test(l) && !/^Conversion failed/.test(l));
+  const lines = String(stderr || "")
+    .trim()
+    .split("\n")
+    .map((l) => l.trim().replace(/^(\[[^\]]*\]\s*)+/, ""))
+    .filter((l) => l && !CLOSING.some((c) => c.test(l)));
   return lines.pop() || fallback;
 }
 

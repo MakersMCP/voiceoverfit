@@ -1,0 +1,5 @@
+[Parsed_atrim_3 @ 0x555cacdb7580] Value -5.000000 for parameter 'start_sample' out of range [-1 - 9.22337e+18]
+Error applying option 'start_sample' to filter 'atrim': Numerical result out of range
+[aost#0:0/pcm_f32le @ 0x555cacdb5cc0] Error initializing a simple filtergraph
+Error opening output file pipe:1.
+Error opening output files: Numerical result out of range

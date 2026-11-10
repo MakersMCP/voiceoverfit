@@ -24,6 +24,18 @@ function write(name, body) {
   return file;
 }
 
+test("an ffmpeg that fails is named by the line that says why, in what ffmpeg 4.4, 6.1 and 8 print, its closing lines and the names they start with left out", () => {
+  // Captured from voiceoverfit's chain with a trim each refuses: 4.4.2 in
+  // infernevm:22.04, 6.1.1 in ubuntu:24.04 (ubuntu-latest's), 8.0.1 here.
+  const { lastLine } = require(path.join(lib, "ffmpeg"));
+  const said = (name) => fs.readFileSync(path.join(__dirname, "fixtures", "stderr", `${name}.txt`), "utf8");
+  assert.equal(lastLine(said("trim-4.4"), "none"), "Error initializing filter 'atrim' with args 'start_sample=-5:end_sample=48000'");
+  assert.equal(lastLine(said("trim-6.1"), "none"), "Error applying option 'start_sample' to filter 'atrim': Numerical result out of range");
+  assert.equal(lastLine(said("trim-8.0"), "none"), "Error applying option 'start_sample' to filter 'atrim': Numerical result out of range");
+  assert.equal(lastLine("[out#0/wav @ 0x6326ca169a40] Error writing trailer: No space left on device\n[out#0/wav @ 0x6326ca169a40] Error closing file: No space left on device\n", "none"), "Error writing trailer: No space left on device");
+  assert.equal(lastLine("Conversion failed!\n", "ffmpeg exited with 1"), "ffmpeg exited with 1");
+});
+
 test("word times are read from each speech-to-text model's shape", () => {
   const shapes = {
     "openai.json": { text: "hi um there", words: [{ word: "hi", start: 0.1, end: 0.3 }, { word: "um", start: 0.4, end: 0.6 }, { word: "there", start: 0.7, end: 1.0 }] },

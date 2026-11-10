@@ -1,0 +1,8 @@
+[atrim @ 0x55a539ec4c40] Value -5.000000 for parameter 'start_sample' out of range [-1 - 9.22337e+18]
+    Last message repeated 1 times
+[atrim @ 0x55a539ec4c40] Error setting option start_sample to value -5.
+[Parsed_atrim_3 @ 0x55a539ec4b40] Error applying options to the filter.
+[AVFilterGraph @ 0x55a539e62c80] Error initializing filter 'atrim' with args 'start_sample=-5:end_sample=48000'
+Error reinitializing filters!
+Failed to inject frame into filter network: Numerical result out of range
+Error while processing the decoded data for stream #0:0
