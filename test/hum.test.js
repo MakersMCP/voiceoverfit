@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, run, read, decode } = require("./helpers");
+const { dir, run, read, decode, ffmpeg } = require("./helpers");
 const synth = require("./synth");
 
 function check(file, name) {
@@ -625,6 +625,20 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
   synth.addHum(z, { base: 50, level: 0.01, lines: [1, 2] });
   synth.wav(none.voice, [z, z]);
   assert.match(check(none.voice, "check-no-hum-14").md, /found none to notch out; `voiceoverfit clean [^`]* --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches it out\./);
+});
+
+test("a file of more than two channels, a film's 5.1 with the voice and its hum in the centre, has its room and hum read as the same sound in stereo, through the same downmix as the scan's (rule 1, G27)", () => {
+  const x = synth.voice(23.5, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [8.8, 11.4], [12.1, 14.2], [14.9, 17.4], [18.1, 19.6], [20.3, 22.8]], { seed: 105 });
+  synth.addNoise(x, { level: 0.0006, seed: 106 });
+  synth.addHum(x, { base: 60, level: 0.006, lines: [1, 3] });
+  const mono = write("centre-mono.wav", x);
+  const film = path.join(dir, "centre-51.wav");
+  ffmpeg(["-i", mono, "-af", "pan=5.1|FC=c0", "-c:a", "pcm_s16le", film]);
+  const stereo = check(mono, "check-centre-mono");
+  const k = check(film, "check-centre-51");
+  assert.match(k.row("room").found, /^-\d+ dBFS, \d+ dB under the voice$/);
+  assert.match(k.row("hum").found, /^60 Hz hum with/);
+  assert.ok(Math.abs(k.audio.room - stereo.audio.room) <= 3, `${k.audio.room} against ${stereo.audio.room}`);
 });
 
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {

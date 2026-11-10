@@ -1119,10 +1119,16 @@ function ownQuiet(levels, top, { absent = null, silent = null } = {}) {
   return found;
 }
 
+// A file's sound as one channel through its channel map (see channelMap):
+// brought to two channels first, as the scan reads it and clean's chain
+// takes it, so that a file of more, a film's 5.1 with the voice in its
+// centre, has that centre in what the map takes.
+const mapFilter = (map) => (map && map.pan ? `aformat=channel_layouts=stereo,${map.pan}` : "");
+
 // A stretch of a file, or of a Raw, as one channel of raw floats at 48 kHz.
 function pieceOf(file, from, to, { map = null, timeline = false } = {}) {
   if (typeof file !== "string") return file.read(Math.round(from * RATE), Math.round((to - from) * RATE));
-  return decodeAll(file, { channels: 1, seek: from, length: to - from, filter: (map && map.pan) || "", timeline });
+  return decodeAll(file, { channels: 1, seek: from, length: to - from, filter: mapFilter(map), timeline });
 }
 
 // A file's levels every 10 ms above 300 Hz, through its channel map (see
@@ -1138,7 +1144,7 @@ async function voiceBand(file, map, { timeline = false } = {}) {
   let work = new Float64Array(0);
   await decode(file, {
     channels: 1,
-    filter: (map && map.pan) || "",
+    filter: mapFilter(map),
     timeline,
     onChunk: (x) => {
       if (work.length < x.length) work = new Float64Array(x.length);
