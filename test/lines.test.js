@@ -473,3 +473,19 @@ test("a split by pauses that gave one line most of the take and another far unde
   const f = fit([write("one-long-line.wav", x)], "fit-one-long-line", "--cues", "0,5,10,15,20,25", "--length", "60");
   assert.ok(f.notes.some((n) => /^Line 3 took \d+ % of the take, and line \d holds only \d+(\.\d)? s of it: the pauses the split went by may not be where the lines end/.test(n)), f.notes.join("\n"));
 });
+
+test("word times that give a line a tenth of a second of the take's room leave it no speech, and the fit says so and what to give instead (rule 15)", () => {
+  const x = synth.voice(7.4, [[0.3, 3.0], [4.2, 7.0]], { seed: 251 });
+  synth.addNoise(x, { level: 0.001, seed: 252 });
+  const file = write("sliver.wav", x);
+  const script = path.join(dir, "sliver.md");
+  fs.writeFileSync(script, "One two three four.\nGo.\nFive six seven eight.\n");
+  // Each word over most of its share of the speech, and the second line's
+  // one word in the pause between.
+  const timed = (a, b, list) => list.map((word, k) => ({ word, start: Number((a + ((b - a) * k) / list.length).toFixed(3)), end: Number((a + ((b - a) * (k + 0.8)) / list.length).toFixed(3)) }));
+  const words = path.join(dir, "sliver.json");
+  fs.writeFileSync(words, JSON.stringify({ words: [...timed(0.3, 3.0, ["one", "two", "three", "four"]), { word: "go", start: 3.55, end: 3.65 }, ...timed(4.2, 7.0, ["five", "six", "seven", "eight"])] }));
+  const r = run([file, "--cues", "0,4,8", "--length", "12", "--script", script, "--words", words, "--out", path.join(dir, "fit-sliver")]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /Line 2 \(3\.55 to 3\.65 s in the take\) is too short to hold speech: the split left it none\. Give one file per line\n/);
+});

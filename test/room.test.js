@@ -593,6 +593,25 @@ test("a sound under the words is said from 20 dB over the room read, and not und
   assert.ok(near.row("room").found.includes("dBFS"), near.row("room").found);
 });
 
+test("a dense loud narration in a live room, its echoes filling the gaps between its words, has no sound under the words: its quietest 5 % is soft syllables that hold nowhere (rule 5, E13)", () => {
+  // Half a second of the room, then words with no pause, each followed by
+  // its echoes off the walls 50, 110 and 190 ms later.
+  const v = synth.voice(14, [[0.5, 13.7]], { seed: 135 });
+  const x = Float32Array.from(v);
+  const echo = 0.15;
+  for (const [delay, g] of [[0.05, echo], [0.11, echo * 0.6], [0.19, echo * 0.35]]) {
+    const d = Math.round(delay * 48000);
+    for (let i = d; i < x.length; i++) x[i] += g * v[i - d];
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 136 });
+  const file = write("live-dense.wav", x);
+  const k = check(file, "check-live-dense");
+  assert.match(k.row("room").found, /^-\d+ dBFS, \d+ dB under the voice$/, k.row("room").found);
+  const c = clean(file, "clean-live-dense");
+  assert.equal(c.room.underWords, undefined, JSON.stringify(c.room));
+  assert.ok(!c.notes.some((n) => /sits under the words/.test(n)), c.notes.join(" "));
+});
+
 test("a take of text to speech whose room is digital silence keeps it after the clean and the fit, where the gain and the filters lift what lay under -100 dBFS to under -85 (rule 18, B7)", () => {
   // Three model lines, quiet, a model's floor at -105 dBFS where they are silent.
   const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];

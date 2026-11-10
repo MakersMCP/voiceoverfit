@@ -658,10 +658,12 @@ test("steady notes on whole multiples of 50 Hz with none on 50 Hz itself are not
   assert.ok(!h.notes.some((n) => /Notes of music/.test(n)), h.notes.join(" "));
 });
 
-test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {
-  // A sawtooth at one pitch through two vowel filters, syllable after syllable.
-  const robot = (seconds, pitch) => {
-    let s = 3;
+test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum, in a take and in short line files looked at together (rule 10, rule 12, G22)", () => {
+  // A sawtooth at one pitch through two vowel filters, syllable after
+  // syllable, in groups `rest` seconds apart (the least, and how much more
+  // at random).
+  const robot = (seconds, pitch, { seed = 3, lead = 0.3, end = 0.4, rest = [0.3, 0.5] } = {}) => {
+    let s = seed;
     const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
     const res = (f, q) => {
       const w = (2 * Math.PI * f) / 48000;
@@ -680,14 +682,14 @@ test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under 
     };
     const out = new Float32Array(Math.round(seconds * 48000));
     const vowels = [[730, 1090], [270, 2290], [530, 1840], [570, 840], [440, 1020]];
-    for (let t = 0.3; t < seconds - 0.4; ) {
+    for (let t = lead; t < seconds - end; ) {
       const syllables = 2 + Math.floor(rnd() * 5);
-      for (let k = 0; k < syllables && t < seconds - 0.4; k++) {
+      for (let k = 0; k < syllables && t < seconds - end; k++) {
         const len = 0.14 + rnd() * 0.14;
         const [f1, f2] = vowels[Math.floor(rnd() * 5)];
         const [r1, r2] = [res(f1, 6), res(f2, 8)];
         const a = Math.round(t * 48000);
-        const m = Math.round(len * 48000);
+        const m = Math.min(Math.round(len * 48000), out.length - a);
         let ph = 0;
         for (let i = 0; i < m; i++) {
           ph = (ph + pitch / 48000) % 1;
@@ -696,7 +698,7 @@ test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under 
         }
         t += len;
       }
-      t += 0.3 + rnd() * 0.5;
+      t += rest[1] ? rest[0] + rnd() * rest[1] : rest[0];
     }
     const top = out.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
     return out.map((v) => (v * 0.5) / top);
@@ -705,6 +707,18 @@ test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under 
     const k = check(write(`held-${pitch}.wav`, robot(25, pitch)), `check-held-${pitch}`);
     assert.equal(k.audio.hum, null, k.row("hum").found);
   }
+  // Five line files of 2.6 s at 120 Hz, each too short to look in alone: its
+  // lines on multiples of 60 Hz swing with its syllables over all of them.
+  const at = path.join(dir, "held-lines");
+  fs.mkdirSync(at, { recursive: true });
+  for (let k = 0; k < 5; k++) {
+    const x = robot(2.6, 120, { seed: 3 + k, lead: 0.1, end: 0.15, rest: [0.12, 0] });
+    synth.addNoise(x, { level: 0.0005, seed: 91 + k });
+    synth.wav(path.join(at, `0${k + 1}.wav`), [x]);
+  }
+  const f = fit(at, "fit-held-lines", "--cues", "0,4,8,12,16", "--length", "20");
+  assert.equal(f.clean.hum, null, f.stdout);
+  assert.doesNotMatch(f.stdout, /^\s*Hum /m);
 });
 
 test("a hum over most of a take, or one that ends part way, is no music: the room is read, the hum is notched and where it is heard is given (G20, C8)", () => {
@@ -742,6 +756,19 @@ test("a hum found at once in a take's quiet stretches is given its place when th
   assert.match(a.row("hum").found, /in the pauses from 5\.\d+ s to 1[6-9]\.\d+ s$/, a.row("hum").found);
   const b = check(write("found-all.wav", take(0)), "check-found-all");
   assert.doesNotMatch(b.row("hum").found, /pauses from/, b.row("hum").found);
+});
+
+test("a hum that comes on part way in a take whose pauses are short is heard in the quiet stretches over the room, 0.02 s off their ends (rule 10, G11)", () => {
+  // Stretches of 1.5 s with pauses of 0.27 s: 0.05 s off each end, as the
+  // search of the room's own pauses takes, would leave each under the 0.2 s
+  // a piece needs.
+  const spans = [];
+  for (let t = 0.3; t + 1.5 < 30; t += 1.5 + 0.27) spans.push([t, t + 1.5]);
+  const x = synth.voice(spans[spans.length - 1][1] + 0.3, spans, { seed: 221 });
+  synth.addNoise(x, { level: 0.0005, seed: 222 });
+  synth.addHum(x, { base: 50, level: 0.004, lines: [1, 2, 3], from: 15 });
+  const k = check(write("short-pauses-part.wav", x), "check-short-pauses-part");
+  assert.match(k.row("hum").found, /^50 Hz hum with 3 lines \(.*\), at -\d+ dBFS, in the pauses from 1[5-7]\.\d+ s to (2[89]|3\d)\.\d+ s$/, k.row("hum").found);
 });
 
 test("the times of a hum under the speech of a long take are walked out from the block that held it, to the second (G11)", () => {
