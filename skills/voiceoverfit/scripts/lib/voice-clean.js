@@ -210,7 +210,14 @@ async function cleanVoice(input, options) {
   // A fit's voice.wav has the silence the fit laid between its lines, which
   // is no room of the take's (see fitOf).
   const a = await analyse(file, { log, info, fit: fitOf(file, info) });
-  if (a.silent) throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
+  if (a.silent) {
+    // What a fit or a clean made over a loud steady sound it left in, its
+    // words less than 10 dB over that sound: said so, as no muted file.
+    const by = fitOf(file, info) ? "the fit" : (madeBy(file, info) || {}).by === "clean" ? "voiceoverfit clean" : null;
+    const sounding = a.scan.samplePeak.some((p) => p > -60);
+    if (by && sounding) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over its own background, as words can sit over a loud steady sound that ${by} left in, and a clean of it cannot tell them from that sound. voiceoverfit check of ${name} says what to do`);
+    throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
+  }
   const st = settings(a, { skip });
   const out = stage(plan);
   try {

@@ -368,6 +368,13 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   // between the lines stays out of them (rule 15).
   assert.ok(fit.lines[1].source.to < 7.9 && fit.lines[2].source.from > 8.3, JSON.stringify(fit.lines.map((l) => l.source)));
   assert.ok(fit.notes.some((n) => /^A sound sits under the words .*, under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music\.$/.test(n)), fit.notes.join(" "));
+  // Its cues.json keeps that sound, at voice.wav's loudness, and check of
+  // voice.wav, whose lines leave no rest to hear it in, says it as the fit
+  // read it, with the fit's own way out (D6).
+  assert.ok(Number.isFinite(fit.before.underWords), JSON.stringify(fit.before));
+  const fk = check(path.join(out, "voice.wav"), "check-fit-music-one-rest");
+  assert.match(fk.row("room").found, /; a sound sits under the words at about -\d+ dBFS, as the fit read it in the take$/);
+  assert.match(fk.md, /A sound sits under the words at about -\d+ dBFS, as the fit read it in the take\. If it is music or another sound under the voice rather than a room, the fit cut it at the edges of each line and left the voice silent between the lines/);
 });
 
 test("music with one rest under all of the words, its soft passages coming and going as a real track's do, is said to sit under the words, two stretches near the quietest 5 % being enough (E11, rule 5)", () => {

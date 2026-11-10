@@ -206,10 +206,29 @@ test("check reads in a fit's cues.json whether its noise reduction ran and wheth
   fs.mkdirSync(at, { recursive: true });
   const voice = path.join(at, "voice.wav");
   synth.wav(voice, [x]);
-  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: [{ start: 0.5, end: 8.8 }], before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }));
+  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: [{ start: 0.5, end: 8.8 }], loudness: { target: -14 }, before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }));
   const k = check(voice, "check-fit-by-hand");
   assert.match(k.md, /and the fit took none of it out/);
-  assert.match(k.md, /Mains hum is in the track, and the fit notched none out; `voiceoverfit clean [^`]*` notches it out\./);
+  // The notches alone, at the loudness the fit gave the track, so nothing
+  // else is done twice (C3).
+  assert.match(k.md, /Mains hum is in the track, and the fit notched none out; `voiceoverfit clean [^`]* --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches it out with nothing else done again\./);
+});
+
+test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the clean with the notches alone at its own loudness, which the mark does not carry, and no word of what the fit's notches left, which the mark does not say (D5)", () => {
+  const spans = [[0.5, 2.8], [3.6, 5.8], [6.6, 8.8]];
+  const x = synth.voice(9.3, spans, { seed: 361 });
+  synth.addNoise(x, { level: 0.0003, seed: 362 });
+  synth.addHum(x, { base: 50, level: 0.01, lines: [1, 2, 3] });
+  const plain = write("marked-copy-plain.wav", x);
+  const at = path.join(dir, "marked-copy");
+  fs.mkdirSync(at, { recursive: true });
+  const copy = path.join(at, "vo.wav");
+  ffmpeg(["-i", plain, "-af", "volume=-2dB", "-metadata", "comment=voiceoverfit fit: the voice alone, on the timeline of its cues; lines at 0.50-2.80, 3.60-5.80, 6.60-8.80", "-c:a", "pcm_s16le", copy]);
+  const k = check(copy, "check-marked-copy");
+  assert.equal(k.row("hum").status, "warn", k.row("hum").found);
+  const own = Math.round(k.audio.integrated * 10) / 10;
+  assert.ok(k.md.includes(`Mains hum is in the track after the fit cleaned it; \`voiceoverfit clean ${copy} --max-pause 0 --skip highpass,denoise,deess,compress --lufs ${own}\` notches it out with nothing else done again`), k.md);
+  assert.doesNotMatch(k.md, /what its notches left/);
 });
 
 test("a clean of what a fit given --no-clean made takes \"not cleaned\" off the fit's mark once it ran a step (rule 9, H7)", () => {

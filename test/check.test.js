@@ -1013,6 +1013,34 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   assert.ok(fs.existsSync(path.join(fit, "music", "check-mix", "CHECK.md")), "the check stays where it was written");
 });
 
+test("a fit's or a clean's track whose words rise less than 10 dB over a loud steady sound it left in reads as no voice, and check and clean say why, never that the file may be muted (D3, M8)", () => {
+  const synth = require("./synth");
+  const x = synth.voice(10, [[0.4, 9.6]], { seed: 371, peak: 0.2 });
+  synth.addPink(x, { level: 0.05, seed: 372 });
+  const at = path.join(dir, "near-sound-fit");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = path.join(at, "voice.wav");
+  synth.wav(voice, [x]);
+  const lines = [{ start: 0.4, end: 9.6 }];
+  for (const [skipped, said] of [[["denoise"], /and the fit left one in on request \(`--skip denoise`\): run the fit again without that, unless that sound is music to keep\./], [[], /and the fit's noise reduction left one in: a quieter room leaves less of it, and so does a newer ffmpeg/]]) {
+    fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines, before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped } }));
+    const r = run(["check", voice, "--out", path.join(dir, `check-near-sound-${skipped.length}`)]);
+    assert.equal(r.status, 1, r.stderr);
+    const md = fs.readFileSync(path.join(dir, `check-near-sound-${skipped.length}`, "CHECK.md"), "utf8");
+    assert.match(md, /- No voice stands out: voice\.wav is not silent \(-\d+(\.\d)? LUFS\), but nothing in it rises 10 dB over its own background\. Words can sit that near a loud steady sound under them/);
+    assert.match(md, said);
+    assert.doesNotMatch(md, /muted/);
+  }
+  const c = run(["clean", voice, "--max-pause", "0", "--out", path.join(dir, "clean-near-sound")]);
+  assert.equal(c.status, 1);
+  assert.match(c.stderr, /voice\.wav holds no voice that stands out: nothing in it rises 10 dB over its own background, as words can sit over a loud steady sound that the fit left in/);
+  // The same sound with nothing to say who made it: the plain advice.
+  const bare = path.join(dir, "near-sound-bare.wav");
+  synth.wav(bare, [x]);
+  const b = run(["check", bare, "--out", path.join(dir, "check-near-sound-bare")]);
+  assert.match(fs.readFileSync(path.join(dir, "check-near-sound-bare", "CHECK.md"), "utf8"), /No voice was found: check that this is the right file and that its sound is not muted\./, b.stderr);
+});
+
 test("check's fix for a room says what the cleaning did: took it down by so much, left it as it was, or ran its noise reduction when no drop is known, as for line files of a room not read (I4)", () => {
   const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
   const file = take("check-room-made.wav", { noise: 0.01 });
