@@ -67,19 +67,39 @@ function voiceFiles(inputs) {
 const atGain = (level, gain) => (level <= -100 ? level : level + gain);
 
 // The note on a split by pauses where, once the lines are measured, one
-// took most of the take and the shortest of the others holds under a second
-// of it, or under a fifth of an even share: it may have gone by pauses that are not where the
-// lines end, as over a loud steady sound. `lengths` are how long each
-// line's words last as measured (a line laid whole, all of it), in seconds.
-// Null otherwise.
-function splitOff(lengths, duration, hasText) {
-  if (lengths.length < 3) return null;
+// took most of the take and another holds far less than it should: it may
+// have gone by pauses that are not where the lines end. That happens over
+// a loud steady sound, where a reader's soft words can read as a pause, and
+// over music, whose notes can, so the note is given only over a room within
+// NEAR_VOICE dB of the voice (`near`) or over music or another sound under
+// the voice (`bed`); in a quiet take a script can have one long line and
+// one short one, and the split be right. With the script (`texts`), a line
+// is weighed against its share of the script's letters, as the split weighs
+// it (see split's weight): the long one over twice its share and another
+// under half of its own. Without one, the shortest of the others holds under a second,
+// or under a fifth of an even share. `lengths` are how long each line's
+// words last as measured (a line laid whole, all of it), in seconds. Null
+// otherwise.
+function splitOff(lengths, duration, { texts = null, near = true, bed = false } = {}) {
+  if (lengths.length < 3 || !(near || bed)) return null;
   const most = lengths.reduce((m, l, i) => (l > lengths[m] ? i : m), 0);
-  const share = duration / lengths.length;
-  const brief = lengths.reduce((m, l, i) => (i !== most && (m < 0 || l < lengths[m]) ? i : m), -1);
-  if (lengths[most] < 0.5 * duration || brief < 0 || !(lengths[brief] < 1 || lengths[brief] < share / 5)) return null;
+  if (lengths[most] < 0.5 * duration) return null;
+  let brief = -1;
+  if (texts) {
+    const { weight } = require("./split");
+    const w = texts.map(weight);
+    const all = w.reduce((s, x) => s + x, 0);
+    const laid = lengths.reduce((s, x) => s + x, 0);
+    const expect = (i) => (laid * w[i]) / all;
+    brief = lengths.reduce((m, l, i) => (i !== most && (m < 0 || l / expect(i) < lengths[m] / expect(m)) ? i : m), -1);
+    if (brief < 0 || !(lengths[most] > 2 * expect(most) && lengths[brief] < expect(brief) / 2)) return null;
+  } else {
+    const share = duration / lengths.length;
+    brief = lengths.reduce((m, l, i) => (i !== most && (m < 0 || l < lengths[m]) ? i : m), -1);
+    if (brief < 0 || !(lengths[brief] < 1 || lengths[brief] < share / 5)) return null;
+  }
   const short = lengths[brief] < 1 ? "is under a second" : `holds only ${r1(lengths[brief])} s of it`;
-  return `Line ${most + 1} took ${Math.round((lengths[most] / duration) * 100)} % of the take, and line ${brief + 1} ${short}: the pauses the split went by may not be where the lines end, as over a loud, steady sound left under the voice. Listen to where the lines start in wave.png, and give ${hasText ? "the word times with --words" : "the script with --script, and with it the word times with --words if the split is still off"}.`;
+  return `Line ${most + 1} took ${Math.round((lengths[most] / duration) * 100)} % of the take, and line ${brief + 1} ${short}${texts ? ", far from their shares of the script" : ""}: the pauses the split went by may not be where the lines end, as over ${bed ? "music or another sound" : "a loud, steady sound"} left under the voice. Listen to where the lines start in wave.png, and give ${texts ? "the word times with --words" : "the script with --script, and with it the word times with --words if the split is still off"}.`;
 }
 
 // How the take is to be split again, in words, with a script or without:
@@ -543,7 +563,11 @@ async function fitVoice(inputs, options) {
     // Whether the pauses the take was split by may be the wrong ones, told
     // by the lines as measured, which a line cut at the wrong place shows.
     if (splitBy === "pauses" || splitBy === "pauses and the script") {
-      const offNote = splitOff(lines.map((l) => l.laid), take.a.duration, hasText);
+      const offNote = splitOff(
+        lines.map((l) => l.laid),
+        take.a.duration,
+        { texts: hasText ? texts : null, near: nearRoom(take.a), bed: Boolean(take.a.bed) },
+      );
       if (offNote) splitNotes.push(offNote);
     }
   } else {

@@ -2008,13 +2008,28 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
 test("the note on a split that went by the wrong pauses names the script first where there is none, since word times go with one, and is told by the lines as measured, a line under a second or a fifth of an even share beside one over half the take (rule 13, rule 15, the limit on ffmpeg 4.4)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
   const lengths = [0.5, 90, 3];
-  assert.match(splitOff(lengths, 100, false), /^Line 2 took 90 % of the take, and line 1 is under a second: .*give the script with --script, and with it the word times with --words if the split is still off\.$/);
-  assert.match(splitOff(lengths, 100, true), /give the word times with --words\.$/);
-  assert.equal(splitOff([40, 39, 19], 100, false), null);
-  assert.equal(splitOff([0.5, 98], 100, false), null);
+  assert.match(splitOff(lengths, 100), /^Line 2 took 90 % of the take, and line 1 is under a second: .*give the script with --script, and with it the word times with --words if the split is still off\.$/);
+  assert.equal(splitOff([40, 39, 19], 100), null);
+  assert.equal(splitOff([0.5, 98], 100), null);
   // H4 on 4.4.2: no line under a second, eight lines over 245 s, one of them most of it.
-  assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245, false), /^Line 7 took 84 % of the take, and line 3 holds only 1\.3 s of it/);
-  assert.equal(splitOff([20, 25, 30, 130, 40], 245, false), null);
+  assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245), /^Line 7 took 84 % of the take, and line 3 holds only 1\.3 s of it/);
+  assert.equal(splitOff([20, 25, 30, 130, 40], 245), null);
+});
+
+test("the note on a split comes only over a room near the voice, the sound it names, and with a script only where the lines as measured stray far from their shares of its letters, so a quiet take split right, a long line beside a word or two, gets none (rule 15, R4)", () => {
+  const { splitOff } = require(path.join(lib, "voice-fit"));
+  // A quiet take: no note, however the lines are shared; one with music
+  // under the voice, whose notes can read as pauses, gets it.
+  assert.equal(splitOff([0.5, 90, 3], 100, { near: false }), null);
+  assert.match(splitOff([0.5, 90, 3], 100, { near: false, bed: true }), /as over music or another sound left under the voice/);
+  // A long line beside "Okay." and a short one, each as long as its letters
+  // ask: no note.
+  const right = ["So the board shows every card in one place, and how the work moves along this week when each team tells how much was done.", "Okay.", "Then the chart grows again."];
+  assert.equal(splitOff([12.5, 0.47, 4.2], 18, { texts: right }), null);
+  // The same script, and the split gave the short line most of the take.
+  assert.match(splitOff([3.1, 0.3, 14.0], 18, { texts: right }), /^Line 3 took 78 % of the take, and line 1 holds only 3\.1 s of it, far from their shares of the script: .*give the word times with --words\.$/);
+  // Without a script, an even share stands in.
+  assert.match(splitOff([0.5, 90, 3], 100, { near: true }), /^Line 2 took 90 %/);
 });
 
 test("a line laid whole is placed whole, faster as a whole when it is too long for its room, and a reading after a change that finds a stray part of a line is no reading of it (rule 15)", async () => {
