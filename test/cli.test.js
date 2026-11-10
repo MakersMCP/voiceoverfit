@@ -68,7 +68,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
     [["take.wav", "--cues", "0,4", "--video-sound", "voice"], /--video-sound takes duck \(or keep, as musicfit says it\) or drop/],
     [["take.wav", "--cues", "0,4", "--wat"], /Unknown option: --wat/],
     [["clean"], /Give one recording/],
-    [["clean", "a.wav", "--cues", "0"], /--cues is not an option of voiceoverfit clean/],
+    [["clean", "a.wav", "--cues", "0"], /Cannot read clean: no such file; voiceoverfit clean takes no --cues, so with --cues clean is taken for the voice/],
     [["clean", "a.wav", "--max-pause", "11"], /--max-pause takes 0 to 10/],
     [["check", "a.wav", "--script", "s.md"], /--script is not an option of voiceoverfit check/],
     [["take.wav", "--cues"], /--cues needs a value/],
@@ -1200,6 +1200,11 @@ test("a command after an option is still the command: --dry-run clean take.wav c
   // word is a file's name, wherever it stands.
   assert.equal(parse(["--json", "check", "--cues", "0,3"]).command, "fit");
   assert.equal(parse(["--json", "clean", "--cues=0,3"]).inputs[0], "clean");
+  // Where it stands first too, as a folder of line files named clean.
+  assert.deepEqual([parse(["clean", "--cues", "0,4", "--dry-run"]).command, parse(["clean", "--cues", "0,4", "--dry-run"]).inputs[0]], ["fit", "clean"]);
+  // And fit is the command with --cues, after an option or not.
+  assert.deepEqual([parse(["--dry-run", "fit", "take.wav", "--cues", "0,3"]).command, parse(["--dry-run", "fit", "take.wav", "--cues", "0,3"]).inputs], ["fit", ["take.wav"]]);
+  assert.deepEqual(parse(["fit", "take.wav", "--cues", "0,3"]).inputs, ["take.wav"]);
   // A folder of that name next to the run, as launch-film check writes
   // check/, does not take the command away.
   const at = fs.mkdtempSync(path.join(dir, "folder-named-check-"));
@@ -1208,6 +1213,23 @@ test("a command after an option is still the command: --dry-run clean take.wav c
   const r = run(["--dry-run", "check", wav], { cwd: at });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^Would check the track/);
+  // A folder of line files named clean, given first with --cues, is fitted.
+  fs.mkdirSync(path.join(at, "clean"));
+  take("01.wav", { at: path.join(at, "clean") });
+  const lines = run(["clean", "--cues", "0,4", "--dry-run"], { cwd: at });
+  assert.equal(lines.status, 0, lines.stderr);
+  assert.match(lines.stdout, /^Would fit the voice to the cues/);
+});
+
+test("a JSON list of seconds given as the value of --cues is taken as cues typed in, in the dry run too, not as a file that is not there", () => {
+  const wav = take("json-cues.wav");
+  const r = run([wav, "--cues", "[0, 4.5]", "--length", "9", "--dry-run"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /not found/);
+  assert.match(r.stdout, /--cues \[0, 4\.5\]/);
+  const back = run([wav, "--cues", "[4.5, 0]", "--length", "9", "--dry-run"]);
+  assert.equal(back.status, 2, back.stdout);
+  assert.match(back.stderr, /the cues go back in time/);
 });
 
 test("a dry run of a folder of line files with --words is refused as the run refuses it, also with a words file not there yet", () => {

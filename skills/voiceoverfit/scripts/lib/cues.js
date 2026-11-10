@@ -3,7 +3,8 @@
 // Where the lines go. The cues come from easyscreenshotkit's steps.json
 // (each step's start, and the notes written for the narration), from
 // launch-film's timeline (each clip's start), from an earlier fit's
-// cues.json (each line's cue and words), from a JSON list of seconds, from
+// cues.json (each line's cue and words), from a JSON list of seconds, in a
+// file or given as the value itself, from
 // a file of cuts in frames at its own rate ({ fps, cuts }), or from seconds
 // typed in. The script has one line per cue; a line can start with [n] to
 // go with cue n.
@@ -119,12 +120,37 @@ function stated(value) {
 // error here is in what was given, so it is an argument error.
 // Frames count at `fps`, else 30; with `ordered` off the order is not held
 // against them, for a first reading made before the frame rate is known.
+// A JSON list of seconds given as the value of --cues itself, like
+// [0, 4.5, 9], where no file of that name is there.
+const isList = (value) => /^\[[\s\S]*\]$/.test(String(value).trim()) && !isFile(path.resolve(String(value).trim()));
+
+// Cues typed in, as seconds or as a JSON list, rather than a file's name.
+const typed = (value) => isTimes(value) || isList(value);
+
 function readCues(value, { fps = null, ordered = true } = {}) {
   const check = (c) => checked(c, ordered);
   if (isTimes(value)) {
     const items = String(value).split(",").map((s) => s.trim());
     const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: `${item}` }));
     return check({ kind: "seconds", file: null, cues, framesNeedFps: items.some((i) => /f$/i.test(i)) });
+  }
+  // A JSON list of seconds given as the value itself, like [0, 4.5, 9], where
+  // no file of that name is there: each a number of seconds, or text as
+  // --cues takes it.
+  const text = String(value).trim();
+  if (isList(text)) {
+    let list = null;
+    try {
+      list = JSON.parse(text);
+    } catch {
+      list = null;
+    }
+    if (!Array.isArray(list)) throw new ArgumentError(`--cues ${text} is no JSON list; ${WHAT}`);
+    const cues = list.map((item, i) => {
+      if (typeof item !== "number" && typeof item !== "string") throw new ArgumentError(`--cues: cue ${i + 1} is not a time`);
+      return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };
+    });
+    return check({ kind: "seconds", file: null, cues, framesNeedFps: list.some((i) => /f$/i.test(String(i))) });
   }
   const file = path.resolve(String(value));
   const json = readJson(file, WHAT);
@@ -439,4 +465,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, relative, TIMES, FPS_LOW, FPS_HIGH };
+module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, relative, TIMES, FPS_LOW, FPS_HIGH };

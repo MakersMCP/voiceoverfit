@@ -49,6 +49,23 @@ test("a hum heard under the speech alone within 16 dB of the voice is the voice'
   assert.ok(held.swing < 1, String(held.swing));
 });
 
+test("a JSON list of seconds given as the value of --cues is read as the same list in a file is, where no file has that name (rule 19)", () => {
+  const c = readCues('[0, 4.5, "9", "300f"]', { fps: 30 });
+  assert.deepEqual(c.cues.map((x) => x.time), [0, 4.5, 9, 10]);
+  assert.equal(c.file, null);
+  assert.throws(() => readCues("[0, null]"), /--cues: cue 2 is not a time/);
+  assert.throws(() => readCues("[0, 4.5, 3]"), /go back in time/);
+  // A file of that name, where the run is, is the file.
+  const here = process.cwd();
+  process.chdir(dir);
+  try {
+    fs.writeFileSync("[5, 6]", "[2, 3]");
+    assert.deepEqual(readCues("[5, 6]").cues.map((x) => x.time), [2, 3]);
+  } finally {
+    process.chdir(here);
+  }
+});
+
 test("word times are read from each speech-to-text model's shape", () => {
   const shapes = {
     "openai.json": { text: "hi um there", words: [{ word: "hi", start: 0.1, end: 0.3 }, { word: "um", start: 0.4, end: 0.6 }, { word: "there", start: 0.7, end: 1.0 }] },

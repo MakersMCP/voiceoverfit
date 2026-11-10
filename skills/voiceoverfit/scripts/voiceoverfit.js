@@ -149,7 +149,7 @@ function parseFps(value) {
   return fps;
 }
 
-const { parseTime, isTimes } = require("./lib/cues");
+const { parseTime, isTimes, typed } = require("./lib/cues");
 
 const inFrames = (value) => /^\s*\d+(?:\.\d+)?f\s*$/i.test(String(value));
 
@@ -166,24 +166,20 @@ const COMMANDS = ["fit", "clean", "check"];
 function parse(argv) {
   let command = "fit";
   let args = argv;
-  if (COMMANDS.includes(argv[0])) {
-    command = argv[0];
-    args = argv.slice(1);
-  } else {
-    // A command after an option or two, as --dry-run clean take.wav: the
-    // first word that is no option or value of one. A fit takes --cues and
-    // a clean or a check never does, so with it the word is a file's name.
-    const fit = argv.some((x) => x === "--cues" || x.startsWith("--cues="));
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (VALUED.has(a)) i++;
-      else if (!a.startsWith("-") || /^-\d/.test(a) || a.length === 1) {
-        if (COMMANDS.includes(a) && !fit) {
-          command = a;
-          args = [...argv.slice(0, i), ...argv.slice(i + 1)];
-        }
-        break;
+  // The command is the first word that is no option or value of one, as
+  // --dry-run clean take.wav has it too. A fit takes --cues and a clean or
+  // a check never does, so with it clean or check there is a file's name,
+  // as a folder of line files of that name, and fit is still the command.
+  const fit = argv.some((x) => x === "--cues" || x.startsWith("--cues="));
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (VALUED.has(a)) i++;
+    else if (!a.startsWith("-") || /^-\d/.test(a) || a.length === 1) {
+      if (COMMANDS.includes(a) && (a === "fit" || !fit)) {
+        command = a;
+        args = [...argv.slice(0, i), ...argv.slice(i + 1)];
       }
+      break;
     }
   }
   const raw = {};
@@ -290,7 +286,7 @@ const { sec, terminal } = require("./lib/report");
 // the video, the music, the words file and a script given as a file.
 const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 function addresses(o) {
-  const named = o.command === "fit" ? [o.cues && !isTimes(o.cues) ? o.cues : null, o.video, o.music, o.script && !/\n/.test(String(o.script)) ? o.script : null] : [];
+  const named = o.command === "fit" ? [o.cues && !typed(o.cues) ? o.cues : null, o.video, o.music, o.script && !/\n/.test(String(o.script)) ? o.script : null] : [];
   for (const name of [...o.inputs, ...named, o.words]) {
     if (name && ADDRESS.test(String(name)) && !fs.existsSync(name)) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads files, not addresses, so download it first`);
   }
@@ -322,8 +318,8 @@ async function dryRun(o) {
   const notes = [];
   if (o.command === "fit") {
     const { readCues } = require("./lib/cues");
-    if (!isTimes(o.cues)) add("cues", o.cues);
-    if (isTimes(o.cues) || exists(o.cues)) {
+    if (!typed(o.cues)) add("cues", o.cues);
+    if (typed(o.cues) || exists(o.cues)) {
       // Read as the run first reads it; what is wrong with it is said now.
       cueSet = readCues(o.cues, { fps: o.fps, ordered: false });
       if (!o.video) named = cueSet.video;
@@ -391,12 +387,12 @@ async function dryRun(o) {
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
   } else {
-    out = o.out || require("./lib/out").defaultDir(`voiceoverfit-${require("./lib/voice-fit").defaultName(isTimes(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`, "fit");
+    out = o.out || require("./lib/out").defaultDir(`voiceoverfit-${require("./lib/voice-fit").defaultName(typed(o.cues) ? null : o.cues, cueSet ? cueSet.kind : null, o.inputs[0])}`, "fit");
     const captions = Boolean(o.script) || noted;
     const names = ["voice.wav", "cues.json", "wave.png", "VOICE.md", ...(captions ? ["phrases.json", "captions.srt", "captions.vtt"] : []), ...(video || o.music ? ["mix.wav"] : []), ...(video ? ["mix.mp4"] : []), ...(o.music ? ["music"] : [])];
     writes = describe(names);
     // A cues file not there yet may name a video, and hold step notes.
-    if (!isTimes(o.cues) && !cueSet) {
+    if (!typed(o.cues) && !cueSet) {
       const cues = path.basename(String(o.cues));
       const mix = video ? [] : o.music ? ["mix.mp4"] : ["mix.wav", "mix.mp4"];
       const words = captions ? [] : ["phrases.json", "captions.srt", "captions.vtt"];
@@ -424,7 +420,7 @@ async function dryRun(o) {
   // --length.
   const settings = {};
   const applies = {
-    cues: () => isTimes(o.cues),
+    cues: () => typed(o.cues),
     // With the video read, only one with a sound of its own that stays:
     // not when it has none, nor when the voice is that video's own file.
     duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) : video && o.videoSound !== "drop")),

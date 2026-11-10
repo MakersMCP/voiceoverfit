@@ -56,7 +56,8 @@ function voiceFiles(inputs) {
     return { files, folder: dir };
   }
   for (const f of inputs) {
-    if (!fs.existsSync(f)) throw new ArgumentError(`Cannot read ${f}: no such file`);
+    // clean and check take no --cues, so with it either word is a voice's name.
+    if (!fs.existsSync(f)) throw new ArgumentError(`Cannot read ${f}: no such file${["clean", "check"].includes(f) ? `; voiceoverfit ${f} takes no --cues, so with --cues ${f} is taken for the voice` : ""}`);
     if (fs.statSync(f).isDirectory()) throw new ArgumentError(`${f} is a folder; give one folder of line files, or files`);
   }
   return { files: inputs.map((f) => path.resolve(f)), folder: null };
