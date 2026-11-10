@@ -9,7 +9,7 @@
 // video's timeline throughout, so every time is a time in the picture.
 
 const path = require("node:path");
-const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
+const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
 const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
@@ -354,7 +354,7 @@ const noPauseInLines = (a) => `No pause inside a line here is long enough to lea
 function settings(a, { skip = [], fit = false } = {}) {
   const off = new Set(skip);
   const sp = a.speech;
-  const st = { pan: a.map.pan, layout: a.info.audio.channels > 2 ? "stereo" : a.info.audio.channels === 1 ? "mono" : "", pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
+  const st = { pan: a.map.pan, layout: layoutOf(a.info), pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
   // The voice is brought to about -20 dBFS first, so every later setting
   // means the same thing for a quiet take and a loud one.
   st.pre = Math.max(-30, Math.min(40, Math.round((-20 - sp.voice) * 10) / 10));
@@ -752,13 +752,16 @@ function denoised(st, drop) {
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
 
-// The front of the chain for a file: its channels to one, at 48 kHz.
-const a0 = (info) => ({ layout: info.audio.channels > 2 ? "stereo" : info.audio.channels === 1 ? "mono" : "" });
+// The front of the chain for a file: its channels to one, at 48 kHz, a file
+// of more than two brought to two first as the scan reads it (see
+// toStereo).
+const layoutOf = (info) => (info.audio.channels > 2 ? toStereo(info.audio) : info.audio.channels === 1 ? "aformat=channel_layouts=mono" : "");
+const a0 = (info) => ({ layout: layoutOf(info) });
 const channelMapSettings = (base, map) => ({ ...base, pan: map.pan });
 
 function front(st) {
   const parts = [];
-  if (st.layout) parts.push(`aformat=channel_layouts=${st.layout}`);
+  if (st.layout) parts.push(st.layout);
   if (st.pan) parts.push(st.pan);
   parts.push("aresample=48000", "aformat=sample_fmts=flt:channel_layouts=mono");
   return parts.join(",");

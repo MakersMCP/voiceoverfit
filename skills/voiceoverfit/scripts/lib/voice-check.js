@@ -8,7 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { probe, loudness, decodeAll, MARK, markRead } = require("./ffmpeg");
+const { probe, loudness, decodeAll, MARK, markRead, toStereo } = require("./ffmpeg");
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -351,7 +351,7 @@ async function checkVoice(input, options = {}) {
   const a = await analyse(file, { log, info, fit: fitOf(file, info), roomAt: made && made.by === "clean" ? made.where : null, roomNear: made && made.by === "clean" ? made.after : null, madeBed: made && made.by === "clean" && Number.isFinite(made.bed) ? made.bed : null, wasNear: Boolean(made && made.by === "clean" && made.near) });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
-  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : "" });
+  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : toStereo(info.audio) });
   // Under 0.4 s of sound the meter gives no integrated loudness: the power
   // of its loud part stands in, heard as the meter would hear it, as clean
   // and a fit level such a track by it.
@@ -455,6 +455,7 @@ async function checkVoice(input, options = {}) {
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
+  else if (a.map.summed && !mix) add("channels", "channels", "info", "", `${a.map.summed} channels with no layout that says which is which: all of them read as one`, { used: "all" });
   else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
 
   const failed = checks.filter((c) => c.status === "fail");

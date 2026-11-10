@@ -607,6 +607,19 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
   }
 }
 
+// How a file of more than two channels is brought to two, as every reading
+// of it takes it: by its layout where it has one, as a player downmixes it,
+// a 5.1's LFE left out; with none, as a recorder's poly WAV with a plain
+// header has it, all of its channels summed into both, since nothing says
+// which holds the voice, and ffmpeg's guess of a layout (2.1 for three)
+// would leave one of them out as LFE. "" for one or two channels.
+function toStereo(audio) {
+  if (!audio || !(audio.channels > 2)) return "";
+  if (audio.layout && audio.layout !== "unknown") return "aformat=channel_layouts=stereo";
+  const all = Array.from({ length: audio.channels }, (_, i) => `c${i}`).join("+");
+  return `pan=stereo|c0=${all}|c1=${all}`;
+}
+
 // The whole decoded sound in one array, for short files. With `frames`, it
 // is exactly that many frames, filled as it is read and padded with silence,
 // and nothing past them is read.
@@ -693,4 +706,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, MARK, markTail, markRead, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, toStereo, MARK, markTail, markRead, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

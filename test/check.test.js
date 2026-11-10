@@ -1053,3 +1053,26 @@ test("check's fix for a room says what the cleaning did: took it down by so much
   assert.match(fix(0.3), /the fit's noise reduction left it as loud as it was/);
   assert.match(fix(null), /after the fit ran its noise reduction:/);
 });
+
+test("a file of three channels with a plain header, no layout to say which is which, has all of them read as one, so a voice in its third channel is heard, as in the same take in mono (R6)", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
+  const voice = synth.voice(12, spans, { seed: 351 });
+  synth.addHum(voice, { base: 60, level: 0.004, lines: [1, 2, 3] });
+  const room = (seed) => synth.addNoise(new Float32Array(voice.length), { level: 0.0002, seed });
+  const three = path.join(dir, "three-plain.wav");
+  const third = room(354);
+  for (let i = 0; i < third.length; i++) third[i] += voice[i];
+  synth.wav(three, [room(352), room(353), third]);
+  const r = run(["check", three, "--out", path.join(dir, "check-three-plain")]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const k = read(path.join(dir, "check-three-plain", "check.json"));
+  const row = (key) => k.checks.find((c) => c.key === key);
+  assert.match(row("speech").found, /^\d+ % of the track is speech/);
+  assert.match(row("hum").found, /^60 Hz hum with 3 lines/);
+  assert.equal(row("channels").found, "3 channels with no layout that says which is which: all of them read as one");
+  const c = run(["clean", three, "--out", path.join(dir, "clean-three-plain")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.ok(read(path.join(dir, "clean-three-plain", "clean.json")).notes.includes("The file has 3 channels and no layout that says which is which, so all of them were read as one."));
+});
+

@@ -8,7 +8,7 @@
 // it speaks and pauses, the room tone, and the quiet stretches the hum and
 // noise are measured in.
 
-const { RATE, decode, decodeAll, soundGaps } = require("./ffmpeg");
+const { RATE, decode, decodeAll, soundGaps, toStereo } = require("./ffmpeg");
 
 // What a read of a file takes as `timeline` (see soundFrom): for a video,
 // the start of its clock, else false. A still picture over a recording is
@@ -154,7 +154,7 @@ function badCounter(rate) {
 // The clipped places in the samples as recorded, at the file's own rate:
 // resampling to 48 kHz rounds off the flat tops a clipped take has. The
 // samples that are not numbers are counted there too, one for one.
-async function clipsAtOwnRate(file, channels, rate, timeline) {
+async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
   const finder = clipFinder(channels, rate);
   const bad = badCounter(rate);
   let at = 0;
@@ -162,6 +162,7 @@ async function clipsAtOwnRate(file, channels, rate, timeline) {
     channels,
     rate,
     timeline,
+    filter: stereo,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++, at++) {
@@ -191,6 +192,9 @@ function absentFrames(gaps, frames) {
 async function scan(file, info) {
   const timeline = clockOf(info);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
+  // A file of more channels, brought to two as every reading takes it (see
+  // toStereo).
+  const stereo = toStereo(info.audio);
   const rate = info.audio.sampleRate;
   const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
   const finder = own ? null : clipFinder(channels, RATE);
@@ -219,6 +223,7 @@ async function scan(file, info) {
   await decode(file, {
     channels,
     timeline,
+    filter: stereo,
     onChunk: (x) => {
       const n = x.length / channels;
       if (left.length < n) {
@@ -267,7 +272,7 @@ async function scan(file, info) {
   if (acc.n) flush();
   const name = require("node:path").basename(info.file);
   if (!samples) throw new ArgumentError(`${name} has no sound`);
-  const atOwn = finder ? null : await clipsAtOwnRate(file, channels, rate, timeline);
+  const atOwn = finder ? null : await clipsAtOwnRate(file, channels, rate, timeline, stereo);
   const places = finder ? finder.done() : atOwn.places;
   // Counted at the file's own rate where it was read so, since resampling
   // spreads one such sample over many.
@@ -287,6 +292,10 @@ async function scan(file, info) {
     dc: dc.slice(0, channels).map((v) => v / samples),
     correlation: corr.ll > 0 && corr.rr > 0 ? corr.lr / Math.sqrt(corr.ll * corr.rr) : 1,
     clips: places,
+    stereo,
+    // A file of more than two channels with no layout to say which is
+    // which, all of them read as one (see toStereo): how many.
+    ...(info.audio.channels > 2 && !/^aformat/.test(stereo) ? { summed: info.audio.channels } : {}),
   };
 }
 
@@ -296,22 +305,27 @@ async function scan(file, info) {
 // says what was heard, `note` also what the cleaning did about it.
 function channelMap(s) {
   if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, found: null, note: null };
+  const stereo = s.stereo || "aformat=channel_layouts=stereo";
+  if (s.summed) {
+    const found = `The file has ${s.summed} channels and no layout that says which is which, so all of them were read as one.`;
+    return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", stereo, levels: s.levels.sum, found, note: found, summed: s.summed };
+  }
   const loud = (v) => percentile(s.absent ? v.filter((_, i) => !s.absent[i]) : v, 0.95);
   const l = loud(s.levels.L);
   const r = loud(s.levels.R);
   if (r < l - 20) {
     const found = `Only the left channel carries the voice (the right one is ${Math.round(l - r)} dB quieter).`;
-    return { kind: "left", pan: "pan=mono|c0=c0", levels: s.levels.L, found, note: found.replace(/\.$/, ", so the left one was used alone.") };
+    return { kind: "left", pan: "pan=mono|c0=c0", stereo, levels: s.levels.L, found, note: found.replace(/\.$/, ", so the left one was used alone.") };
   }
   if (l < r - 20) {
     const found = `Only the right channel carries the voice (the left one is ${Math.round(r - l)} dB quieter).`;
-    return { kind: "right", pan: "pan=mono|c0=c1", levels: s.levels.R, found, note: found.replace(/\.$/, ", so the right one was used alone.") };
+    return { kind: "right", pan: "pan=mono|c0=c1", stereo, levels: s.levels.R, found, note: found.replace(/\.$/, ", so the right one was used alone.") };
   }
   if (s.correlation < -0.5) {
     const found = "The two channels cancel each other when mixed (one is wired backwards).";
-    return { kind: "difference", pan: "pan=mono|c0=0.5*c0-0.5*c1", levels: s.levels.diff, found, note: found.replace(/\.$/, ", so they were mixed with one turned over.") };
+    return { kind: "difference", pan: "pan=mono|c0=0.5*c0-0.5*c1", stereo, levels: s.levels.diff, found, note: found.replace(/\.$/, ", so they were mixed with one turned over.") };
   }
-  return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", levels: s.levels.sum, found: null, note: null };
+  return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", stereo, levels: s.levels.sum, found: null, note: null };
 }
 
 // Where a voice speaks, from its levels every 10 ms. The room tone is the
@@ -1193,7 +1207,7 @@ function ownQuiet(levels, top, { absent = null, silent = null } = {}) {
 // brought to two channels first, as the scan reads it and clean's chain
 // takes it, so that a file of more, a film's 5.1 with the voice in its
 // centre, has that centre in what the map takes.
-const mapFilter = (map) => (map && map.pan ? `aformat=channel_layouts=stereo,${map.pan}` : "");
+const mapFilter = (map) => (map && map.pan ? `${map.stereo || "aformat=channel_layouts=stereo"},${map.pan}` : "");
 
 // A stretch of a file, or of a Raw, as one channel of raw floats at 48 kHz.
 function pieceOf(file, from, to, { map = null, timeline = false } = {}) {
