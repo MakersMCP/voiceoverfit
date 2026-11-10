@@ -22,7 +22,8 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
 
   --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
                       launch-film's film.timeline.json, an earlier fit's
-                      cues.json, a JSON list of seconds, a JSON file of cuts
+                      cues.json, a JSON list of seconds (a file, or the
+                      list itself like "[0, 4.5, 9]"), a JSON file of cuts
                       in frames like {"fps": 30, "cuts": [96, 225]}, or
                       seconds like 0,4.5,9 (frames like 120f)
   --script <file>     the words, one line per cue; a line that starts with
@@ -56,7 +57,8 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
                       (left out); default: duck, or drop with --music or
                       when the voice is the video's own sound
   --words <file>      word times for the take from a speech-to-text model
-                      (JSON, SRT or VTT), to split it by its words
+                      (JSON, SRT or VTT), to split it by the words of a
+                      script or step notes
   --fps <n>           frame rate for frame numbers in cues.json and for
                       times in frames, 1 to 240 (default: the video's when
                       it is 1 to 240 fps, else the cues file's: steps.json,
