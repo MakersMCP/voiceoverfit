@@ -10,7 +10,7 @@
 
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness } = require("./ffmpeg");
-const { scan, highpass80, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -84,7 +84,16 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // and whose strongest line swings with the speech is the voice's own
   // lines, held at one pitch near a multiple of 50 or 60 Hz (see heldPitch).
   const humHeard = (x) => (x && x.found && !x.fromPauses && heldPitch(x, sp.voice) ? { found: false, noise: x.noise, fromPauses: false, seconds: x.seconds } : x);
-  let h = silent ? { found: false, noise: null, fromPauses: false, seconds: 0 } : humHeard(await hum(file, map, digitalRoom ? [] : runs, s.duration, { timeline, under: lines ? lines.words : sp.spans }));
+  // Where the voice speaks, for a hum under its words: a hum loud enough to
+  // fill the levels above 80 Hz leaves under 4 s of speech there however
+  // much it says, and above 300 Hz, over the hum's strong lines, its words
+  // are read whole (see voiceBand).
+  let under = lines ? lines.words : sp.spans;
+  if (!silent && !lines && spokenIn(sp.spans) < 4) {
+    const band = speech(await voiceBand(file, map, { timeline }), { absent: s.absent, silent: silence });
+    if (spokenIn(band.spans) > spokenIn(sp.spans)) under = band.spans;
+  }
+  let h = silent ? { found: false, noise: null, fromPauses: false, seconds: 0 } : humHeard(await hum(file, map, digitalRoom ? [] : runs, s.duration, { timeline, under }));
   // Heard under the speech, where the voice hides all but its strongest
   // lines (`words`, see settings).
   if (h.found && !h.fromPauses) h = { ...h, words: true };
@@ -95,7 +104,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // words are read for it, unless the fit already said what became of it.
   if (!silent && !h.found && !(fit && fit.hum)) {
     const over = !bed && !lines ? await humOverRoom(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration }) : null;
-    const more = over || humHeard(await humInBlocks(file, map, lines ? lines.words : sp.spans, { timeline }));
+    const more = over || humHeard(await humInBlocks(file, map, under, { timeline }));
     if (more && more.found !== false) h = { ...h, found: true, base: more.base, hz: more.hz, harmonics: more.harmonics, level: more.level, ...(more.part ? { part: more.part } : {}), ...(over ? {} : { words: true }), seconds: h.seconds || more.seconds };
   }
   // A hum found at once may have come on part way too: where in the take's
@@ -108,7 +117,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   }
   // Found under the speech at once: the blocks say where in the take.
   if (h.found && !h.fromPauses && !h.part && !lines) {
-    const blocks = await humInBlocks(file, map, sp.spans, { timeline });
+    const blocks = await humInBlocks(file, map, under, { timeline });
     if (blocks && blocks.part) h = { ...h, part: blocks.part };
   }
   if (bed && !h.found) h = { ...h, under: true };
@@ -151,6 +160,8 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     name,
     info,
     original,
+    // Where the voice speaks for a hum under its words (see under).
+    humUnder: under,
     scan: s,
     map,
     speech: sp,
@@ -249,6 +260,9 @@ const FAR_UNDER = 20;
 const holdsAt = (levels, level, marks) => ownQuiet(levels, level + 6, marks).filter((r) => Math.abs(r.level - level) <= 4).length >= 3;
 
 const r1 = (x) => Math.round(x * 10) / 10;
+// How many seconds of `spans` ([{ from, to }]) the hum search reads under
+// the speech: those 0.2 s long or more (see hum and humInBlocks).
+const spokenIn = (spans) => spans.reduce((t, p) => t + (p.to - p.from >= 0.2 ? p.to - p.from : 0), 0);
 const r2 = (x) => Math.round(x * 100) / 100;
 
 // Whether the quiet stretches between the words are a sound under the voice

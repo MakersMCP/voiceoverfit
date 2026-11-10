@@ -131,7 +131,7 @@ async function humAcross(reads) {
   // speech of 0.2 s or more, cut into pieces of a second at most.
   const seconds = short.map((a) => {
     const out = [];
-    for (const s of a.speech.spans) for (let t = s.from; s.to - t >= 0.2; t += 1) out.push({ a, from: t, to: Math.min(s.to, t + 1) });
+    for (const s of a.humUnder || a.speech.spans) for (let t = s.from; s.to - t >= 0.2; t += 1) out.push({ a, from: t, to: Math.min(s.to, t + 1) });
     return out;
   });
   const pieces = [];

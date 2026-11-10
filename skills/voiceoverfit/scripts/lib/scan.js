@@ -1125,6 +1125,40 @@ function pieceOf(file, from, to, { map = null, timeline = false } = {}) {
   return decodeAll(file, { channels: 1, seek: from, length: to - from, filter: (map && map.pan) || "", timeline });
 }
 
+// A file's levels every 10 ms above 300 Hz, through its channel map (see
+// channelMap), read chunk by chunk: the voice above a mains hum's strong
+// lines, all of which lie under 300 Hz, for where it speaks when a hum loud
+// enough to fill the levels above 80 Hz hides its words (see analyse).
+const BUTTERWORTH4 = [0.5412, 1.3066];
+async function voiceBand(file, map, { timeline = false } = {}) {
+  const filter = sections(BUTTERWORTH4.map((q) => ["highpass", 300, q]), RATE);
+  const out = series(1024);
+  let acc = 0;
+  let n = 0;
+  let work = new Float64Array(0);
+  await decode(file, {
+    channels: 1,
+    filter: (map && map.pan) || "",
+    timeline,
+    onChunk: (x) => {
+      if (work.length < x.length) work = new Float64Array(x.length);
+      const y = work.subarray(0, x.length);
+      y.set(x);
+      filter(y);
+      for (let i = 0; i < y.length; i++) {
+        acc += y[i] * y[i];
+        if (++n === HOP) {
+          out.push(level(acc, n));
+          acc = 0;
+          n = 0;
+        }
+      }
+    },
+  });
+  if (n) out.push(level(acc, n));
+  return out.done();
+}
+
 // The hum test over pieces of sound already read (raw floats at 48 kHz),
 // heard in pauses or under the speech (`fromPauses`). A fit's line files,
 // too short to look in alone, are tested together through it. `clearer` is
@@ -1474,4 +1508,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

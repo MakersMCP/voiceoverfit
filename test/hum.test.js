@@ -577,6 +577,26 @@ test("a hum heard under the speech, where the voice hides one of its first three
   assert.match(c.stdout, /Notched out the 50 Hz hum \(3 lines from 50 to 150 Hz, of which under the speech only those at 50 and 100 Hz stood out\)/);
 });
 
+test("a hum loud enough to fill the levels above 80 Hz hides none of the speech it is looked for under: a take with no pause, and short line files looked at together, are read above 300 Hz for where the voice speaks (rule 10, rule 12, D10)", () => {
+  const x = synth.voice(12, [[0.2, 11.8]], { seed: 77 });
+  synth.addNoise(x, { level: 0.0005, seed: 78 });
+  synth.addHum(x, { base: 50, level: 0.1, lines: [1, 2, 3] });
+  const k = check(write("hum-hides-speech.wav", x), "check-hum-hides-speech");
+  assert.ok(k.audio.speechShare < 0.5, String(k.audio.speechShare));
+  assert.match(k.row("hum").found, /^50 Hz hum with 3 lines \(50, 100 and 150 Hz\)/);
+  const at = path.join(dir, "hum-hides-lines");
+  fs.mkdirSync(at, { recursive: true });
+  for (let n = 0; n < 5; n++) {
+    const y = synth.voice(2.6, [[0.1, 2.5]], { seed: 81 + n });
+    synth.addNoise(y, { level: 0.0005, seed: 91 + n });
+    synth.addHum(y, { base: 50, level: 0.1, lines: [1, 2, 3] });
+    synth.wav(path.join(at, `0${n + 1}.wav`), [y]);
+  }
+  const f = fit(at, "fit-hum-hides-lines", "--cues", "0,4,8,12,16", "--length", "20");
+  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+  assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join("\n"));
+});
+
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum (rule 10, G22)", () => {
   // A sawtooth at one pitch through two vowel filters, syllable after syllable.
   const robot = (seconds, pitch) => {
