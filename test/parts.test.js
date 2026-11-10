@@ -1840,7 +1840,7 @@ test("the room a clean read at a take's edges is read in what it kept of them wh
   assert.ok(m.runs[0].from >= 0.15, JSON.stringify(m.runs));
 });
 
-test("a sound sits under the words only where it holds there: three stretches near the quietest 5 % (rule 5, E11)", () => {
+test("a sound sits under the words only where it holds there: two stretches near the quietest 5 % (rule 5, E11)", () => {
   const { holdsAt, analyse } = require(path.join(lib, "clean"));
   const flat = (n, v) => new Array(n).fill(v);
   const words = (n) => Array.from({ length: n }, (_, i) => -20 + 8 * Math.sin(i / 2.3));
@@ -1851,7 +1851,8 @@ test("a sound sits under the words only where it holds there: three stretches ne
     return Float32Array.from(out);
   };
   assert.equal(holdsAt(take(3), -40, {}), true);
-  assert.equal(holdsAt(take(2), -40, {}), false);
+  assert.equal(holdsAt(take(2), -40, {}), true);
+  assert.equal(holdsAt(take(1), -40, {}), false);
   assert.equal(holdsAt(take(3), -30, {}), false);
   assert.equal(typeof analyse, "function");
 });

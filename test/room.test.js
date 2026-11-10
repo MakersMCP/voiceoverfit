@@ -366,6 +366,23 @@ test("music with one rest in it, the rest quiet: the rest is read, and a sound s
   assert.ok(fit.notes.some((n) => /^A sound sits under the words .*, under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music\.$/.test(n)), fit.notes.join(" "));
 });
 
+test("music with one rest under all of the words, its soft passages coming and going as a real track's do, is said to sit under the words, two stretches near the quietest 5 % being enough (E11, rule 5)", () => {
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 14.6]];
+  const x = synth.voice(15, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const soft = [[1, 2], [6, 7], [13, 14]];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (t >= 11.3 && t < 11.7) continue;
+    const u = (t % 0.25) / 0.25;
+    const level = soft.some(([a, b]) => t >= a && t < b) ? 0.012 : 0.05;
+    x[i] += level * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  const k = check(write("music-soft-passages.wav", x), "check-music-soft-passages");
+  assert.match(k.row("room").found, /; a sound sits under the words at about -\d+ dBFS$/);
+});
+
 test("a mute of 0.2 s in a dense take is seen on the samples as decoded, where the 80 Hz filter rings on into it and leaves it too short (A19, rule 2)", () => {
   const x = synth.voice(6, [[0.05, 5.95]], { seed: 141 });
   synth.addNoise(x, { level: 0.0065, seed: 142 });

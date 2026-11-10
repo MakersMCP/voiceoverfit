@@ -255,12 +255,12 @@ function heldPauses(levels, sp, marks) {
 
 // How far under a take's quietest 5 % the room read in its quiet stretches
 // has to be for that 5 % to be another sound under the words, dB, and where
-// it is, a sound that holds there: three stretches of 0.25 s or more at
-// that level, within 4 dB, that keep within 6 dB of themselves (see
-// ownQuiet). A dense take's quietest 5 % is its soft syllables, which come
-// and go.
+// it is, a sound that holds there: two stretches of 0.25 s or more within
+// 6 dB of that level that keep within 6 dB of themselves (see ownQuiet), as
+// the soft passages of music under the words do. A dense take's quietest 5
+// % is its soft syllables, which come and go and hold no such stretch.
 const FAR_UNDER = 20;
-const holdsAt = (levels, level, marks) => ownQuiet(levels, level + 6, marks).filter((r) => Math.abs(r.level - level) <= 4).length >= 3;
+const holdsAt = (levels, level, marks) => ownQuiet(levels, level + 8, marks).filter((r) => Math.abs(r.level - level) <= 6).length >= 2;
 
 const r1 = (x) => Math.round(x * 10) / 10;
 // How many seconds of `spans` ([{ from, to }]) the hum search reads under
