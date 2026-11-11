@@ -403,11 +403,13 @@ async function cleanVoice(input, options) {
     } else if (unclearNote) notes[notes.indexOf(unclearNote)] = `${unclearNote}.`;
     // Over a steady sound that stays, a cut can take a soft word with a
     // pause, or with the silence cut before the first word or after the
-    // last; --max-pause 0 keeps both, unless --length tightens the pauses.
+    // last; --max-pause 0 keeps both, unless --length tightens the pauses,
+    // as it does with --max-pause 0 too where the take is longer than it.
     const kinds = new Set(cuts.filter((c) => c.kind !== "filler").map((c) => c.kind));
     if (stays && kinds.size) {
       const how = kinds.has("pause") ? "a cut can take them with a pause" : "the cut of the silence at its start or end can take them with it";
-      notes.push(`Words within about 4 dB of the steady sound under this take cannot be told from it, and ${how}: listen at the cuts in wave.png, or clean again with --max-pause 0${options.length !== undefined ? " and no --length" : ""}, which keeps ${kinds.has("pause") ? "every pause" : "that silence"}.`);
+      const tightens = options.length !== undefined && (fitPauses !== null || a.duration > options.length + 0.005);
+      notes.push(`Words within about 4 dB of the steady sound under this take cannot be told from it, and ${how}: listen at the cuts in wave.png, or clean again with --max-pause 0${tightens ? " and no --length" : ""}, which keeps ${kinds.has("pause") ? "every pause" : "that silence"}.`);
     }
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });

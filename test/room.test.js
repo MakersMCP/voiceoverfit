@@ -905,6 +905,11 @@ test("over a steady sound that stays, a clean that cuts only the silence before 
   const l = clean(t.file, "clean-drone-stays-length", "--skip", "denoise", "--length", "19");
   assert.ok(l.cuts.some((cut) => cut.kind === "pause"), JSON.stringify(l.cuts));
   assert.ok(l.notes.includes("Words within about 4 dB of the steady sound under this take cannot be told from it, and a cut can take them with a pause: listen at the cuts in wave.png, or clean again with --max-pause 0 and no --length, which keeps every pause."), l.notes.join("\n"));
+  // A --length longer than the take shortens no pause, and --max-pause 0 with
+  // it keeps every one: the way out keeps --length (the sixth fix round).
+  const longer = clean(t.file, "clean-drone-stays-longer", "--skip", "denoise", "--length", "30");
+  assert.equal(longer.fit.pauses, null, JSON.stringify(longer.fit));
+  assert.ok(longer.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, and the cut of the silence at its start or end can take them with it: listen at the cuts in wave\.png, or clean again with --max-pause 0, which keeps that silence\.$/.test(n)), longer.notes.join("\n"));
 });
 
 test("check of what clean made, whose clean.json says it read the room between the words, found no music there and ran ffmpeg 4.4's noise reduction more than once, reads its uneven pauses as the room, not as music; without that clean.json they read as music (rule 5, the sixth fix round)", () => {
