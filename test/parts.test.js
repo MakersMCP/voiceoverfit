@@ -2224,6 +2224,16 @@ test("runs of ffmpeg 4.4's noise reduction that take the room of the whole take 
   assert.equal(st.denoise.passes, 1);
 });
 
+test("a file of more than two channels with no layout is averaged into two, its share of each channel under 1 so their sum never passes full scale (A30, the fifth fix round)", () => {
+  const { toStereo } = require(path.join(lib, "ffmpeg"));
+  assert.equal(toStereo({ channels: 3 }), "pan=stereo|c0=0.333333*c0+0.333333*c1+0.333333*c2|c1=0.333333*c0+0.333333*c1+0.333333*c2");
+  assert.equal(toStereo({ channels: 6, layout: "5.1" }), "aformat=channel_layouts=stereo");
+  const six = toStereo({ channels: 6 });
+  const shares = six.split("|")[1].replace(/^c0=/, "").split("+").map((t) => Number(t.split("*")[0]));
+  assert.ok(shares.length === 6 && shares.reduce((s, x) => s + x, 0) <= 1, six);
+  assert.equal(toStereo({ channels: 2 }), "");
+});
+
 test("the note of a clean of a fit's track with no steady pause in its lines says what the take had, by the fit's cues.json: digital silence, as text to speech or a noise gate leaves it, no pause long enough, or a room in its pauses (rule 13, the fifth fix round)", () => {
   const { noPauseInLines } = require(path.join(lib, "clean"));
   const of = (fit) => noPauseInLines({ fit });

@@ -1109,6 +1109,51 @@ test("a file of three channels with a plain header, no layout to say which is wh
   assert.ok(read(path.join(dir, "clean-three-plain", "clean.json")).notes.includes("The file has 3 channels and no layout that says which is which, so all of them were read as one."));
 });
 
+
+test("a file of three channels with no layout has them averaged into two wherever it is read: one voice on three microphones near full scale is not read as clipped, clean's voice.wav of it has no flat top and check reads it as speech, its loudness the one microphone's, and a clip in one channel of a file at its own rate is found (A30, the fifth fix round)", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
+  const voice = synth.voice(12, spans, { seed: 361, peak: 0.95 });
+  const room = (seed) => synth.addNoise(new Float32Array(voice.length), { level: 0.0002, seed });
+  const mic = (gain, seed) => {
+    const x = room(seed);
+    for (let i = 0; i < x.length; i++) x[i] += voice[i] * gain;
+    return x;
+  };
+  // Two far microphones and a near one: their sum passes full scale, and
+  // their average is the voice at 0.53.
+  const three = path.join(dir, "three-mics.wav");
+  synth.wav(three, [mic(0.3, 362), mic(0.3, 363), mic(1, 364)]);
+  const mono = path.join(dir, "three-mics-one.wav");
+  synth.wav(mono, [mic(1.6 / 3, 365)]);
+  run(["check", three, "--out", path.join(dir, "check-three-mics")]);
+  const k = read(path.join(dir, "check-three-mics", "check.json"));
+  assert.equal(k.checks.find((c) => c.key === "clipping").status, "pass", JSON.stringify(k.audio.clipping));
+  assert.ok(k.audio.truePeak < 0.5, String(k.audio.truePeak));
+  run(["check", mono, "--out", path.join(dir, "check-three-mics-one")]);
+  const one = read(path.join(dir, "check-three-mics-one", "check.json"));
+  assert.ok(Math.abs(k.audio.integrated - one.audio.integrated) < 1, `${k.audio.integrated} against ${one.audio.integrated}`);
+  const c = run(["clean", three, "--max-pause", "0", "--skip", "highpass,hum,denoise,deess,compress", "--out", path.join(dir, "clean-three-mics")]);
+  assert.equal(c.status, 0, c.stderr);
+  run(["check", path.join(dir, "clean-three-mics", "voice.wav"), "--out", path.join(dir, "check-clean-three-mics")]);
+  const after = read(path.join(dir, "check-clean-three-mics", "check.json"));
+  assert.match(after.checks.find((x) => x.key === "speech").found, /^\d+ % of the track is speech/);
+  assert.equal(after.checks.find((x) => x.key === "clipping").status, "pass", JSON.stringify(after.audio.clipping));
+  // At 44.1 kHz, read for clipping at its own rate: a clip in the third
+  // channel alone, the other two silent, is found there.
+  const clipped = Float32Array.from(voice);
+  const at = Math.round(1.2 * 48000);
+  for (let i = at; i < at + 40; i++) clipped[i] = 1;
+  const own = path.join(dir, "three-clip-44k.wav");
+  const rate = 44100;
+  const down = (x) => Float32Array.from({ length: Math.floor((x.length * rate) / 48000) }, (_, i) => x[Math.floor((i * 48000) / rate)]);
+  synth.wav(own, [new Float32Array(down(clipped).length), new Float32Array(down(clipped).length), down(clipped)], { rate });
+  run(["check", own, "--out", path.join(dir, "check-three-clip-44k")]);
+  const kc = read(path.join(dir, "check-three-clip-44k", "check.json"));
+  assert.equal(kc.checks.find((x) => x.key === "clipping").status, "fail", JSON.stringify(kc.audio.clipping));
+  assert.ok(Math.abs(kc.audio.clipping.first[0] - 1.2) < 0.01, JSON.stringify(kc.audio.clipping));
+});
+
 test("check of a fit's voice.wav whose room between the words sits 3 dB or more over what the fit's noise reduction left in the take's pauses gives the clean of the track, at the fit's loudness, before a quieter room (rule 16, the fifth fix round)", () => {
   const synth = require("./synth");
   // Four lines, each with a pause of its own of 0.6 s, where the room is read.

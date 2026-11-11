@@ -610,13 +610,17 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
 // How a file of more than two channels is brought to two, as every reading
 // of it takes it: by its layout where it has one, as a player downmixes it,
 // a 5.1's LFE left out; with none, as a recorder's poly WAV with a plain
-// header has it, all of its channels summed into both, since nothing says
-// which holds the voice, and ffmpeg's guess of a layout (2.1 for three)
-// would leave one of them out as LFE. "" for one or two channels.
+// header has it, all of its channels averaged into both, since nothing
+// says which holds the voice, and ffmpeg's guess of a layout (2.1 for
+// three) would leave one of them out as LFE. Averaged, not added: such a
+// file often holds one voice on several microphones, and their sum would
+// pass full scale, which ffmpeg's pan clips in the file's own sample
+// format. "" for one or two channels.
 function toStereo(audio) {
   if (!audio || !(audio.channels > 2)) return "";
   if (audio.layout && audio.layout !== "unknown") return "aformat=channel_layouts=stereo";
-  const all = Array.from({ length: audio.channels }, (_, i) => `c${i}`).join("+");
+  const share = Math.floor(1e6 / audio.channels) / 1e6;
+  const all = Array.from({ length: audio.channels }, (_, i) => `${share}*c${i}`).join("+");
   return `pan=stereo|c0=${all}|c1=${all}`;
 }
 
