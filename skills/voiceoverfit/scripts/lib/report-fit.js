@@ -5,6 +5,10 @@
 
 const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence } = require("./report");
 
+// Whether the steps a run names hold a noise reduction that ran, rather
+// than one left out for leaving a loud room as it was (see clean's denoised).
+const ranDenoise = (steps) => steps.some((x) => /room noise|noise reduction/i.test(x) && !/^Left out the noise reduction/.test(x));
+
 const STATUS = {
   fits: "fits",
   tightened: "pauses tightened",
@@ -108,7 +112,13 @@ function fitMarkdown(fit) {
     const at = (t, f) => (l.fit === "lost" ? "after the end" : `${sec(t)} (frame ${f})`);
     lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${at(l.start, l.startFrame)} | ${at(l.end, l.endFrame)} | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
   }
-  lines.push("", "Starts and ends are where the first word starts and the last one ends.", "");
+  // Over a steady sound that stays under the take, where its soft words
+  // cannot be told from it, and for a line laid whole, the edges are said
+  // as far as they are known.
+  const whole = c.notes.some((n) => / was laid as the line\.$/.test(n));
+  const edges = c.before && c.before.edgesNear ? "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says." : "Starts and ends are where the first word starts and the last one ends.";
+  const of = c.source.split === "one file per line" ? "all of its file" : "all of its stretch of the take";
+  lines.push("", `${edges}${whole ? ` A line laid whole is ${of}, as its note says, since where its words start and end is not known.` : ""}`, "");
 
   const b = c.before;
   if (b && (b.loudness !== undefined || b.files)) {
@@ -126,8 +136,8 @@ function fitMarkdown(fit) {
     }
     // Why there is no room tone, when there is none: music or another sound
     // under the voice, or no pause long enough to hear the room in.
-    const room = b.room !== null && b.room !== undefined ? `${roomSentence(b.where, b.room)} It is shown as it would be at the new loudness had only the level changed, so the two compare.${c.clean && c.clean.steps.some((x) => /room noise|noise reduction/i.test(x)) ? ` ${ROOM_CHANGES}` : ""}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
-    const denoised = Boolean(c.clean && c.clean.steps.some((x) => /room noise|noise reduction/i.test(x)));
+    const room = b.room !== null && b.room !== undefined ? `${roomSentence(b.where, b.room)} It is shown as it would be at the new loudness had only the level changed, so the two compare.${c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : ""}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
+    const denoised = Boolean(c.clean && ranDenoise(c.clean.steps));
     const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }

@@ -775,3 +775,85 @@ test("a take over music with two rests and a hum left in, its notes plucked and 
   // as part of it at most.
   fit.lines.forEach((l, i) => assert.ok(l.source.from > spans[i][0] - 1 && l.source.to < spans[i][1] + 1, `line ${i + 1}: ${JSON.stringify(l.source)} for ${spans[i]}`));
 });
+
+test("clean over a steady sound within 30 dB of the voice that stays under the words says so: the room is loud and stays, with --skip denoise as with the noise reduction left out for leaving it as it was, and its cuts can take a word within about 4 dB of it, which --max-pause 0 keeps (rule 13, the fifth fix round)", () => {
+  const t = fallingOverDrone("drone-stays");
+  const c = clean(t.file, "clean-drone-stays", "--skip", "denoise");
+  assert.ok(c.cuts.some((cut) => cut.kind === "pause"), JSON.stringify(c.cuts));
+  assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice, and stays under the words: --skip denoise left the noise reduction out\.$/.test(n)), c.notes.join("\n"));
+  assert.ok(c.notes.includes("Words within about 4 dB of the steady sound under this take cannot be told from it, and a cut can take them with a pause: listen at the cuts in wave.png, or clean again with --max-pause 0, which keeps every pause."), c.notes.join("\n"));
+  // With every pause kept, no cut takes one.
+  const kept = clean(t.file, "clean-drone-stays-kept", "--skip", "denoise", "--max-pause", "0");
+  assert.ok(!kept.notes.some((n) => /^Words within about 4 dB/.test(n)), kept.notes.join("\n"));
+  // With the noise reduction: on ffmpeg 8 it takes the drone down and the
+  // room is loud no more once cleaned; on 4.4 it leaves it as it was and is
+  // left out, the step and clean.json saying so.
+  const d = clean(t.file, "clean-drone-stays-denoise");
+  if (d.denoise.left) {
+    assert.ok(d.steps.some((s) => /^Left out the noise reduction learned from the quiet stretch at \d+\.\d\d s, which left the room tone no quieter\.$/.test(s)), d.steps.join("\n"));
+    assert.ok(d.notes.some((n) => /, and the noise reduction left it as it was, so it was left out\.$/.test(n)), d.notes.join("\n"));
+    assert.ok(d.notes.some((n) => /^Words within about 4 dB/.test(n)), d.notes.join("\n"));
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-drone-stays-denoise", "VOICE.md"), "utf8"), /noise is learned in one stretch/);
+  } else {
+    assert.ok(d.denoise.roomDown >= 1, JSON.stringify(d.denoise));
+    assert.ok(!d.steps.some((s) => /^Left out/.test(s)), d.steps.join("\n"));
+  }
+});
+
+test("where the voice rises under 12 dB over the steady sound under it once cleaned, clean cuts no pause and gives the longest pause as check reads the take, and with --length says what the length did: the tempo, the silence added and the end cut, its warning keeping the pauses (A29, the fifth fix round)", () => {
+  const near = fallingOverDrone("drone-near-length", { drone: -24, soft: 0, gap: 1.2 });
+  const k = check(near.file, "check-drone-near-length");
+  const n = clean(near.file, "clean-drone-near-length", "--skip", "denoise");
+  assert.equal(n.cuts.length, 0, JSON.stringify(n.cuts));
+  assert.equal(n.pauses.longestBefore, k.audio.longestPause ? k.audio.longestPause.seconds : 0, JSON.stringify({ clean: n.pauses, check: k.audio.longestPause }));
+  assert.equal(n.pauses.longestAfter, n.pauses.longestBefore);
+  // Longer than the take: silence added, the tempo as it was.
+  const longer = clean(near.file, "clean-drone-near-60", "--skip", "denoise", "--length", "60");
+  assert.equal(longer.cuts.length, 0);
+  assert.ok(longer.notes.some((x) => /so no pause was cut, nor what comes before the first word or after the last; to fit the length, [\d.]+ s of silence was added at its end\.$/.test(x)), longer.notes.join("\n"));
+  // Shorter: no pause tightened, the tempo up to --max-speed and the end cut.
+  const shorter = clean(near.file, "clean-drone-near-15", "--skip", "denoise", "--length", "15");
+  assert.equal(shorter.cuts.length, 0, JSON.stringify(shorter.cuts));
+  assert.equal(shorter.fit.pauses, null);
+  assert.equal(shorter.fit.tempo, 1.1);
+  assert.ok(shorter.notes.some((x) => /; to fit the length, the tempo went up by 10 % and [\d.]+ s was cut from its end\.$/.test(x)), shorter.notes.join("\n"));
+  assert.ok(shorter.warnings.some((w) => /^It does not fit in 15 s: with its pauses kept, since none can be told from the sound under the words, and the tempo up by 10 %, it is [\d.]+ s\. Make the take shorter, or allow more with --max-speed \(up to 1\.25\)\.$/.test(w)), shorter.warnings.join("\n"));
+  // The longest pause after is the pauses kept at that tempo.
+  assert.ok(Math.abs(shorter.pauses.longestAfter - n.pauses.longestBefore / 1.1) < 0.02, JSON.stringify(shorter.pauses));
+});
+
+test("over white noise, on ffmpeg 4.4 the runs of the noise reduction over its own output take the whole take's room down about as far as was asked, never more than 6 dB past it, and a reader's soft words keep their level (rule 6, the white noise of the fifth fix round)", () => {
+  // Three sentences, the last 40 % of each said 12 dB softer, over white
+  // noise 20 dB under the voice.
+  const spans = [[0.5, 5.3], [6.3, 11.1], [12.1, 16.9]];
+  const x = synth.voice(17.5, spans, { seed: 661 });
+  const soft = spans.map(([a, b]) => [a + 0.6 * (b - a), b]);
+  for (const [a, b] of soft) for (let i = Math.round(a * 48000); i < Math.round(b * 48000); i++) x[i] *= 10 ** (-12 / 20);
+  const voiceOnly = Float32Array.from(x);
+  synth.addNoise(x, { level: 0.012, seed: 662 });
+  const file = write("white-soft-ends.wav", x);
+  const c = clean(file, "clean-white-soft-ends", "--max-pause", "0");
+  assert.ok(c.denoise, JSON.stringify(c.steps));
+  assert.ok(c.denoise.roomDown <= c.denoise.nr + 6, JSON.stringify(c.denoise));
+  // Each soft part against the loud part before it, before and after: within
+  // 6 dB of where it stood, never taken down with the noise.
+  const { decode, rms } = require("./helpers");
+  const y = decode(c.voice);
+  const level = (z, a, b) => rms(z, a, b);
+  spans.forEach(([a], i) => {
+    const [s, e] = soft[i];
+    const before = level(voiceOnly, s + 0.1, e - 0.1) - level(voiceOnly, a + 0.1, s - 0.1);
+    const after = level(y, s + 0.1, e - 0.1) - level(y, a + 0.1, s - 0.1);
+    assert.ok(after > before - 6, `sentence ${i + 1}: soft part ${before.toFixed(1)} dB under the loud before, ${after.toFixed(1)} after, in ${c.denoise.passes} runs`);
+  });
+});
+
+test("over a steady sound that stays, a clean that cuts only the silence before the first word and after the last says a soft word can go with it, and --max-pause 0 keeps that silence; with --length the way out leaves --length off, as it tightens the pauses itself (rule 13, the fifth fix round)", () => {
+  const t = fallingOverDrone("drone-stays-ends", { gap: 0.9 });
+  const c = clean(t.file, "clean-drone-stays-ends", "--skip", "denoise");
+  assert.ok(c.cuts.length && c.cuts.every((cut) => cut.kind === "head" || cut.kind === "tail"), JSON.stringify(c.cuts));
+  assert.ok(c.notes.includes("Words within about 4 dB of the steady sound under this take cannot be told from it, and the cut of the silence at its start or end can take them with it: listen at the cuts in wave.png, or clean again with --max-pause 0, which keeps that silence."), c.notes.join("\n"));
+  const l = clean(t.file, "clean-drone-stays-length", "--skip", "denoise", "--length", "19");
+  assert.ok(l.cuts.some((cut) => cut.kind === "pause"), JSON.stringify(l.cuts));
+  assert.ok(l.notes.includes("Words within about 4 dB of the steady sound under this take cannot be told from it, and a cut can take them with a pause: listen at the cuts in wave.png, or clean again with --max-pause 0 and no --length, which keeps every pause."), l.notes.join("\n"));
+});

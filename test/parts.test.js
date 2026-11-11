@@ -1179,7 +1179,7 @@ test("clean's notes speak of the room check reads: not quiet only under 45 dB fr
   // No pause at all: worded for a recording and a line of text to speech alike.
   assert.match(settings(base({ noise: -40, roomKnown: false })).notes.join(" "), /A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\.$/);
   // A fit's track whose lines hold no steady pause.
-  assert.deepEqual(settings(base({ noise: -40, roomKnown: false, lines: { known: false }, fit: { files: false } })).notes, ["No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."]);
+  assert.deepEqual(settings(base({ noise: -40, roomKnown: false, lines: { known: false }, fit: { files: false, by: "cues.json", taken: -60 } })).notes, ["No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."]);
   // A fit's track whose take had music under the voice.
   const music = settings(base({ noise: -40, roomKnown: false, bed: { below: null, byFit: true }, lines: { known: false }, fit: {} })).notes;
   assert.deepEqual(music, ["The fit found music or another sound under the voice in the take, so no noise was taken out, which would take that sound down wherever it is soft. Whether a hum is under that sound cannot be told, so none was notched out."]);
@@ -2143,4 +2143,150 @@ test("a line over a loud steady sound, too long for its room, has its pauses cut
   assert.ok(Math.abs(p.tightened - 0.9) < 0.01, String(p.tightened));
   assert.ok(p.speed > 1.04, String(p.speed));
   assert.ok(Math.abs(p.end - p.start - (7.8 - 0.9) / p.speed) < 0.01, `${p.start} to ${p.end} at ${p.speed}`);
+});
+
+// A take as clean's analyse reads it, its 48 kHz mono samples and its 10 ms
+// levels above 80 Hz, for the chain a test runs in place of ffmpeg's.
+async function readFor(name, x) {
+  const { analyse } = require(path.join(lib, "clean"));
+  const { levelsOf } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  const file = path.join(dir, name);
+  synth.wav(file, [x]);
+  return { a: await analyse(file), levels: (y) => levelsOf(y) };
+}
+
+test("a noise reduction that leaves a room within 30 dB of the voice no quieter is left out and the chain run again without it, and VOICE.md's step and the loud room's note say so; one over a quiet room stays (rule 13, the blocker of the fifth fix round)", async () => {
+  const { settings, cleanRun, denoised } = require(path.join(lib, "clean"));
+  const { Raw } = require(path.join(lib, "raw"));
+  const synth = require("./synth");
+  const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6]];
+  const voice = synth.voice(10, spans, { seed: 611 });
+  const drone = synth.drone(10, { level: -32 });
+  const x = voice.map((v, i) => v + drone[i]);
+  const { a, levels } = await readFor("idle-drone.wav", x);
+  const st = settings(a);
+  assert.ok(st.denoise, JSON.stringify(st.done));
+  st.denoise.bands = new Array(15).fill(0);
+  st.denoise.passes = 1;
+  // The chain as ffmpeg 4.4's noise reduction leaves such a take: as it was.
+  const calls = [];
+  const chain = async (_, s) => {
+    calls.push(s.denoise ? "denoise" : "none");
+    return { raw: new Raw({ data: Float32Array.from(x) }), levels: levels(x) };
+  };
+  const r = await cleanRun(a, st, { runChain: chain });
+  assert.deepEqual(calls, ["denoise", "none"]);
+  assert.equal(st.denoise, null);
+  assert.ok(st.left && st.left.drop < 1, JSON.stringify(st.left));
+  assert.ok(Number.isFinite(r.roomFloor), String(r.roomFloor));
+  const done = denoised(st, 0);
+  assert.ok(done.includes(`Left out the noise reduction learned from the quiet stretch at ${st.left.sample.from.toFixed(2)} s, which left the room tone no quieter.`), done.join("\n"));
+  assert.ok(st.notes.some((n) => /^The room is loud, \d+ dB under the voice, and the noise reduction left it as it was, so it was left out\.$/.test(n)), st.notes.join("\n"));
+  // The same chain over a room 20 dB quieter, past 30 dB under the voice:
+  // not a loud room, and nothing is run again.
+  const quiet = voice.map((v, i) => v + drone[i] * 10 ** (-20 / 20));
+  const q = await readFor("idle-quiet.wav", quiet);
+  const qs = settings(q.a);
+  assert.ok(qs.denoise, JSON.stringify(qs.done));
+  qs.denoise.bands = new Array(15).fill(0);
+  qs.denoise.passes = 1;
+  const quietCalls = [];
+  await cleanRun(q.a, qs, { runChain: async (_, s) => (quietCalls.push(s.denoise ? "denoise" : "none"), { raw: new Raw({ data: Float32Array.from(quiet) }), levels: q.levels(quiet) }) });
+  assert.deepEqual(quietCalls, ["denoise"]);
+  assert.ok(qs.denoise && !qs.left);
+});
+
+test("runs of ffmpeg 4.4's noise reduction that take the room of the whole take down more than 6 dB past the reduction asked for run once fewer, as many times as that takes (rule 6, the white noise of the fifth fix round)", async () => {
+  const { settings, cleanRun } = require(path.join(lib, "clean"));
+  const { Raw } = require(path.join(lib, "raw"));
+  const synth = require("./synth");
+  const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6]];
+  const voice = synth.voice(10, spans, { seed: 621 });
+  const noise = synth.addNoise(new Float32Array(voice.length), { level: 0.01, seed: 622 });
+  const x = voice.map((v, i) => v + noise[i]);
+  const { a, levels } = await readFor("passes-white.wav", x);
+  const st = settings(a);
+  assert.ok(st.denoise, JSON.stringify(st.done));
+  st.denoise.bands = new Array(15).fill(0);
+  st.denoise.passes = 3;
+  // Each run takes the noise down 20 dB, the voice as it was.
+  const seen = [];
+  const chain = async (_, s) => {
+    seen.push(s.denoise.passes);
+    const g = 10 ** ((-20 * s.denoise.passes) / 20);
+    const y = voice.map((v, i) => v + noise[i] * g);
+    return { raw: new Raw({ data: y }), levels: levels(y) };
+  };
+  await cleanRun(a, st, { runChain: chain });
+  assert.ok(st.denoise.nr + 6 < 40, String(st.denoise.nr));
+  assert.deepEqual(seen, [3, 2, 1]);
+  assert.equal(st.denoise.passes, 1);
+});
+
+test("the note of a clean of a fit's track with no steady pause in its lines says what the take had, by the fit's cues.json: digital silence, as text to speech or a noise gate leaves it, no pause long enough, or a room in its pauses (rule 13, the fifth fix round)", () => {
+  const { noPauseInLines } = require(path.join(lib, "clean"));
+  const of = (fit) => noPauseInLines({ fit });
+  assert.match(of({ by: "cues.json", taken: -120 }), /: the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn\.$/);
+  assert.match(of({ by: "cues.json", taken: null }), /: the fit kept too little of the take's pauses, and the take had no pause long enough either\.$/);
+  assert.match(of({ by: "cues.json", taken: -66 }), /: the fit kept too little of the take's pauses\. The take itself, cleaned before the fit, has them\.$/);
+  assert.match(of({ by: "mark", taken: null }), /: the fit kept too little of the take's pauses\.$/);
+  assert.match(of({ by: "cues.json", files: true, taken: null }), /: the fit kept too little of the line files' pauses, or they had none\.$/);
+});
+
+test("what a fit or a clean says of a noise reduction it left out reaches check's fixes, as one that ran and left the room as loud as it was (rule 16, the fifth fix round)", () => {
+  const { madeBy } = require(path.join(lib, "voice-check"));
+  const at = fs.mkdtempSync(path.join(dir, "made-left-"));
+  fs.writeFileSync(path.join(at, "voice.wav"), "");
+  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", clean: { steps: ["Cut the rumble under 80 Hz.", "Left out the noise reduction, which left the room tone no quieter."], skipped: [] }, before: { room: -40, roomAfter: -39.2 } }));
+  const fit = madeBy(path.join(at, "voice.wav"));
+  assert.equal(fit.denoised, true);
+  assert.equal(fit.left, true);
+  const k = fs.mkdtempSync(path.join(dir, "made-left-clean-"));
+  fs.writeFileSync(path.join(k, "voice.wav"), "");
+  fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 24, passes: 1, roomDown: 0.3, left: true }, skipped: [] }));
+  const c = madeBy(path.join(k, "voice.wav"));
+  assert.equal(c.left, true);
+  assert.equal(c.roomDown, 0.3);
+});
+
+test("VOICE.md of a run whose noise reduction was left out says nothing of what a noise reduction does with a room that changes level, a fit's says where its lines start and end over a sound that stays and for a line laid whole, clean's gives no pause as none, and check's fix says the run left that noise reduction out (rule 16, rule 18, the fifth fix round)", () => {
+  const { cleanMarkdown } = require(path.join(lib, "report"));
+  const { fitMarkdown } = require(path.join(lib, "report-fit"));
+  const clean = (denoise, pauses = { max: 1, longestBefore: 1, longestAfter: 1, removed: 0 }) => ({ input: "a.wav", length: { before: 10, after: 10 }, video: null, loudness: { target: -16, before: { integrated: -20, truePeak: -3 }, after: { integrated: -16, truePeak: -1 }, limited: false }, room: { recorded: -40, before: -38, after: -37, where: "between" }, hum: null, sibilance: null, clipping: { places: 0, first: [] }, steps: [], skipped: [], denoise, cuts: [], pauses, fillers: null, fit: null, channels: { used: "mono" }, warnings: [], notes: [] });
+  assert.doesNotMatch(cleanMarkdown(clean({ nr: 24, left: true, roomDown: 0.2 })), /changes level/);
+  assert.match(cleanMarkdown(clean({ nr: 24, roomDown: 9 })), /changes level/);
+  assert.match(cleanMarkdown(clean(null, { max: null, longestBefore: 0, longestAfter: 0, removed: 0 })), /\| Longest pause \| none \| none \|/);
+  const fit = (before, clean, notes = []) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes, music: null, videoSound: null });
+  const b = { loudness: -20, truePeak: -3, room: -40, roomAfter: -39, hum: null, where: "between" };
+  const left = { steps: ["Left out the noise reduction, which left the room tone no quieter."], skipped: [], hum: null };
+  assert.doesNotMatch(fitMarkdown(fit(b, left)), /changes level/);
+  assert.match(fitMarkdown(fit(b, left)), /\nStarts and ends are where the first word starts and the last one ends\.\n/);
+  assert.match(fitMarkdown(fit({ ...b, edgesNear: true }, left)), /\nStarts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says\.\n/);
+  const whole = fitMarkdown(fit(b, left, ["Line 2 (5.07 to 5.53 s in the take) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line."]));
+  assert.match(whole, /ends\. A line laid whole is all of its stretch of the take, as its note says, since where its words start and end is not known\.\n/);
+  // Check's fix after a run that left its noise reduction out.
+  const { checkMarkdown } = require(path.join(lib, "voice-check"));
+  const r = { file: "voice.wav", path: "voice.wav", pass: false, failed: ["room tone"], warnings: [], checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "90 % of the track is speech, in 4 stretches" }, { key: "room", name: "room tone", status: "fail", expected: "45 dB or more under the voice", found: "-38 dBFS, 18 dB under the voice" }], audio: { seconds: 10, channels: 1, sampleRate: 48000, video: false, integrated: -16, room: -38, voice: -20, clipping: { places: 0, first: [] } }, timeline: null, rules: { pause: 2 } };
+  assert.match(checkMarkdown({ ...r, madeBy: { by: "clean", skipped: [], denoised: true, left: true, roomDown: 0.2, notched: false, settings: null } }), /the noise reduction of `voiceoverfit clean` left it as loud as it was, so the run left it out: a quieter room does more/);
+  assert.match(checkMarkdown({ ...r, madeBy: { by: "fit", skipped: [], denoised: true, left: true, roomDown: -0.4, notched: false } }), /the fit's noise reduction left it as loud as it was, so the run left it out/);
+});
+
+test("over line files the steps keep each file's order, and those whose noise reduction was left out for leaving a loud room as it was are counted after the one that ran in the others (rule 6, the fifth fix round)", () => {
+  const { cleanSummary } = require(path.join(lib, "voice-fit"));
+  const take = (done, st = {}, drop) => ({ st: { done, skipped: [], notches: [], denoise: null, ...st }, a: { hum: { found: false }, roomKnown: true, bed: null, noise: -40 }, drop });
+  const rumble = "Cut the rumble under 80 Hz.";
+  const press = "Evened out the loud and soft words with gentle compression (2:1 above -18 dBFS, with the voice brought to about -20 dBFS first).";
+  const pressed = "Evened out the loud and soft words with gentle compression.";
+  const left = take([rumble, "Left out the noise reduction learned from the quiet stretch at 0.46 s, which left the room tone no quieter.", press], { left: { nr: 24 } });
+  const ran = (by, drop) => take([rumble, `Took the room noise down by ${by} dB, learned from the quiet stretch at 1.20 s.`, press], { denoise: { nr: 12 } }, drop);
+  const none = take([rumble, press]);
+  const s = cleanSummary([left, ran(7, 6.7)]);
+  assert.deepEqual(s.steps, [rumble, "Took the room noise down by 7 dB.", "Left the noise reduction out of one line file, where it left the room tone no quieter.", pressed]);
+  assert.equal(s.roomDown, 6.7);
+  assert.ok(cleanSummary([left, ran(7, 6.7), left, ran(12, 12.2)]).steps.includes("Left the noise reduction out of 2 line files, where it left the room tone no quieter."));
+  // A file with no noise reduction first leaves the next one's in its place.
+  assert.deepEqual(cleanSummary([none, ran(7, 6.7)]).steps, [rumble, "Took the room noise down by 7 dB.", pressed]);
+  // Left out wherever it ran, the step says so as for one take.
+  assert.deepEqual(cleanSummary([left, none, left]).steps, [rumble, "Left out the noise reduction, which left the room tone no quieter.", pressed]);
 });

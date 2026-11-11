@@ -8,8 +8,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, settings, run, denoised, roomAfter: roomOfCleaned, stillSilent } = require("./clean");
-const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, STEP, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { analyse, settings, cleanRun, denoised, stillSilent } = require("./clean");
+const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
@@ -226,7 +226,9 @@ async function cleanVoice(input, options) {
     const long = a.duration > 120;
     const named = stepNames(st);
     log(`Cleaning: ${named.length ? named.join(", ") : st.skipped.length ? `nothing, with ${list(st.skipped)} left out` : "nothing needed"}`);
-    const cleaned = await run(a, st, { file: long ? out.tempFile("clean.f32") : null });
+    // A noise reduction that left a loud room as it was is left out (see
+    // cleanRun), so the pauses are read where soft words keep their level.
+    const cleaned = await cleanRun(a, st, { file: long ? out.tempFile("clean.f32") : null });
     // A video's sound is on the video's timeline, with silence where the
     // file has none; those frames are not the room, nor is digital silence
     // in a take that has a room (see silenceIn).
@@ -244,13 +246,22 @@ async function cleanVoice(input, options) {
     // over a loud steady sound the noise reduction left: its soft words
     // cannot be told from that sound, so no pause is cut.
     const unclear = sp.spans.length > 0 && sp.voice - sp.room < PAUSE_UNDER_VOICE;
+    // Where the voice speaks and pauses for the longest pause before and
+    // after: as it was cleaned, or where no pause can be told in it, as
+    // check reads the take (see analyse's `spoken`), whose pauses it keeps.
+    const told = unclear ? a.spoken : sp;
+    // A steady sound within NEAR_VOICE dB of the voice that stays under the
+    // words once cleaned, as --skip denoise, a noise reduction left out (see
+    // cleanRun) or ffmpeg 4.4's leave it: words within about 4 dB of it
+    // cannot be told from it, and a cut can take them with a pause.
+    const stays = nearRoom(a) && !a.bed && !a.underWords && sp.voice - sp.room < NEAR_VOICE;
     // The room tone after, read as before (and as check reads it) in the
     // same stretches of the cleaned take, before anything is cut (see
     // clean's roomAfter); it is brought to the new loudness once that is
     // set. Quiet stretches that hold music or another sound under the voice
     // are no room, and no room tone is given, as check gives none.
     const measured = a.roomKnown && !a.bed;
-    const roomFloor = measured ? await roomOfCleaned(a, cleaned) : null;
+    const roomFloor = measured ? cleaned.roomFloor : null;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
     const next = (made, from) => {
@@ -266,7 +277,7 @@ async function cleanVoice(input, options) {
     let fillers = [];
     let tempoFactor = 1;
     // The pauses between the words that the cuts are made in, fillers out.
-    let between = sp.pauses;
+    let between = told.pauses;
     // Whether the tempo stopped at --max-speed short of the length asked.
     let held = false;
     let padded = 0;
@@ -276,7 +287,9 @@ async function cleanVoice(input, options) {
     const maxPause = options.maxPause !== undefined ? options.maxPause : 1;
     const asked = !isVideo && !skip.includes("pauses") && (maxPause > 0 || options.length !== undefined);
     const cutPauses = !isVideo && !skip.includes("pauses") && maxPause > 0 && !unclear;
-    if (unclear && asked) notes.push(`The voice rises ${sp.voice - sp.room >= 10 ? `only ${Math.round(sp.voice - sp.room)} dB` : "less than 10 dB"} over the steady sound under it once cleaned, too little to tell its soft words from that sound, so no pause was cut, nor what comes before the first word or after the last${options.length !== undefined ? ", and only the tempo was changed to fit the length" : ""}.`);
+    // Said once --length has done what it does (see below).
+    const unclearNote = unclear && asked ? `The voice rises ${sp.voice - sp.room >= 10 ? `only ${Math.round(sp.voice - sp.room)} dB` : "less than 10 dB"} over the steady sound under it once cleaned, too little to tell its soft words from that sound, so no pause was cut, nor what comes before the first word or after the last` : null;
+    if (unclearNote) notes.push(unclearNote);
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
     const streams = streamsLine(name, info, info.video ? "clean.mp4" : null);
     if (streams) notes.push(streams);
@@ -305,19 +318,21 @@ async function cleanVoice(input, options) {
     }
     if (!isVideo) {
       // Fillers out first, so the pauses on either side of one join up.
-      let on = sp.on;
-      if (fillers.length) {
-        on = Uint8Array.from(sp.on);
+      const out = (r) => {
+        if (!fillers.length) return r;
+        const on = Uint8Array.from(r.on);
         for (const f of fillers) for (let i = Math.floor(f.from / STEP); i < Math.ceil(f.to / STEP) && i < on.length; i++) on[i] = 0;
-      }
-      const joined = fillers.length ? { ...sp, ...spansOf(on) } : sp;
-      between = joined.pauses;
+        return { ...r, ...spansOf(on) };
+      };
+      const joined = out(sp);
+      // Where no pause can be told, the pauses kept are those check reads.
+      between = unclear ? out(told).pauses : joined.pauses;
       cuts = merge([...(cutPauses ? pauseCutsTo(joined, a.duration, { max: maxPause }) : []), ...fillers]);
       let length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
       if (options.length !== undefined && length > options.length) {
         // Shorter pauses first, down to a quarter of a second each.
-        const kept = unclear ? [] : joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
-        const t = tighten(kept, length - options.length, { floor: 0.25 });
+        const shorter = unclear ? [] : joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
+        const t = tighten(shorter, length - options.length, { floor: 0.25 });
         if (t.removed > 0) {
           fitPauses = t.level;
           cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.level, head: 0.15, tail: 0.25 }), ...fillers]);
@@ -329,7 +344,8 @@ async function cleanVoice(input, options) {
           if (want > tempoFactor + 0.001) {
             held = true;
             const more = tempoFactor < 1.25 - 1e-9 ? ", or allow more with --max-speed (up to 1.25)" : "";
-            warnings.push(`It does not fit in ${r2(options.length)} s: with every pause at a quarter of a second and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Cut words from the script${more}.`);
+            const pauses = unclear ? "with its pauses kept, since none can be told from the sound under the words," : "with every pause at a quarter of a second";
+            warnings.push(`It does not fit in ${r2(options.length)} s: ${pauses} and the tempo up by ${Math.round((tempoFactor - 1) * 100)} %, it is ${r2(length / tempoFactor)} s. Make the take shorter${more}.`);
           }
         }
       }
@@ -375,6 +391,20 @@ async function cleanVoice(input, options) {
         const lastWord = sp.spans.length ? mapper(cuts)(sp.spans[sp.spans.length - 1].to) / tempoFactor : 0;
         if (held || lastWord > options.length + 0.005) warnings.push(`voice.wav was cut at ${r2(options.length)} s, so its last ${r2(trimmed)} s are missing.`);
       }
+    }
+    // What --length did, said with the note on a voice that does not stand
+    // out, whose pauses it kept.
+    if (unclearNote && options.length !== undefined) {
+      const did = [...(tempoFactor > 1.0005 ? [`the tempo went up by ${Math.round((tempoFactor - 1) * 100)} %`] : []), ...(padded > 0.005 ? [`${r2(padded)} s of silence was added at its end`] : []), ...(trimmed > 0.005 ? [`${r2(trimmed)} s was cut from its end`] : [])];
+      notes[notes.indexOf(unclearNote)] = `${unclearNote}${did.length ? `; to fit the length, ${list(did)}` : ""}.`;
+    } else if (unclearNote) notes[notes.indexOf(unclearNote)] = `${unclearNote}.`;
+    // Over a steady sound that stays, a cut can take a soft word with a
+    // pause, or with the silence cut before the first word or after the
+    // last; --max-pause 0 keeps both, unless --length tightens the pauses.
+    const kinds = new Set(cuts.filter((c) => c.kind !== "filler").map((c) => c.kind));
+    if (stays && kinds.size) {
+      const how = kinds.has("pause") ? "a cut can take them with a pause" : "the cut of the silence at its start or end can take them with it";
+      notes.push(`Words within about 4 dB of the steady sound under this take cannot be told from it, and ${how}: listen at the cuts in wave.png, or clean again with --max-pause 0${options.length !== undefined ? " and no --length" : ""}, which keeps ${kinds.has("pause") ? "every pause" : "that silence"}.`);
     }
     log(`Loudness to ${options.lufs} LUFS`);
     const level = await normalize(raw, { lufs: options.lufs, peak: -1, file: long ? out.tempFile("level.f32") : null });
@@ -466,11 +496,13 @@ async function cleanVoice(input, options) {
       clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
       skipped: st.skipped,
-      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : null,
+      // A noise reduction left out for leaving a loud room as it was (see
+      // cleanRun) keeps what it was and how far it took the room down.
+      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : st.left ? { nr: st.left.nr, learnedFrom: [r3(st.left.sample.from), r3(st.left.sample.to)], bands: st.left.bands || null, passes: st.left.passes || 1, roomDown: r1(st.left.drop), left: true } : null,
       ...(st.uneven ? { uneven: true } : {}),
       deess: st.deess,
       cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
-      pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(sp.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed) },
+      pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
       speech: { share: Math.round(spAfter.share * 100) / 100 },

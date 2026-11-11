@@ -78,13 +78,13 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   const c = run(["clean", file, "--out", tooShort, "--length", "4"]);
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, /Warning It does not fit in 4 s/);
-  assert.match(c.stdout, /Warning It does not fit in 4 s: .* Cut words from the script, or allow more with --max-speed \(up to 1\.25\)\./);
+  assert.match(c.stdout, /Warning It does not fit in 4 s: .* Make the take shorter, or allow more with --max-speed \(up to 1\.25\)\./);
   assert.match(c.stdout, /Warning voice\.wav was cut at 4 s, so its last .* s are missing/);
   assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /## Warnings\n\n- It does not fit in 4 s/);
   // At --max-speed 1.25 there is no more to allow.
   const most = run(["clean", file, "--out", path.join(dir, "clean-tooshort-most"), "--length", "4", "--max-speed", "1.25"]);
   assert.equal(most.status, 0, most.stderr);
-  assert.match(most.stdout, /Warning It does not fit in 4 s: with every pause at a quarter of a second and the tempo up by 25 %, it is [\d.]+ s\. Cut words from the script\.\n/);
+  assert.match(most.stdout, /Warning It does not fit in 4 s: with every pause at a quarter of a second and the tempo up by 25 %, it is [\d.]+ s\. Make the take shorter\.\n/);
   assert.doesNotMatch(most.stdout, /allow more/);
 });
 

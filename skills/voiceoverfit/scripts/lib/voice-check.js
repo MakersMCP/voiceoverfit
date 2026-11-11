@@ -110,7 +110,8 @@ function fitOf(file, info = null) {
     const hum = h ? { base: h.base, level: num(h.level) ? h.level : null, notched: h.notched !== false } : across;
     // The room after the cleaning, or with --no-clean as the take had it.
     const room = fit.clean ? b.roomAfter : b.room;
-    return { lines, room: num(room) ? room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), by: "cues.json" };
+    // The take's own room as the fit read it, null where it was not measured.
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), by: "cues.json" };
   }
   const comment = info && typeof info.comment === "string" ? info.comment : "";
   if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
@@ -208,7 +209,7 @@ function madeBy(file, info = null) {
     const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
     const left = c.hum && Array.isArray(c.hum.notched) && !c.hum.notched.length && [50, 60].includes(c.hum.base) ? { base: c.hum.base, level: Number.isFinite(c.hum.before) ? c.hum.before : null } : null;
     const where = c.room && typeof c.room.where === "string" ? c.room.where : null;
-    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -223,7 +224,9 @@ function madeBy(file, info = null) {
     const fromFiles = Number(f.clean.roomDown);
     const roomDown = Number.isFinite(down) ? r1(down) : Number.isFinite(fromFiles) ? r1(fromFiles) : null;
     const target = f.loudness && typeof f.loudness.target === "number" && f.loudness.target >= -40 && f.loudness.target <= -5 ? f.loudness.target : null;
-    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(target !== null ? { lufs: target } : {}) };
+    // A noise reduction left out for leaving a loud room as it was ran too.
+    const left = steps.some((x) => /^Left out the noise reduction/.test(x));
+    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -686,8 +689,8 @@ function checkMarkdown(r) {
       // Known by its mark alone: what its cleaning did to the room is not known.
       else if (made.denoised === null) fixes.push(`${roomTone}, and ${who} cleaned it already: a quieter room does more, or a speech model made for it.`);
       // Its noise reduction ran and left the room as it was, as ffmpeg 4.4's
-      // can under a loud, steady sound.
-      else if (made.roomDown !== null && made.roomDown < 1) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was: a quieter room does more, or a speech model made for it.`);
+      // can under a loud, steady sound, and was left out for that.
+      else if (made.left || (made.roomDown !== null && made.roomDown < 1)) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was${made.left ? ", so the run left it out" : ""}: a quieter room does more, or a speech model made for it.`);
       else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, or a speech model made for it.`);
     }
     // A sound under the words the room does not hold: whatever the room's

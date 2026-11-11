@@ -736,3 +736,49 @@ test("a line played faster to fit keeps its soft words in its length: from a tak
   const l = q.lines[1];
   assert.ok(l.speed > 1.001 && l.length >= 4.0 / l.speed - 0.15, `${l.length} s at ${l.speed}`);
 });
+
+// How much of each stretch of speech no line holds, in seconds.
+const heldBy = (f, spans) => spans.map(([a, b]) => {
+  let held = 0;
+  for (const l of f.lines) if (l.source) held += Math.max(0, Math.min(b, l.source.to) - Math.max(a, l.source.from));
+  return b - a - held;
+});
+
+test("a take over a steady sound 14 dB under the voice that stays under the words, split by its pauses with no script, keeps every sentence in its lines, the pauses held to that sound as with a script, and the notes say the room is loud and stays and that words within about 4 dB of it can be lost, which word times prevent (rule 15, the blocker of the fifth fix round)", () => {
+  // Three sentences over a drone 14 dB under the voice, the first 40 % of
+  // each said 10 dB softer: the plain reading's threshold, 8 dB over the
+  // drone, takes a sentence's soft start for a pause.
+  const t = fallingTake("near-no-script", { soft: 10, drone: -32, head: true });
+  const f = fit([t.file], "fit-near-no-script", "--cues", "0,8,16", "--length", "24", "--skip", "denoise");
+  heldBy(f, t.spans).forEach((lost, i) => assert.ok(lost < 0.3, `sentence ${i + 1} (${t.spans[i]}): ${JSON.stringify(f.lines.map((l) => l.source))}`));
+  assert.ok(f.notes.some((n) => /^The room is loud, \d+ dB under the voice, and stays under the words: --skip denoise left the noise reduction out\.$/.test(n)), f.notes.join("\n"));
+  const near = f.notes.findIndex((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, so a line can lose them at its start or end, and the split can go by the wrong pauses\. Listen at the lines' edges in wave\.png, and give the script with --script, and its word times with --words, to keep every word\.$/.test(n));
+  assert.ok(near > f.notes.findIndex((n) => /^The room is loud/.test(n)), f.notes.join("\n"));
+  assert.equal(f.before.edgesNear, true);
+  const md = fs.readFileSync(path.join(dir, "fit-near-no-script", "VOICE.md"), "utf8");
+  assert.match(md, /Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says\./);
+  // Split by the word times, a line keeps its words, and nothing is said of them.
+  const w = fit([t.file], "fit-near-words", "--cues", "0,8,16", "--length", "24", "--script", t.script, "--words", t.words, "--skip", "denoise");
+  assert.ok(!w.notes.some((n) => /^Words within about 4 dB/.test(n)), w.notes.join("\n"));
+  assert.ok(!w.before.edgesNear);
+  // With --no-clean the loud room is said too, as the take was left.
+  const nc = fit([t.file], "fit-near-no-clean", "--cues", "0,8,16", "--length", "24", "--script", t.script, "--no-clean");
+  assert.ok(nc.notes.some((n) => /^The room is loud, \d+ dB under the voice, and stays under the words: --no-clean left the take as it was\.$/.test(n)), nc.notes.join("\n"));
+  assert.ok(nc.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, so a line can lose them .*give the script's word times with --words to keep every word\.$/.test(n)), nc.notes.join("\n"));
+  // As one line, with no word times: the note for its edges.
+  const one = fit([t.file], "fit-near-one", "--cues", "0", "--length", "24", "--skip", "denoise");
+  assert.ok(one.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, so the line can lose them at its start or end\. Listen at its edges in wave\.png, and give the word times with --words to keep every word\.$/.test(n)), one.notes.join("\n"));
+});
+
+test("over a steady sound 20 dB under the voice that the noise reduction takes down past 30 dB under it, nothing is said of words within 4 dB of a sound that stays, and the note on the room is the music caveat's; where it leaves the sound as it was, the note comes (rule 15)", (ctx) => {
+  const t = fallingTake("near-taken", { soft: 10, drone: -38, head: true });
+  const f = fit([t.file], "fit-near-taken", "--cues", "0,8,16", "--length", "24", "--script", t.script);
+  if (!tookDown(f)) {
+    ctx.diagnostic(`the noise reduction left the drone at ${f.before.roomAfter} dBFS, as ffmpeg 4.4's does: it is left out, and the note comes`);
+    assert.ok(f.notes.some((n) => /^Words within about 4 dB/.test(n)), f.notes.join("\n"));
+    return;
+  }
+  assert.ok(!f.notes.some((n) => /^Words within about 4 dB|stays under the words/.test(n)), f.notes.join("\n"));
+  assert.ok(!f.before.edgesNear);
+});
+

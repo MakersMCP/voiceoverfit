@@ -8,9 +8,10 @@
 // the take's own timeline, to the sample. A video's sound is read on the
 // video's timeline throughout, so every time is a time in the picture.
 
+const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
-const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -346,8 +347,17 @@ const NO_PAUSE = "No pause in the take is long enough to hear the room in or lea
 // leaves as well as text to speech.
 const ONLY_SILENCE = "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so the room is not known and no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it, and a line of text to speech has no room to take out.";
 
-// The same for a fit's track whose lines hold no steady pause.
-const noPauseInLines = (a) => `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the ${a.fit && a.fit.files ? "line files' pauses, or they had none" : "take's pauses. The take itself, cleaned before the fit, has them"}.`;
+// The same for a fit's track whose lines hold no steady pause, by what the
+// fit's cues.json says of the take's own room (`taken`): digital silence,
+// as text to speech or a noise gate leaves it, which holds no room to learn;
+// none measured, the take having no pause long enough either; or a level,
+// read in the take's pauses.
+// Known by its mark alone, what the take had is not known.
+function noPauseInLines(a) {
+  const f = a.fit || {};
+  const why = f.files ? "the fit kept too little of the line files' pauses, or they had none" : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take had no pause long enough either" : f.taken <= -100 ? "the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
+  return `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: ${why}.`;
+}
 
 // What to do to this take, and why, in words for the report. `fit` when
 // the take is a fit's, whose lines are cut out of it.
@@ -415,6 +425,9 @@ function settings(a, { skip = [], fit = false } = {}) {
     const run = pick(a.runs.filter((r) => r.between)) || pick(a.runs) || pick(held.filter((r) => r.between)) || pick(held);
     if (off.has("denoise")) {
       if (run) st.skipped.push("denoise");
+      // A loud room is said whether the noise reduction runs or not: with it
+      // left out, the room stays under the words as it was.
+      if (run && snr < 30) st.notes.push(`The room is loud, ${Math.floor(snr)} dB under the voice, and stays under the words: --skip denoise left the noise reduction out.`);
     } else if (run) {
       const sample = { from: run.from + 0.05, to: Math.min(run.to - 0.05, run.from + 2.05) };
       // ffmpeg's denoiser takes out most when told the floor sits 10 dB
@@ -630,7 +643,8 @@ async function floorOffset() {
 // each take it down 3 dB more and leave the speech well over the room
 // within 1 dB of what one run leaves. That is tried on the quiet stretch
 // the noise was learned from and on the take's longest stretch of speech,
-// three seconds of it at most, read apart.
+// three seconds of it at most, read apart. What the runs chosen took out of
+// the whole take is held to nr once more when it is made (see cleanRun).
 const MOST_PASSES = 3;
 async function passesFor(a, st) {
   if (!st.denoise || !st.denoise.sample || (await floorOffset()) === 0) return 1;
@@ -742,6 +756,12 @@ const floorWith = (h, level) => (!Number.isFinite(h.noise) ? level : h.spans ? M
 // What the denoise step says once the room after it is measured: how far
 // the room tone came down against the voice, both at the new loudness.
 function denoised(st, drop) {
+  // One left out for leaving a loud room as it was (see cleanRun) says so.
+  if (st.left && st.left.step !== undefined) {
+    if (st.loud) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was, so it was left out.`;
+    const text = `Left out the noise reduction learned from the quiet stretch at ${st.left.sample.from.toFixed(2)} s, which left the room tone no quieter.`;
+    return st.done.map((s, i) => (i === st.left.step ? text : s));
+  }
   if (!st.denoise || st.denoise.step === undefined) return st.done;
   // The note says what the noise reduction did, once that is known: left
   // the room as it was, there is no sound to keep with --skip denoise.
@@ -751,6 +771,10 @@ function denoised(st, drop) {
   const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
+
+// Whether the steps a run names hold a noise reduction that ran, rather
+// than one left out (see denoised).
+const ranDenoise = (steps) => steps.some((x) => /room noise|noise reduction/i.test(x) && !/^Left out the noise reduction/.test(x));
 
 // The front of the chain for a file: its channels to one, at 48 kHz, a file
 // of more than two brought to two first as the scan reads it (see
@@ -913,4 +937,55 @@ async function run(a, st, { file = null } = {}) {
   return { raw: sink.close(), levels: Float32Array.from(levels), delay };
 }
 
-module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, roomAfter, floorWith, delayOf, denoised, bandProfile, floorOffset, passesFor, BAND_EDGES };
+// How far a run's noise reduction took the room down against the voice
+// (dB), as the report reads it (see denoised): the room as recorded under
+// the voice's loudness, and the room after it (`floor`, see roomAfter) under
+// the cleaned take's. null when either is not known.
+async function dropOf(a, cleaned, floor) {
+  if (floor === null || !Number.isFinite(a.original && a.original.integrated)) return null;
+  const level = await loudness(cleaned.raw.data || cleaned.raw.file, { channels: 1, dualMono: true, raw: true });
+  return Number.isFinite(level.integrated) ? a.noise - a.original.integrated - (floor - level.integrated) : null;
+}
+
+// How far past the reduction asked for (nr) several runs of ffmpeg 4.4's
+// noise reduction may take the room down over the whole take, dB: past it,
+// they take soft words down with the room, as over white noise, which a few
+// seconds of the take do not show (see passesFor).
+const PAST_NR = 6;
+
+// The chain over the take (see run), with the room after it (`roomFloor`,
+// see roomAfter, null where the room is not read). Several runs of ffmpeg
+// 4.4's noise reduction that took the room down more than PAST_NR dB past
+// nr run once fewer, as many times as that takes. A noise reduction that
+// left a room within NEAR_VOICE dB of the voice no quieter, under 1 dB
+// against the voice, took down nothing but what sat near that room: a
+// reader's soft words, as ffmpeg 4.4's does under a loud steady sound,
+// which moves the levels a split and a line's edges are read by. It is
+// left out (`st.left`, with the drop it made, see denoised), and the chain
+// runs again without it.
+// `runChain` runs the chain: run itself, but in the tests.
+async function cleanRun(a, st, { file = null, runChain = run } = {}) {
+  const measured = a.roomKnown && !a.bed;
+  let cleaned = await runChain(a, st, { file });
+  let floor = measured ? await roomAfter(a, cleaned) : null;
+  const again = async () => {
+    cleaned = await runChain(a, st, { file });
+    floor = measured ? await roomAfter(a, cleaned) : null;
+  };
+  if (st.denoise && measured) {
+    let drop = st.denoise.passes > 1 || nearRoom(a) ? await dropOf(a, cleaned, floor) : null;
+    while (drop !== null && st.denoise.passes > 1 && drop > st.denoise.nr + PAST_NR) {
+      st.denoise.passes--;
+      await again();
+      drop = await dropOf(a, cleaned, floor);
+    }
+    if (drop !== null && drop < 1 && nearRoom(a)) {
+      st.left = { ...st.denoise, drop };
+      st.denoise = null;
+      await again();
+    }
+  }
+  return { ...cleaned, roomFloor: floor };
+}
+
+module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, BAND_EDGES, PAST_NR };

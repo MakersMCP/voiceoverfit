@@ -101,9 +101,11 @@ function cleanMarkdown(given) {
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
   if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
   if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
-  lines.push(`| Longest pause | ${sec(c.pauses.longestBefore)} | ${sec(c.pauses.longestAfter)} |`);
+  // No pause between the words, as check says of such a take.
+  const pause = (t) => (t > 0 ? sec(t) : "none");
+  lines.push(`| Longest pause | ${pause(c.pauses.longestBefore)} | ${pause(c.pauses.longestAfter)} |`);
   lines.push(`| Length | ${sec(c.length.before)} | ${sec(c.length.after)} |`, "");
-  if (c.room.before !== null) lines.push(`${roomSentence(c.room.where, c.room.recorded)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  if (c.room.before !== null) lines.push(`${roomSentence(c.room.where, c.room.recorded)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push("The take has no pause long enough to hear the room in, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
