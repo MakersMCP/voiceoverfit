@@ -493,8 +493,12 @@ test("a narration over music with soft passages and rests is no room: check meas
   assert.ok(read(path.join(dir, "clean-over-room", "clean.json")).denoise, "a room is taken down");
 });
 
-test("a 15 s piece of a narration over music, too short to show the music's rests, reads as a room, and check's fix and clean's notes say that such a loud room may be music, which --skip denoise keeps", () => {
+test("a 15 s piece of a narration over music, too short to show the music's rests, reads as a room, and check's fix and clean's notes say that such a loud room may be music, which --skip denoise keeps", async () => {
   const synth = require("./synth");
+  // On an ffmpeg whose noise reduction takes out less in one run, as 4.4's
+  // and 5's, the fix says so before the music's caveat (A37).
+  const { floorOffset } = require("../skills/voiceoverfit/scripts/lib/clean");
+  const older = (await floorOffset()) !== 0;
   // The narration over music above, its first 15 s, the music some 20 dB
   // under the voice, as a bed often is, with no rest in it: a rest, the
   // room alone, would be read as the room.
@@ -512,7 +516,8 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   const checked = run(["check", file, "--out", path.join(dir, "check-over-music-15")]);
   const report = read(path.join(dir, "check-over-music-15", "check.json"));
   assert.equal(report.checks.find((c) => c.key === "room").status, "fail", checked.stdout);
-  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15", "CHECK.md"), "utf8"), /takes steady noise down; a quieter room does more\. If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft\./);
+  const newer = older ? " This ffmpeg's noise reduction, as 4\\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \\(`FFMPEG_PATH`\\) the clean takes more of it out\\." : "";
+  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15", "CHECK.md"), "utf8"), new RegExp(`takes steady noise down; a quieter room does more\\.${newer} If it is music or another sound under the voice rather than a room, give that clean \`--skip denoise\`, or it takes that sound down where it is soft\\.`));
   const r = run(["clean", file, "--out", path.join(dir, "clean-over-music-15")]);
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(dir, "clean-over-music-15", "clean.json"));

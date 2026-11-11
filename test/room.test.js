@@ -134,7 +134,11 @@ test("10 s of speech over music with no pause has its room not measured and clea
   assert.ok(c.notes.includes("No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out."), c.notes.join(" "));
 });
 
-test("a loud room 21 dB under the voice fails, its fix says it may be music, clean takes it down with that note, and it holds no hum (A6)", () => {
+test("a loud room 21 dB under the voice fails, its fix says it may be music, clean takes it down with that note, and it holds no hum (A6)", async () => {
+  // On an ffmpeg whose noise reduction takes out less in one run, as 4.4's
+  // and 5's, the fix says so before the music's caveat (A37).
+  const { floorOffset } = require("../skills/voiceoverfit/scripts/lib/clean");
+  const older = (await floorOffset()) !== 0;
   const spans = [[0.5, 2.6], [3.3, 5.8], [6.5, 8.1], [8.8, 11.4]];
   const x = synth.voice(12, spans, { seed: 66 });
   synth.addNoise(x, { level: 0.02, seed: 67 });
@@ -142,7 +146,8 @@ test("a loud room 21 dB under the voice fails, its fix says it may be music, cle
   const k = check(file, "check-loud-room");
   assert.equal(k.row("room").status, "fail", k.row("room").found);
   assert.equal(k.row("hum").found, "none");
-  assert.match(k.md, /takes steady noise down; a quieter room does more\. If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`/);
+  const newer = older ? " This ffmpeg's noise reduction, as 4\\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \\(`FFMPEG_PATH`\\) the clean takes more of it out\\." : "";
+  assert.match(k.md, new RegExp(`takes steady noise down; a quieter room does more\\.${newer} If it is music or another sound under the voice rather than a room, give that clean \`--skip denoise\``));
   const c = clean(file, "clean-loud-room");
   assert.ok(c.denoise && c.denoise.roomDown >= 2, JSON.stringify(c.denoise));
   assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice\. If that is music or another sound under the voice and not a room/.test(n)), c.notes.join(" "));

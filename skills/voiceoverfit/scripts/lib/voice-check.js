@@ -13,12 +13,16 @@ const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
 const { analyse, floorOffset, STEPS } = require("./clean");
+const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
+// A noise reduction that took a room down by under this many dB took it
+// down by a few, as ffmpeg 4.4's can where ffmpeg 8's takes 15 to 20.
+const FEW = 6;
 
 const RULES = {
   lufs: 1, // LU either side of the loudness asked for
@@ -439,7 +443,12 @@ async function checkVoice(input, options = {}) {
       // Read in a fit's lines, the room the fit's cleaning left in the take's
       // pauses beside it, from its cues.json, for the fix.
       const fitAfter = byFit && takeRoom === null && a.roomWhere === "lines" && Number.isFinite(byFit.room) && byFit.room > -100 ? byFit.room : null;
-      add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}) });
+      const status = digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail";
+      // Whether this ffmpeg's noise reduction takes out less of a steady
+      // sound in one run than a newer one's (see clean's floorOffset), which
+      // the fix for a room it warns of then says.
+      const older = status !== "pass" && (await floorOffset()) !== 0;
+      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -692,7 +701,12 @@ function checkMarkdown(r) {
       // here to be told apart (see soundUnder), which clean would take down,
       // and which a run with --skip denoise kept.
       const music = by.room.status === "fail";
-      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
+      // On an ffmpeg whose noise reduction takes out less in one run, as
+      // 4.4's and 5's, a newer one takes more of a steady sound out, and
+      // one near the voice the older one can leave as it was.
+      const newer = by.room.olderDenoiser ? ", and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's" : "";
+      const near = Number.isFinite(r.audio.voice) && Number.isFinite(r.audio.room) && r.audio.voice - r.audio.room < NEAR_VOICE;
+      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${by.room.olderDenoiser && near ? " This ffmpeg's noise reduction, as 4.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg (`FFMPEG_PATH`) the clean takes more of it out." : ""}${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}${music ? ", unless that sound is music or another sound under the voice, which --skip denoise keeps" : ""}.`);
       else if (made.denoised === false && made.uneven) fixes.push(`${roomTone}, and ${who} took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more.`);
       // A take whose room was read before its first word has that second.
@@ -701,14 +715,14 @@ function checkMarkdown(r) {
       else if (made.denoised === null) fixes.push(`${roomTone}, and ${who} cleaned it already: a quieter room does more, or a speech model made for it.`);
       // Its noise reduction ran and left the room as it was, as ffmpeg 4.4's
       // can under a loud, steady sound, and was left out for that.
-      else if (made.left || (made.roomDown !== null && made.roomDown < 1)) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was${made.left ? ", so the run left it out" : ""}: a quieter room does more, or a speech model made for it.`);
+      else if (made.left || (made.roomDown !== null && made.roomDown < 1)) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was${made.left ? ", so the run left it out" : ""}: a quieter room does more${newer}, or a speech model made for it.`);
       // Read between a fit's words 3 dB or more over what its noise reduction
       // left in the take's pauses, learned in one stretch of the take: a
       // clean of the track learns the room in its lines' own pauses.
       else if (made.by === "fit" && made.roomDown >= 1 && Number.isFinite(by.room.fitAfter) && r.audio.room - by.room.fitAfter >= 3) {
         const fitLevel = level || (Number.isFinite(made.lufs) && made.lufs !== -16 ? ` --lufs ${made.lufs}` : "");
         fixes.push(`${roomTone} after the fit took it down by ${Math.round(made.roomDown)} dB, and between the words it sits ${Math.round(r.audio.room - by.room.fitAfter)} dB over the ${dbfs(by.room.fitAfter)} the fit left in the take's pauses, where it learned the room: \`voiceoverfit clean ${given} --max-pause 0${fitLevel}\` learns it in the lines' own pauses and takes it down there, keeping the timing. What that leaves needs a quieter room, or a speech model made for it.`);
-      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, or a speech model made for it.`);
+      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, ${made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
     }
     // A sound under the words the room does not hold: whatever the room's
     // status, it may be music, which a noise reduction would take down.

@@ -1985,6 +1985,36 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   assert.match(md({ by: "clean", skipped: [], denoised: false, where: "between" }, warn), /starts with a second of the room's own sound/);
 });
 
+test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmpeg's noise reduction takes out less in one run, as 4.4's and 5's: for a take whose room sits within 30 dB of the voice, and after a clean or a fit whose noise reduction was left out, left the room as it was or took it down by a few dB, and never on a newer ffmpeg (rule 16, the sixth fix round)", () => {
+  const { checkMarkdown } = require(path.join(lib, "voice-check"));
+  const md = (madeBy, row, audio = {}) =>
+    checkMarkdown({
+      file: "voice.wav",
+      path: "voice.wav",
+      pass: false,
+      warnings: [],
+      failed: ["room tone"],
+      audio: { seconds: 10, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -32, voice: -18, ...audio },
+      timeline: null,
+      ...(madeBy ? { madeBy } : {}),
+      checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "70 % of the track is speech, in 5 stretches" }, { key: "room", name: "room tone", status: "fail", expected: "", found: "-32 dBFS, 14 dB under the voice", ...row }],
+    });
+  const older = { olderDenoiser: true };
+  const newer = /ffmpeg 6 or newer/;
+  // A take as recorded: a steady sound within 30 dB of the voice.
+  assert.match(md(null, older), /`voiceoverfit clean voice\.wav` takes steady noise down; a quieter room does more\. This ffmpeg's noise reduction, as 4\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \(`FFMPEG_PATH`\) the clean takes more of it out\./);
+  assert.doesNotMatch(md(null, {}), newer);
+  assert.doesNotMatch(md(null, older, { room: -55, voice: -18 }), newer);
+  // A clean or a fit whose noise reduction was left out, or left the room as it was.
+  for (const made of [{ by: "clean", skipped: [], denoised: true, left: true, roomDown: -0.3 }, { by: "fit", skipped: [], denoised: true, roomDown: 0.4 }]) {
+    assert.match(md(made, older), /left it as loud as it was(, so the run left it out)?: a quieter room does more, and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
+    assert.doesNotMatch(md(made, {}), newer);
+  }
+  // One that took the room down by a few dB, and one that took it down by more.
+  assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 3.4 }, older), /after `voiceoverfit clean` took it down by 3 dB: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
+  assert.doesNotMatch(md({ by: "clean", skipped: [], denoised: true, roomDown: 17 }, older), newer);
+});
+
 test("VOICE.md says where the room was read, and each of clean's and a fit's reports says what it holds of it (rule 18)", () => {
   const { roomSentence, cleanMarkdown } = require(path.join(lib, "report"));
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
