@@ -14,6 +14,9 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge } = require("./errors");
 
+// A count with its noun, one or more: "1 line", "2 lines".
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 // One time: seconds (12, 12.5s), frames (375f), minutes (1:05.5, 1:05s,
 // with under 60 seconds after the colon) or hours (1:30:00, with under 60
 // minutes and seconds after theirs), the same that parseTime takes, so a
@@ -438,7 +441,7 @@ function assign(script, cues, { voices = null } = {}) {
       if (out[i].cue === out[i - 1].cue) throw new ArgumentError(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
       if (out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
-    if (voices !== null && voices !== out.length) throw new ArgumentError(`${voices} voice files for ${out.length} lines; give one file per line, or one take to split`);
+    if (voices !== null && voices !== out.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")} for ${counted(out.length, "line", "lines")}; give one file per line, or one take to split`);
     return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
   }
   const count = lines ? lines.length : voices;
@@ -447,7 +450,7 @@ function assign(script, cues, { voices = null } = {}) {
     const moments = joined(cues.cues);
     return { lines: pick(moments).map((p) => ({ ...p, text: null })), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
   }
-  if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${voices} voice files for ${lines.length} lines in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
+  if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")} for ${counted(lines.length, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
   const options = [];
   const noted = cues.cues.filter((c) => c.note);
   if (noted.length) options.push(["the steps with notes", noted, `${noted.length} ${noted.length === 1 ? "step" : "steps"} with notes`]);
@@ -461,7 +464,7 @@ function assign(script, cues, { voices = null } = {}) {
   if (!fits) {
     const counts = [...new Set(options.map(([, , said]) => said))];
     const said = counts.length > 1 ? `${counts.slice(0, -1).join(", ")} and ${counts[counts.length - 1]}` : counts[0];
-    const what = lines ? `${count} lines in the ${from === "notes" ? "step notes" : "script"}` : `${count} voice files`;
+    const what = lines ? `${counted(count, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}` : counted(count, "voice file", "voice files");
     throw new ArgumentError(`${what}, and ${where} has ${said}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
   }
   const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));

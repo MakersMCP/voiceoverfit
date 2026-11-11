@@ -517,7 +517,7 @@ async function fitVoice(inputs, options) {
       if (!s) {
         const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear });
         const heard = found ? found.pauses.length : 0;
-        throw new Error(`The take has ${heard} pauses for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
+        throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
       parts = s.parts;
       splitBy = hasText ? "pauses and the script" : "pauses";

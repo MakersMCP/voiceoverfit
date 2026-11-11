@@ -998,3 +998,24 @@ test("what an input names goes into VOICE.md and CHECK.md as prose, on one line 
   assert.ok(cmd.startsWith("# take\\\\\\`id\\\\\\`.wav: FAIL"), cmd.slice(0, 80));
   assert.ok(cmd.includes(`<file> stands for ${odd.replace(/[\\`]/g, "\\$&")}: its name holds a backtick`), cmd);
 });
+
+test("a count of one is said with the singular: a take clipped in one place, a script of one line for two cues (the sixth fix round)", () => {
+  const synth = require("./synth");
+  const x = synth.voice(6, [[0.5, 2.6], [3.3, 5.6]], { seed: 651 });
+  let peak = 0;
+  for (const v of x) peak = Math.max(peak, Math.abs(v));
+  for (let i = 0; i < x.length; i++) x[i] *= 0.4 / peak;
+  // One flat top of 2 ms at full scale, in the middle of a word.
+  const at = Math.round(1.5 * 48000);
+  for (let i = at; i < at + 96; i++) x[i] = 1;
+  const file = path.join(dir, "clipped-once.wav");
+  synth.wav(file, [x]);
+  const r = run(["clean", file, "--out", path.join(dir, "clean-clipped-once")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(dir, "clean-clipped-once", "clean.json")).clipping.places, 1);
+  assert.match(r.stdout, /Note {4}Clipped in 1 place; that cannot be undone here\./);
+  const script = path.join(dir, "one-line-script.md");
+  fs.writeFileSync(script, "One line of the script.\n");
+  const one = run(["--json", file, "--cues", "0,5", "--script", script, "--dry-run"]);
+  assert.match(one.stdout, /"error":"1 line in the script, and --cues has 2 cues\./);
+});
