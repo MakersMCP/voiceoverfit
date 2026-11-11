@@ -906,3 +906,47 @@ test("over a steady sound that stays, a clean that cuts only the silence before 
   assert.ok(l.cuts.some((cut) => cut.kind === "pause"), JSON.stringify(l.cuts));
   assert.ok(l.notes.includes("Words within about 4 dB of the steady sound under this take cannot be told from it, and a cut can take them with a pause: listen at the cuts in wave.png, or clean again with --max-pause 0 and no --length, which keeps every pause."), l.notes.join("\n"));
 });
+
+test("check of what clean made, whose clean.json says it read the room between the words, found no music there and ran ffmpeg 4.4's noise reduction more than once, reads its uneven pauses as the room, not as music; without that clean.json they read as music (rule 5, the sixth fix round)", () => {
+  // Pauses at the room tone, two of them, short, 9 dB under it among them,
+  // as several runs of ffmpeg 4.4's noise reduction can leave a live room's,
+  // where the music test asks for two more than 6 dB under the room tone.
+  const gaps = [0.8, 0.3, 0.8, 0.8, 0.3, 0.8, 0.8];
+  const spans = [];
+  let t = 0.5;
+  for (let k = 0; k < 8; k++) {
+    spans.push([t, t + 1.8]);
+    t += 1.8 + (gaps[k] || 0);
+  }
+  const seconds = t + 0.5;
+  const x = synth.voice(seconds, spans, { seed: 721 });
+  const loud = synth.addNoise(new Float32Array(x.length), { level: 0.0009, seed: 722 });
+  const soft = synth.addNoise(new Float32Array(x.length), { level: 0.00018, seed: 723 });
+  for (let i = 0; i < x.length; i++) {
+    const at = i / 48000;
+    const k = spans.findIndex(([, b], j) => at >= b && j + 1 < spans.length && at < spans[j + 1][0]);
+    x[i] += (k >= 0 && gaps[k] < 0.5 ? soft : loud)[i];
+  }
+  const at = path.join(dir, "made-by-runs");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = path.join(at, "voice.wav");
+  synth.wav(voice, [x]);
+  const bare = path.join(dir, "made-by-runs-bare");
+  fs.mkdirSync(bare, { recursive: true });
+  fs.copyFileSync(voice, path.join(bare, "voice.wav"));
+  const plain = run(["check", path.join(bare, "voice.wav"), "--out", path.join(dir, "check-made-by-runs-bare")]);
+  assert.ok(plain.status === 0 || plain.status === 1, plain.stderr);
+  const k0 = read(path.join(dir, "check-made-by-runs-bare", "check.json"));
+  assert.match(k0.checks.find((c) => c.key === "room").found, /^not measured: the quiet moments between the words are not at one level/);
+  const json = (passes) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", skipped: [], denoise: { nr: 20, learnedFrom: [2.1, 2.7], bands: null, passes, roomDown: 15 }, room: { recorded: -50, before: -55, after: -66, where: "between" } });
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(json(2)));
+  run(["check", voice, "--out", path.join(dir, "check-made-by-runs")]);
+  const k = read(path.join(dir, "check-made-by-runs", "check.json"));
+  const room = k.checks.find((c) => c.key === "room");
+  assert.match(room.found, /^-\d+ dBFS, \d+ dB under the voice/, room.found);
+  assert.doesNotMatch(k.checks.find((c) => c.key === "hum").found, /music/);
+  // One run, as ffmpeg 8 makes: the pauses are read as they are.
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(json(1)));
+  run(["check", voice, "--out", path.join(dir, "check-made-by-one-run")]);
+  assert.match(read(path.join(dir, "check-made-by-one-run", "check.json")).checks.find((c) => c.key === "room").found, /^not measured: the quiet moments between the words are not at one level/);
+});

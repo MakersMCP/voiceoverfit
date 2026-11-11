@@ -28,7 +28,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // the voice there. `roomAt` is where the clean that made the track read its
 // room, for a track a clean.json is next to, and `roomNear` the level it
 // read there (see takeRoom).
-async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, wasNear = false } = {}) {
+async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
@@ -75,8 +75,11 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // quiet moments were apart, from the clean.json next to it) has it too:
   // the compression brings those moments nearer one level than the take
   // had them.
+  // A clean that found none there (`madeQuiet`), as the clean.json next to
+  // what it made says, after several runs of ffmpeg 4.4's noise reduction,
+  // which leave the pauses uneven, has none either.
   const fitBed = fit && fit.bed ? { below: Number.isFinite(fit.bed) ? fit.bed : null, byFit: true } : Number.isFinite(madeBed) ? { below: madeBed, byClean: true } : null;
-  const bed = silent ? null : fitBed || soundUnder(map.levels, lines ? runs.filter((r) => r.to - r.from >= 0.4) : read.all, sp.room, s.duration);
+  const bed = silent || (madeQuiet && !fitBed) ? null : fitBed || soundUnder(map.levels, lines ? runs.filter((r) => r.to - r.from >= 0.4) : read.all, sp.room, s.duration);
   // A hum is looked for under such a sound all the same: a hum's lines sit
   // on one frequency to a tenth of a percent and hold, as notes seldom do (see
   // hum), so one found there is a hum, and none found there says nothing
