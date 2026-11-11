@@ -358,7 +358,7 @@ const ONLY_SILENCE = "The take's only pauses are digital silence, as an edit lea
 // Known by its mark alone, what the take had is not known.
 function noPauseInLines(a) {
   const f = a.fit || {};
-  const why = f.files ? "the fit kept too little of the line files' pauses, or they had none" : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take had no pause long enough either" : f.taken <= -100 ? "the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
+  const why = f.files ? (f.taken !== null && f.taken !== undefined && f.taken <= -100 ? "the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn" : "the fit kept too little of the line files' pauses, or they had none") : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take had no pause long enough either" : f.taken <= -100 ? "the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
   return `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: ${why}.`;
 }
 

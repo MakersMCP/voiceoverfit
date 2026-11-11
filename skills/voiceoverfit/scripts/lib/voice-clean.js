@@ -261,6 +261,9 @@ async function cleanVoice(input, options) {
     // set. Quiet stretches that hold music or another sound under the voice
     // are no room, and no room tone is given, as check gives none.
     const measured = a.roomKnown && !a.bed;
+    // A fit's track whose lines hold no pause to read the room in, where
+    // the fit read it as digital silence in its take or its line files.
+    const silentByFit = !measured && !a.bed && Boolean(a.lines) && Boolean(a.fit) && a.fit.by === "cues.json" && Number.isFinite(a.fit.room) && a.fit.room <= -100;
     const roomFloor = measured ? cleaned.roomFloor : null;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
@@ -489,7 +492,10 @@ async function cleanVoice(input, options) {
       // had nothing but the level changed, to compare with after.
       // With music or another sound under the voice, `bed` is how far (dB)
       // the quietest of its quiet stretches is under the room tone.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}) } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      // A fit's track whose lines hold no steady pause has the room the fit
+      // read where that is digital silence, as text to speech leaves it,
+      // which no gain brings to a level, as check gives it.
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
