@@ -1300,6 +1300,38 @@ test("a fit's track has its speech read against the room its lines hold, not aga
   assert.ok(Math.abs(a.speech.room - a.noise) <= 3, `speech ${a.speech.room} against the room ${a.noise}`);
 });
 
+test("a fit's track whose lines hold a loud room and, 8 dB under it, a hum heard under the words alone has its room read in the lines' pauses, which the hum fills by under a dB, while a hum about as loud as those pauses fills them (rule 7, I4, the sixth fix round)", async () => {
+  const { analyse } = require(path.join(lib, "clean"));
+  const synth = require("./synth");
+  // Four lines of 8 s with digital silence between them, two of them with
+  // a pause of 0.3 s, too little to hear a hum in, all over white noise 17
+  // dB under the voice and a hum on 150 and 200 Hz, as a machine's lines
+  // under a loud room are.
+  const make = (name, hum) => {
+    const x = new Float32Array(Math.round(34.5 * 48000));
+    const lines = [];
+    for (let k = 0; k < 4; k++) {
+      const from = 0.5 + k * 8.5;
+      const v = synth.voice(8, k < 2 ? [[0, 4], [4.3, 8]] : [[0, 8]], { seed: 640 + k });
+      synth.addNoise(v, { level: 0.03, seed: 650 + k });
+      synth.addHum(v, { base: 50, lines: [3, 4], level: hum });
+      x.set(v, Math.round(from * 48000));
+      lines.push({ from, to: from + 8 });
+    }
+    const file = path.join(dir, `${name}.wav`);
+    synth.wav(file, [x]);
+    return analyse(file, { fit: { lines, room: null, hum: null, bed: false } });
+  };
+  const said = (a) => JSON.stringify({ found: a.hum.found, fromPauses: a.hum.fromPauses, hum: a.hum.level, noise: a.noise, known: a.roomKnown });
+  const a = await make("fit-loud-room-weak-hum", 0.02);
+  assert.ok(a.hum.found && !a.hum.fromPauses && a.noise - a.hum.level >= 6, said(a));
+  assert.equal(a.roomKnown, true, said(a));
+  assert.equal(a.lines.hummed, false, said(a));
+  const b = await make("fit-loud-hum", 0.05);
+  assert.ok(b.hum.found && !b.hum.fromPauses && b.noise - b.hum.level < 6, said(b));
+  assert.equal(b.roomKnown, false, said(b));
+});
+
 test("clean's After, where the room was read through a hum's notches, is the lowest of the level, the spectrum's floor and the notch reading, and no higher than the level (rule 14)", async () => {
   const { roomAfter } = require(path.join(lib, "clean"));
   const synth = require("./synth");

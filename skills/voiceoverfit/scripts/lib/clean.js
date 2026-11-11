@@ -144,8 +144,11 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   const original = heard && info.audio.channels > 2 ? { ...heard, truePeak: (await loudness(file, {})).truePeak } : heard;
   // In a fit's lines, with a hum there and no pause to hear the room apart
   // from it in, the quietest moments are the hum's: the room is not known
-  // there.
-  const hummed = Boolean(lines) && !h.fromPauses && (Boolean(h.found) || Boolean(fit.hum && !fit.hum.notched));
+  // there, unless the hum was found 6 dB or more under the level those
+  // moments read at, which it lifts by under a dB, as a machine's lines
+  // under a loud room do.
+  const underRoom = read.known && Number.isFinite(read.level) && Number.isFinite(h.level) && h.level <= read.level - 6;
+  const hummed = Boolean(lines) && !h.fromPauses && (Boolean(h.found) || Boolean(fit.hum && !fit.hum.notched)) && !underRoom;
   // The room tone: the level of the stretches it is read in, or the hum
   // search's floor there when that is lower (see floorWith). Without a
   // quiet stretch the quietest moments are soft words, not the room, and
