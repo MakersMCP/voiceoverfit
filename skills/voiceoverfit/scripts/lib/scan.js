@@ -8,7 +8,7 @@
 // it speaks and pauses, the room tone, and the quiet stretches the hum and
 // noise are measured in.
 
-const { RATE, decode, decodeAll, soundGaps, toStereo } = require("./ffmpeg");
+const { RATE, decode, decodeAll, soundGaps, toStereo, averaged } = require("./ffmpeg");
 
 // What a read of a file takes as `timeline` (see soundFrom): for a video,
 // the start of its clock, else false. A still picture over a recording is
@@ -75,33 +75,35 @@ const LOSSLESS = /^(pcm_|flac$|alac$|wavpack$|tta$|ape$|tak$)/;
 // they are found, so a long take clipped all the way through is held as a
 // few places rather than a run for every clipped wave.
 function clipFinder(channels, rate) {
-  const runs = [0, 0];
-  const last = [NaN, NaN];
-  const same = [0, 0];
-  const peaks = [0, 0];
+  const runs = new Array(channels).fill(0);
+  const last = new Array(channels).fill(NaN);
+  const same = new Array(channels).fill(0);
+  const peaks = new Array(channels).fill(0);
   const places = [];
   const flats = [];
   let at = 0;
+  // Each place holds the channels it is in (`channels`, from 0).
   const join = (list, p) => {
     const q = list[list.length - 1];
     if (q && p.time - q.last <= 0.005) {
-      // A run on the other channel may have started a moment before.
+      // A run on another channel may have started a moment before.
       q.time = Math.min(q.time, p.time);
       q.last = Math.max(q.last, p.last);
       q.samples += p.samples;
-    } else list.push(p);
+      for (const c of p.channels) if (!q.channels.includes(c)) q.channels.push(c);
+    } else list.push({ ...p, channels: [...p.channels] });
   };
   const endRun = (c) => {
     if (runs[c] >= 3) {
       const time = (at - runs[c]) / rate;
-      join(places, { time, last: time, samples: runs[c], channel: c });
+      join(places, { time, last: time, samples: runs[c], channels: [c] });
     }
     runs[c] = 0;
   };
   const flat = (c, v) => {
     if (v === last[c] && Math.abs(v) > 0.05) same[c]++;
     else {
-      if (same[c] >= 3 && flats.length < 200000) flats.push({ time: (at - same[c] - 1) / rate, samples: same[c] + 1, value: Math.abs(last[c]), channel: c });
+      if (same[c] >= 3 && flats.length < 200000) flats.push({ time: (at - same[c] - 1) / rate, samples: same[c] + 1, value: Math.abs(last[c]), channels: [c] });
       same[c] = 0;
       last[c] = v;
     }
@@ -119,18 +121,25 @@ function clipFinder(channels, rate) {
       if (channels === 2) one(1, r);
       at++;
     },
+    // A frame of any number of channels, `x` holding them from `i` on.
+    frameOf(x, i) {
+      for (let c = 0; c < channels; c++) one(c, x[i + c]);
+      at++;
+    },
+    // Each channel's peak, as a fraction of full scale.
+    peaks: () => peaks.slice(),
     done() {
-      endRun(0);
-      endRun(1);
-      flat(0, NaN);
-      flat(1, NaN);
-      const top = Math.max(...peaks.slice(0, channels));
-      // The flat tops at the track's peak join the places; a clip on both
-      // channels at once is one place.
+      for (let c = 0; c < channels; c++) {
+        endRun(c);
+        flat(c, NaN);
+      }
+      const top = Math.max(...peaks);
+      // The flat tops at the track's peak join the places; a clip on two
+      // channels at once is one place, which names both.
       const all = [...places, ...flats.filter((f) => f.samples >= 4 && f.value >= 0.97 * top).map((f) => ({ ...f, last: f.time }))].sort((a, b) => a.time - b.time);
       const out = [];
-      for (const p of all) join(out, { ...p });
-      return out.map(({ last, ...p }) => p);
+      for (const p of all) join(out, p);
+      return out.map(({ last, value, ...p }) => ({ ...p, channels: p.channels.sort((x, y) => x - y) }));
     },
   };
 }
@@ -153,7 +162,11 @@ function badCounter(rate) {
 
 // The clipped places in the samples as recorded, at the file's own rate:
 // resampling to 48 kHz rounds off the flat tops a clipped take has. The
-// samples that are not numbers are counted there too, one for one.
+// samples that are not numbers are counted there too, one for one. A file
+// of more than two channels is read with all of them as recorded, before
+// any downmix, so a clip in one of them is found where the others hold
+// something else, and each place names the channels it is in; with `peaks`
+// set, each channel's peak comes back too.
 async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
   const finder = clipFinder(channels, rate);
   const bad = badCounter(rate);
@@ -163,17 +176,19 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
     rate,
     timeline,
     filter: stereo,
+    asIs: channels > 2,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++, at++) {
-        const l = x[i * channels];
-        const r = channels === 2 ? x[i * channels + 1] : 0;
-        if (!(l < Infinity && l > -Infinity && r < Infinity && r > -Infinity)) bad.frame(at, l, ...(channels === 2 ? [r] : []));
-        finder.frame(l, r);
+        const k = i * channels;
+        let ok = true;
+        for (let c = 0; c < channels; c++) if (!(x[k + c] < Infinity && x[k + c] > -Infinity)) ok = false;
+        if (!ok) bad.frame(at, ...x.subarray(k, k + channels));
+        finder.frameOf(x, k);
       }
     },
   });
-  return { places: finder.done(), bad: bad.bad };
+  return { places: finder.done(), bad: bad.bad, peaks: finder.peaks() };
 }
 
 // Which 10 ms frames fall where the file has no sound, from its gaps.
@@ -192,12 +207,18 @@ function absentFrames(gaps, frames) {
 async function scan(file, info) {
   const timeline = clockOf(info);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
-  // A file of more channels, brought to two as every reading takes it (see
-  // toStereo).
-  const stereo = toStereo(info.audio);
   const rate = info.audio.sampleRate;
   const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
-  const finder = own ? null : clipFinder(channels, RATE);
+  // A file of more channels has its clipping read on each of them as
+  // recorded first, and their peaks set the headroom of the downmix to two
+  // that every reading then takes (see toStereo), kept with the file's
+  // other facts, so a downmix of channels none of which is clipped never
+  // reaches full scale itself.
+  const many = info.audio.channels > 2;
+  const each = many ? await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, timeline) : null;
+  if (each) info.audio.peaks = each.peaks;
+  const stereo = toStereo(info.audio);
+  const finder = own || many ? null : clipFinder(channels, RATE);
   const expected = Math.ceil(((info.audio.duration || info.duration || 60) / STEP) * 1.05) + 16;
   const out = { L: series(expected), R: series(expected), sum: series(expected), diff: series(expected), high: series(expected), peak: series(expected) };
   const hp = [highpass80(), highpass80()];
@@ -272,7 +293,7 @@ async function scan(file, info) {
   if (acc.n) flush();
   const name = require("node:path").basename(info.file);
   if (!samples) throw new ArgumentError(`${name} has no sound`);
-  const atOwn = finder ? null : await clipsAtOwnRate(file, channels, rate, timeline, stereo);
+  const atOwn = finder ? null : each || (await clipsAtOwnRate(file, channels, rate, timeline, stereo));
   const places = finder ? finder.done() : atOwn.places;
   // Counted at the file's own rate where it was read so, since resampling
   // spreads one such sample over many.
@@ -295,7 +316,7 @@ async function scan(file, info) {
     stereo,
     // A file of more than two channels with no layout to say which is
     // which, all of them read as one (see toStereo): how many.
-    ...(info.audio.channels > 2 && !/^aformat/.test(stereo) ? { summed: info.audio.channels } : {}),
+    ...(averaged(info.audio) ? { summed: info.audio.channels } : {}),
   };
 }
 

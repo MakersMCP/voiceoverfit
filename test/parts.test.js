@@ -2266,10 +2266,19 @@ test("on a quiet room a line reaches into its word times only as far as a sound 
   assert.ok(r.from > 0.65 && r.from < 0.75, String(r.from));
 });
 
-test("a file of more than two channels with no layout is averaged into two, its share of each channel under 1 so their sum never passes full scale (A30, the fifth fix round)", () => {
+test("a file of more than two channels with no layout is averaged into two, its share of each channel under 1 so their sum never passes full scale, and one with a layout is downmixed by it, turned down where its channels' peaks could add up past full scale (A30, the fifth and sixth fix rounds)", () => {
   const { toStereo } = require(path.join(lib, "ffmpeg"));
   assert.equal(toStereo({ channels: 3 }), "pan=stereo|c0=0.333333*c0+0.333333*c1+0.333333*c2|c1=0.333333*c0+0.333333*c1+0.333333*c2");
-  assert.equal(toStereo({ channels: 6, layout: "5.1" }), "aformat=channel_layouts=stereo");
+  // A layout's own downmix: the centre and the surrounds 3 dB down into both
+  // sides, the LFE left out; with no peaks known each side's gains add up to
+  // one, and with them it is turned down as far as they could add up past
+  // full scale, else left as it is (the sixth fix round).
+  assert.equal(toStereo({ channels: 6, layout: "5.1" }), "pan=stereo|c0<1*c0+0.7071*c2+0.7071*c4|c1<1*c1+0.7071*c2+0.7071*c5");
+  assert.equal(toStereo({ channels: 3, layout: "3.0", peaks: [0.794, 0.562, 0.398] }), "pan=stereo|c0=0.911267*c0+0.644357*c2|c1=0.911267*c1+0.644357*c2");
+  assert.equal(toStereo({ channels: 6, layout: "5.1", peaks: [0.01, 0.01, 0.7, 0.1, 0.01, 0.01] }), "pan=stereo|c0=1*c0+0.7071*c2+0.7071*c4|c1=1*c1+0.7071*c2+0.7071*c5");
+  // A layout this kit does not know, or one whose channels the file does not
+  // have that many of, is averaged as one with none.
+  assert.match(toStereo({ channels: 3, layout: "5.1" }), /^pan=stereo\|c0=0\.333333\*c0/);
   const six = toStereo({ channels: 6 });
   const shares = six.split("|")[1].replace(/^c0=/, "").split("+").map((t) => Number(t.split("*")[0]));
   assert.ok(shares.length === 6 && shares.reduce((s, x) => s + x, 0) <= 1, six);

@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, streamsLine, r1, r2, r3, sec, dbfs, list } = require("./report");
+const { cleanMarkdown, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
@@ -493,7 +493,7 @@ async function cleanVoice(input, options) {
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
-      clipping: { places: a.scan.clips.length, first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
+      clipping: { ...clippingOf(a.scan.clips, a.info.audio.channels), first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
       skipped: st.skipped,
       // A noise reduction left out for leaving a loud room as it was (see

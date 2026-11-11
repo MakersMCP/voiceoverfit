@@ -555,7 +555,7 @@ function cleanSummary({ dir, result: c, folder }) {
   }
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
-  if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} places; that cannot be undone here.`);
+  if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${c.clipping.channels ? `, in ${require("./lib/report").channelsIn(c.clipping)}` : ""}; that cannot be undone here.`);
   lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/VOICE.md for the numbers before and after.`);
   return lines.join("\n");

@@ -685,10 +685,13 @@ function floatReader(channels, onFrames) {
 // sound is read on the video's timeline (see soundFrom), so its times and
 // the seeks agree with the picture's. `until` (seconds) stops the sound
 // there, as it comes out: ffmpeg reads no further.
-async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, onChunk }) {
+// With `asIs`, the file's own channels as they are, in their order: -ac
+// would bring a layout to ffmpeg's own of that many channels, a 3.0 to 2.1,
+// its centre mixed into the sides.
+async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, asIs = false, onChunk }) {
   const rest = (head) => {
     const chain = [head, filter].filter(Boolean).join(",");
-    return [...(chain ? ["-af", chain] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-ac", String(channels), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
+    return [...(chain ? ["-af", chain] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), ...(asIs ? [] : ["-ac", String(channels)]), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
   };
   try {
     await readSound(file, { timeline, seek, length, until }, rest, { onData: floatReader(channels, onChunk) });
@@ -698,17 +701,73 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
 }
 
 // How a file of more than two channels is brought to two, as every reading
-// of it takes it: by its layout where it has one, as a player downmixes it,
-// a 5.1's LFE left out; with none, as a recorder's poly WAV with a plain
-// header has it, all of its channels averaged into both, since nothing
-// says which holds the voice, and ffmpeg's guess of a layout (2.1 for
-// three) would leave one of them out as LFE. Averaged, not added: such a
-// file often holds one voice on several microphones, and their sum would
-// pass full scale, which ffmpeg's pan clips in the file's own sample
-// format. "" for one or two channels.
+// of it takes it: by its layout where it has one of those below, as a
+// player downmixes it, the centre and the surrounds about 3 dB down into
+// both sides and a 5.1's LFE left out; with no layout, as a recorder's poly
+// WAV with a plain header has it, or one not below, all of its channels
+// averaged into both, since nothing says which holds the voice, and
+// ffmpeg's guess of a layout (2.1 for three) would leave one of them out as
+// LFE. A downmix never reaches full scale where no channel does: such a
+// file often holds one voice on several microphones, and their sum would,
+// as ffmpeg's own downmix of a 3.0 layout does in float, and its pan clips
+// in the file's own sample format. An average cannot; a layout's downmix
+// is turned down by as much as each side's channels at their peaks
+// (`peaks`, as the scan reads them, see scan) could add up to past it, and
+// with no peaks known each side's gains are scaled to add up to one (pan's
+// "<"). "" for one or two channels.
+const SIDES = { FL: [1, 0], FR: [0, 1], FC: [0.7071, 0.7071], LFE: [0, 0], LFE2: [0, 0], BL: [0.7071, 0], BR: [0, 0.7071], SL: [0.7071, 0], SR: [0, 0.7071], BC: [0.5, 0.5], FLC: [1, 0], FRC: [0, 1], DL: [1, 0], DR: [0, 1], WL: [0.7071, 0], WR: [0, 0.7071], SDL: [0.7071, 0], SDR: [0, 0.7071], TC: [0.5, 0.5], TFL: [0.7071, 0], TFC: [0.5, 0.5], TFR: [0, 0.7071], TBL: [0.7071, 0], TBC: [0.5, 0.5], TBR: [0, 0.7071], TSL: [0.7071, 0], TSR: [0, 0.7071] };
+// ffmpeg's layouts of three channels or more, by the names ffprobe gives
+// them, with their channels in order.
+const LAYOUTS = {
+  "2.1": "FL FR LFE",
+  "3.0": "FL FR FC",
+  "3.0(back)": "FL FR BC",
+  "4.0": "FL FR FC BC",
+  quad: "FL FR BL BR",
+  "quad(side)": "FL FR SL SR",
+  "3.1": "FL FR FC LFE",
+  "5.0": "FL FR FC BL BR",
+  "5.0(side)": "FL FR FC SL SR",
+  "4.1": "FL FR FC LFE BC",
+  "5.1": "FL FR FC LFE BL BR",
+  "5.1(side)": "FL FR FC LFE SL SR",
+  "6.0": "FL FR FC BC SL SR",
+  "6.0(front)": "FL FR FLC FRC SL SR",
+  "3.1.2": "FL FR FC LFE TFL TFR",
+  hexagonal: "FL FR FC BL BR BC",
+  "6.1": "FL FR FC LFE BC SL SR",
+  "6.1(back)": "FL FR FC LFE BL BR BC",
+  "6.1(front)": "FL FR LFE FLC FRC SL SR",
+  "7.0": "FL FR FC BL BR SL SR",
+  "7.0(front)": "FL FR FC FLC FRC SL SR",
+  "7.1": "FL FR FC LFE BL BR SL SR",
+  "7.1(wide)": "FL FR FC LFE BL BR FLC FRC",
+  "7.1(wide-side)": "FL FR FC LFE FLC FRC SL SR",
+  "5.1.2": "FL FR FC LFE BL BR TFL TFR",
+  octagonal: "FL FR FC BL BR BC SL SR",
+  cube: "FL FR BL BR TFL TFR TBL TBR",
+  "5.1.4": "FL FR FC LFE BL BR TFL TFR TBL TBR",
+  "7.1.2": "FL FR FC LFE BL BR SL SR TFL TFR",
+  "7.1.4": "FL FR FC LFE BL BR SL SR TFL TFR TBL TBR",
+};
+// The channels of a file's layout, by their names, where it is one of
+// those above with as many channels as the file has; else null.
+const layoutNames = (audio) => (audio && LAYOUTS[audio.layout] && LAYOUTS[audio.layout].split(" ").length === audio.channels ? LAYOUTS[audio.layout].split(" ") : null);
+// Whether a file of more than two channels has them all averaged into two,
+// with no layout to say which is which (see toStereo).
+const averaged = (audio) => Boolean(audio && audio.channels > 2 && !layoutNames(audio));
 function toStereo(audio) {
   if (!audio || !(audio.channels > 2)) return "";
-  if (audio.layout && audio.layout !== "unknown") return "aformat=channel_layouts=stereo";
+  const names = layoutNames(audio);
+  if (names) {
+    const peaks = Array.isArray(audio.peaks) && audio.peaks.length === names.length ? audio.peaks : null;
+    // How far each side could reach with every channel at its peak.
+    const reach = peaks ? Math.max(...[0, 1].map((k) => names.reduce((sum, n, i) => sum + SIDES[n][k] * peaks[i], 0))) : null;
+    const scale = reach !== null && reach > 0.98 ? 0.98 / reach : 1;
+    const side = (k) => names.map((n, i) => (SIDES[n][k] ? `${Math.round(SIDES[n][k] * scale * 1e6) / 1e6}*c${i}` : null)).filter(Boolean).join("+");
+    const how = peaks ? "=" : "<";
+    return `pan=stereo|c0${how}${side(0)}|c1${how}${side(1)}`;
+  }
   const share = Math.floor(1e6 / audio.channels) / 1e6;
   const all = Array.from({ length: audio.channels }, (_, i) => `${share}*c${i}`).join("+");
   return `pan=stereo|c0=${all}|c1=${all}`;
@@ -800,4 +859,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, toStereo, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

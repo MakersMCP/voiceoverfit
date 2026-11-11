@@ -63,8 +63,19 @@ function streamsLine(name, info, mp4 = null) {
 
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
-  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
+  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}${clipping.channels ? `, in ${channelsIn(clipping)}` : ""}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
 }
+
+// The clipped places of a file (see scan's clipFinder) for the reports:
+// how many, and for a file of more than two channels, read on each as
+// recorded, which of its `count` channels they are in, from 1.
+function clippingOf(clips, count) {
+  const channels = count > 2 && clips.length ? [...new Set(clips.flatMap((c) => c.channels || []))].sort((a, b) => a - b).map((c) => c + 1) : null;
+  return { places: clips.length, ...(channels ? { channels, of: count } : {}) };
+}
+
+// Which channels clipped places are in, in words: "channel 1 of 3".
+const channelsIn = (clipping) => `${clipping.channels.length === 1 ? "channel" : "channels"} ${list(clipping.channels.map(String))} of ${clipping.of}`;
 
 // Where the room tone was read, in a sentence: between the words, in a
 // stretch at the edge of a take with none there, in a fit's lines, or for
@@ -156,4 +167,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, streamsLine, cleanMarkdown, roomSentence };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence };

@@ -1158,6 +1158,50 @@ test("a file of three channels with no layout has them averaged into two whereve
   assert.ok(Math.abs(kc.audio.clipping.first[0] - 1.2) < 0.01, JSON.stringify(kc.audio.clipping));
 });
 
+test("a file of more than two channels has its clipping and true peak read on each channel as recorded and the channel named: the near microphone of three clipped while the others hold the voice with a room of their own is found clipped, in check and in clean's note and VOICE.md, and a 3.0 file whose channels hold one voice near full scale, no channel clipped, is not, its downmix staying under full scale (A30, A34, the sixth fix round)", () => {
+  const synth = require("./synth");
+  const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
+  const voice = synth.voice(12, spans, { seed: 371, peak: 0.95 });
+  const room = (seed) => synth.addNoise(new Float32Array(voice.length), { level: 0.0005, seed });
+  const mic = (gain, seed) => {
+    const x = room(seed);
+    for (let i = 0; i < x.length; i++) x[i] = Math.max(-1, Math.min(1, x[i] + voice[i] * gain));
+    return x;
+  };
+  // The near microphone driven 3 dB past full scale and clipped there, two
+  // far ones at -8 and -12 dB.
+  const poly = path.join(dir, "poly-near-clipped.wav");
+  synth.wav(poly, [mic(1.41, 372), mic(0.4, 373), mic(0.25, 374)]);
+  run(["check", poly, "--out", path.join(dir, "check-poly-near-clipped")]);
+  const k = read(path.join(dir, "check-poly-near-clipped", "check.json"));
+  const row = k.checks.find((c) => c.key === "clipping");
+  assert.equal(row.status, "fail", JSON.stringify(k.audio.clipping));
+  assert.match(row.found, /, in channel 1 of 3$/);
+  assert.deepEqual(k.audio.clipping.channels, [1]);
+  assert.ok(k.audio.truePeak > -0.5, String(k.audio.truePeak));
+  const c = run(["clean", poly, "--out", path.join(dir, "clean-poly-near-clipped")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /Note {4}Clipped in \d+ places, in channel 1 of 3; that cannot be undone here\./);
+  assert.match(fs.readFileSync(path.join(dir, "clean-poly-near-clipped", "VOICE.md"), "utf8"), /The recording is clipped in \d+ places \(first at [^)]*, in channel 1 of 3\)/);
+  // One voice on three channels of a 3.0 layout at -2, -5 and -8 dBFS, none
+  // clipped: ffmpeg's own downmix adds the centre into both sides and passes
+  // full scale.
+  const flat = path.join(dir, "poly-30-plain.wav");
+  synth.wav(flat, [mic(0.794 / 0.95, 375), mic(0.562 / 0.95, 376), mic(0.398 / 0.95, 377)]);
+  const layout = path.join(dir, "poly-30.wav");
+  ffmpeg(["-i", flat, "-af", "channelmap=map=0|1|2:channel_layout=3.0", "-c:a", "pcm_s24le", layout]);
+  assert.equal(require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", layout], { encoding: "utf8" }).stdout.trim(), "3.0");
+  run(["check", layout, "--out", path.join(dir, "check-poly-30")]);
+  const p = read(path.join(dir, "check-poly-30", "check.json"));
+  assert.equal(p.checks.find((x) => x.key === "clipping").status, "pass", JSON.stringify(p.audio.clipping));
+  assert.equal(p.checks.find((x) => x.key === "truePeak").status, "pass", String(p.audio.truePeak));
+  assert.ok(p.audio.truePeak < -1.5 && p.audio.truePeak > -2.5, String(p.audio.truePeak));
+  assert.equal(p.checks.find((x) => x.key === "channels").found, "3 channels at 48000 Hz");
+  const pc = run(["clean", layout, "--out", path.join(dir, "clean-poly-30")]);
+  assert.equal(pc.status, 0, pc.stderr);
+  assert.doesNotMatch(pc.stdout, /Clipped in/);
+});
+
 test("check of a fit's voice.wav whose room between the words sits 3 dB or more over what the fit's noise reduction left in the take's pauses gives the clean of the track, at the fit's loudness, before a quieter room (rule 16, the fifth fix round)", () => {
   const synth = require("./synth");
   // Four lines, each with a pause of its own of 0.6 s, where the room is read.
