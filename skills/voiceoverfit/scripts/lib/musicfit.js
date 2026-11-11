@@ -57,21 +57,28 @@ function scriptAt(file) {
   return WINDOWS && BATCH.test(full) ? scriptBehind(full) : null;
 }
 
+// The script of the musicfit package in `folder`: the one its package.json
+// names as musicfit's, where it is a JavaScript file that is there. Null
+// for a folder that holds no such package.
+function packageScript(folder) {
+  let meta = null;
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const bin = meta && (typeof meta.bin === "string" && meta.name === "musicfit" ? meta.bin : meta.bin && typeof meta.bin === "object" ? meta.bin.musicfit : null);
+  const script = typeof bin === "string" ? path.join(folder, bin) : null;
+  return script && SCRIPT.test(script) && fs.existsSync(script) ? script : null;
+}
+
 // The musicfit installed with voiceoverfit, found as Node finds a package
 // from here: in voiceoverfit's own node_modules, or in the one npm put it in
 // beside voiceoverfit. Its script is the one its package.json names.
 function installed() {
   for (const dir of require.resolve.paths("musicfit") || []) {
-    const folder = path.join(dir, "musicfit");
-    let meta = null;
-    try {
-      meta = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
-    } catch {
-      continue;
-    }
-    const bin = meta && (typeof meta.bin === "string" ? meta.bin : meta.bin && meta.bin.musicfit);
-    const script = typeof bin === "string" ? path.join(folder, bin) : null;
-    if (script && fs.existsSync(script)) return script;
+    const script = packageScript(path.join(dir, "musicfit"));
+    if (script) return script;
   }
   return null;
 }
@@ -83,13 +90,20 @@ function commands(given = "") {
   const from = given ? "--musicfit" : "VOICEOVERFIT_MUSICFIT";
   const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
   if (raw) {
-    let file = false;
+    let stat = null;
     try {
-      file = fs.statSync(raw).isFile();
+      stat = fs.statSync(raw);
     } catch {
-      file = false;
+      stat = null;
     }
     const takes = "takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it";
+    // An installed musicfit's package folder: the script its package.json names.
+    if (stat && stat.isDirectory()) {
+      const script = packageScript(path.resolve(raw));
+      if (script) return [[process.execPath, script]];
+      throw new ArgumentError(`${from} ${raw} is a folder that holds no musicfit package; give the path of its skills/musicfit/scripts/musicfit.js`);
+    }
+    const file = Boolean(stat && stat.isFile());
     if (!file) throw new ArgumentError(`${from} ${raw}: no such file${/\s/.test(raw) && !fs.existsSync(raw) ? `; it ${takes}, not a command` : ""}`);
     const script = scriptAt(raw);
     if (!script) throw new ArgumentError(`${from} ${raw}: no script of musicfit's; it ${takes}`);

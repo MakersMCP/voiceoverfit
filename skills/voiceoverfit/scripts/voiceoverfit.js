@@ -35,9 +35,10 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
   --musicfit <file>   the musicfit to run for --music: the path of its
-                      scripts/musicfit.js, run with this node (default:
-                      VOICEOVERFIT_MUSICFIT, the musicfit installed with
-                      voiceoverfit, else musicfit on PATH)
+                      scripts/musicfit.js or of its package folder, run
+                      with this node (default: VOICEOVERFIT_MUSICFIT, the
+                      musicfit installed with voiceoverfit, else musicfit
+                      on PATH)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is when there is no video, 1
                       second to 30 minutes, e.g. 30, 900f or 1:05
@@ -86,13 +87,13 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
   --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0
                       keeps every pause and the silence at either end,
                       unless --length needs them shorter (default: 1)
-  --length <time>     make it this long, 1 second to 4 hours, like 30 or
-                      1:05: shorter pauses first, then a faster tempo (up
-                      to --max-speed), then silence added. A take that
-                      still does not fit is cut at the length, and the
-                      summary and VOICE.md warn how much is lost. Refused
-                      for a video, as --words is: a cut would put its
-                      sound out of step with the picture
+  --length <time>     make it this long, 1 second to 4 hours, like 30,
+                      1:05 or 1:30:00: shorter pauses first, then a faster
+                      tempo (up to --max-speed), then silence added. A
+                      take that still does not fit is cut at the length,
+                      and the summary and VOICE.md warn how much is lost.
+                      Refused for a video, as --words is: a cut would put
+                      its sound out of step with the picture
   --max-speed <n>     with --length: how much faster it may play, 1 to
                       1.25 (default: 1.1)
   --words <file>      word times that keep the fillers, as JSON with a start
@@ -126,13 +127,14 @@ exits with 1 when a check fails:
   -v, --version       show the version
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
-are written as minutes like 1:05. Any file ffmpeg reads works, a video's
-sound included, but a file, not an address. Needs Node 22 or newer and
-ffmpeg 4.4 or newer (6 or newer for --music with musicfit 0.1.2 or older);
-set FFMPEG_PATH to pick it. Exits with 1 when the run fails or a check
-fails, and with 2 when an argument is wrong: a file that is not there or
-that ffmpeg cannot read, an --out it cannot write to, or one that does not
-suit the run, like --length next to a video.`;
+are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
+reads works, a video's sound included, but a file, not an address. Needs
+Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
+musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Exits with 1 when
+the run fails or a check fails, and with 2 when an argument is wrong: a
+file that is not there or that ffmpeg cannot read, an --out it cannot
+write to, or one that does not suit the run, like --length next to a
+video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
@@ -214,7 +216,7 @@ function parse(argv) {
   const options = { command, ...flags, inputs: rest };
   options.fps = raw.fps !== undefined ? parseFps(raw.fps) : null;
   // clean has no frame rate to count frames at.
-  if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, or minutes, like 1:05, not frames (${raw.length})`);
+  if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, minutes, like 1:05, or hours, like 1:30:00, not frames (${raw.length})`);
   // Frames count at --fps. Without it, a fit counts them at the video's
   // rate (else the cues file's, 25 on a launch-film timeline, else 30),
   // known once the cues and the video are read, so a time in frames is kept
@@ -231,7 +233,8 @@ function parse(argv) {
   if (raw["max-pause"] !== undefined) options.maxPause = command === "check" ? number("--max-pause", raw["max-pause"], 0.15, 10, " seconds") : number("--max-pause", raw["max-pause"], 0, 10, " seconds");
   options.maxSpeed = raw["max-speed"] !== undefined ? number("--max-speed", raw["max-speed"], 1, 1.25) : 1.1;
   if (raw.length !== undefined) {
-    options.length = time("--length", raw.length);
+    // clean counts no frames, and names its own kinds of time.
+    options.length = command === "clean" ? parseTime("--length", raw.length, 30, "30, 12.5, 1:05 or 1:30:00") : time("--length", raw.length);
     const most = command === "clean" ? 4 * 3600 : MAX_SECONDS;
     if (typeof options.length === "number" && !(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}, not ${raw.length}`);
   }

@@ -241,7 +241,10 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const lengths = measured.map((m) => m.to - m.from);
     const total = lengths.reduce((a, b) => a + b, 0);
     const earliest = Math.max(cue + lead, prevEnd + SPACE);
-    const relaxed = total + spaces > slotEnd - earliest;
+    // Too long for its slot by the nearer of its two ends: with a gap under
+    // 0.1 s the slot ends after the line's hard end, and a line that fits
+    // the slot alone would run over that.
+    const relaxed = total + spaces > Math.min(slotEnd, hardEnd) - earliest;
     let at = relaxed ? Math.max(cue, prevEnd + SPACE) : earliest;
     const room = hardEnd - at - spaces;
     // Lines that share a moment too short for them each have a share of its

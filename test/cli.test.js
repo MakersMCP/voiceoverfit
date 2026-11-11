@@ -118,10 +118,10 @@ test("the dry run gives the settings as the flags that set them, each only where
   assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--video", sounding, "--video-sound", "drop", "--dry-run"]).stdout, /--duck/);
 });
 
-test("one reading of a time for the command line and the cues files, and clean takes no frames", () => {
+test("one reading of a time for the command line and the cues files, in seconds, frames, minutes or hours, and clean takes no frames, with examples of its own", () => {
   const { isTimes, parseTime } = require("../skills/voiceoverfit/scripts/lib/cues");
   // What reads as a list of times is what each time in it reads as.
-  for (const item of ["0", "4.5", "12.5s", "375f", "1:05", "1:05.5", "0:04s", "0:04f", "1:123", "4.5.6", "f", "1:5", "1:59.5", "1:60", "1:99", "0:75"]) {
+  for (const item of ["0", "4.5", "12.5s", "375f", "1:05", "1:05.5", "0:04s", "0:04f", "1:123", "4.5.6", "f", "1:5", "1:59.5", "1:60", "1:99", "0:75", "1:00:00", "0:00:05.5", "1:30:00s", "1:60:00", "1:00:60", "1:00:00:00", "1:00:00f"]) {
     let read = true;
     try {
       parseTime("--cues", item, 30);
@@ -139,20 +139,26 @@ test("one reading of a time for the command line and the cues files, and clean t
   for (const [wrong, item] of [["0,0:04f", "0:04f"], ["0,1:123", "1:123"], ["1:99,200", "1:99"], ["0,0:75", "0:75"]]) {
     const r = run(["no.wav", "--cues", wrong, "--dry-run"]);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f or 1:05, not ${item}\n`));
+    assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f, 1:05 or 1:30:00, not ${item}\n`));
   }
   const frames = run(["clean", "no.wav", "--length", "300f", "--dry-run"]);
   assert.equal(frames.status, 2);
-  assert.match(frames.stderr, /clean's --length takes seconds, like 30, or minutes, like 1:05, not frames \(300f\)/);
+  assert.match(frames.stderr, /clean's --length takes seconds, like 30, minutes, like 1:05, or hours, like 1:30:00, not frames \(300f\)/);
   assert.equal(parse(["clean", "a.wav", "--length", "1:05"]).length, 65);
+  // Hours, up to clean's 4 of them, and a fit's length and cues in them too.
+  assert.equal(parse(["clean", "a.wav", "--length", "1:00:00"]).length, 3600);
+  assert.equal(parse(["clean", "a.wav", "--length", "4:00:00"]).length, 14400);
+  assert.throws(() => parse(["clean", "a.wav", "--length", "4:00:01"]), /--length takes 1 second to 4 hours, not 4:00:01/);
+  assert.equal(parse(["a.wav", "--cues", "0,0:00:04", "--length", "0:00:20"]).length, 20);
+  assert.throws(() => parse(["clean", "a.wav", "--length", "1:00:00:00"]), /--length takes a time such as 30, 12\.5, 1:05 or 1:30:00, not 1:00:00:00/);
   for (const args of [["clean", "a.wav", "--length", "1:99"], ["a.wav", "--cues", "0,4", "--length", "0:75"], ["a.wav", "--cues", "0,4", "--music", "m.mp3", "--hit", "1:60"]]) {
-    assert.throws(() => parse(args), /takes a time such as 12, 12\.5s, 375f or 1:05, not (1:99|0:75|1:60)/, args.join(" "));
+    assert.throws(() => parse(args), /takes a time such as (12, 12\.5s, 375f, 1:05|30, 12\.5, 1:05) or 1:30:00, not (1:99|0:75|1:60)/, args.join(" "));
   }
   const cuesFile = path.join(dir, "mistyped-minutes.json");
   fs.writeFileSync(cuesFile, JSON.stringify(["0", "1:99"]));
   const typo = run(["no.wav", "--cues", cuesFile, "--dry-run"]);
   assert.equal(typo.status, 2);
-  assert.match(typo.stderr, /--cues takes a time such as 12, 12\.5s, 375f or 1:05, not 1:99/);
+  assert.match(typo.stderr, /--cues takes a time such as 12, 12\.5s, 375f, 1:05 or 1:30:00, not 1:99/);
 });
 
 test("times in seconds, frames and minutes, and options in both spellings", () => {
@@ -1257,4 +1263,26 @@ test("with --json, a wrong argument found while the arguments are read prints it
   }
   // Without --json, nothing on stdout.
   assert.equal(run(["clean", voice, "--lufs", "-3"]).stdout, "");
+});
+
+test("--musicfit takes an installed musicfit's package folder, running the script its package.json names, and says a folder that holds none is no musicfit, with the path to give instead (L8, the fifth fix round)", () => {
+  const home = plainDir("musicfit-folder");
+  const voice = take("folder-take.wav", { at: home });
+  const track = path.join(home, "folder-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  // A package as npm installs it: its package.json and the script it names.
+  const pkg = path.join(home, "node_modules", "musicfit");
+  fs.mkdirSync(path.join(pkg, "skills", "musicfit", "scripts"), { recursive: true });
+  fs.copyFileSync(FAKE_MUSICFIT, path.join(pkg, "skills", "musicfit", "scripts", "musicfit.js"));
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
+  const dry = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", pkg, "--dry-run"], { cwd: home });
+  assert.equal(dry.status, 0, dry.stderr);
+  const out = path.join(home, "folder-fit");
+  const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", pkg, "--out", out], { cwd: home });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
+  // A folder with no musicfit package in it.
+  const none = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", home, "--dry-run"], { cwd: home });
+  assert.equal(none.status, 2, none.stderr);
+  assert.match(none.stderr, /--musicfit \S+ is a folder that holds no musicfit package; give the path of its skills\/musicfit\/scripts\/musicfit\.js/);
 });

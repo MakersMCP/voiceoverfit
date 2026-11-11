@@ -2224,6 +2224,19 @@ test("runs of ffmpeg 4.4's noise reduction that take the room of the whole take 
   assert.equal(st.denoise.passes, 1);
 });
 
+test("a line just too long for a slot whose gap is under 0.1 s is fitted against the nearer of its two ends, tightened rather than left to run over (rule 15, R-gap)", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  // 2.95 s of words with a pause of 0.5 s, a cue at 0 and the next at 3: with
+  // gap 0 the slot ends at 3 s, the line has to end by 2.9 s.
+  const audio = synth.voice(3.2, [[0.08, 1.4], [1.9, 3.03]], { seed: 631 });
+  const m = { from: 0.08, to: 3.03, pauses: [{ from: 1.4, to: 1.9 }], sp: { room: -70, voice: -20 } };
+  const next = synth.voice(1.2, [[0.08, 1.0]], { seed: 632 });
+  const placed = await place([{ n: 1, time: 0, audio, m }, { n: 2, time: 3, audio: next, m: { from: 0.08, to: 1.0, pauses: [], sp: { room: -70, voice: -20 } } }], { lead: 0, gap: 0, maxSpeed: 1.25, end: 6 });
+  assert.equal(placed[0].fit, "tightened", JSON.stringify({ fit: placed[0].fit, end: placed[0].end, over: placed[0].over }));
+  assert.ok(placed[0].end <= 2.9 + 0.005, String(placed[0].end));
+});
+
 test("a file of more than two channels with no layout is averaged into two, its share of each channel under 1 so their sum never passes full scale (A30, the fifth fix round)", () => {
   const { toStereo } = require(path.join(lib, "ffmpeg"));
   assert.equal(toStereo({ channels: 3 }), "pan=stereo|c0=0.333333*c0+0.333333*c1+0.333333*c2|c1=0.333333*c0+0.333333*c1+0.333333*c2");

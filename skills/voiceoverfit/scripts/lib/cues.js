@@ -14,22 +14,25 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge } = require("./errors");
 
-// One time: seconds (12, 12.5s), frames (375f) or minutes (1:05.5, 1:05s,
-// with under 60 seconds after the colon), the same that parseTime takes,
-// so a list of them is never taken for a file's name nor refused once read.
-const TIME = "(?:\\d+:[0-5]?\\d(?:\\.\\d+)?[sS]?|\\d+(?:\\.\\d+)?[sSfF]?)";
+// One time: seconds (12, 12.5s), frames (375f), minutes (1:05.5, 1:05s,
+// with under 60 seconds after the colon) or hours (1:30:00, with under 60
+// minutes and seconds after theirs), the same that parseTime takes, so a
+// list of them is never taken for a file's name nor refused once read.
+const TIME = "(?:\\d+:[0-5]?\\d(?::[0-5]?\\d)?(?:\\.\\d+)?[sS]?|\\d+(?:\\.\\d+)?[sSfF]?)";
 const TIMES = new RegExp(`^\\s*${TIME}(?:\\s*,\\s*${TIME})*\\s*$`);
 
-// Seconds from "12", "12.5s", "375f" (frames at fps) or "1:05.5". The one
-// reading of a time, for the command line and the cues files alike.
-function parseTime(name, value, fps) {
+// Seconds from "12", "12.5s", "375f" (frames at fps), "1:05.5" or
+// "1:30:00". The one reading of a time, for the command line and the cues
+// files alike. `examples` are the times named when it is none of those.
+function parseTime(name, value, fps, examples = "12, 12.5s, 375f, 1:05 or 1:30:00") {
   const text = String(value).trim();
   let t = NaN;
   let m;
   if ((m = /^(\d+(?:\.\d+)?)f$/i.exec(text))) t = Number(m[1]) / fps;
   else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
   else if ((m = /^(\d+):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
-  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as 12, 12.5s, 375f or 1:05, not ${value}`);
+  else if ((m = /^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as ${examples}, not ${value}`);
   return t;
 }
 
