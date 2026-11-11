@@ -407,6 +407,8 @@ async function fitVoice(inputs, options) {
   // The note on words within about 4 dB of a steady sound that stays under
   // the take, where the lines' edges were read over it (see below).
   let edgesNear = null;
+  // Whether a note already says the split by pauses may be off.
+  let splitShown = false;
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0] });
     // The room after cleaning, measured before the lines are cut from the
@@ -599,6 +601,7 @@ async function fitVoice(inputs, options) {
         { texts: hasText ? texts : null, near: nearRoom(take.a), bed: Boolean(take.a.bed) },
       );
       if (offNote) splitNotes.push(offNote);
+      splitShown = Boolean(offNote);
     }
   } else {
     // One file per line, each cleaned and brought to the same loudness, so
@@ -876,6 +879,19 @@ async function fitVoice(inputs, options) {
     const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(path.basename(f), infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);
     const over = placed.filter((l) => l.fit === "over");
     const unitName = cueSet.kind === "steps" ? "step" : cueSet.kind === "timeline" ? "clip" : "cue";
+    // A split by pauses with no script, over a room within NEAR_VOICE dB of
+    // the voice or over music, that leaves a line running over while
+    // another holds under half of an even share of the take may have gone by
+    // a pause inside a sentence: the last sound of a sentence, a breath or a
+    // decay a few dB over that room, can make the pause after it read
+    // shorter than one inside a sentence, as where the noise reduction took
+    // the room down and left that sound standing. The line that runs over
+    // may hold more than its own words, so shortening it is not the advice.
+    const splitBad = take && splitBy === "pauses" && !splitShown && (nearRoom(take.a) || Boolean(take.a.bed)) && over.length ? lines.find((l) => l.laid < (0.5 * take.a.duration) / lines.length) : null;
+    if (splitBad) {
+      const long = over[0];
+      splitNotes.push(`Line ${long.n} runs over while line ${splitBad.n} holds only ${r1(splitBad.laid)} s of the take, under half of an even share: the pauses the split went by may not be where the lines end. Over ${take.a.bed ? "music or another sound" : "a loud, steady sound"} under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.`);
+    }
     for (const l of over) {
       const nextDistinct = placed.find((m) => m.time >= l.time + 0.1);
       const before = nextDistinct ? `${unitName} ${nextDistinct.cue}` : "the end";
@@ -902,7 +918,7 @@ async function fitVoice(inputs, options) {
         warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, after line ${prev.n}, which runs over, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. Shorten lines ${all}, or give their ${unitName}s more time.` : `Started on its ${unitName}, it would fit. Shorten line ${prev.n}, or give its ${unitName} more time.`}`);
         continue;
       }
-      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. Shorten the line, or give its ${unitName} more time.`);
+      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. ${splitBad ? "The split may have given it words of another line, as a note says: give the script with --script before shortening it." : `Shorten the line, or give its ${unitName} more time.`}`);
     }
     // The take before and voice.wav after, as clean reports them; a room of
     // digital silence the filters rang into a little stays that (see

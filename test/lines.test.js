@@ -860,3 +860,38 @@ test("line files over a steady sound 14 to 17 dB under the voice that stays unde
   const d = fit([at], "fit-stays-soft-lines-default", "--cues", "0,7,14", "--length", "21");
   d.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `default, line ${i + 1}: ${JSON.stringify(l.source)}`));
 });
+
+test("a take whose sentences each end in a sound a few dB over a room 22 dB under the voice, fitted by its pauses with no script and the noise reduction run, either goes by the pauses between its sentences or says the split may be off once a line runs over beside one under half of an even share, with no advice to shorten that line; with the script every line is one sentence (rule 15, the sixth fix round)", () => {
+  // lines.test.js's fading-ends take, as the recheck made it, the room at
+  // 0.017: 22 dB under the voice as read.
+  const sentences = [];
+  let t = 0.4;
+  for (let k = 0; k < 5; k++) {
+    sentences.push([[t, t + 1.6], [t + 2.45, t + 4.0]]);
+    t += 4.0 + 0.3 + 0.75;
+  }
+  const x = synth.voice(t, sentences.flat(), { seed: 461 });
+  synth.addNoise(x, { level: 0.017, seed: 462 });
+  const tail = synth.addNoise(new Float32Array(x.length), { level: 0.029, seed: 463 });
+  for (const parts of sentences) {
+    const end = parts[1][1];
+    for (let i = Math.round(end * 48000); i < Math.round((end + 0.3) * 48000); i++) x[i] += tail[i];
+  }
+  const file = write("fading-ends-nr.wav", x);
+  // Each line all of its own sentence and none of the next one or the one
+  // before: on ffmpeg 4.4, whose noise reduction takes the room down less, a
+  // line keeps the sound fading after its sentence and ends up to 0.66 s
+  // after its last word, short of the next sentence.
+  const right = (f) => f.lines.every((l, i) => l.source && l.source.from > (i ? sentences[i - 1][1][1] : 0) && l.source.from <= sentences[i][0][0] + 0.05 && l.source.to >= sentences[i][1][1] - 0.05 && l.source.to < (i + 1 < sentences.length ? sentences[i + 1][0][0] : t));
+  const f = fit([file], "fit-fading-ends-nr", "--cues", "0,5,10,15,20", "--length", String(Math.ceil(t) + 2));
+  assert.ok(/^Took the room noise down by/.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
+  if (!right(f)) {
+    assert.ok(f.notes.some((n) => /^Line \d runs over while line \d holds only [\d.]+ s of the take, under half of an even share: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
+    assert.ok(!f.warnings.some((w) => /runs [\d.]+ s over\. Shorten the line/.test(w)), f.warnings.join("\n"));
+    assert.ok(f.warnings.some((w) => /The split may have given it words of another line, as a note says: give the script with --script before shortening it\./.test(w)), f.warnings.join("\n"));
+  }
+  const script = path.join(dir, "fading-ends-nr.md");
+  fs.writeFileSync(script, ["One two three four five six.", "Seven eight nine ten eleven twelve.", "Thirteen fourteen fifteen sixteen.", "Seventeen eighteen nineteen twenty.", "Twenty one twenty two twenty three."].join("\n") + "\n");
+  const s = fit([file], "fit-fading-ends-nr-script", "--cues", "0,5,10,15,20", "--length", String(Math.ceil(t) + 2), "--script", script);
+  assert.ok(right(s), s.lines.map((l) => JSON.stringify(l.source)).join(" "));
+});
