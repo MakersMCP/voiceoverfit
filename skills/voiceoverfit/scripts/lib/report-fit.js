@@ -116,8 +116,11 @@ function fitMarkdown(fit) {
   // cannot be told from it, and for a line laid whole, the edges are said
   // as far as they are known.
   const whole = c.notes.some((n) => / was laid as the line\.$/.test(n));
-  const edges = c.before && c.before.edgesNear ? "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says." : "Starts and ends are where the first word starts and the last one ends.";
-  const of = c.source.split === "one file per line" ? "all of its file" : "all of its stretch of the take";
+  const byFile = c.source.split === "one file per line";
+  // Line files over a steady sound that stays under their words are laid
+  // from their first sound to their last, as a note says.
+  const edges = c.before && c.before.edgesNear ? (byFile ? "Starts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts and ends with its file's first and last sound, as a note says." : "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says.") : "Starts and ends are where the first word starts and the last one ends.";
+  const of = byFile ? "all of its file" : "all of its stretch of the take";
   lines.push("", `${edges}${whole ? ` A line laid whole is ${of}, as its note says, since where its words start and end is not known.` : ""}`, "");
 
   const b = c.before;

@@ -826,3 +826,37 @@ test("line files whose soft ends went down with a steady sound within 30 dB of t
   // Each line to its last word, at 5 s, and the decay after it.
   f.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `line ${i + 1}: ${JSON.stringify(l.source)}`));
 });
+
+test("line files over a steady sound 14 to 17 dB under the voice that stays under their words, their last 40 % said 12 dB softer, are each laid from the file's first sound to its last, which keeps those words, and the notes and VOICE.md say so; with --no-clean each file also gets the note that the room is loud and stays, and check of the fit's voice.wav reads that room in the lines (rule 15, the line files of the sixth fix round)", () => {
+  // As the recheck's softlines-32-12: a sentence from 0.4 to 5.0 s in each
+  // file of 5.6 s, its soft end about 2 dB over a drone at -32 dBFS.
+  const files = [];
+  for (let k = 0; k < 3; k++) {
+    const x = synth.voice(5.6, [[0.4, 5.0]], { seed: 701 + k });
+    for (let i = Math.round((0.4 + 0.6 * 4.6) * 48000); i < Math.round(5.0 * 48000); i++) x[i] *= 10 ** (-12 / 20);
+    const d = synth.drone(5.6, { level: -32 });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    files.push(x);
+  }
+  const at = lineFiles("stays-soft-lines", files);
+  for (const flag of ["--skip", "--no-clean"]) {
+    const f = fit([at], `fit-stays-soft-lines${flag}`, "--cues", "0,7,14", "--length", "21", ...(flag === "--skip" ? ["--skip", "denoise"] : ["--no-clean"]));
+    f.lines.forEach((l, i) => assert.ok(l.source.from <= 0.3 && l.source.to >= 5.55, `${flag}, line ${i + 1}: ${JSON.stringify(l.source)}`));
+    assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav and 03\.wav: words within about 4 dB of the steady sound under their voices cannot be told from it, so their lines were laid from each file's first sound to its last/.test(n)), f.notes.join("\n"));
+    assert.equal(f.before.edgesNear, true);
+    assert.match(f.md, /\nStarts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts and ends with its file's first and last sound, as a note says\.\n/);
+    const loud = f.notes.filter((n) => /^Line files? .*: the room is loud, \d+ dB under the voice, and stays under the words: /.test(n));
+    if (flag === "--no-clean") {
+      assert.ok(loud.length >= 1 && loud.every((n) => /--no-clean left it as it was\.$/.test(n)), f.notes.join("\n"));
+      assert.equal(loud.reduce((s, n) => s + (n.match(/\d+\.wav/g) || []).length, 0), 3, f.notes.join("\n"));
+      const k = check(f.voice, "check-stays-soft-lines-nc");
+      assert.equal(k.row("room").status, "fail", JSON.stringify(k.row("room")));
+    } else assert.ok(loud.every((n) => /--skip denoise left the noise reduction out\.$/.test(n)) && loud.length >= 1, f.notes.join("\n"));
+  }
+  // By default the line keeps its soft end on any ffmpeg: laid from the
+  // file's first sound to its last where the noise reduction leaves the
+  // sound, as ffmpeg 4.4's does and is left out for, else held to what it
+  // left.
+  const d = fit([at], "fit-stays-soft-lines-default", "--cues", "0,7,14", "--length", "21");
+  d.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `default, line ${i + 1}: ${JSON.stringify(l.source)}`));
+});

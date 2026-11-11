@@ -632,11 +632,15 @@ async function fitVoice(inputs, options) {
       splitNotes.push(`${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
     }
     let at = 0;
+    // The files laid from their first sound to their last, over a steady
+    // sound that stays under their words (see below).
+    const bySound = [];
     for (let i = 0; i < files.length; i++) {
       log(`Line ${i + 1}: ${path.basename(files[i])}`);
       const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i] });
       const music = Boolean(reads[i].bed || reads[i].underWords);
-      const own = measure(t.audio, { held: !music, wasNear: nearRoom(t.a) });
+      const wasNear = nearRoom(t.a);
+      const own = measure(t.audio, { held: !music, wasNear });
       if (!own) throw new Error(`${path.basename(files[i])} holds no speech`);
       // Where the file speaks as it was read (see analyse), which the reading
       // of the cleaned file has to cover half of, or stand on a quiet room,
@@ -644,7 +648,25 @@ async function fitVoice(inputs, options) {
       // line of a take is laid whole (see usable). A file with music under
       // its voice is read as it comes.
       const read = reads[i].speech.spans;
-      const m = music || usable(own, read.length ? read[read.length - 1].to - read[0].from : 0) ? own : whole(t.audio, own.sp.room);
+      let m = music || usable(own, read.length ? read[read.length - 1].to - read[0].from : 0) ? own : whole(t.audio, own.sp.room);
+      // A steady sound within NEAR_VOICE dB of the voice that stays under the
+      // file once cleaned, as --skip denoise, --no-clean or a noise reduction
+      // left out keep it: words within about 4 dB of it cannot be told from
+      // it, and a reading of the file's edges can leave them out. The file
+      // was cut around its line, so the line is all of its sound, from its
+      // first sound to its last past digital silence, its pauses as read
+      // inside it (see widen).
+      const stays = wasNear && !music && !m.whole && (() => {
+        const sp = speech(t.levels, { absent: t.a.absent, silent: t.a.silence });
+        return sp.voice - sp.room < NEAR_VOICE;
+      })();
+      if (stays) {
+        const s = soundOf(t.a);
+        m = widen(m, s.from, Math.min(s.to, t.audio.length / RATE));
+        bySound.push(path.basename(files[i]));
+      }
+      // A loud room that --no-clean left as it was, said as for one take.
+      const fileNotes = !clean && wasNear && !music ? [`The room is loud, ${Math.floor(t.a.speech.voice - t.a.noise)} dB under the voice, and stays under the words: --no-clean left it as it was.`] : [];
       if (m.whole) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file was laid as the line.`);
@@ -670,7 +692,7 @@ async function fitVoice(inputs, options) {
       // The reading it was cut by, at the loudness it was brought to, which
       // it is placed by (see place).
       lines[i].m = within({ ...m, sp: { ...m.sp, room: m.sp.room + gain, ...(Number.isFinite(m.sp.voice) ? { voice: m.sp.voice + gain } : {}) } }, trimmed.head);
-      lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(m.to + TAIL), at };
+      lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(Math.min(m.to + TAIL, t.audio.length / RATE)), at };
       // How far the noise reduction took this file's room down, read as one
       // take's is (see clean's roomAfter), both at the loudness it was brought
       // to; the step that says so is made over all the files (see cleanSummary).
@@ -682,8 +704,14 @@ async function fitVoice(inputs, options) {
       t.st.done = denoised(t.st, drop);
       // The file's loudness as given goes in the report; the cleaned one only
       // sets the gain that evens the lines out.
-      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null, drop };
+      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null, drop, notes: fileNotes };
       at += trimmed.audio.length / RATE + 0.25;
+    }
+    // Said once, naming the files: over a steady sound that stays under
+    // their words they were laid from their first sound to their last.
+    if (bySound.length) {
+      const one = bySound.length === 1;
+      edgesNear = `${one ? `Line file ${bySound[0]}` : `Line files ${list(bySound)}`}: words within about 4 dB of the steady sound under ${one ? "its voice" : "their voices"} cannot be told from it, so ${one ? "its line was laid from the file's" : "their lines were laid from each file's"} first sound to its last, which keeps them; a file with more than its words in it can be trimmed to them.`;
     }
   }
   // Each take as cleaned, and the name of its file.
@@ -954,7 +982,7 @@ async function fitVoice(inputs, options) {
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}) },
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgesNear ? { edgesNear: true } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,
@@ -1089,13 +1117,14 @@ function denoiseAcross(drops) {
 }
 
 // What each take's reading and cleaning say they left out, and why (see
-// settings), with the channel its voice was taken from: once for one take,
-// and for line files each note once, naming the files it is about. A fit
-// given --no-clean cleaned nothing, and says nothing of its cleaning.
+// settings), with the channel its voice was taken from, and what the fit
+// says of a line file itself (`notes`): once for one take, and for line
+// files each note once, naming the files it is about. A fit given
+// --no-clean cleaned nothing, and says nothing of its cleaning.
 function takeNotes(takes, names, clean) {
   const by = new Map();
   takes.forEach((t, i) => {
-    for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes : [])]) by.set(n, [...(by.get(n) || []), names[i]]);
+    for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes : []), ...(t.notes || [])]) by.set(n, [...(by.get(n) || []), names[i]]);
   });
   if (takes.length === 1) return [...by.keys()];
   return [...by].map(([n, of]) => `${of.length === 1 ? `Line file ${of[0]}` : `Line files ${list(of)}`}: ${n[0].toLowerCase()}${n.slice(1)}`);
