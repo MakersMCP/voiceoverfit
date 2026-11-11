@@ -920,3 +920,51 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   assert.equal(t.room.after, -120, JSON.stringify(t.room));
   assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
+
+test("line files over a steady sound that stays, with the near silence a recorder leaves before the room starts or after it stops, a little over digital silence, are laid from where that sound starts to where it stops, and check of the fit's voice.wav, and of what a clean of it made, read the room there, never that near silence, with the noise reduction left out and with it run (rule 15, I4's long-lines, the sixth fix round)", () => {
+  // Four phrases from 0.4 to 9.0 s with pauses of 0.6 s, the last 40 % of
+  // them 12 dB softer, over a drone at -32 dBFS, with noise alone at about
+  // -85 dBFS, 50 dB under the file's room and over digital silence's -90:
+  // 0.3 s of it before the first file's drone, 0.3 s after the second's,
+  // 0.2 s before and after the third's. Under a twentieth of each file, so
+  // the room is read between the words, as in long 4min's first 40 s.
+  const near = (n, seed) => synth.addNoise(new Float32Array(Math.round(n * 48000)), { level: 10 ** (-85 / 20) / 0.606, seed });
+  const files = [[0.3, 0], [0, 0.3], [0.2, 0.2]].map(([before, after], k) => {
+    const x = synth.voice(9.6, [[0.4, 2.4], [3.0, 5.0], [5.6, 7.6], [8.2, 9.0]], { seed: 711 + k });
+    for (let i = Math.round((0.4 + 0.6 * 8.6) * 48000); i < Math.round(9.0 * 48000); i++) x[i] *= 10 ** (-12 / 20);
+    const d = synth.drone(9.6, { level: -32 });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    const lead = near(before, 721 + k);
+    const tail = near(after, 731 + k);
+    const y = new Float32Array(lead.length + x.length + tail.length);
+    y.set(lead, 0);
+    y.set(x, lead.length);
+    y.set(tail, lead.length + x.length);
+    return y;
+  });
+  const at = lineFiles("near-silent-edge-lines", files);
+  const f = fit([at], "fit-near-silent-edges", "--cues", "0,11,22", "--length", "33", "--skip", "denoise");
+  assert.equal(f.before.edgesNear, true);
+  // Each line from where its drone starts, less the 0.08 s kept ahead of a
+  // line, to where it stops, and no further than the 0.15 s kept after one.
+  [[0.3, 9.9], [0, 9.6], [0.2, 9.8]].forEach(([from, to], i) => {
+    const s = f.lines[i].source;
+    assert.ok(s.from >= Math.max(0, from - 0.12) && s.from <= from && s.to >= to - 0.05 && s.to <= to + 0.2, `line ${i + 1}: ${JSON.stringify(s)}`);
+  });
+  const k = check(f.voice, "check-near-silent-edges");
+  assert.equal(k.row("room").status, "fail", JSON.stringify(k.row("room")));
+  // What a clean made of it with its noise reduction left out, as ffmpeg
+  // 4.4's is for leaving such a room as it was: its room as the clean's
+  // After gives it.
+  const c = clean(f.voice, "clean-near-silent-edges", "--max-pause", "0", "--skip", "denoise");
+  const kc = check(c.voice, "check-clean-near-silent-edges");
+  assert.equal(kc.row("room").status, "fail", JSON.stringify(kc.row("room")));
+  assert.ok(Number.isFinite(c.room.after) && Math.abs(kc.audio.room - c.room.after) <= 6, `${kc.audio.room} against ${JSON.stringify(c.room)}`);
+  // With the noise reduction run, which takes that near silence under
+  // digital silence's -90 and the drone down within 30 dB of the voice on
+  // ffmpeg 8 (on 4.4 it is left out, as above): the room as it left it,
+  // never digital silence, which the near silence became.
+  const d = fit([at], "fit-near-silent-edges-default", "--cues", "0,11,22", "--length", "33");
+  const kd = check(d.voice, "check-near-silent-edges-default");
+  assert.ok(kd.audio.room > -60 && ["warn", "fail"].includes(kd.row("room").status), JSON.stringify(kd.row("room")));
+});

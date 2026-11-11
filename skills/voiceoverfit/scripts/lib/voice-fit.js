@@ -106,12 +106,24 @@ function splitOff(lengths, duration, { texts = null, near = true, bed = false } 
 // word times go with the script's words.
 const byTheWords = (hasText) => (hasText ? "word times with --words" : "the script with --script, and with it the word times with --words");
 
+// How far under a take's room a stretch at its start or end sits to be no
+// part of its sound, dB: the near silence a recorder or a codec leaves
+// before the room starts or after it stops, a little over digital silence.
+// A word is never that far under the room it was said over.
+const UNDER_ROOM = 20;
+
 // All of a take's sound (see analyse), from its first 10 ms of sound to its
 // last, past the digital silence at its ends and where a video's file has
-// none: { from, to } in seconds.
+// none, and past what sits UNDER_ROOM dB or more under the room there,
+// where the room was read in dBFS: a line laid from it would hold that near
+// silence, and check of the fit's track, or of what a clean made of it,
+// read it as the room, far under the one the take has. { from, to } in
+// seconds.
 function soundOf(a) {
   const p = a.scan.peak;
-  const none = (i) => !(p[i] > -90) || Boolean(a.absent && a.absent[i]);
+  const levels = a.map.levels;
+  const floor = a.roomKnown && Number.isFinite(a.noise) && a.noise > -100 ? a.noise - UNDER_ROOM : null;
+  const none = (i) => !(p[i] > -90) || Boolean(a.absent && a.absent[i]) || (floor !== null && levels[i] <= floor);
   let first = 0;
   while (first < p.length - 1 && none(first)) first++;
   let last = p.length - 1;
