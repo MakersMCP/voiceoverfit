@@ -2237,6 +2237,20 @@ test("a line just too long for a slot whose gap is under 0.1 s is fitted against
   assert.ok(placed[0].end <= 2.9 + 0.005, String(placed[0].end));
 });
 
+test("a line too long for its room ends early enough for the next line to start on its cue, lines keeping 0.15 s apart, also with --lead under 0.05 s (rule 15, the sixth fix round)", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  const audio = synth.voice(3.4, [[0.08, 1.4], [1.9, 3.25]], { seed: 641 });
+  const m = { from: 0.08, to: 3.25, pauses: [{ from: 1.4, to: 1.9 }], sp: { room: -70, voice: -20 } };
+  const next = synth.voice(1.2, [[0.08, 1.0]], { seed: 642 });
+  for (const [lead, gap] of [[0, 0], [0, 0.3], [0.04, 0], [0.2, 0.3]]) {
+    const placed = await place([{ n: 1, time: 0, audio, m }, { n: 2, time: 3, audio: next, m: { from: 0.08, to: 1.0, pauses: [], sp: { room: -70, voice: -20 } } }], { lead, gap, maxSpeed: 1.25, end: 6 });
+    assert.ok(placed[0].end <= 3 - Math.max(0.1, 0.15 - lead) + 0.005, `lead ${lead}, gap ${gap}: line 1 ends at ${placed[0].end}`);
+    assert.equal(placed[1].pushed, 0, `lead ${lead}, gap ${gap}: line 2 starts at ${placed[1].start}`);
+    assert.ok(Math.abs(placed[1].start - (3 + lead)) < 0.001, `lead ${lead}, gap ${gap}: line 2 starts at ${placed[1].start}`);
+  }
+});
+
 test("the note on a split with a script takes the long line past twice its share of the script's letters and another under half of its own, not at either bound's near side (rule 15, R4)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
   const texts = ["a".repeat(60), "b".repeat(20), "c".repeat(20)];

@@ -2,7 +2,8 @@
 
 // Each line on its cue, ending before the next one. A line starts `lead`
 // after its cue and ends `gap` before the next. One too long for that
-// starts on its cue and runs to 0.1 s before the next; if it is still too
+// starts on its cue and runs to 0.1 s before the next (more with a lead
+// under 0.05 s, so the next can start on its cue); if it is still too
 // long its pauses are tightened (unless `tighten` is off), then it is
 // played faster, up to `maxSpeed`, and if even that is not enough it runs
 // over and is flagged, and the lines after it move along.
@@ -216,7 +217,10 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
     const last = k + 1 === groups.length;
     const next = last ? end : groups[k + 1][0].time;
     const slotEnd = next === null ? Infinity : last ? next - 0.2 : next - gap;
-    const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - 0.1;
+    // The hard end leaves the next line room to start on its cue: lines
+    // keep SPACE apart, so with a lead under 0.05 s it is that much more
+    // than 0.1 s before the next cue.
+    const hardEnd = next === null ? Infinity : last ? next - 0.05 : next - Math.max(0.1, SPACE - lead);
     const spaces = SPACE * (group.length - 1);
     // Each line by the reading it was cut by (`m`, see voice-fit), so it is
     // laid where its words were found, never by a second reading of the
