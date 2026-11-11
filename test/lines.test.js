@@ -900,7 +900,7 @@ test("a take whose sentences each end in a sound a few dB over a room 22 dB unde
   assert.ok(right(s), s.lines.map((l) => JSON.stringify(l.source)).join(" "));
 });
 
-test("a clean of the voice.wav of a fit of text-to-speech line files, whose lines hold no pause to hear the room in, gives the room as the fit read it, digital silence before and after, as check of it does, and so does a clean of a text-to-speech take's fit (D6, the sixth fix round)", () => {
+test("a clean of the voice.wav of a fit of text-to-speech line files, whose lines hold no pause to hear the room in, gives the room as the fit read it, digital silence before and after, as check of it and check of what the clean made do, and so does a clean of a text-to-speech take's fit (D6, H29, the sixth fix round)", () => {
   const lines = lineFiles("tts-lines-cleaned", [61, 62, 63].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-lines-cleaned", "--cues", "0,3,6", "--length", "9");
   const c = clean(f.voice, "clean-tts-lines-cleaned", "--max-pause", "0");
@@ -909,9 +909,14 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   const md = fs.readFileSync(path.join(dir, "clean-tts-lines-cleaned", "VOICE.md"), "utf8");
   assert.match(md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
   assert.match(md, /No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the line files, as text to speech leaves it/);
+  // Check of what that clean made reads its room as that clean gave it.
+  const k = check(c.voice, "check-clean-tts-lines-cleaned");
+  assert.equal(k.row("room").status, "pass", k.row("room").found);
+  assert.equal(k.row("room").found, "digital silence, as the fit read it in the line files: no pause inside a line here is long enough to hear the room in");
   // A take of text to speech, its words in one line each with no pause.
   const take = write("tts-take-cleaned.wav", Float32Array.from([...synth.ttsLine(2.6, 0.25, 2.35, { seed: 64 }), ...synth.ttsLine(2.6, 0.25, 2.35, { seed: 65 })]));
   const g = fit([take], "fit-tts-take-cleaned", "--cues", "0,3", "--length", "6");
   const t = clean(g.voice, "clean-tts-take-cleaned", "--max-pause", "0");
   assert.equal(t.room.after, -120, JSON.stringify(t.room));
+  assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
