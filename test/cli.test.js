@@ -916,13 +916,14 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
     assert.ok(r.status === 0 || (args[0] === "check" && r.status === 1), `${args.join(" ")}: ${r.stderr}`);
     assert.doesNotMatch(r.stderr, /does not know this format|damaged/);
   }
-  // An ffprobe that knows none of what it is asked for.
+  // An ffprobe that answers its version, as a run checks before any work,
+  // and knows none of the rest of what it is asked for.
   const refusing = path.join(dir, "refusing-ffprobe");
-  fs.writeFileSync(refusing, "#!/bin/sh\necho \"Unrecognized option 'show_entries'.\" >&2\necho 'Error splitting the argument list: Option not found' >&2\nexit 1\n");
+  fs.writeFileSync(refusing, "#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'ffprobe version 4.4.2 (a stand-in)'; exit 0; fi\necho \"Unrecognized option 'show_entries'.\" >&2\necho 'Error splitting the argument list: Option not found' >&2\nexit 1\n");
   fs.chmodSync(refusing, 0o755);
   const r = run(["check", voice, "--out", path.join(dir, "refused-check")], { env: { ...process.env, FFPROBE_PATH: refusing } });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /refusing-ffprobe \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
+  assert.match(r.stderr, /refusing-ffprobe 4\.4\.2 \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
   assert.doesNotMatch(r.stderr, /damaged/);
   // musicfit 0.1.2 and older cannot run on such an ffmpeg: --music with one
   // is refused before any sound is read, in the run and the dry run.

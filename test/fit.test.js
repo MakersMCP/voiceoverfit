@@ -1109,7 +1109,8 @@ test("--music runs the musicfit installed with voiceoverfit, its dependency, bef
   }
   const onPath = spawnSync(process.execPath, [bare, voice, "--cues", "0,4,8", "--music", track, "--out", path.join(dir, "fit-on-path")], { cwd: dir, encoding: "utf8", timeout: 300000, env });
   assert.equal(onPath.status, 1, onPath.stderr);
-  assert.match(onPath.stderr, /musicfit failed: the one on PATH ran/);
+  // It is asked its version before any work, as the one run would be.
+  assert.match(onPath.stderr, /voiceoverfit needs musicfit for --music, and the musicfit on PATH, \S*installed-decoy\.js, did not run as musicfit: it printed "musicfit: the one on PATH ran" and exited with 3\./);
   // With none anywhere: refused before any sound is read, never fetched.
   fs.rmSync(path.join(bin, "musicfit"));
   for (const extra of [[], ["--dry-run"]]) {

@@ -6,7 +6,7 @@
 // Windows refuses one while a virus scanner or a sync client still holds a
 // file in it.
 
-Object.defineProperty(process, "platform", { value: "win32" });
+require("./win32");
 
 const fs = require("node:fs");
 const path = require("node:path");

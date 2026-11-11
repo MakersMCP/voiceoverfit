@@ -10,6 +10,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track } = require("./children");
 const { ArgumentError } = require("./errors");
+const programs = require("./programs");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -69,19 +70,98 @@ function markRead(comment) {
 // starts after the picture, or has a gap, so that a second into the sound is
 // a second into the picture. It is the second of two ffmpegs (see soundFrom).
 const TIMELINE = "aresample=async=1:first_pts=0";
-const HOW = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
+const INSTALL = "brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg";
+const HOW = `Install it (${INSTALL}) or set FFMPEG_PATH to it.`;
 
+// ffmpeg as a run looks for it and asks it its version (see programs.find).
+const FFMPEG = {
+  name: "ffmpeg",
+  variable: "FFMPEG_PATH",
+  args: ["-version"],
+  answers: (stdout) => /^ffmpeg version\b/m.test(stdout),
+  names: [programs.exe("ffmpeg")],
+  none: `voiceoverfit needs ffmpeg. ${HOW}`,
+  advice: {
+    variable: `Set FFMPEG_PATH to an ffmpeg that runs, or unset it and install one (${INSTALL}).`,
+    found: `Install ffmpeg (${INSTALL}) or set FFMPEG_PATH to an ffmpeg that runs.`,
+  },
+};
+
+// ffprobe: the one FFPROBE_PATH names, else the one next to the ffmpeg
+// FFMPEG_PATH names, where there is one, else ffprobe on PATH.
+const FFPROBE = {
+  name: "ffprobe",
+  variable: "FFPROBE_PATH",
+  args: ["-version"],
+  answers: (stdout) => /^ffprobe version\b/m.test(stdout),
+  names: [programs.exe("ffprobe")],
+  first: () => {
+    const named = process.env.FFMPEG_PATH;
+    if (!named || !/[\\/]/.test(named)) return [];
+    const ffmpeg = path.resolve(named);
+    return [{ file: path.join(path.dirname(ffmpeg), programs.exe("ffprobe")), name: "ffprobe", where: `next to ${ffmpeg}`, next: true }];
+  },
+  none: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
+  advice: {
+    variable: `Set FFPROBE_PATH to an ffprobe that runs, or unset it and install ffmpeg, which comes with ffprobe (${INSTALL}).`,
+    next: "Set FFPROBE_PATH to an ffprobe that runs.",
+    found: `Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to an ffprobe that runs.`,
+  },
+};
+
+// The ffmpeg and ffprobe a run uses, found and asked their versions before
+// any work (see ready), for the FFMPEG_PATH, FFPROBE_PATH, PATH and folder
+// they were found with.
+let found = null;
+const foundKey = () => {
+  let here = "";
+  try {
+    here = process.cwd();
+  } catch {
+    // A folder taken away since: only PATH's relative entries read from it.
+  }
+  return JSON.stringify([process.env.FFMPEG_PATH, process.env.FFPROBE_PATH, process.env.PATH, here]);
+};
+
+// ffmpeg and ffprobe, each found and asked its version before any work:
+// one that cannot be started or does not answer as itself stops the run
+// there, with its place and what the system or the program said (see
+// programs.find), ffmpeg's first. A failure is not kept, so a later call
+// looks again.
+async function ready(limit = programs.LIMIT) {
+  const key = foundKey();
+  if (found && found.key === key) return found;
+  const ffmpeg = await programs.find(FFMPEG, limit);
+  const ffprobe = await programs.find(FFPROBE, limit);
+  found = { key, ffmpeg: ffmpeg.file, ffprobe: ffprobe.file };
+  return found;
+}
+
+// The program a call runs: the one ready() found, else the one named or
+// looked up on PATH as the system would start it.
 function ffmpegPath() {
+  if (found && found.key === foundKey()) return found.ffmpeg;
   return process.env.FFMPEG_PATH || "ffmpeg";
 }
 
 function ffprobePath() {
+  if (found && found.key === foundKey()) return found.ffprobe;
   if (process.env.FFPROBE_PATH) return process.env.FFPROBE_PATH;
   if (process.env.FFMPEG_PATH) {
-    const next = path.join(path.dirname(process.env.FFMPEG_PATH), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+    const next = path.join(path.dirname(process.env.FFMPEG_PATH), programs.exe("ffprobe"));
     if (fs.existsSync(next)) return next;
   }
   return "ffprobe";
+}
+
+// Why a call could not start a program, as an error: the system short of
+// something to start it with, or one checked before any work that cannot
+// be started now, as when it was taken away since; a program never found,
+// as by a part of voiceoverfit used on its own, by `missing`.
+function startError(program, error, missing) {
+  if (error.code === "ENOENT" && !(found && [found.ffmpeg, found.ffprobe].includes(program))) return new Error(missing || `${program} was not found`);
+  if (/^spawn\b/.test(error.syscall || "") || error.code === "EMFILE" || error.code === "ENFILE" || error.code === "EAGAIN" || error.code === "ENOMEM") return programs.startFailure(program, error);
+  return error;
 }
 
 // What ffmpeg prints once it has given up, after the line that says why:
@@ -152,7 +232,13 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
     try {
       child = track(spawn(program, args, { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
     } catch (err) {
-      reject(err);
+      reject(startError(program, err, missing));
+      return;
+    }
+    // With no file descriptor left Node makes no pipes, and says why a
+    // moment later.
+    if (!child.stdout || !child.stderr) {
+      child.on("error", (error) => reject(startError(program, error, missing)));
       return;
     }
     const out = [];
@@ -176,10 +262,7 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
       // ffmpeg's summaries come last; the start of a long log is not needed.
       if (stderr.length > 400000) stderr = stderr.slice(-200000);
     });
-    child.on("error", (error) => {
-      if (error.code === "ENOENT") reject(new Error(missing || `${program} was not found`));
-      else reject(error);
-    });
+    child.on("error", (error) => reject(startError(program, error, missing)));
     child.on("close", (code) => {
       if (failed) return reject(failed);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr });
@@ -237,6 +320,13 @@ function ffmpeg(args, options = {}) {
 function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
   const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
+  // With no file descriptor left Node makes no pipes, and says why a moment
+  // later: the stream ends at once, and `done` fails with that.
+  if (!child.stdout || !child.stderr) {
+    const done = new Promise((resolve, reject) => child.on("error", (error) => reject(startError(program, error, `voiceoverfit needs ffmpeg. ${HOW}`))));
+    done.catch(() => {});
+    return { stdout: require("node:stream").Readable.from([]), done, stop() {} };
+  }
   if (input) {
     // ffmpeg may stop reading early, when it has what it was asked for or
     // when it fails; the broken pipe says nothing more.
@@ -254,7 +344,7 @@ function ffmpegStream(args, { input = null } = {}) {
   const done = new Promise((resolve, reject) => {
     child.on("error", (error) => {
       ended = true;
-      reject(error.code === "ENOENT" ? new Error(`voiceoverfit needs ffmpeg. ${HOW}`) : error);
+      reject(startError(program, error, `voiceoverfit needs ffmpeg. ${HOW}`));
     });
     child.on("close", (code) => {
       ended = true;
@@ -710,4 +800,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, toStereo, MARK, markTail, markRead, TIMELINE, HOW, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, toStereo, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };

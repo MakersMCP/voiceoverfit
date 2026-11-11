@@ -130,11 +130,12 @@ Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
 reads works, a video's sound included, but a file, not an address. Needs
 Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
-musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Exits with 1 when
-the run fails or a check fails, and with 2 when an argument is wrong: a
-file that is not there or that ffmpeg cannot read, an --out it cannot
-write to, or one that does not suit the run, like --length next to a
-video.`;
+musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
+run checks that ffmpeg and ffprobe start and answer as themselves.
+Exits with 1 when the run fails or a check fails, and with 2 when an
+argument is wrong: a file that is not there or that ffmpeg cannot read,
+an --out it cannot write to, or one that does not suit the run, like
+--length next to a video.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
@@ -589,6 +590,12 @@ async function main() {
   require("./lib/out").hook({ json: options.json });
   try {
     addresses(options);
+    // Before any work, the ffmpeg and ffprobe the run uses are found and
+    // asked their versions, and the musicfit --music runs is asked its
+    // own: one that cannot be started or does not answer as itself stops
+    // the run here, with what the system or the program said.
+    await require("./lib/ffmpeg").ready();
+    if (options.command === "fit" && options.music) await require("./lib/musicfit").musicfitReady(options.musicfit);
     if (options.dryRun) {
       const d = await dryRun(options);
       process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : terminal(dryRunText(d)) + "\n");

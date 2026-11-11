@@ -1,0 +1,314 @@
+"use strict";
+
+// The programs a run starts, ffmpeg and ffprobe, and the musicfit --music
+// runs, as a run finds them and asks them their versions before any work:
+// what it says of one that cannot be started or does not answer as itself,
+// which is only what is certain, and that one that answers, as a wrapper
+// does, goes ahead.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { spawnSync } = require("node:child_process");
+const { dir, run, take, CLI } = require("./helpers");
+const programs = require("../skills/voiceoverfit/scripts/lib/programs");
+
+const INSTALL = "brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg";
+// How each message ends: for a program a variable names, and for one found.
+const ADVICE = {
+  FFMPEG_PATH: `Set FFMPEG_PATH to an ffmpeg that runs, or unset it and install one (${INSTALL}).`,
+  FFPROBE_PATH: `Set FFPROBE_PATH to an ffprobe that runs, or unset it and install ffmpeg, which comes with ffprobe (${INSTALL}).`,
+  ffmpeg: `Install ffmpeg (${INSTALL}) or set FFMPEG_PATH to an ffmpeg that runs.`,
+  ffprobe: `Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to an ffprobe that runs.`,
+};
+const VARIABLE = { ffmpeg: "FFMPEG_PATH", ffprobe: "FFPROBE_PATH" };
+const ROLES = ["ffmpeg", "ffprobe"];
+const posix = process.platform !== "win32";
+const linux = process.platform === "linux";
+const { FFMPEG_PATH, FFPROBE_PATH, ...base } = process.env;
+// The real programs, as a shell finds them.
+const real = (name) => (posix ? spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim() : "");
+const hasFfmpeg = Boolean(real("ffmpeg") && real("ffprobe"));
+
+// A folder of the stand-ins of a case, with a file in it for each program,
+// from what `body` gives for its name.
+function cases(root) {
+  const at = (...names) => path.join(root, ...names);
+  const put = (name, body, mode = 0o755) => {
+    fs.mkdirSync(at(name), { recursive: true });
+    for (const role of ROLES) {
+      fs.writeFileSync(at(name, role), typeof body === "function" ? body(role) : body);
+      fs.chmodSync(at(name, role), mode);
+    }
+  };
+  return { at, put };
+}
+
+// What a run says of a file that ran when asked its version and did not
+// answer, as the test sees it run the same way: the first line it printed,
+// on its error output, else on its output, and how it ended.
+function printed(file, role, env = base) {
+  const r = spawnSync(file, ["-version"], { encoding: "utf8", env });
+  const first = (text) =>
+    String(text || "")
+      .split(/\r?\n/)
+      .find((line) => line.trim());
+  const line = first(r.stderr);
+  const how = r.signal ? `was stopped by ${r.signal}` : `exited with ${r.status}`;
+  const words = line && r.status === 0 && !first(r.stdout) ? `it printed ${programs.quoted(line)} on its error output, nothing on its output, and exited with 0` : line || first(r.stdout) ? `it printed ${programs.quoted(line || first(r.stdout))} and ${how}` : r.signal ? `it was stopped by ${r.signal}` : `it printed nothing and exited with ${r.status}`;
+  return `did not run as ${role}: ${words}`;
+}
+
+const lacking = (role, line) => `did not run as ${role}: the system could not start it, as an interpreter or a loader it needs is not there${line ? `; its first line is ${programs.quoted(line)}` : ""}`;
+
+// A run in a folder of its own, with an empty TMPDIR: it ends with code 1
+// and the message, as JSON on stdout too, and leaves no out folder and
+// nothing in TMPDIR. A message given as a pattern is one whose words the
+// program prints in an order of its own.
+function refuser(root, input) {
+  let n = 0;
+  return (env, args, message, { spawn = (a, options) => run(a, options) } = {}) => {
+    const folder = path.join(root, "runs", String(n++));
+    const tmp = path.join(folder, "tmp");
+    fs.mkdirSync(tmp, { recursive: true });
+    const r = spawn([...args, input, "--out", path.join(folder, "out"), "--json"], { env: { ...base, ...env, TMPDIR: tmp } });
+    const what = `${JSON.stringify(env)} ${args.join(" ")}`;
+    if (message instanceof RegExp) {
+      assert.match(r.stderr, new RegExp(`^voiceoverfit: ${message.source.replace(/^\^|\$$/g, "")}\n$`), what);
+      assert.match(JSON.parse(r.stdout).error, message, what);
+    } else {
+      assert.equal(r.stderr, `voiceoverfit: ${message}\n`, what);
+      assert.deepEqual(JSON.parse(r.stdout), { ok: false, error: message }, what);
+    }
+    assert.equal(r.status, 1, what);
+    assert.deepEqual(fs.readdirSync(folder), ["tmp"], what);
+    assert.deepEqual(fs.readdirSync(tmp), [], what);
+  };
+}
+
+const message = (role, place, words, advice) => `voiceoverfit needs ${role}, and ${place}, ${words}. ${advice}`;
+// The message for a program its variable points to.
+const pointed = (role, file, words) => message(role, `${VARIABLE[role]} points to ${file}`, words.startsWith("where ") ? words : `which ${words}`, ADVICE[VARIABLE[role]]);
+
+test("a line a program printed is quoted as it is, its control characters written out and a long one cut in its middle", () => {
+  assert.equal(programs.quoted("ffmpeg: not found"), '"ffmpeg: not found"');
+  assert.equal(programs.quoted("a\tb\rc\x1b[31m\u200bé日本"), '"a\\tb\\rc\\x1b[31m\\u200bé日本"');
+  assert.equal(programs.quoted(`${"a".repeat(150)}${"b".repeat(100)}`), `"${"a".repeat(120)}...${"b".repeat(80)}"`);
+  const said = (r) => programs.happened({ code: 0, signal: null, stdout: "", stderr: "", ...r });
+  assert.equal(said({}), "it printed nothing and exited with 0");
+  assert.equal(said({ code: 3, stderr: "\n  \nsomething went wrong\nmore\n", stdout: "an answer\n" }), 'it printed "something went wrong" and exited with 3');
+  assert.equal(said({ stderr: "ffmpeg version 9.9\n" }), 'it printed "ffmpeg version 9.9" on its error output, nothing on its output, and exited with 0');
+  assert.equal(said({ code: null, signal: "SIGKILL" }), "it was stopped by SIGKILL");
+});
+
+test("an ffmpeg or ffprobe that cannot be started or does not answer as itself when asked its version stops a run before any work, exit 1, no out folder and nothing in TMPDIR, with its variable or the PATH that gave it, its path, and what the system or the program said", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the files that cannot be run are Linux's") }, async (t) => {
+  const root = path.join(dir, "unstarted");
+  const { at, put } = cases(root);
+  const voice = take("unstarted.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const refused = refuser(root, voice);
+  const asRoot = process.getuid() === 0;
+  const found = { ffmpeg: real("ffmpeg"), ffprobe: real("ffprobe") };
+  const bytes = { ffmpeg: fs.readFileSync(fs.realpathSync(found.ffmpeg)), ffprobe: fs.readFileSync(fs.realpathSync(found.ffprobe)) };
+  const swap = (buffer, from, to) => {
+    const i = buffer.indexOf(from, 0, "latin1");
+    const copy = Buffer.from(buffer);
+    copy.write(to, i, "latin1");
+    return copy;
+  };
+  const elf = (b) => b.length > 64 && b.readUInt32BE(0) === 0x7f454c46;
+  // A library each program needs and the loader that starts it, each with a
+  // letter changed, so the system finds neither.
+  const library = (role) => (/libavdevice\.so\.\d+/.exec(bytes[role].toString("latin1")) || [""])[0];
+  const loader = (role) => (/\/lib[\w/.-]*\/ld-[\w.-]+\.so\.\d+/.exec(bytes[role].subarray(0, 4096).toString("latin1")) || [""])[0];
+  const gone = (name) => `${name.slice(0, -1)}${name.endsWith("9") ? "8" : "9"}`;
+  const linked = ROLES.every((role) => elf(bytes[role]) && library(role) && loader(role));
+  if (linked) {
+    put("libmiss", (role) => swap(bytes[role], library(role), library(role).replace("libavdevice", "libavdevicX")));
+    put("noloader", (role) => swap(bytes[role], loader(role), gone(loader(role))));
+  }
+  // The other processor, by the number ELF gives it.
+  const other = { x64: 183, arm64: 62 }[process.arch];
+  if (other)
+    put("arm", (role) => {
+      const copy = Buffer.from(bytes[role]);
+      copy.writeUInt16LE(other, 18);
+      return copy;
+    });
+  put("pe", Buffer.concat([Buffer.from("4d5a90000300000004000000ffff0000b800000000000000400000000000000000", "hex"), Buffer.alloc(4096)]));
+  put("macho", Buffer.concat([Buffer.from("cffaedfe07000001030000000200000000", "hex"), Buffer.alloc(4096)]));
+  put("empty", "");
+  put("text", "not a program\n");
+  put("missing-interpreter", "#!/nonexistent/sh\n");
+  put("unmarked", (role) => bytes[role], 0o644);
+  put("others", (role) => bytes[role], 0o055);
+  // A folder shared into a container, as Docker Desktop's are, can let a
+  // file's owner run it on the bits for other users: no such case is made
+  // there.
+  const ownerRuns = (() => {
+    try {
+      fs.accessSync(at("others", ROLES[0]), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  for (const role of ROLES) fs.mkdirSync(at("folder", role), { recursive: true });
+  for (const name of ["linkdir", "dangling", "loop"]) fs.mkdirSync(at(name), { recursive: true });
+  for (const role of ROLES) {
+    fs.symlinkSync(at("folder", role), at("linkdir", role));
+    fs.symlinkSync(at("nowhere", role), at("dangling", role));
+    fs.symlinkSync(at("loop", `${role}-b`), at("loop", role));
+    fs.symlinkSync(at("loop", role), at("loop", `${role}-b`));
+  }
+  put("locked", (role) => bytes[role]);
+  fs.writeFileSync(at("afile"), "x");
+  put("silent", "#!/bin/sh\nexit 0\n");
+  put("failing", "#!/bin/sh\necho 'something went wrong' >&2\nexit 3\n");
+  put("crashing", "#!/bin/sh\nkill -SEGV $$\n");
+  // Each program named by its variable, the other one the real one.
+  const named = (folder, what) => {
+    for (const role of ROLES) {
+      const file = at(folder, role);
+      const env = role === "ffmpeg" ? { FFMPEG_PATH: file, FFPROBE_PATH: found.ffprobe } : { FFMPEG_PATH: found.ffmpeg, FFPROBE_PATH: file };
+      const words = what(file, role);
+      if (!(words instanceof RegExp)) {
+        refused(env, ["check"], pointed(role, file, words));
+        continue;
+      }
+      const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      refused(env, ["check"], new RegExp(`^${escape(pointed(role, file, "\0")).replace("\0", words.source)}$`));
+    }
+  };
+  const list = [
+    ["nothing at the path", "nothing", () => "where there is none"],
+    ["a path through a file", "afile", () => `where there is none, as ${at("afile")} is a file, not a folder`],
+    ["a folder", "folder", () => "is a folder"],
+    ["a link to a folder", "linkdir", () => "is a folder"],
+    ["a link to nothing", "dangling", () => "is a link to a file that is not there"],
+    ["a loop of links", "loop", () => "goes through a loop of links"],
+    ["a file without the permission to run it", "unmarked", () => "is not executable"],
+    ["a file only other users may run", "others", () => "may not be run: permission denied", asRoot ? "root may run it" : ownerRuns && "this filesystem lets the file's owner run it"],
+    ["an empty file, which the shell runs and which prints nothing", "empty", (file, role) => `did not run as ${role}: it printed nothing and exited with 0`],
+    ["a text file with no #! line", "text", printed],
+    ["a script whose interpreter is not there", "missing-interpreter", (file, role) => lacking(role, "#!/nonexistent/sh")],
+    ["a program whose loader the machine lacks", "noloader", (file, role) => lacking(role, null), !linked && "the system's ffmpeg names no loader"],
+    ["a program that needs a shared library the machine lacks", "libmiss", printed, !linked && "the system's ffmpeg is not linked to libavdevice"],
+    // Node starts a file the system cannot run with /bin/sh, as execvp does,
+    // and the shell runs the parts of the file's first line side by side, so
+    // their messages come in either order and at times on one line, which a
+    // line over 200 characters shows with its middle cut out: only its start,
+    // the program's path, is the same every time.
+    ["a program for another processor", "arm", (file, role) => new RegExp(`did not run as ${role}: it printed "${file.slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*" and exited with \\d+`), !other && "needs an x86-64 or ARM64 machine"],
+    ["a Windows program", "pe", printed],
+    ["a macOS program", "macho", printed],
+    ["a program that says nothing when asked its version", "silent", (file, role) => `did not run as ${role}: it printed nothing and exited with 0`],
+    ["a program that fails when asked its version", "failing", (file, role) => `did not run as ${role}: it printed "something went wrong" and exited with 3`],
+    ["a program that crashes when asked its version", "crashing", (file, role) => `did not run as ${role}: it was stopped by SIGSEGV`],
+  ];
+  for (const [title, folder, what, skip] of list) await t.test(title, { skip }, () => named(folder, what));
+  await t.test("a name that is not on PATH", () => {
+    refused({ FFMPEG_PATH: "no-program-by-this-name" }, ["check"], `voiceoverfit needs ffmpeg, and FFMPEG_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFMPEG_PATH}`);
+    refused({ FFPROBE_PATH: "no-program-by-this-name" }, ["check"], `voiceoverfit needs ffprobe, and FFPROBE_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFPROBE_PATH}`);
+  });
+  await t.test("a file in a folder this user may not enter", { skip: asRoot && "root enters any folder" }, () => {
+    fs.chmodSync(at("locked"), 0o000);
+    try {
+      named("locked", () => "may not be run: permission denied");
+    } finally {
+      fs.chmodSync(at("locked"), 0o755);
+    }
+  });
+  // On PATH, with nothing named: the system passes over a folder, a file this
+  // user may not run and a link to nothing, and the first of them is named
+  // when no program comes after them; it stops at the first file that ran
+  // and did not answer.
+  const onPath = (where, name, words) => `voiceoverfit needs ${name}, and the ${name} on PATH, ${at(where, name)}, ${words}. ${ADVICE[name]}`;
+  await t.test("a PATH whose first match is a folder, with nothing after it, or a file that runs and does not answer", () => {
+    refused({ PATH: at("folder") }, ["check"], onPath("folder", "ffmpeg", "is a folder"));
+    refused({ PATH: `${at("dangling")}${path.delimiter}${at("unmarked")}` }, ["check"], onPath("dangling", "ffmpeg", "is a link to a file that is not there"));
+    refused({ PATH: `${at("pe")}${path.delimiter}${base.PATH}` }, ["check"], onPath("pe", "ffmpeg", printed(at("pe", "ffmpeg"), "ffmpeg")));
+    // ffmpeg found first on PATH, alone in its folder, and ffprobe after it.
+    fs.mkdirSync(at("lone"), { recursive: true });
+    fs.symlinkSync(fs.realpathSync(found.ffmpeg), at("lone", "ffmpeg"));
+    refused({ PATH: [at("lone"), at("failing"), base.PATH].join(path.delimiter) }, ["check"], onPath("failing", "ffprobe", 'did not run as ffprobe: it printed "something went wrong" and exited with 3'));
+  });
+  await t.test("the ffprobe next to the ffmpeg FFMPEG_PATH names", () => {
+    fs.mkdirSync(at("pair"), { recursive: true });
+    fs.copyFileSync(at("failing", "ffprobe"), at("pair", "ffprobe"));
+    fs.chmodSync(at("pair", "ffprobe"), 0o755);
+    fs.symlinkSync(fs.realpathSync(found.ffmpeg), at("pair", "ffmpeg"));
+    refused({ FFMPEG_PATH: at("pair", "ffmpeg") }, ["check"], `voiceoverfit needs ffprobe, and the ffprobe next to ${at("pair", "ffmpeg")}, ${at("pair", "ffprobe")}, did not run as ffprobe: it printed "something went wrong" and exited with 3. Set FFPROBE_PATH to an ffprobe that runs.`);
+  });
+  // A file system mounted noexec, in a mount namespace of its own, where the
+  // run is root of a user namespace.
+  const mount = at("noexec");
+  fs.mkdirSync(mount, { recursive: true });
+  const namespaced = spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs -o noexec,size=1m tmpfs "$1"', "sh", mount], { encoding: "utf8" }).status === 0;
+  await t.test("a file on a file system mounted noexec", { skip: !namespaced && "needs unshare to mount a file system of its own" }, () => {
+    const inside = (role, mode) => (args, options) => spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs -o noexec,size=128m tmpfs "$1" && cp "$2" "$1/$3" && chmod "$4" "$1/$3" && shift 4 && exec "$@"', "sh", mount, fs.realpathSync(found[role]), role, mode, process.execPath, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
+    for (const [mode, what] of [["755", "may not be run: permission denied"], ["644", "is not executable"]]) {
+      refused({ FFMPEG_PATH: path.join(mount, "ffmpeg"), FFPROBE_PATH: found.ffprobe }, ["check"], pointed("ffmpeg", path.join(mount, "ffmpeg"), what), { spawn: inside("ffmpeg", mode) });
+      refused({ FFMPEG_PATH: found.ffmpeg, FFPROBE_PATH: path.join(mount, "ffprobe") }, ["check"], pointed("ffprobe", path.join(mount, "ffprobe"), what), { spawn: inside("ffprobe", mode) });
+    }
+  });
+  // With no file descriptor left for the pipes of the first program it
+  // starts: a node that holds all it may but three.
+  await t.test("no file descriptor left to start a program with", () => {
+    const hold = at("hold-fds.js");
+    fs.writeFileSync(hold, 'const fs = require("node:fs");\nconst held = [];\ntry {\n  for (;;) held.push(fs.openSync(__filename, "r"));\n} catch {}\nfor (let i = 0; i < 3; i++) fs.closeSync(held.pop());\n');
+    const limited = (args, options) => spawnSync("sh", ["-c", 'ulimit -n 256 && exec "$@"', "sh", process.execPath, "-r", hold, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
+    refused({}, ["check"], "voiceoverfit could not start ffmpeg: too many open files. Raise the limit on open files (ulimit -n) and run it again.", { spawn: limited });
+  });
+});
+
+test("an ffmpeg that gives no answer in time when asked its version is stopped once the time is up, and the run stops saying only that, with no advice to install one", { skip: !posix && "the stand-ins are shell scripts" }, async () => {
+  const ffmpeg = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  const file = path.join(dir, "late", "ffmpeg");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+  const saved = process.env.FFMPEG_PATH;
+  try {
+    process.env.FFMPEG_PATH = file;
+    const started = Date.now();
+    await assert.rejects(ffmpeg.ready(500), { message: `voiceoverfit could not check ffmpeg, ${file}: it gave no answer in 0.5 s when asked its version, as on a machine short of memory. Run voiceoverfit again.` });
+    assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
+  } finally {
+    if (saved === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = saved;
+  }
+});
+
+test("a wrapper in ffmpeg's place that answers as ffmpeg goes ahead: with no #! line, and when its shell first says something of a line it goes past; a program a run checked that the system cannot start during the work says what the system said", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the wrappers are Linux shell scripts") }, () => {
+  const root = path.join(dir, "wrappers");
+  fs.mkdirSync(root, { recursive: true });
+  const voice = take("wrapped.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const wrap = (shape, role, target) => {
+    const file = path.join(root, shape, role);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${shape === "unmarked" ? "" : "#!/bin/sh\n"}${shape === "warns" ? "no-such-command-of-a-wrapper\n" : ""}exec ${JSON.stringify(target)} "$@"\n`, { mode: 0o755 });
+    return file;
+  };
+  for (const shape of ["unmarked", "warns"]) {
+    const env = { ...base, FFMPEG_PATH: wrap(shape, "ffmpeg", real("ffmpeg")), FFPROBE_PATH: wrap(shape, "ffprobe", real("ffprobe")) };
+    const r = run(["check", voice, "--out", path.join(root, `${shape}-check`)], { env });
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    assert.ok(fs.existsSync(path.join(root, `${shape}-check`, "check.json")), r.stderr);
+  }
+  const failure = (code) => programs.startFailure("/opt/ffmpeg/ffprobe", Object.assign(new Error(`spawn /opt/ffmpeg/ffprobe ${code}`), { code, errno: -require("node:os").constants.errno[code], syscall: "spawn /opt/ffmpeg/ffprobe" })).message;
+  assert.equal(failure("EMFILE"), "voiceoverfit could not start ffprobe: too many open files. Raise the limit on open files (ulimit -n) and run it again.");
+  assert.equal(failure("EACCES"), "voiceoverfit could not start ffprobe, /opt/ffmpeg/ffprobe, again: permission denied. Check that it is still there and may be run, and run voiceoverfit again.");
+});
+
+test("the musicfit --music runs is asked its version before any work, and one that does not answer with one stops the run with where it was found and what it printed (the sixth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are scripts") }, () => {
+  const root = path.join(dir, "musicfit-unstarted");
+  fs.mkdirSync(root, { recursive: true });
+  const voice = take("musicfit-unstarted.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const track = path.join(root, "track.wav");
+  fs.copyFileSync(voice, track);
+  const script = path.join(root, "musicfit.js");
+  fs.writeFileSync(script, 'process.stderr.write("Error: Cannot find module \'./lib/audio\'\\n");\nprocess.exit(1);\n');
+  const refused = refuser(root, voice);
+  refused({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+  refused({ VOICEOVERFIT_MUSICFIT: script }, ["--cues", "0,2", "--music", track, "--dry-run"], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+});

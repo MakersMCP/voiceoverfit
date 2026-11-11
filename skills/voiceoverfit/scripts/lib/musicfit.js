@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
+const programs = require("./programs");
 const { ArgumentError } = require("./errors");
 
 const WINDOWS = process.platform === "win32";
@@ -269,4 +270,22 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
   return { dir, cues, command: describe(cmd) };
 }
 
-module.exports = { runMusicfit, musicfitRuns, commands, describe, scriptBehind };
+// The musicfit --music runs, asked its version with this node before any
+// work, as ffmpeg is (see programs): one that does not answer with a
+// version, exiting with 0, stops the run with where it was found and the
+// first line it printed and how it ended, or what the system said. One
+// that gives no answer in time may be musicfit on a machine short of
+// memory as well as a script that is not, so nothing more is said of it.
+async function musicfitReady(given = "", limit = programs.LIMIT) {
+  const [cmd] = commands(given);
+  const script = cmd[1];
+  const from = given ? "--musicfit" : String(process.env.VOICEOVERFIT_MUSICFIT || "").trim() ? "VOICEOVERFIT_MUSICFIT" : null;
+  const where = from ? `${from} points to ${script}, which` : `the musicfit ${script === installed() ? "installed with voiceoverfit" : "on PATH"}, ${script},`;
+  const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit });
+  if (r.err) throw programs.startFailure(cmd[0], r.err, "node");
+  if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
+  if (r.code === 0 && !r.signal && /^\s*v?\d+\.\d+\.\d+/m.test(r.stdout)) return;
+  throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), { unusable: true });
+}
+
+module.exports = { runMusicfit, musicfitRuns, musicfitReady, commands, describe, scriptBehind };

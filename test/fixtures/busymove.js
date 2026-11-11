@@ -6,7 +6,7 @@
 // refuses one while a virus scanner reads a file that was just written,
 // then goes through.
 
-Object.defineProperty(process, "platform", { value: "win32" });
+require("./win32");
 
 const fs = require("node:fs");
 const path = require("node:path");
