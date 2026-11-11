@@ -1158,7 +1158,7 @@ test("a file of three channels with no layout has them averaged into two whereve
   assert.ok(Math.abs(kc.audio.clipping.first[0] - 1.2) < 0.01, JSON.stringify(kc.audio.clipping));
 });
 
-test("a file of more than two channels has its clipping and true peak read on each channel as recorded and the channel named: the near microphone of three clipped while the others hold the voice with a room of their own is found clipped, in check and in clean's note and VOICE.md, and a 3.0 file whose channels hold one voice near full scale, no channel clipped, is not, its downmix staying under full scale (A30, A34, the sixth fix round)", () => {
+test("a file of more than two channels has its clipping and true peak read on each channel as recorded and the channel named: the near microphone of three clipped while the others hold the voice with a room of their own is found clipped, in check and in clean's note and VOICE.md, whose true peak before is check's, and a 3.0 file whose channels hold one voice near full scale, no channel clipped, is not, its downmix staying under full scale (A30, A34, the sixth fix round)", () => {
   const synth = require("./synth");
   const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
   const voice = synth.voice(12, spans, { seed: 371, peak: 0.95 });
@@ -1183,6 +1183,9 @@ test("a file of more than two channels has its clipping and true peak read on ea
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, /Note {4}Clipped in \d+ places, in channel 1 of 3; that cannot be undone here\./);
   assert.match(fs.readFileSync(path.join(dir, "clean-poly-near-clipped", "VOICE.md"), "utf8"), /The recording is clipped in \d+ places \(first at [^)]*, in channel 1 of 3\)/);
+  // The take's peaks before the clean are check's, read on each channel.
+  const kb = read(path.join(dir, "clean-poly-near-clipped", "clean.json")).loudness.before;
+  assert.ok(Math.abs(kb.truePeak - k.audio.truePeak) <= 0.1, `${kb.truePeak} ${k.audio.truePeak}`);
   // One voice on three channels of a 3.0 layout at -2, -5 and -8 dBFS, none
   // clipped: ffmpeg's own downmix adds the centre into both sides and passes
   // full scale.
@@ -1200,6 +1203,8 @@ test("a file of more than two channels has its clipping and true peak read on ea
   const pc = run(["clean", layout, "--out", path.join(dir, "clean-poly-30")]);
   assert.equal(pc.status, 0, pc.stderr);
   assert.doesNotMatch(pc.stdout, /Clipped in/);
+  const pb = read(path.join(dir, "clean-poly-30", "clean.json")).loudness.before;
+  assert.ok(Math.abs(pb.truePeak - p.audio.truePeak) <= 0.1, `${pb.truePeak} ${p.audio.truePeak}`);
 });
 
 test("check of a fit's voice.wav whose room between the words sits 3 dB or more over what the fit's noise reduction left in the take's pauses gives the clean of the track, at the fit's loudness, before a quieter room (rule 16, the fifth fix round)", () => {
