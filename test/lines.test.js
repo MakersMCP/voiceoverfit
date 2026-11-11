@@ -782,3 +782,47 @@ test("over a steady sound 20 dB under the voice that the noise reduction takes d
   assert.ok(!f.before.edgesNear);
 });
 
+// A narration over plucked music with two rests, as room.test.js's music
+// take, the music `scale` times as loud, with `lead` seconds of the music
+// alone before the first word and after the last.
+function overMusic(name, { lead = 0, scale = 1 } = {}) {
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]].map(([a, b]) => [a + lead, b + lead]);
+  const x = synth.voice(30 + 2 * lead, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const rests = [[11.3, 11.7], [23.4, 23.8]].map(([a, b]) => [a + lead, b + lead]);
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (rests.some(([a, b]) => t >= a && t < b)) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += scale * 0.009 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  return { file: write(`${name}.wav`, x), spans };
+}
+
+test("a line file over music, two seconds of the music alone before its first word and after its last, is laid from that word to the last, its notes read as they come and none taken for a word as over a steady sound (rule 15, the fifth fix round)", () => {
+  const m = overMusic("music-line-lead", { lead: 2, scale: 2 });
+  const plain = write("music-line-plain.wav", synth.voice(10, [[0.3, 9.6]], { seed: 691 }));
+  const at = lineFiles("music-lead-lines", [plain, m.file].map((f) => decode(f)));
+  const f = fit([at], "fit-music-lead-lines", "--cues", "0,12", "--length", "50");
+  const s = f.lines[1].source;
+  assert.ok(s.from > 1.5 && s.to < 33, JSON.stringify(s));
+});
+
+test("line files whose soft ends went down with a steady sound within 30 dB of the voice that the noise reduction took down keep them, held to what it left as a take's lines are (rule 15, H16, the fifth fix round)", (ctx) => {
+  // Three files of a sentence each, its last 40 % said 12 dB softer, 6 dB
+  // over a drone 18 dB under the voice.
+  const files = [];
+  for (let k = 0; k < 3; k++) {
+    const x = synth.voice(5.6, [[0.4, 5.0]], { seed: 701 + k });
+    for (let i = Math.round((0.4 + 0.6 * 4.6) * 48000); i < Math.round(5.0 * 48000); i++) x[i] *= 10 ** (-12 / 20);
+    const d = synth.drone(5.6, { level: -36 });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    files.push(x);
+  }
+  const at = lineFiles("taken-soft-lines", files);
+  const f = fit([at], "fit-taken-soft-lines", "--cues", "0,7,14", "--length", "21");
+  if (!/^Took the room noise down by/.test(f.clean.steps.find((x) => /noise/.test(x)) || "")) ctx.diagnostic(`the noise reduction: ${f.clean.steps.join(" | ")}`);
+  // Each line to its last word, at 5 s, and the decay after it.
+  f.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `line ${i + 1}: ${JSON.stringify(l.source)}`));
+});

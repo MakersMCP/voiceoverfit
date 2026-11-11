@@ -1107,6 +1107,10 @@ test("a file of three channels with a plain header, no layout to say which is wh
   const c = run(["clean", three, "--out", path.join(dir, "clean-three-plain")]);
   assert.equal(c.status, 0, c.stderr);
   assert.ok(read(path.join(dir, "clean-three-plain", "clean.json")).notes.includes("The file has 3 channels and no layout that says which is which, so all of them were read as one."));
+  // What clean made holds the voice of the third channel, as its chain read it.
+  run(["check", path.join(dir, "clean-three-plain", "voice.wav"), "--out", path.join(dir, "check-clean-three-plain")]);
+  const after = read(path.join(dir, "check-clean-three-plain", "check.json"));
+  assert.match(after.checks.find((x) => x.key === "speech").found, /^\d+ % of the track is speech/);
 });
 
 
@@ -1180,3 +1184,22 @@ test("check of a fit's voice.wav whose room between the words sits 3 dB or more 
   assert.doesNotMatch(same, /learns it in the lines' own pauses/);
 });
 
+test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the clean with the notches alone at its own loudness only where that loudness is one clean takes, -40 to -5 LUFS (rule 16, H22)", () => {
+  const synth = require("./synth");
+  const x = synth.voice(12, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], { seed: 681, peak: 0.004 });
+  synth.addHum(x, { base: 50, level: 0.0004, lines: [1, 2, 3] });
+  const at = path.join(dir, "faint-copy");
+  fs.mkdirSync(at, { recursive: true });
+  const copy = path.join(at, "vo.wav");
+  synth.wav(copy, [x]);
+  const marked = path.join(at, "vo-marked.wav");
+  const { spawnSync } = require("node:child_process");
+  const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", copy, "-metadata", "comment=voiceoverfit fit: the voice alone, on the timeline of its cues; lines at 0.50-2.60, 3.30-5.80, 6.60-8.10, 9.20-11.40", "-c", "copy", marked], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  run(["check", marked, "--out", path.join(dir, "check-faint-copy")]);
+  const k = read(path.join(dir, "check-faint-copy", "check.json"));
+  assert.ok(k.audio.integrated < -40, String(k.audio.integrated));
+  const md = fs.readFileSync(path.join(dir, "check-faint-copy", "CHECK.md"), "utf8");
+  assert.match(md, /`voiceoverfit clean \S*vo-marked\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out/);
+  assert.doesNotMatch(md, /--skip highpass,denoise,deess,compress --lufs/);
+});

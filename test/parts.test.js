@@ -2237,6 +2237,35 @@ test("a line just too long for a slot whose gap is under 0.1 s is fitted against
   assert.ok(placed[0].end <= 2.9 + 0.005, String(placed[0].end));
 });
 
+test("the note on a split with a script takes the long line past twice its share of the script's letters and another under half of its own, not at either bound's near side (rule 15, R4)", () => {
+  const { splitOff } = require(path.join(lib, "voice-fit"));
+  const texts = ["a".repeat(60), "b".repeat(20), "c".repeat(20)];
+  // Line 2 at 2.1 times its share, line 1 at 0.42 of its own: the note.
+  assert.match(splitOff([5, 8.4, 6.6], 15, { texts }), /^Line 2 took 56 % of the take, and line 1 holds only 5 s of it, far from their shares of the script/);
+  // Line 2 at 1.9 times its share: none.
+  assert.equal(splitOff([5, 7.6, 7.4], 15, { texts }), null);
+  // Line 1 at 0.52 of its share: none.
+  assert.equal(splitOff([6.2, 8.4, 5.4], 15, { texts }), null);
+});
+
+test("on a quiet room a line reaches into its word times only as far as a sound 50 ms long or more lies there, a click of 25 ms adding nothing (rule 15, H19)", () => {
+  const { reachTimed, measure } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  const x = synth.voice(4, [[1.0, 3.0]], { seed: 641 });
+  synth.addNoise(x, { level: 0.00005, seed: 642 });
+  // A click of 25 ms at 0.402 s, over three or four 10 ms frames with its
+  // ringing, and a soft word of 80 ms at 0.7 s.
+  const soft = synth.voice(4, [[0.7, 0.78]], { seed: 643, peak: 0.02 });
+  for (let i = Math.round(0.402 * 48000); i < Math.round(0.427 * 48000); i++) soft[i] = 0.01 * Math.sin((2 * Math.PI * 900 * i) / 48000);
+  const m = measure(x);
+  assert.ok(m && Math.abs(m.from - 1.0) < 0.05, JSON.stringify(m && { from: m.from, to: m.to }));
+  const clickOnly = x.map((v, i) => v + (i < 0.5 * 48000 ? soft[i] : 0));
+  assert.ok(Math.abs(reachTimed(m, clickOnly, 0.35, 3.0).from - m.from) < 0.005, "a 25 ms click is no word");
+  const both = x.map((v, i) => v + soft[i]);
+  const r = reachTimed(m, both, 0.35, 3.0);
+  assert.ok(r.from > 0.65 && r.from < 0.75, String(r.from));
+});
+
 test("a file of more than two channels with no layout is averaged into two, its share of each channel under 1 so their sum never passes full scale (A30, the fifth fix round)", () => {
   const { toStereo } = require(path.join(lib, "ffmpeg"));
   assert.equal(toStereo({ channels: 3 }), "pan=stereo|c0=0.333333*c0+0.333333*c1+0.333333*c2|c1=0.333333*c0+0.333333*c1+0.333333*c2");

@@ -822,6 +822,28 @@ test("where the voice rises under 12 dB over the steady sound under it once clea
   assert.ok(Math.abs(shorter.pauses.longestAfter - n.pauses.longestBefore / 1.1) < 0.02, JSON.stringify(shorter.pauses));
 });
 
+test("clean's longest pause after is each pause as the cuts left it at the tempo the take was brought to, with the fillers cut out of it, as check of what it made reads it (A29, the fifth fix round)", () => {
+  const spans = [[0.5, 3.0], [4.4, 7.0], [8.0, 11.0]];
+  const x = synth.voice(11.6, spans, { seed: 651 });
+  synth.addNoise(x, { level: 0.0004, seed: 652 });
+  // An um in the middle of the second pause.
+  const um = synth.voice(11.6, [[3.6, 3.85]], { seed: 653, peak: 0.3 });
+  for (let i = 0; i < x.length; i++) x[i] += um[i];
+  const file = write("um-pause.wav", x);
+  const words = path.join(dir, "um-pause.json");
+  fs.writeFileSync(words, JSON.stringify({ language: "en", words: [{ word: "one", start: 0.5, end: 3.0 }, { word: "um", start: 3.6, end: 3.85 }, { word: "two", start: 4.4, end: 7.0 }, { word: "three", start: 8.0, end: 11.0 }] }));
+  const c = clean(file, "clean-um-pause", "--max-pause", "0", "--words", words);
+  assert.ok(c.fillers.cut.length === 1, JSON.stringify(c.fillers));
+  // The pause of 1.4 s round the um, the um cut out: over the second the
+  // longest pause before is, never the 0.6 s on either side of the um alone.
+  assert.ok(c.pauses.longestBefore < 1.05 && c.pauses.longestAfter > c.pauses.longestBefore + 0.03 && c.pauses.longestAfter < 1.3, JSON.stringify(c.pauses));
+  // Fitted to 8 s, every pause down to a quarter of a second and the tempo
+  // 10 % up: the longest pause after is that quarter at that tempo.
+  const t = clean(file, "clean-um-tempo", "--length", "8");
+  assert.equal(t.fit.tempo, 1.1);
+  assert.ok(Math.abs(t.pauses.longestAfter - t.fit.pauses / 1.1) < 0.02, JSON.stringify({ pauses: t.pauses, fit: t.fit }));
+});
+
 test("over white noise, on ffmpeg 4.4 the runs of the noise reduction over its own output take the whole take's room down about as far as was asked, never more than 6 dB past it, and a reader's soft words keep their level (rule 6, the white noise of the fifth fix round)", () => {
   // Three sentences, the last 40 % of each said 12 dB softer, over white
   // noise 20 dB under the voice.
@@ -846,6 +868,28 @@ test("over white noise, on ffmpeg 4.4 the runs of the noise reduction over its o
     const after = level(y, s + 0.1, e - 0.1) - level(y, a + 0.1, s - 0.1);
     assert.ok(after > before - 6, `sentence ${i + 1}: soft part ${before.toFixed(1)} dB under the loud before, ${after.toFixed(1)} after, in ${c.denoise.passes} runs`);
   });
+});
+
+test("over music with two rests, check's and clean's pauses are read as they come, never held to the music's quiet moments as to a steady sound, whose notes would read as words (rule 15, E1, the fifth fix round)", () => {
+  // room.test.js's plucked music under the narration, with its rests.
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
+  const x = synth.voice(30, spans, { seed: 71 });
+  const notes = [523, 587, 659, 784, 659, 587, 523, 440];
+  const rests = [[11.3, 11.7], [23.4, 23.8]];
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (rests.some(([a, b]) => t >= a && t < b)) continue;
+    const u = (t % 0.25) / 0.25;
+    x[i] += 0.009 * (Math.floor(t / 2) % 2 ? 2 : 1) * Math.min(1, u * 20) * (1 - 0.6 * u) * Math.sin(2 * Math.PI * notes[Math.floor(t / 0.25) % notes.length] * t);
+  }
+  synth.addNoise(x, { level: 0.0002, seed: 72 });
+  const file = write("music-pauses-plain.wav", x);
+  const k = check(file, "check-music-pauses-plain");
+  assert.match(k.row("room").found, /^not measured: the quiet moments between the words are not at one level/);
+  assert.ok(k.audio.longestPause.seconds >= 0.6, JSON.stringify(k.audio.longestPause));
+  const c = clean(file, "clean-music-pauses-plain");
+  assert.ok(c.room.bed !== undefined, JSON.stringify(c.room));
+  assert.ok(c.pauses.longestBefore >= 0.6, JSON.stringify(c.pauses));
 });
 
 test("over a steady sound that stays, a clean that cuts only the silence before the first word and after the last says a soft word can go with it, and --max-pause 0 keeps that silence; with --length the way out leaves --length off, as it tightens the pauses itself (rule 13, the fifth fix round)", () => {
