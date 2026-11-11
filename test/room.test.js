@@ -706,13 +706,24 @@ test("clean over a steady sound it leaves cuts no word that falls a few dB over 
   assert.ok(n.notes.some((x) => /^The voice rises (only \d+ dB|less than 10 dB) over the steady sound under it once cleaned, too little to tell its soft words from that sound, so no pause was cut/.test(x)), n.notes.join("\n"));
 });
 
-test("clean over a steady sound within 30 dB of the voice that its noise reduction takes down cuts no word as a pause where the reader's soft words went down with it, at a sentence's start or its end (rule 15, A29)", () => {
+test("clean over a steady sound within 30 dB of the voice that its noise reduction takes down cuts no word as a pause where the reader's soft words went down with it, at a sentence's start or its end (rule 15, A29)", async () => {
+  // ffmpeg 8's noise reduction takes this drone down; 4.4's leaves it as it
+  // was and is left out for it (rule 6).
+  const older = (await require("../skills/voiceoverfit/scripts/lib/clean").floorOffset()) !== 0;
   for (const head of [false, true]) {
     // The first or last 40 % of each sentence said 12 dB softer, 6 dB over a
     // drone 18 dB under the voice.
     const t = fallingOverDrone(`drone-taken-${head ? "head" : "tail"}`, { drone: -36, soft: 12, head });
     const c = clean(t.file, `clean-drone-taken-${head}`);
     assert.ok(c.denoise, "the noise reduction ran");
+    if (older) assert.equal(c.denoise.left, true, JSON.stringify(c.denoise));
+    else {
+      assert.ok(!c.denoise.left && c.denoise.roomDown >= 10, JSON.stringify(c.denoise));
+      assert.ok(c.steps.some((x) => /^Took the room noise down by \d+ dB/.test(x)), c.steps.join("\n"));
+      // Taken down past 30 dB under the voice, the drone stays no more, and
+      // nothing is said of words near it (the sixth fix round).
+      assert.ok(!c.notes.some((n) => /^Words within about 4 dB/.test(n)), c.notes.join("\n"));
+    }
     for (const cut of c.cuts) for (const [a, b] of t.spans) assert.ok(cut.to <= a + 0.02 || cut.from >= b - 0.02, `${head ? "head" : "tail"}: ${JSON.stringify(cut)} over ${a} to ${b}`);
     // The pauses are cut all the same, and none longer than a second is left,
     // as check of what clean made reads them too, by its clean.json.
@@ -781,7 +792,7 @@ test("a take over music with two rests and a hum left in, its notes plucked and 
   fit.lines.forEach((l, i) => assert.ok(l.source.from > spans[i][0] - 1 && l.source.to < spans[i][1] + 1, `line ${i + 1}: ${JSON.stringify(l.source)} for ${spans[i]}`));
 });
 
-test("clean over a steady sound within 30 dB of the voice that stays under the words says so: the room is loud and stays, with --skip denoise as with the noise reduction left out for leaving it as it was, and its cuts can take a word within about 4 dB of it, which --max-pause 0 keeps (rule 13, the fifth fix round)", () => {
+test("clean over a steady sound within 30 dB of the voice that stays under the words says so: the room is loud and stays, with --skip denoise as with the noise reduction left out for leaving it as it was, and its cuts can take a word within about 4 dB of it, which --max-pause 0 keeps (rule 13, the fifth fix round)", async () => {
   const t = fallingOverDrone("drone-stays");
   const c = clean(t.file, "clean-drone-stays", "--skip", "denoise");
   assert.ok(c.cuts.some((cut) => cut.kind === "pause"), JSON.stringify(c.cuts));
@@ -794,13 +805,16 @@ test("clean over a steady sound within 30 dB of the voice that stays under the w
   // room is loud no more once cleaned; on 4.4 it leaves it as it was and is
   // left out, the step and clean.json saying so.
   const d = clean(t.file, "clean-drone-stays-denoise");
+  const older = (await require("../skills/voiceoverfit/scripts/lib/clean").floorOffset()) !== 0;
+  assert.equal(Boolean(d.denoise.left), older, JSON.stringify(d.denoise));
   if (d.denoise.left) {
     assert.ok(d.steps.some((s) => /^Left out the noise reduction learned from the quiet stretch at \d+\.\d\d s, which left the room tone no quieter\.$/.test(s)), d.steps.join("\n"));
     assert.ok(d.notes.some((n) => /, and the noise reduction left it as it was, so it was left out\.$/.test(n)), d.notes.join("\n"));
     assert.ok(d.notes.some((n) => /^Words within about 4 dB/.test(n)), d.notes.join("\n"));
     assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-drone-stays-denoise", "VOICE.md"), "utf8"), /noise is learned in one stretch/);
   } else {
-    assert.ok(d.denoise.roomDown >= 1, JSON.stringify(d.denoise));
+    assert.ok(d.denoise.roomDown >= 10, JSON.stringify(d.denoise));
+    assert.ok(d.steps.some((s) => /^Took the room noise down by \d+ dB/.test(s)), d.steps.join("\n"));
     assert.ok(!d.steps.some((s) => /^Left out/.test(s)), d.steps.join("\n"));
   }
 });

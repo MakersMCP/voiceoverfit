@@ -2252,6 +2252,28 @@ test("runs of ffmpeg 4.4's noise reduction that take the room of the whole take 
   assert.ok(st.denoise.nr + 6 < 40, String(st.denoise.nr));
   assert.deepEqual(seen, [3, 2, 1]);
   assert.equal(st.denoise.passes, 1);
+  // So too over a room 30 dB or more under the voice, no loud room, as a
+  // quieter white noise is (the sixth fix round).
+  const { nearRoom } = require(path.join(lib, "scan"));
+  const soft = synth.addNoise(new Float32Array(voice.length), { level: 0.002, seed: 623 });
+  const y = voice.map((v, i) => v + soft[i]);
+  const q = await readFor("passes-white-quiet.wav", y);
+  assert.ok(!nearRoom(q.a), `${q.a.speech.voice} against ${q.a.noise}`);
+  const qs = settings(q.a);
+  assert.ok(qs.denoise, JSON.stringify(qs.done));
+  qs.denoise.bands = new Array(15).fill(0);
+  qs.denoise.passes = 3;
+  const quiet = [];
+  await cleanRun(q.a, qs, {
+    runChain: async (_, s) => {
+      quiet.push(s.denoise.passes);
+      const g = 10 ** ((-20 * s.denoise.passes) / 20);
+      const z = voice.map((v, i) => v + soft[i] * g);
+      return { raw: new Raw({ data: z }), levels: q.levels(z) };
+    },
+  });
+  assert.deepEqual(quiet, [3, 2, 1]);
+  assert.equal(qs.denoise.passes, 1);
 });
 
 test("a line just too long for a slot whose gap is under 0.1 s is fitted against the nearer of its two ends, tightened rather than left to run over (rule 15, R-gap)", async () => {

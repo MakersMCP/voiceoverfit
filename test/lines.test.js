@@ -770,9 +770,13 @@ test("a take over a steady sound 14 dB under the voice that stays under the word
   assert.ok(one.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, so the line can lose them at its start or end\. Listen at its edges in wave\.png, and give the word times with --words to keep every word\.$/.test(n)), one.notes.join("\n"));
 });
 
-test("over a steady sound 20 dB under the voice that the noise reduction takes down past 30 dB under it, nothing is said of words within 4 dB of a sound that stays, and the note on the room is the music caveat's; where it leaves the sound as it was, the note comes (rule 15)", (ctx) => {
+test("over a steady sound 20 dB under the voice that the noise reduction takes down past 30 dB under it, nothing is said of words within 4 dB of a sound that stays, and the note on the room is the music caveat's; where it leaves the sound as it was, the note comes (rule 15)", async (ctx) => {
   const t = fallingTake("near-taken", { soft: 10, drone: -38, head: true });
   const f = fit([t.file], "fit-near-taken", "--cues", "0,8,16", "--length", "24", "--script", t.script);
+  // ffmpeg 8's noise reduction takes the drone down; 4.4's leaves it.
+  const older = (await require("../skills/voiceoverfit/scripts/lib/clean").floorOffset()) !== 0;
+  assert.equal(tookDown(f), !older, JSON.stringify(f.before));
+  assert.equal(f.clean.steps.some((x) => /^Left out the noise reduction/.test(x)), older, f.clean.steps.join("\n"));
   if (!tookDown(f)) {
     ctx.diagnostic(`the noise reduction left the drone at ${f.before.roomAfter} dBFS, as ffmpeg 4.4's does: it is left out, and the note comes`);
     assert.ok(f.notes.some((n) => /^Words within about 4 dB/.test(n)), f.notes.join("\n"));

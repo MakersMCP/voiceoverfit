@@ -1286,4 +1286,13 @@ test("--musicfit takes an installed musicfit's package folder, running the scrip
   const none = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", home, "--dry-run"], { cwd: home });
   assert.equal(none.status, 2, none.stderr);
   assert.match(none.stderr, /--musicfit \S+ is a folder that holds no musicfit package; give the path of its skills\/musicfit\/scripts\/musicfit\.js/);
+  // A package of another name whose package.json gives its one script as
+  // a string, which is no musicfit's (the sixth fix round).
+  const other = path.join(home, "node_modules", "other");
+  fs.mkdirSync(path.join(other, "bin"), { recursive: true });
+  fs.copyFileSync(FAKE_MUSICFIT, path.join(other, "bin", "other.js"));
+  fs.writeFileSync(path.join(other, "package.json"), JSON.stringify({ name: "other", version: "1.0.0", bin: "bin/other.js" }));
+  const named = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", other, "--dry-run"], { cwd: home });
+  assert.equal(named.status, 2, named.stderr);
+  assert.match(named.stderr, /--musicfit \S+ is a folder that holds no musicfit package/);
 });
