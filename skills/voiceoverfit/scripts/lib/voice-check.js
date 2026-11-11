@@ -12,7 +12,7 @@ const { probe, loudness, decodeAll, MARK, markRead, toStereo } = require("./ffmp
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
-const { analyse, STEPS } = require("./clean");
+const { analyse, floorOffset, STEPS } = require("./clean");
 const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, times } = require("./report");
@@ -226,7 +226,7 @@ function madeBy(file, info = null) {
     const target = f.loudness && typeof f.loudness.target === "number" && f.loudness.target >= -40 && f.loudness.target <= -5 ? f.loudness.target : null;
     // A noise reduction left out for leaving a loud room as it was ran too.
     const left = steps.some((x) => /^Left out the noise reduction/.test(x));
-    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(target !== null ? { lufs: target } : {}) };
+    return { by: "fit", skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -373,7 +373,10 @@ async function checkVoice(input, options = {}) {
   const add = (key, label, status, expected, found, extra = {}) => checks.push({ key, name: label, status, expected, found, ...extra });
 
   if (mix) add("speech", "voice", "info", "", `a fit's mix: the voice over ${timeline.bed}`);
-  else if (a.silent) add("speech", "voice", "fail", "a voice", "none: the track is silent, or nothing in it rises above its own background");
+  // For a track a run made with its noise reduction, whether this ffmpeg's
+  // takes out less of a steady sound in one run than a newer one's (see
+  // clean's floorOffset), which its fix then says.
+  else if (a.silent) add("speech", "voice", "fail", "a voice", "none: the track is silent, or nothing in it rises above its own background", made && made.denoised === true && (await floorOffset()) !== 0 ? { olderDenoiser: true } : {});
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
@@ -428,7 +431,10 @@ async function checkVoice(input, options = {}) {
     else {
       const under = a.underWords ? a.underWords.level : byFit && Number.isFinite(byFit.underWords) ? byFit.underWords : null;
       const underBy = !a.underWords && under !== null;
-      add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}) });
+      // Read in a fit's lines, the room the fit's cleaning left in the take's
+      // pauses beside it, from its cues.json, for the fix.
+      const fitAfter = byFit && takeRoom === null && a.roomWhere === "lines" && Number.isFinite(byFit.room) && byFit.room > -100 ? byFit.room : null;
+      add("room", "room tone", digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail", `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -691,7 +697,13 @@ function checkMarkdown(r) {
       // Its noise reduction ran and left the room as it was, as ffmpeg 4.4's
       // can under a loud, steady sound, and was left out for that.
       else if (made.left || (made.roomDown !== null && made.roomDown < 1)) fixes.push(`${roomTone}, and ${made.by === "clean" ? "the noise reduction of `voiceoverfit clean`" : "the fit's noise reduction"} left it as loud as it was${made.left ? ", so the run left it out" : ""}: a quieter room does more, or a speech model made for it.`);
-      else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, or a speech model made for it.`);
+      // Read between a fit's words 3 dB or more over what its noise reduction
+      // left in the take's pauses, learned in one stretch of the take: a
+      // clean of the track learns the room in its lines' own pauses.
+      else if (made.by === "fit" && made.roomDown >= 1 && Number.isFinite(by.room.fitAfter) && r.audio.room - by.room.fitAfter >= 3) {
+        const fitLevel = level || (Number.isFinite(made.lufs) && made.lufs !== -16 ? ` --lufs ${made.lufs}` : "");
+        fixes.push(`${roomTone} after the fit took it down by ${Math.round(made.roomDown)} dB, and between the words it sits ${Math.round(r.audio.room - by.room.fitAfter)} dB over the ${dbfs(by.room.fitAfter)} the fit left in the take's pauses, where it learned the room: \`voiceoverfit clean ${given} --max-pause 0${fitLevel}\` learns it in the lines' own pauses and takes it down there, keeping the timing. What that leaves needs a quieter room, or a speech model made for it.`);
+      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, or a speech model made for it.`);
     }
     // A sound under the words the room does not hold: whatever the room's
     // status, it may be music, which a noise reduction would take down.
@@ -748,7 +760,14 @@ function checkMarkdown(r) {
     const sounding = Number.isFinite(r.audio.integrated) && r.audio.integrated > -70;
     if (run && sounding) {
       const again = run === "the fit" ? "run the fit again" : "clean the take again";
-      const how = made && made.skipped.includes("denoise") ? `${run} left one in on request (\`--skip denoise\`): ${again} without that, unless that sound is music to keep` : !made ? "the fit cleaned nothing (`--no-clean`): run the fit again without that flag" : `${run === "the fit" ? "the fit's" : "its"} noise reduction left one in: a quieter room leaves less of it, and so does a newer ffmpeg, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's`;
+      const its = run === "the fit" ? "the fit's" : "its";
+      // What the run did with that sound, as what made it says: left out on
+      // request, nothing cleaned, a noise reduction that ran (and on an
+      // ffmpeg whose noise reduction takes out less in one run, a newer one
+      // takes more), none that ran, or, known by a mark alone, not known.
+      const newer = by.speech && by.speech.olderDenoiser ? ", and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's" : "";
+      const why = made && made.bed !== undefined && made.bed !== null ? "that run found music or another sound under the voice, which a noise reduction would take down: fit the voice alone where you have it" : made && made.uneven ? "the take's pauses are too uneven to learn the room from, as under a strong low rumble: a quieter room gives words that stand out" : "the take has no pause long enough to learn the room from: a take with a quieter room, or one that starts with a second of the room's own sound, gives words that stand out";
+      const how = made && made.skipped.includes("denoise") ? `${run} left one in on request (\`--skip denoise\`): ${again} without that, unless that sound is music to keep` : !made ? "the fit cleaned nothing (`--no-clean`): run the fit again without that flag" : made.denoised === true ? `${its} noise reduction left one in${made.left ? ", as loud as it was, and was left out for it" : ""}: a quieter room leaves less of it${newer}` : made.denoised === false ? `no noise reduction ran, since ${why}` : `${run} cleaned it and left one in: a quieter room leaves less of it`;
       fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), but nothing in it rises 10 dB over its own background. Words can sit that near a loud steady sound under them, and ${how}. The VOICE.md of the run that made it gives that sound's level.`);
     } else fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
   }

@@ -1013,8 +1013,12 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   assert.ok(fs.existsSync(path.join(fit, "music", "check-mix", "CHECK.md")), "the check stays where it was written");
 });
 
-test("a fit's or a clean's track whose words rise less than 10 dB over a loud steady sound it left in reads as no voice, and check and clean say why, never that the file may be muted (D3, M8)", () => {
+test("a fit's or a clean's track whose words rise less than 10 dB over a loud steady sound it left in reads as no voice, and check and clean say why, by what that run did, never that the file may be muted (D3, M8, H21)", async () => {
   const synth = require("./synth");
+  const { floorOffset } = require("../skills/voiceoverfit/scripts/lib/clean");
+  // This ffmpeg's noise reduction takes out less in one run than a newer
+  // one's, as 4.4's does: the fix says a newer one takes more of the sound.
+  const older = (await floorOffset()) !== 0;
   const x = synth.voice(10, [[0.4, 9.6]], { seed: 371, peak: 0.2 });
   synth.addPink(x, { level: 0.05, seed: 372 });
   const at = path.join(dir, "near-sound-fit");
@@ -1022,18 +1026,47 @@ test("a fit's or a clean's track whose words rise less than 10 dB over a loud st
   const voice = path.join(at, "voice.wav");
   synth.wav(voice, [x]);
   const lines = [{ start: 0.4, end: 9.6 }];
-  for (const [skipped, said] of [[["denoise"], /and the fit left one in on request \(`--skip denoise`\): run the fit again without that, unless that sound is music to keep\./], [[], /and the fit's noise reduction left one in: a quieter room leaves less of it, and so does a newer ffmpeg/]]) {
-    fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines, before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped } }));
-    const r = run(["check", voice, "--out", path.join(dir, `check-near-sound-${skipped.length}`)]);
+  const noise = "Took the room noise down by 4 dB, learned from the quiet stretch at 0.10 s.";
+  const cases = [
+    ["skipped", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: ["denoise"] } }, /and the fit left one in on request \(`--skip denoise`\): run the fit again without that, unless that sound is music to keep\./],
+    ["ran", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz.", noise], skipped: [] } }, older ? /and the fit's noise reduction left one in: a quieter room leaves less of it, and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's\./ : /and the fit's noise reduction left one in: a quieter room leaves less of it\. The VOICE\.md/],
+    ["left", { before: { room: -30, roomAfter: -29.6 }, clean: { steps: ["Cut the rumble under 80 Hz.", "Left out the noise reduction, which left the room tone no quieter."], skipped: [] } }, /and the fit's noise reduction left one in, as loud as it was, and was left out for it: a quieter room leaves less of it/],
+    ["none", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }, /and no noise reduction ran, since the take has no pause long enough to learn the room from: a take with a quieter room, or one that starts with a second of the room's own sound, gives words that stand out\./],
+    ["music", { before: { bed: 9 }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }, /and no noise reduction ran, since that run found music or another sound under the voice, which a noise reduction would take down: fit the voice alone where you have it\./],
+    ["nc", { before: {}, clean: null }, /and the fit cleaned nothing \(`--no-clean`\): run the fit again without that flag\./],
+  ];
+  for (const [tag, fit, said] of cases) {
+    fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines, ...fit }));
+    const r = run(["check", voice, "--out", path.join(dir, `check-near-sound-${tag}`)]);
     assert.equal(r.status, 1, r.stderr);
-    const md = fs.readFileSync(path.join(dir, `check-near-sound-${skipped.length}`, "CHECK.md"), "utf8");
+    const md = fs.readFileSync(path.join(dir, `check-near-sound-${tag}`, "CHECK.md"), "utf8");
     assert.match(md, /- No voice stands out: voice\.wav is not silent \(-\d+(\.\d)? LUFS\), but nothing in it rises 10 dB over its own background\. Words can sit that near a loud steady sound under them/);
-    assert.match(md, said);
+    assert.match(md, said, tag);
     assert.doesNotMatch(md, /muted/);
+    if (!older) assert.doesNotMatch(md, /newer|ffmpeg 6/, tag);
   }
+  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines, before: {}, clean: { steps: ["Cut the rumble under 80 Hz.", noise], skipped: [] } }));
   const c = run(["clean", voice, "--max-pause", "0", "--out", path.join(dir, "clean-near-sound")]);
   assert.equal(c.status, 1);
   assert.match(c.stderr, /voice\.wav holds no voice that stands out: nothing in it rises 10 dB over its own background, as words can sit over a loud steady sound that the fit left in/);
+  // What clean made, by the clean.json next to it: that clean is named, and
+  // a track of it that is all but silent is silent, not a voice near a sound.
+  const made = path.join(dir, "near-sound-clean");
+  fs.mkdirSync(made, { recursive: true });
+  synth.wav(path.join(made, "voice.wav"), [x]);
+  fs.writeFileSync(path.join(made, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 24, passes: 1, roomDown: 4 }, skipped: [], room: { after: -40 }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  run(["check", path.join(made, "voice.wav"), "--out", path.join(dir, "check-near-sound-clean")]);
+  assert.match(fs.readFileSync(path.join(dir, "check-near-sound-clean", "CHECK.md"), "utf8"), /and its noise reduction left one in: a quieter room leaves less of it/);
+  const kc = run(["clean", path.join(made, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "clean-near-sound-clean")]);
+  assert.equal(kc.status, 1);
+  assert.match(kc.stderr, /holds no voice that stands out: .* that voiceoverfit clean left in/);
+  const faint = path.join(dir, "near-sound-faint");
+  fs.mkdirSync(faint, { recursive: true });
+  synth.wav(path.join(faint, "voice.wav"), [x.map((v) => v * 10 ** (-60 / 20))]);
+  fs.copyFileSync(path.join(made, "clean.json"), path.join(faint, "clean.json"));
+  const kf = run(["clean", path.join(faint, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "clean-near-sound-faint")]);
+  assert.equal(kf.status, 1);
+  assert.match(kf.stderr, /voice\.wav holds no voice: it is silent, or nothing in it rises above its own background/);
   // The same sound with nothing to say who made it: the plain advice.
   const bare = path.join(dir, "near-sound-bare.wav");
   synth.wav(bare, [x]);
@@ -1074,5 +1107,31 @@ test("a file of three channels with a plain header, no layout to say which is wh
   const c = run(["clean", three, "--out", path.join(dir, "clean-three-plain")]);
   assert.equal(c.status, 0, c.stderr);
   assert.ok(read(path.join(dir, "clean-three-plain", "clean.json")).notes.includes("The file has 3 channels and no layout that says which is which, so all of them were read as one."));
+});
+
+test("check of a fit's voice.wav whose room between the words sits 3 dB or more over what the fit's noise reduction left in the take's pauses gives the clean of the track, at the fit's loudness, before a quieter room (rule 16, the fifth fix round)", () => {
+  const synth = require("./synth");
+  // Four lines, each with a pause of its own of 0.6 s, where the room is read.
+  const spans = [[0.5, 2.6], [3.6, 5.8], [6.8, 9.0], [10.0, 11.4]];
+  const x = synth.voice(12, spans.flatMap(([a, b]) => [[a, (a + b) / 2 - 0.3], [(a + b) / 2 + 0.3, b]]), { seed: 671 });
+  synth.addNoise(x, { level: 0.004, seed: 672 });
+  const at = path.join(dir, "fit-room-over");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = path.join(at, "voice.wav");
+  synth.wav(voice, [x]);
+  run(["check", voice, "--out", path.join(dir, "check-fit-room-over-0")]);
+  const room = read(path.join(dir, "check-fit-room-over-0", "check.json")).audio.room;
+  const lines = spans.map(([a, b]) => ({ start: a, end: b }));
+  const cues = (roomAfter) => JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: lines.map((l, i) => ({ n: i + 1, ...l })), loudness: { target: -14 }, before: { room: roomAfter + 17, roomAfter }, clean: { steps: ["Took the room noise down by 17 dB."], skipped: [] } });
+  fs.writeFileSync(path.join(at, "cues.json"), cues(room - 5));
+  run(["check", voice, "--out", path.join(dir, "check-fit-room-over")]);
+  const md = fs.readFileSync(path.join(dir, "check-fit-room-over", "CHECK.md"), "utf8");
+  assert.match(md, /after the fit took it down by 17 dB, and between the words it sits 5 dB over the -\d+ dBFS the fit left in the take's pauses, where it learned the room: `voiceoverfit clean \S*voice\.wav --max-pause 0 --lufs -14` learns it in the lines' own pauses and takes it down there, keeping the timing\./);
+  // Where the room between the words is what the fit left: no such clean.
+  fs.writeFileSync(path.join(at, "cues.json"), cues(room - 1));
+  run(["check", voice, "--out", path.join(dir, "check-fit-room-same")]);
+  const same = fs.readFileSync(path.join(dir, "check-fit-room-same", "CHECK.md"), "utf8");
+  assert.match(same, /after the fit took it down by 17 dB: what is left needs a quieter room, or a speech model made for it\./);
+  assert.doesNotMatch(same, /learns it in the lines' own pauses/);
 });
 
