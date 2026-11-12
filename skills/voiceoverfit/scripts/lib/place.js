@@ -177,12 +177,10 @@ function endSooner(audio, m, need) {
 }
 
 // `m` is the line as it was cut (see voice-fit), or as measured (see
-// measure). A line too long for `available` seconds that runs on after its
-// last word that stands out gives that stretch up first (see endSooner),
-// before any pause is cut or the line is played faster. Then it has its
-// pauses cut,
-// and its edges and what is left of its pauses move with the cuts (see
-// through). Played faster, a line read on a quiet room (see quiet) is
+// measure), once it has given up what it can of the stretch after its last
+// word that stands out (see place). A line too long for `available` seconds
+// has its pauses cut, and its edges and what is left of its pauses move
+// with the cuts (see through). Played faster, a line read on a quiet room (see quiet) is
 // measured again, against the room it had, since atempo's length is near
 // but not exact; over a louder room, one a noise reduction took down (see
 // speech's `wasNear`), laid whole, or with its edges kept where its word
@@ -195,17 +193,9 @@ async function fitLine(line, available, m = measure(line.audio)) {
   const room = first.sp.room;
   let length = m.to - m.from;
   // The cuts made in the line's own time, which with the speed tell where
-  // a moment of it lands once it is fitted, and what went of the stretch
-  // after its last word that stands out.
-  const result = { tightened: 0, speed: 1, cuts: [], endCut: 0 };
+  // a moment of it lands once it is fitted.
+  const result = { tightened: 0, speed: 1, cuts: [] };
   if (length <= available) return { ...result, audio, m, length };
-  if (m.soft > 0.005) {
-    const e = endSooner(audio, m, length - available);
-    ({ audio, m } = e);
-    result.endCut = e.cut;
-    length = m.to - m.from;
-    if (length <= available + 0.005) return { ...result, audio, m, length };
-  }
   // Pauses inside the line, down to 0.15 s each.
   const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
   if (t.removed > 0.005) {
@@ -314,7 +304,7 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
       // Its share of the moment had it started on its cue, as it would
       // without a line before running over into it.
       const fromCue = relaxed && group.length > 1 ? Math.max(0.05, ((hardEnd - cue - spaces) * lengths[j]) / total) : null;
-      let fitted = { tightened: 0, speed: 1, cuts: [], endCut: 0, audio: audios[j], m: measured[j], length: lengths[j] };
+      let fitted = { tightened: 0, speed: 1, cuts: [], audio: audios[j], m: measured[j], length: lengths[j] };
       if (relaxed) fitted = await fitLine({ ...line, audio: audios[j], maxSpeed, tighten: tightenPauses }, share, measured[j]);
       const start = at;
       const finish = start + fitted.length;
@@ -348,9 +338,9 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
         tightened: fitted.tightened,
         cuts: fitted.cuts,
         // What went of the stretch after its last word that stands out (see
-        // fitLine), and where on the timeline that word ends, which its
+        // endSooner), and where on the timeline that word ends, which its
         // captions end at.
-        endCut: endCuts[j] + fitted.endCut,
+        endCut: endCuts[j],
         wordsEnd: finish - (fitted.m.soft || 0),
         speed: fitted.speed,
         fit: status,

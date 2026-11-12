@@ -1349,6 +1349,24 @@ test("a take over a pink room 20 dB under the voice that the noise reduction tak
   assert.ok(c.notes.some((n) => /Words said softer than that room, as a reader can let a sentence's end fall, went down with it too: listen at the ends of its sentences in wave\.png\.$/.test(n)), c.notes.join("\n"));
 });
 
+test("line files over a steady sound that stays, too long for their cues, give up the stretch after their last word that stands out first, and cues.json, VOICE.md and the summary say how much of each went, its source ending that much sooner (rule 15, the eighth fix round)", () => {
+  const lead = (k) => {
+    const x = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 801 + k });
+    synth.addPink(x, { level: 0.006, seed: 811 + k });
+    return x;
+  };
+  const f = fit([lineFiles("endcut-lines", [0, 1, 2].map(lead))], "fit-endcut-lines", "--cues", "0,7.5,15", "--length", "22", "--skip", "denoise");
+  const cut = f.lines.filter((l) => l.endCut > 0.3);
+  assert.ok(cut.length >= 1, JSON.stringify(f.lines.map((l) => [l.n, l.endCut, l.source])));
+  for (const l of cut) {
+    // From its file's last sound, 9.5 s, that much sooner, with the 0.15 s
+    // kept after a line.
+    assert.ok(Math.abs(l.source.to - (9.5 - l.endCut + 0.15)) < 0.05, JSON.stringify(l));
+    assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*its end ${l.endCut.toFixed(2)} s sooner, past its last word that stands out`));
+    assert.match(f.stdout, new RegExp(`its end ${l.endCut.toFixed(2)} s sooner, past its last word that stands out`));
+  }
+});
+
 test("where a note says the split by pauses can go by the wrong pauses, the last line cut at the end of the timeline is told to give the script before shortening it (rule 15, the tests of the seventh fix round's changes)", () => {
   // Over a drone 16 dB under the voice that --skip denoise keeps, split with
   // no script: the note on words within about 4 dB of that sound says the

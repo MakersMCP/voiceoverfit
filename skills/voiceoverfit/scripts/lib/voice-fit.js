@@ -1024,7 +1024,7 @@ async function fitVoice(inputs, options) {
       // reader lets a line fall to. The file was cut around its line, so the
       // line runs on after its last word that stands out to the file's last
       // sound (`soft`), its pauses as read inside it, and gives that stretch
-      // up first where it is too long for its time (see place's fitLine). It
+      // up first where it is too long for its time (see place's endSooner). It
       // starts at its first word that stands out: the room recorded before
       // it would put the words that much after their cue.
       const stays = wasNear && !music && !m.whole && (() => {
@@ -1071,7 +1071,7 @@ async function fitVoice(inputs, options) {
       lines[i].m = within({ ...m, sp: { ...m.sp, room: m.sp.room + gain, ...(Number.isFinite(m.sp.voice) ? { voice: m.sp.voice + gain } : {}) } }, trimmed.head);
       // Where the line ends in its file (`end`), for where its source ends
       // once some of the stretch after its last word that stands out has
-      // gone (see place's fitLine).
+      // gone (see place's endSooner).
       lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(Math.min(m.to + TAIL, t.audio.length / RATE)), at, end: m.to, limit: t.audio.length / RATE };
       // How far the noise reduction took this file's room down, read as one
       // take's is (see clean's roomAfter), both at the loudness it was brought
@@ -1385,6 +1385,10 @@ async function fitVoice(inputs, options) {
         ...(l.share !== null && !lost.includes(l) ? { share: { start: r3(l.share.start), end: r3(l.share.end) } } : {}),
         fit: lost.includes(l) ? "lost" : l.fit,
         ...(!lost.includes(l) && l.end > seconds + 0.0005 ? { cut: r3(l.end - seconds) } : {}),
+        // What a line file over a sound that stays gave up of the stretch
+        // after its last word that stands out, to fit its time (see place's
+        // endSooner).
+        ...(l.endCut > 0.005 ? { endCut: r3(l.endCut) } : {}),
         tightened: r3(l.tightened),
         speed: Math.round(l.speed * 1000) / 1000,
         over: r3(l.over),

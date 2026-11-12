@@ -19,6 +19,7 @@ const STATUS = {
 
 function what(l) {
   const parts = [];
+  if (l.endCut > 0.005) parts.push(`its end ${sec(l.endCut)} sooner, past its last word that stands out`);
   if (l.tightened > 0.005) parts.push(`pauses ${sec(l.tightened)} shorter`);
   if (l.speed > 1.0005) parts.push(`${((l.speed - 1) * 100).toFixed(1)} % faster`);
   if (l.fit === "over" || (l.fit === "lost" && l.over > 0.005)) parts.push(`runs ${sec(l.over)} over`);
