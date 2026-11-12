@@ -36,6 +36,29 @@ function stepNames(st) {
 }
 
 // Peaks (dBFS) and levels (dB) every 10 ms of a sound, read in chunks.
+// How far the cleaned reading of a take's first word or last can reach
+// past where the take reads them as recorded, seconds (see asRecordedEnds).
+const EDGE = 0.15;
+
+// A clean's reading of the cleaned take (`sp`, see speech), its frames
+// before the take's first word and after its last as it reads as recorded
+// (see voice-fit's heldAsRecorded) no words, beyond EDGE seconds, where
+// ffmpeg 4.4's runs over their own output leave the room swinging (see
+// voice-fit's swingsOf); as it is elsewhere.
+function asRecordedEnds(sp, a, levels, st) {
+  const { swingsOf, heldAsRecorded } = require("./voice-fit");
+  if (!sp.spans.length || !swingsOf(a, levels, st)) return sp;
+  const ends = heldAsRecorded(null, a, 0, a.duration, levels);
+  if (!ends || !Number.isFinite(ends.from)) return sp;
+  const on = Uint8Array.from(sp.on);
+  const from = Math.max(0, Math.round((ends.from - EDGE) / STEP));
+  const to = Math.min(on.length, Math.round((ends.to + EDGE) / STEP));
+  on.fill(0, 0, from);
+  on.fill(0, to);
+  const out = spansOf(on);
+  return out.spans.length ? { ...sp, ...out } : sp;
+}
+
 async function measureRaw(raw) {
   const peaks = [];
   const levels = [];
@@ -216,6 +239,9 @@ async function cleanVoice(input, options) {
     const by = fitOf(file, info) ? "the fit" : (madeBy(file, info) || {}).by === "clean" ? "voiceoverfit clean" : null;
     const sounding = a.scan.samplePeak.some((p) => p > -60);
     if (by && sounding) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over its own background, as words can sit over a loud steady sound that ${by} left in, and a clean of it cannot tell them from that sound. voiceoverfit check of ${name} says what to do`);
+    // One whose sound rises over the steady sound under it in places (see
+    // analyse's `faint`): a voice that does not stand out, no muted file.
+    if (a.faint) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, and a clean of it cannot tell them from that sound. A quieter room, or a speech model made for it, gives words that stand out`);
     throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
   }
   const st = settings(a, { skip });
@@ -241,7 +267,21 @@ async function cleanVoice(input, options) {
     // would be cut as a pause. So it is where the noise reduction took such
     // a sound down, and soft words with it (see nearRoom).
     const inLines = a.lines ? fitRoom(cleaned.levels, a.fit.lines, { absent, given: a.fit.room }) : null;
-    const sp = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a) });
+    // A noise reduction widens a room's swing, and ffmpeg 4.4's runs over
+    // their own output leave it swinging 10 to 17 dB, which a reading held at
+    // 4 dB took for words in the pauses and the room at either end: the
+    // reading sets that swing apart from the words and rises over it (see
+    // speech), and clean.json keeps how far, for check of what clean made.
+    const heard = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a), cleaned: Boolean(st.denoise) });
+    // Where those runs leave a room 20 to 30 dB under the voice in bursts a
+    // third of a second apart (see voice-fit's swingsOf), one burst after
+    // another reads as a word next to the next, from the first word back to
+    // the take's start and on from its last to its end, and the room there
+    // was never cut: the take starts and ends where it reads as recorded,
+    // its end run on through the soft words the runs left standing over
+    // what they took the room down to (see voice-fit's heldAsRecorded),
+    // within EDGE seconds of which the cleaned reading keeps its own.
+    const sp = a.bed || a.underWords || a.lines ? heard : asRecordedEnds(heard, a, cleaned.levels, st);
     // A voice that rises under 12 dB over the sound under it once cleaned, as
     // over a loud steady sound the noise reduction left: its soft words
     // cannot be told from that sound, so no pause is cut.
@@ -497,7 +537,7 @@ async function cleanVoice(input, options) {
       // A fit's track whose lines hold no steady pause has the room the fit
       // read where that is digital silence, as text to speech leaves it,
       // which no gain brings to a level, as check gives it.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

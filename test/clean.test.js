@@ -525,7 +525,7 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(dir, "clean-over-music-15", "clean.json"));
   assert.ok(c.denoise, "read as a room, it is taken down");
-  assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice\. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room\. Run it again with --skip denoise to keep that sound\.$/.test(n)), c.notes.join(" "));
+  assert.ok(c.notes.some((n) => /^The room is loud, \d+ dB under the voice\. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room\. Run it again with --skip denoise to keep that sound\. Words said softer than that room, as a reader can let a sentence's end fall, went down with it too: listen at the ends of its sentences in wave\.png\.$/.test(n)), c.notes.join(" "));
   // Cleaned again with --skip denoise, as the note says, its loud room is
   // kept, and check's fix for it says it may be that music again.
   const kept = run(["clean", file, "--skip", "denoise", "--out", path.join(dir, "clean-over-music-15-kept")]);
@@ -736,7 +736,7 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.after) * 10) / 10);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`Took the room noise down by ${said} dB, learned from the quiet stretch at`));
   // More than one run is said, and why.
-  if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run\)/);
+  if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down\)/);
   else assert.doesNotMatch(step, /running/);
   // A fit of a take that needs it goes through the guard too.
   const fit = run([file, "--cues", "0,3,6,9", "--out", path.join(home, "fit-guarded")], { env: { ...process.env, FFMPEG_PATH: guard } });

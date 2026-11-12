@@ -984,3 +984,32 @@ test("check of what clean made, whose clean.json says it read the room between t
   run(["check", voice, "--out", path.join(dir, "check-made-by-one-run")]);
   assert.match(read(path.join(dir, "check-made-by-one-run", "check.json")).checks.find((c) => c.key === "room").found, /^not measured: the quiet moments between the words are not at one level/);
 });
+
+test("over a pink room 23 dB under the voice, two sentences 2.5 s apart with 1.5 s of that room before and after them, clean cuts the pause to a second and the room at either end on any ffmpeg, also where ffmpeg 4.4's runs of its noise reduction leave that room swinging, and writes how far it swung, so that check of what it made reads its pauses as clean cut them, a pause of 2.2 s and more kept with --max-pause 3 too (rule 15, the eighth fix round)", () => {
+  const x = synth.voice(13.5, [[1.5, 3.3], [3.65, 5.5], [8.0, 9.8], [10.15, 12.0]], { seed: 1301 });
+  synth.addPink(x, { level: 0.006, seed: 1302 });
+  const file = write("gap25.wav", x);
+  const c = clean(file, "clean-gap25");
+  // 9.95 s on ffmpeg 8, 10.31 on 4.4.2, where each sentence's last 0.2 s,
+  // fading, stands over what the runs left of the room.
+  assert.ok(c.length.after <= 10.4, JSON.stringify(c.length));
+  assert.deepEqual(c.cuts.map((k) => k.kind), ["head", "pause", "tail"], JSON.stringify(c.cuts));
+  assert.ok(c.pauses.longestBefore >= 2.2 && c.pauses.longestAfter <= 1.02, JSON.stringify(c.pauses));
+  const k = check(c.voice, "check-clean-gap25");
+  assert.ok(k.audio.longestPause.seconds <= 1.05, JSON.stringify(k.row("pause")));
+  const m = clean(file, "clean-gap25-m3", "--max-pause", "3");
+  assert.ok(m.pauses.longestAfter >= 2.2, JSON.stringify(m.pauses));
+  const km = check(m.voice, "check-clean-gap25-m3");
+  assert.ok(Math.abs(km.audio.longestPause.seconds - m.pauses.longestAfter) <= 0.15, `${JSON.stringify(km.row("pause"))} ${JSON.stringify(m.pauses)}`);
+});
+
+test("a take of three phrases from 1.5 to 8.0 s of 9.5 s over a pink room 23 dB under the voice has the room before its first word and after its last cut by clean on any ffmpeg, also where ffmpeg 4.4's runs of its noise reduction leave that room in bursts a third of a second apart, which read as words chained one to the next (rule 15, the eighth fix round)", () => {
+  const x = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 801 });
+  synth.addPink(x, { level: 0.006, seed: 811 });
+  const c = clean(write("room-ends.wav", x), "clean-room-ends");
+  const head = c.cuts.find((k) => k.kind === "head");
+  const tail = c.cuts.find((k) => k.kind === "tail");
+  assert.ok(head && head.to >= 1.0 && tail && tail.from <= 8.7, JSON.stringify(c.cuts));
+  assert.ok(c.length.after <= 7.6, JSON.stringify(c.length));
+});
+

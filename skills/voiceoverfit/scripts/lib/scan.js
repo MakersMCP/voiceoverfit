@@ -374,8 +374,38 @@ function channelMap(s) {
 // level it has there. A room's own 50 ms levels keep within about 3.5 dB of
 // its room tone: pink noise, a drone, and the rooms of the case table's
 // takes; a rumble heavy just above 80 Hz swings more, and a pause in it may
-// then read as shorter than it is.
+// then read as shorter than it is. A room that swings more, as traffic or a
+// fan that varies does, or as a noise reduction leaves one (one run of
+// ffmpeg 8's turns a swing of 5 dB into 8, ffmpeg 4.4's runs over their own
+// output leave 10 to 17 dB), raises that rise to its own swing, read where
+// the reading sets that swing apart from the words (see speech), or to the
+// rise a reading of the take it came from was made at (`rise`), never under
+// RISE.
 const RISE = 4;
+
+// How far from a stretch of speech that has a frame over the plain
+// threshold (the louder of the room plus 8 dB and the voice less 30 dB) a
+// stretch the held reading alone finds can lie and still be speech, seconds:
+// a reader's soft word, at a sentence's end or start or after a short
+// pause, lies next to louder words, while a swing of the room that stands
+// RISE dB over its quietest moments, before the first word or after the
+// last, lies apart from them (a pink room swinging 5 dB at half a hertz had
+// a line file laid from a second and a half before its first word). After
+// the first word a syllable reaches twice as far (SYLLABLE): a reader's
+// last soft syllable can follow the one before it after most of a second,
+// a few dB over a steady drone, where the crests of a room that swings,
+// and what a noise reduction leaves of it, stand out further on. A
+// syllable is shorter than
+// SWING as recorded, a crest of a room's slow swing staying over its
+// quietest moments for a third of a second and more at a time (traffic, a
+// fan that varies); in a take a noise reduction cleaned (`cleaned`), whose
+// swings ffmpeg 4.4's runs leave brief and frequent, shorter than LONE.
+// From LONE on, such a stretch apart from the words tells how far the room
+// swings (see speech).
+const ATTACH = 0.5;
+const SYLLABLE = 1;
+const LONE = 0.1;
+const SWING = 0.25;
 
 // The room around each frame, for `held` (see speech): the quietest 5 % of
 // the 50 ms levels (`smooth`) within AROUND seconds of it, read every
@@ -404,7 +434,7 @@ function roomsAround(smooth, room, roomy) {
   }
   return (i) => marks[Math.min(marks.length - 1, Math.round(i / every))];
 }
-function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false } = {}) {
+function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false, rise = RISE, cleaned = false } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
   const roomy = (i) => present(i) && !(silent && silent[i]);
@@ -442,12 +472,6 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   const close = (r) => voice > r + 10 && (wasNear || voice - r < NEAR_VOICE);
   let near = false;
   const on = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    const r = around ? around(i) : room;
-    const by = Boolean(around) && roomy(i) && close(r);
-    near = near || by;
-    on[i] = present(i) && (levels[i] > threshold || (by && smooth[i] > r + RISE)) ? 1 : 0;
-  }
   // Clicks out, gaps between words in.
   const runsOf = (value) => {
     const out = [];
@@ -462,9 +486,88 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     }
     return out;
   };
-  for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
   const gap = Math.round(minPause / STEP);
-  for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
+  const loud = (a, b) => {
+    for (let i = a, run = 0; i < b; i++) if ((run = present(i) && levels[i] > threshold ? run + 1 : 0) >= 4) return true;
+    return false;
+  };
+  const reach = Math.round(ATTACH / STEP);
+  const further = Math.round(SYLLABLE / STEP);
+  // One reading at a rise, the stretches it set apart as the room's own
+  // swings returned: how far each stood over the room around it at the most.
+  const readAt = (over) => {
+    const swings = [];
+    for (let i = 0; i < n; i++) {
+      const r = around ? around(i) : room;
+      const by = Boolean(around) && roomy(i) && close(r);
+      near = near || by;
+      on[i] = present(i) && (levels[i] > threshold || (by && smooth[i] > r + over)) ? 1 : 0;
+    }
+    for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
+    for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
+    // A stretch the held reading alone finds, with no 40 ms over the plain
+    // threshold in it, is speech next to one that has them, or next to
+    // such a stretch that is, as a reader's soft words follow one another
+    // at the end of a sentence (see ATTACH and SYLLABLE). Before the first
+    // word, apart from it, the room alone has been, and after the last a
+    // stretch apart from the words is the room's, its swing where it lasts
+    // LONE. As recorded, one between the first word and the last is a soft
+    // word too, however long: a phrase a reader says 10 dB softer, a few dB
+    // over a drone that never swings, has no frame over the plain threshold
+    // for two seconds and more (drone220's second sentence); a swing in a
+    // long pause stays under the rise the room's swings before and after
+    // the words set (see below). In a cleaned take, where a noise
+    // reduction leaves the room's swings brief and a soft word it left
+    // standing stands well over them, one apart from the words is a swing
+    // anywhere where it lasts LONE, and a syllable reaches SYLLABLE under
+    // LONE.
+    if (near) {
+      const spans = runsOf(1);
+      const anchored = spans.map(([a, b]) => loud(a, b));
+      const kept = anchored.slice();
+      for (let grew = true; grew; ) {
+        grew = false;
+        spans.forEach(([a, b], k) => {
+          if (kept[k]) return;
+          if (spans.some(([c, d], j) => kept[j] && c - b <= reach && a - d <= reach)) kept[k] = grew = true;
+        });
+      }
+      const first = anchored.indexOf(true);
+      const last = anchored.lastIndexOf(true);
+      // A syllable after the first word reaches SYLLABLE from a stretch kept
+      // so, but no stretch reaches on from it: one after another, brief
+      // swings of a room a noise reduction left would carry a line through
+      // a long pause.
+      const syllable = spans.map(([a, b], k) => !kept[k] && first >= 0 && k > first && (b - a) * STEP < (cleaned ? LONE : SWING) && spans.some(([c, d], j) => kept[j] && c - b <= further && a - d <= further));
+      syllable.forEach((v, k) => {
+        if (v) kept[k] = true;
+      });
+      spans.forEach(([a, b], k) => {
+        if (kept[k]) return;
+        if (!cleaned && first >= 0 && k > first && k < last) return;
+        for (let i = a; i < b; i++) on[i] = 0;
+        // Long enough to be no stray frame, and apart from the words: the
+        // room's own swing.
+        if ((b - a) * STEP >= LONE) {
+          let top = -Infinity;
+          for (let i = a; i < b; i++) top = Math.max(top, smooth[i] - (around ? around(i) : room));
+          swings.push(top);
+        }
+      });
+    }
+    return swings;
+  };
+  // A room that swings past the rise shows it in the stretches set apart
+  // as its own swings: read again with the rise at the highest of them, so
+  // that a crest of it next to the words is no word either (a line file
+  // over pink noise swinging 6 dB at a quarter of a hertz ran on 0.7 s past
+  // its last word). Soft words within that rise of such a room cannot be
+  // told from its swing.
+  const asked = Math.max(RISE, Number.isFinite(rise) ? rise : RISE);
+  const swings = readAt(asked);
+  const top = swings.length ? Math.max(...swings) + 0.5 : -Infinity;
+  const used = near && top > asked ? top : asked;
+  if (used > asked) readAt(used);
   const sp = spansOf(on);
   // The share of the sound there is, not of the timeline.
   if (absent) {
@@ -474,7 +577,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     for (let i = 0; i < n; i++) spoken += on[i];
     sp.share = there ? spoken / there : 0;
   }
-  return { room, voice, threshold, ...sp, ...(near ? { held: true } : {}) };
+  return { room, voice, threshold, ...sp, ...(near ? { held: true, rise: used } : {}) };
 }
 
 // Whether a take's room, as clean's analyse read it in the take's pauses
@@ -807,20 +910,30 @@ function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roo
 // the quiet between them.
 const UNDER_ROOM = 20;
 
-// How loud that near silence is at the most, dBFS: a little over digital
+// How loud that near silence is at the most, dBFS, where it sits UNDER_ROOM
+// to FAR_UNDER_ROOM dB under those quietest moments: a little over digital
 // silence's -90. A quiet room recorded before the first word of a dense take
 // with no pause can sit 20 dB under its quietest syllables too, at -72 dBFS
 // say, and is the room.
 const NEAR_SILENT = -80;
 
+// How far under those quietest moments a stretch at a take's start or end
+// is that near silence at any level, dB: a recorder's noise before the room
+// starts can sit a few dB over NEAR_SILENT, as white noise at -77 dBFS 48 dB
+// under a drone at -28 did, which check passed as the room 58 dB under the
+// voice, while a quiet room before a dense loud take sits 32 to 36 dB under
+// its quietest syllables (eleven-room-lead, live-dense) and is its room.
+const FAR_UNDER_ROOM = 40;
+
 // The level at or under which a stretch at a take's start or end is that
 // near silence (see UNDER_ROOM): UNDER_ROOM dB under the quietest 5 % of
 // the 10 ms levels between its first word and its last (`sp`), digital
-// silence and missing sound left out, and NEAR_SILENT at the most. Null
-// with under 20 of those levels, and where the voice dips toward silence
-// between its sounds, as a model's does (see dipsBetween, on the 10 ms
-// peaks `peaks`): a model's floor at its ends is the room it has.
-function nearSilence(levels, sp, { absent = null, silent = null, peaks = null } = {}) {
+// silence and missing sound left out, and NEAR_SILENT at the most, or with
+// `far`, FAR_UNDER_ROOM dB under them at any level. Null with under 20 of
+// those levels, and where the voice dips toward silence between its sounds,
+// as a model's does (see dipsBetween, on the 10 ms peaks `peaks`): a
+// model's floor at its ends is the room it has.
+function nearSilence(levels, sp, { absent = null, silent = null, peaks = null, far = false } = {}) {
   if (!sp.spans.length) return null;
   const first = Math.floor(sp.spans[0].from / STEP);
   const last = Math.min(levels.length, Math.ceil(sp.spans[sp.spans.length - 1].to / STEP));
@@ -828,7 +941,55 @@ function nearSilence(levels, sp, { absent = null, silent = null, peaks = null } 
   for (let i = first; i < last; i++) if (!(absent && absent[i]) && !(silent && silent[i]) && levels[i] > -90) v.push(levels[i]);
   if (v.length < 20) return null;
   if (peaks && dipsBetween(peaks, first, last, absent)) return null;
-  return Math.min(NEAR_SILENT, percentile(v, 0.05) - UNDER_ROOM);
+  const quiet = percentile(v, 0.05);
+  return far ? Math.max(Math.min(NEAR_SILENT, quiet - UNDER_ROOM), quiet - FAR_UNDER_ROOM) : Math.min(NEAR_SILENT, quiet - UNDER_ROOM);
+}
+
+// How near one level the 10 ms levels of near silence over NEAR_SILENT hold,
+// from their tenth percentile to their ninetieth, dB: a recorder's or a
+// codec's noise holds within a dB or two, a fade falls through more.
+const STEADY = 3;
+
+// The frames at a file's start and end that are that near silence (see
+// nearSilence), as a mask over the 10 ms levels, else null: walked in from
+// each end over frames at or under its level, the digital silence and
+// missing sound among them passed over and left to what marks them (see
+// silenceMask), past NEAR_SILENT only where they hold steady (STEADY), as a
+// recorder's noise does and a fade does not. Read against the quietest
+// moments between the first word and the last as a plain reading finds
+// them, which with that near silence over a twentieth of the file takes it
+// for the room, its threshold 30 dB under the voice, and reads the room and
+// the pauses as words: 0.3 s of noise at -85 dBFS at each end of a line file
+// with a second and a half of its room before and after its words had check
+// pass its room as not measured, and clean and a fit run no noise
+// reduction. Marked as absent, those frames are neither speech nor room in
+// any reading (see speech).
+function nearEdges(levels, { absent = null, peaks = null } = {}) {
+  const sp = speech(levels, { absent });
+  const n = levels.length;
+  const passed = (i) => Boolean(absent && absent[i]) || levels[i] <= -90 || (peaks !== null && peaks[i] <= -90);
+  const far = nearSilence(levels, sp, { absent, peaks, far: true });
+  if (far === null) return null;
+  const close = nearSilence(levels, sp, { absent, peaks });
+  const mask = new Uint8Array(n);
+  // From one end (`by` +1 from the start, -1 from the end) to the frame
+  // `stop`, over frames at or under `bound`: the frames over NEAR_SILENT
+  // among them, and where the walk stopped.
+  const walk = (from, by, bound, stop) => {
+    const over = [];
+    let i = from;
+    for (; i !== stop && (passed(i) || levels[i] <= bound); i += by) if (!passed(i) && levels[i] > NEAR_SILENT) over.push(levels[i]);
+    return { over, at: i };
+  };
+  let start = 0;
+  for (const [from, by] of [[0, 1], [n - 1, -1]]) {
+    const stop = by > 0 ? n : start - 1;
+    let w = walk(from, by, far, stop);
+    if (w.over.length >= 5 && percentile(w.over, 0.9) - percentile(w.over, 0.1) > STEADY) w = walk(from, by, close, stop);
+    for (let i = from; i !== w.at; i += by) if (!passed(i)) mask[i] = 1;
+    if (by > 0) start = w.at;
+  }
+  return mask.some(Boolean) ? mask : null;
 }
 
 // What a clean that read the room at a take's edges kept of them (see
@@ -1703,4 +1864,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, nearRoom, nearSilence, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

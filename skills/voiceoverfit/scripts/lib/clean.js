@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
-const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -28,7 +28,7 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // the voice there. `roomAt` is where the clean that made the track read its
 // room, for a track a clean.json is next to, and `roomNear` the level it
 // read there (see takeRoom).
-async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false } = {}) {
+async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false, madeRise = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
@@ -40,7 +40,12 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // when it holds a room of its own, and kept as its room when a noise
   // gate or text to speech left it (see silenceIn).
   const lines = fit ? fitRoom(map.levels, fit.lines, { absent: s.absent, peaks: s.peak, given: fit.room }) : null;
-  const kept = lines ? null : silenceIn(map.levels, s.absent, s.peak);
+  // The near silence a recorder or a codec leaves at a file's ends is no
+  // part of its sound (see nearEdges): neither speech nor room in any
+  // reading of it, where the file has no sound.
+  const edges = lines ? null : nearEdges(map.levels, { absent: s.absent, peaks: s.peak });
+  const absent = edges ? Uint8Array.from(edges, (v, i) => v || (s.absent && s.absent[i]) ? 1 : 0) : s.absent;
+  const kept = lines ? null : silenceIn(map.levels, absent, s.peak);
   const silence = lines ? lines.silent : kept.silent;
   // Where the voice speaks: against the quietest 5 % of its sound, and in a
   // fit's track against the room its lines hold, never against the room the
@@ -49,8 +54,14 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // the fit reads one (see place.js): over a loud bed the noise reduction
   // left, their quietest moments are soft words.
   const most = lines ? PAUSE_UNDER_VOICE : null;
-  let sp = speech(map.levels, { absent: s.absent, silent: silence, most });
+  let sp = speech(map.levels, { absent, silent: silence, most });
   const silent = !sp.spans.length || !(sp.voice > sp.room + 10) || sp.voice < -80;
+  // A track in which nothing rises 10 dB over its own background, but whose
+  // sound stands well over digital silence and rises 3 dB or more over its
+  // middle in places, as words 6 to 10 dB over a loud fan or brown noise do:
+  // a voice that does not stand out, not a silent or muted file. A steady
+  // room alone, or a room with no voice, rises under 2 dB so.
+  const faint = silent && s.samplePeak.some((p) => p > -60) && risesOver(map.levels, absent) >= FAINT;
   // Where the room is read, and its level (see takeRoom): in a fit's lines,
   // or in a take's quiet stretches. Digital silence a gate or a model left
   // between the words is among them, and at both ends of a line that fades
@@ -58,10 +69,10 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   let read = { known: false, level: null, runs: [], all: [], where: null };
   if (!silent && lines) read = { known: lines.known, level: lines.room, runs: lines.runs, all: lines.runs, where: "lines" };
   else if (!silent) {
-    read = takeRoom(map.levels, sp, { absent: s.absent, silent: silence, roomAt, roomNear, peaks: s.peak });
+    read = takeRoom(map.levels, sp, { absent, silent: silence, roomAt, roomNear, peaks: s.peak });
     if (kept.room) read = read.known && kept.room === "between" ? { ...read, where: "between" } : { ...read, known: true, level: -120, where: kept.room };
   }
-  if (lines && lines.known) sp = speech(map.levels, { absent: s.absent, silent: silence, room: lines.room, most });
+  if (lines && lines.known) sp = speech(map.levels, { absent, silent: silence, room: lines.room, most });
   const runs = read.known ? read.runs : [];
   // A video's sound is read on the video's timeline, where the times are:
   // `timeline` is the start of its clock (see soundFrom), else false.
@@ -98,7 +109,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // are read whole (see voiceBand).
   let under = lines ? lines.words : sp.spans;
   if (!silent && !lines && spokenIn(sp.spans) < 4) {
-    const band = speech(await voiceBand(file, map, { timeline }), { absent: s.absent, silent: silence });
+    const band = speech(await voiceBand(file, map, { timeline }), { absent, silent: silence });
     if (spokenIn(band.spans) > spokenIn(sp.spans)) under = band.spans;
   }
   let h = silent ? { found: false, noise: null, fromPauses: false, seconds: 0 } : humHeard(await hum(file, map, digitalRoom ? [] : runs, s.duration, { timeline, under }));
@@ -111,7 +122,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // the take's hum notched out of all of them, or left in, and only their
   // words are read for it, unless the fit already said what became of it.
   if (!silent && !h.found && !(fit && fit.hum)) {
-    const over = !bed && !lines ? await humOverRoom(file, map, map.levels, sp, { absent: s.absent, silent: silence, timeline, duration: s.duration }) : null;
+    const over = !bed && !lines ? await humOverRoom(file, map, map.levels, sp, { absent, silent: silence, timeline, duration: s.duration }) : null;
     const more = over || humHeard(await humInBlocks(file, map, under, { timeline }));
     if (more && more.found !== false) h = { ...h, found: true, base: more.base, hz: more.hz, harmonics: more.harmonics, level: more.level, ...(more.part ? { part: more.part } : {}), ...(over ? {} : { words: true }), seconds: h.seconds || more.seconds };
   }
@@ -140,7 +151,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // the peaks of a file of more than two channels, which are read on each
   // channel as recorded, as check reads them (see scan): the downmix keeps
   // under full scale where a channel does not.
-  const heard = silent ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
+  const heard = silent && !faint ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
   const original = heard && info.audio.channels > 2 ? { ...heard, truePeak: (await loudness(file, {})).truePeak } : heard;
   // In a fit's lines, with a hum there and no pause to hear the room apart
   // from it in, the quietest moments are the hum's: the room is not known
@@ -158,7 +169,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // A room read far under the take's quietest 5 %, in a rest or a pause its
   // words do not share: what sits at that 5 % is a sound under the words,
   // music say, that the room does not hold (see underWordsAt).
-  const underWords = !silent && !lines ? underWordsAt(map.levels, sp, read, { absent: s.absent, silent: silence }) : null;
+  const underWords = !silent && !lines ? underWordsAt(map.levels, sp, read, { absent, silent: silence }) : null;
   // Where the voice speaks and pauses as clean cuts its pauses (see
   // voice-clean) and check counts them: a pause 12 dB or more under the
   // voice, and over a loud steady sound where that sound holds, so a soft
@@ -166,12 +177,15 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // another sound under the voice, which is no steady sound, and whose
   // notes would read as words; with `wasNear`, as over such a sound that a
   // clean took down (see speech).
-  const spoken = silent ? sp : speech(map.levels, { absent: s.absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear });
+  // Its rise, where the clean that made the track says it read its pauses
+  // over a room that swung that far (`madeRise`, from the clean.json next
+  // to it), at that, so a pause it names is one clean would have read so.
+  const spoken = silent ? sp : speech(map.levels, { absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear, ...(Number.isFinite(madeRise) ? { rise: madeRise } : {}) });
   // A room whose 10 ms levels swing more than 4 dB about it, as a room heavy
   // in low sound just above 80 Hz has them, holds no stretch of 0.3 s near
   // one level on those. Its pauses, held on their 50 ms levels (see
   // ownQuiet), and spoken in no part, are what its noise is learned from.
-  const held = !silent && !lines && read.known && read.level > -100 ? heldPauses(map.levels, sp, { absent: s.absent, silent: silence }) : [];
+  const held = !silent && !lines && read.known && read.level > -100 ? heldPauses(map.levels, sp, { absent, silent: silence }) : [];
   return {
     bed,
     underWords,
@@ -195,9 +209,10 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     noise,
     roomKnown,
     silent,
+    ...(faint ? { faint: true } : {}),
     duration: s.duration,
     timeline,
-    absent: s.absent,
+    absent,
     silence,
     // Where the room was read: between the words or at the edges of a
     // take, in a fit's lines, or where digital silence was kept as the
@@ -341,6 +356,26 @@ function soundUnder(levels, runs, room, duration) {
   return { below: Math.round((room - at.reduce((m, l) => Math.min(m, l), Infinity)) * 10) / 10 };
 }
 
+// How far a voice that does not stand out from the steady sound under it
+// still rises over the middle of the track's 50 ms levels, from the middle
+// to their 95th percentile, dB, at the least (see analyse's `faint`).
+const FAINT = 3;
+function risesOver(levels, absent = null) {
+  const n = levels.length;
+  const at = [];
+  for (let i = 0; i < n; i++) {
+    if (absent && absent[i]) continue;
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    at.push(10 * Math.log10(p / c + 1e-30));
+  }
+  return at.length >= 20 ? percentile(at, 0.95) - percentile(at, 0.5) : 0;
+}
+
 // What lets a take with no pause long enough be cleaned of its room: the
 // room's own sound before the first word, as a recorder running a second
 // early takes it. Digital silence put there is no room (see silenceIn).
@@ -352,6 +387,10 @@ const UNEVEN = "The room is not quiet, but the take's pauses are too uneven to l
 // The same for a take with no pause at all, worded for a recording and a
 // line of text to speech alike, which nothing in such a take tells apart.
 const NO_PAUSE = "No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.";
+
+// The same for a take in which no voice stands out from the steady sound
+// under it (see analyse's `faint`).
+const FAINT_NOTE = "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and no noise reduction ran. A quieter room, or a speech model made for it, gives words that stand out.";
 
 // The same for a take whose only pauses are digital silence, which an edit
 // leaves as well as text to speech.
@@ -454,9 +493,11 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
       st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
       // A room as loud as check fails may be music under the voice that
       // shows too few rests here to be told apart (see soundUnder).
+      // Words said softer than such a room go down with it, as a reader can
+      // let a line's end fall: said where it comes down (see denoised).
       if (snr < 30) {
         st.loud = { at: st.notes.length, dB: Math.floor(snr) };
-        st.notes.push(`The room is loud, ${st.loud.dB} dB under the voice. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room. Run it again with --skip denoise to keep that sound.`);
+        st.notes.push(`The room is loud, ${st.loud.dB} dB under the voice. If that is music or another sound under the voice and not a room, the noise reduction took it down with the room wherever it is soft: a take too short or with too few pauses to show the music's rests reads as a room. Run it again with --skip denoise to keep that sound. Words said softer than that room, as a reader can let ${fit ? "a line's" : "a sentence's"} end fall, went down with it too: listen at ${fit ? "the lines' ends" : "the ends of its sentences"} in wave.png.`);
       }
     } else if (a.roomKnown) {
       // Not quiet as check reads it: 45 dB or more under the voice passes
@@ -469,13 +510,20 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
       const uneven = !a.lines && sp.pauses.some((p) => p.to - p.from >= 0.3);
       if (uneven) st.uneven = true;
       if (snr < 45) st.notes.push(a.lines ? noPauseInLines(a) : uneven ? UNEVEN : `The room is not quiet, but no pause in the take is long enough to learn its sound from, so no noise was taken out. ${ROOM_FIRST} can be cleaned of it; ${NO_EDIT}.`);
+      // One with no pause at all, which a second of the room before its
+      // first word would let a noise reduction learn (see cleanSummary).
+      if (snr < 45 && !a.lines && !uneven) st.noPause = true;
     }
     // With no quiet stretch at all, the quietest moments are soft words,
     // and how loud the room is is not known. A fit's track whose lines hold
     // no steady pause had its take's pauses taken out by the fit.
     else if (a.onlySilence) st.notes.push(ONLY_SILENCE);
     else if (a.lines) st.notes.push(noPauseInLines(a));
-    else st.notes.push(NO_PAUSE);
+    else if (a.faint) st.notes.push(FAINT_NOTE);
+    else {
+      st.notes.push(NO_PAUSE);
+      st.noPause = true;
+    }
   }
   if (a.underWords) {
     const voice = Math.round(sp.voice - a.underWords.level);
@@ -794,10 +842,12 @@ function denoised(st, drop) {
   }
   if (!st.denoise || st.denoise.step === undefined) return st.done;
   // The note says what the noise reduction did, once that is known: left
-  // the room as it was, there is no sound to keep with --skip denoise.
+  // the room as it was, there is no sound to keep with --skip denoise, and
+  // no softer word went down with it (`down`).
   if (st.loud && Number.isFinite(drop) && drop < 1) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was.`;
+  else if (st.loud) st.loud.down = true;
   const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
-  const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run)` : "";
+  const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
   const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }

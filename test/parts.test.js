@@ -2691,3 +2691,138 @@ test("VOICE.md names the musicfit a fit ran by its version and where it came fro
   assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on music-a\.mp3 with --voice voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
   assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on music-a\.mp3/);
 });
+
+test("a reading held to the room around each frame takes a stretch over that room apart from the words, before the first word or after the last, and in a cleaned take in a long pause too, for the room's own swing, and with it raises the rise a frame has to stand over that room to its highest such swing; one next to the words, as a reader's soft word after a short pause, stays a word, and so do a syllable after the last word and, as recorded, a phrase said softer between the words, however long (rule 15, the eighth fix round)", () => {
+  const { speech } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  const r = random(5);
+  // 10 ms levels: a room at -45 dBFS, words at -20 from 1.5 to 3.5 s and
+  // from 4.4 to 6.4 s, in 8 s.
+  const make = (edit) => {
+    const v = new Float32Array(800);
+    for (let i = 0; i < v.length; i++) v[i] = -45 + (r() - 0.5) * 2;
+    for (const [a, b] of [[150, 350], [440, 640]]) for (let i = a; i < b; i++) v[i] = -20 + (r() - 0.5) * 6;
+    edit(v);
+    return v;
+  };
+  const spans = (v) => speech(v, { held: true, most: 12 }).spans.map((s) => [Math.round(s.from * 100) / 100, Math.round(s.to * 100) / 100]);
+  // The room 7 dB up from 0.2 to 0.6 s, a second before the first word: no
+  // word.
+  const crest = make((v) => {
+    for (let i = 20; i < 60; i++) v[i] += 7;
+  });
+  assert.ok(spans(crest)[0][0] >= 1.4, JSON.stringify(spans(crest)));
+  // And 6 dB up from 6.45 to 6.9 s, right after the last word: with the
+  // room's swing read before the first word, no word either.
+  const both = make((v) => {
+    for (let i = 20; i < 60; i++) v[i] += 7;
+    for (let i = 645; i < 690; i++) v[i] += 6;
+  });
+  const last = spans(both).slice(-1)[0];
+  assert.ok(last[1] <= 6.5, JSON.stringify(spans(both)));
+  assert.ok(speech(both, { held: true, most: 12 }).rise > 7, String(speech(both, { held: true, most: 12 }).rise));
+  // A soft word 6 dB over the room 0.3 s after the last word, the room
+  // steady elsewhere: a word.
+  const soft = make((v) => {
+    for (let i = 670; i < 700; i++) v[i] += 6;
+  });
+  assert.ok(spans(soft).slice(-1)[0][1] >= 6.95, JSON.stringify(spans(soft)));
+  // A syllable of 0.15 s 6 dB over the room, 0.7 s after the last word:
+  // a word as recorded, shorter than a swing there lasts.
+  const syllable = make((v) => {
+    for (let i = 710; i < 725; i++) v[i] += 6;
+  });
+  assert.ok(spans(syllable).slice(-1)[0][1] >= 7.2, JSON.stringify(spans(syllable)));
+  // A phrase said softer between the words, its syllables 7 dB over the
+  // room from 3.6 to 5.2 s, the room alone for 0.6 s on either side of it,
+  // none of it over the plain threshold: words as recorded, and the rise
+  // stays where it was (drone220's second sentence).
+  const between = make((v) => {
+    for (let i = 300; i < 580; i++) v[i] = -45 + (r() - 0.5) * 2;
+    for (let i = 360; i < 520; i++) v[i] = i % 20 < 14 ? -38 : -44;
+  });
+  const read = speech(between, { held: true, most: 12 });
+  assert.ok(read.spans.some((x) => x.from <= 3.65 && x.to >= 5.15), JSON.stringify(spans(between)));
+  assert.equal(read.rise, 4);
+  // The same once cleaned, where a noise reduction leaves the room's
+  // swings brief and a word it left standing stands well over them: a
+  // swing there, apart from the words.
+  const cleaned = speech(between, { held: true, most: 12, cleaned: true });
+  assert.ok(!cleaned.spans.some((x) => x.from > 3.55 && x.to < 5.25), JSON.stringify(cleaned.spans));
+});
+
+test("a line of a split read on the cleaned take, where ffmpeg 4.4's runs leave the room swinging, keeps the edges that reading gives it and takes its pauses where the take reads them as recorded, between those edges (rule 15, H28, the eighth fix round)", () => {
+  const { pausesAsRecorded } = require(path.join(lib, "voice-fit"));
+  // The take as recorded: words from 1.0 to 2.0 s and from 2.5 to 3.4 s,
+  // and one from 0.6 to 0.7 s, before the line's edge.
+  const on = new Uint8Array(500);
+  for (const [a, b] of [[60, 70], [100, 200], [250, 340]]) for (let i = a; i < b; i++) on[i] = 1;
+  const a = { spoken: { on, spans: [] } };
+  // The line's stretch from 0.5 s; read on the cleaned take, its words from
+  // 0.45 to 3.1 s of that stretch, the sentence's end fading over what the
+  // runs left of the room, its pause shorter.
+  const m = { from: 0.45, to: 3.1, pauses: [{ from: 1.7, to: 1.9 }], sp: { room: -70, spans: [], pauses: [{ from: 1.7, to: 1.9 }] } };
+  const r = pausesAsRecorded(m, a, 0.5, 4.5);
+  assert.equal(r.from, 0.45);
+  assert.equal(r.to, 3.1);
+  assert.deepEqual(r.pauses.map((p) => [Math.round(p.from * 100) / 100, Math.round(p.to * 100) / 100]), [[1.5, 2]]);
+  assert.deepEqual(r.sp.pauses, r.pauses);
+  // A line laid whole, or none, as it was.
+  assert.equal(pausesAsRecorded(null, a, 0.5, 4.5), null);
+  const whole = { from: 0, to: 4, pauses: [], sp: {}, whole: true };
+  assert.equal(pausesAsRecorded(whole, a, 0.5, 4.5), whole);
+});
+
+test("a fit's clean summary gives pauses too uneven to learn the room from as its reason only where no line file had no pause at all, which a second of the room before its first word would let the noise reduction learn; clean's settings say which a take had (rule 13, A17, A39, the eighth fix round)", () => {
+  const { cleanSummary } = require(path.join(lib, "voice-fit"));
+  const { settings } = require(path.join(lib, "clean"));
+  const take = (st) => ({ st: { done: [], skipped: [], notches: [], ...st }, a: { hum: { found: false }, roomKnown: true, noise: -40 } });
+  assert.equal(cleanSummary([take({ uneven: true }), take({ uneven: true })]).uneven, true);
+  assert.equal(cleanSummary([take({ uneven: true }), take({ noPause: true })]).uneven, undefined);
+  assert.equal(cleanSummary([take({ noPause: true })]).uneven, undefined);
+  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -20, pauses: [] }, hum: { found: false }, sibilance: null, runs: [], bed: null, roomKnown: true, noise: -40, ...over });
+  const uneven = settings(base({ speech: { voice: -20, pauses: [{ from: 1, to: 1.6 }] } }));
+  assert.equal(uneven.uneven, true);
+  assert.equal(uneven.noPause, undefined);
+  assert.equal(settings(base({})).noPause, true);
+  assert.equal(settings(base({ roomKnown: false })).noPause, true);
+});
+
+test("the near silence a recorder leaves at a file's ends is found against the quietest moments between the words, at -80 dBFS or under where it sits 20 dB under them and at any level where it sits 40 dB under them and holds steady, never a fade nor a quiet room before a dense take; marked as absent, it is no room for a reading that would else take it for one (rule 2, rule 5, the eighth fix round)", () => {
+  const { nearEdges, nearSilence, speech } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  const r = random(9);
+  // A room at -42 dBFS around words at -18 from 1.8 to 8.3 s, with pauses,
+  // 0.3 s of near silence at `level` at each end of 10.1 s.
+  const make = (level, tail = null, room = -42) => {
+    const v = new Float32Array(1010);
+    for (let i = 0; i < v.length; i++) v[i] = room + (r() - 0.5) * 2;
+    for (const [a, b] of [[180, 370], [405, 560], [600, 830]]) for (let i = a; i < b; i++) v[i] = -18 + (r() - 0.5) * 6;
+    for (let i = 0; i < 30; i++) v[i] = level + (r() - 0.5);
+    if (tail) tail(v);
+    else for (let i = 980; i < 1010; i++) v[i] = level + (r() - 0.5);
+    return v;
+  };
+  const marked = (m) => (m ? m.reduce((s, x) => s + x, 0) : 0);
+  const near85 = make(-85);
+  assert.equal(marked(nearEdges(near85)), 60);
+  // Over a twentieth of the file it is the quietest 5 %: read as the room,
+  // the room and the pauses are words; marked absent, they are not.
+  assert.equal(speech(near85).spans.length, 1);
+  assert.ok(speech(near85, { absent: nearEdges(near85) }).spans.length >= 3);
+  // White noise at -77 dBFS, 35 dB under that room: a quiet room, as one
+  // before a dense loud take can sit; under a room at -30 dBFS, 47 dB under
+  // it, near silence.
+  assert.equal(marked(nearEdges(make(-77))), 0);
+  const loud = make(-77, null, -30);
+  assert.equal(marked(nearEdges(loud)), 60);
+  const sp = speech(loud, { absent: nearEdges(loud) });
+  assert.ok(nearSilence(loud, sp, { far: true }) >= -77);
+  // A fade from the room to digital silence over the last second: only
+  // what sits at -80 dBFS or under is near silence.
+  const fade = make(-85, (v) => {
+    for (let i = 910; i < 1010; i++) v[i] = -42 - ((i - 910) / 100) * 55;
+  });
+  const m = nearEdges(fade);
+  for (let i = 910; i < 1010; i++) if (m[i]) assert.ok(fade[i] <= -80.5, `${i}: ${fade[i]}`);
+});
