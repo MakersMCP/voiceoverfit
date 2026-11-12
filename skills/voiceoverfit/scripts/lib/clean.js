@@ -58,7 +58,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   let read = { known: false, level: null, runs: [], all: [], where: null };
   if (!silent && lines) read = { known: lines.known, level: lines.room, runs: lines.runs, all: lines.runs, where: "lines" };
   else if (!silent) {
-    read = takeRoom(map.levels, sp, { absent: s.absent, silent: silence, roomAt, roomNear });
+    read = takeRoom(map.levels, sp, { absent: s.absent, silent: silence, roomAt, roomNear, peaks: s.peak });
     if (kept.room) read = read.known && kept.room === "between" ? { ...read, where: "between" } : { ...read, known: true, level: -120, where: kept.room };
   }
   if (lines && lines.known) sp = speech(map.levels, { absent: s.absent, silent: silence, room: lines.room, most });
@@ -371,7 +371,7 @@ function noPauseInLines(a) {
 
 // What to do to this take, and why, in words for the report. `fit` when
 // the take is a fit's, whose lines are cut out of it.
-function settings(a, { skip = [], fit = false } = {}) {
+function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
   const off = new Set(skip);
   const sp = a.speech;
   const st = { pan: a.map.pan, layout: layoutOf(a.info), pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
@@ -430,9 +430,16 @@ function settings(a, { skip = [], fit = false } = {}) {
     // nothing is taken out: a denoiser that guesses learns the voice as
     // noise. --skip denoise is named as left out only for a take that
     // would have had it, as hum and deess are.
+    // A line file, which its user cut around its line, and a take whose
+    // room was read at its edges, with no pause between its words, learn it
+    // in the stretch before the first word, 0.3 s of it or more, where the
+    // recording started on the room alone: a quiet stretch further on can be
+    // a reader's softer words within about 4 dB of the room, as at a line's
+    // end, which learned as noise are taken down 12 to 17 dB with it.
     const pick = (runs) => [...runs].sort((x, y) => x.from - y.from).find((r) => r.to - r.from >= 0.6) || runs.find((r) => r.to - r.from >= 0.3);
     const held = a.held || [];
-    const run = pick(a.runs.filter((r) => r.between)) || pick(a.runs) || pick(held.filter((r) => r.between)) || pick(held);
+    const lead = (lineFile || a.roomWhere === "edges") && sp.spans && sp.spans.length ? a.runs.filter((r) => r.to <= sp.spans[0].from + 0.015 && r.to - r.from >= 0.3).sort((x, y) => y.to - y.from - (x.to - x.from))[0] : null;
+    const run = lead || pick(a.runs.filter((r) => r.between)) || pick(a.runs) || pick(held.filter((r) => r.between)) || pick(held);
     if (off.has("denoise")) {
       if (run) st.skipped.push("denoise");
       // A loud room is said whether the noise reduction runs or not: with it

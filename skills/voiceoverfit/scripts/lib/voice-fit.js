@@ -19,7 +19,8 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, humPieces, pieceOf, clockOf, roomUnderHum, STEP, nearRoom, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, UNDER_ROOM, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy } = require("./voice-check");
@@ -106,29 +107,253 @@ function splitOff(lengths, duration, { texts = null, near = true, bed = false } 
 // word times go with the script's words.
 const byTheWords = (hasText) => (hasText ? "word times with --words" : "the script with --script, and with it the word times with --words");
 
-// How far under a take's room a stretch at its start or end sits to be no
-// part of its sound, dB: the near silence a recorder or a codec leaves
-// before the room starts or after it stops, a little over digital silence.
-// A word is never that far under the room it was said over.
-const UNDER_ROOM = 20;
-
 // All of a take's sound (see analyse), from its first 10 ms of sound to its
 // last, past the digital silence at its ends and where a video's file has
-// none, and past what sits UNDER_ROOM dB or more under the room there,
-// where the room was read in dBFS: a line laid from it would hold that near
-// silence, and check of the fit's track, or of what a clean made of it,
-// read it as the room, far under the one the take has. { from, to } in
-// seconds.
+// none, and past the near silence a recorder or a codec leaves before the
+// room starts or after it stops: what sits UNDER_ROOM dB or more under the
+// room, where the room was read in dBFS, else what reads as near silence
+// against the quietest moments between the words (see nearSilence). A line
+// laid from it would hold that near silence, and check of the fit's track,
+// or of what a clean made of it, read it as the room, far under the one the
+// take has. { from, to } in seconds.
 function soundOf(a) {
   const p = a.scan.peak;
   const levels = a.map.levels;
-  const floor = a.roomKnown && Number.isFinite(a.noise) && a.noise > -100 ? a.noise - UNDER_ROOM : null;
+  const floor = a.roomKnown && Number.isFinite(a.noise) && a.noise > -100 ? a.noise - UNDER_ROOM : nearSilence(levels, a.speech, { absent: a.absent, silent: a.silence, peaks: p });
   const none = (i) => !(p[i] > -90) || Boolean(a.absent && a.absent[i]) || (floor !== null && levels[i] <= floor);
   let first = 0;
   while (first < p.length - 1 && none(first)) first++;
   let last = p.length - 1;
   while (last > first && none(last)) last--;
   return { from: first * STEP, to: Math.min(a.duration, (last + 1) * STEP) };
+}
+
+// The 10 ms frames of a take of `n` frames that are the near silence a
+// recorder or a codec leaves at its ends, outside all of its sound but over
+// digital silence (see soundOf), and where a video's file has no sound, as
+// a mask, for a reading of the cleaned take to take for no room: else its
+// quietest 5 % can be that near silence, and a drone near the voice read as
+// words from where it starts. Digital silence stays the room it is for a
+// line of text to speech (see silenceIn).
+function outsideSound(a, n) {
+  const s = soundOf(a);
+  const mask = new Uint8Array(n);
+  const from = Math.round(s.from / STEP);
+  const to = Math.round(s.to / STEP);
+  const p = a.scan.peak;
+  for (let i = 0; i < n; i++) mask[i] = ((i < from || i >= to) && p[i] > -90) || (a.absent && a.absent[i]) ? 1 : 0;
+  return mask;
+}
+
+// How far the room a noise reduction left swings where the take as
+// recorded held its room, dB: the middle of the cleaned take's 50 ms levels
+// (from `levels`, its 10 ms levels above 80 Hz) over their quietest 5 %, in
+// the quiet stretches the take's room was read in (`a.runs`), leaving out
+// the frames its reading as recorded took for words (`a.spoken`) and the
+// first and last 30 ms of each stretch, where a word may decay into it. A
+// room's own 50 ms levels hold within about 3.5 dB of it (see scan's RISE),
+// half that from their quietest 5 % to their middle, and so does what one
+// run of a noise reduction leaves of most rooms, 0.3 to 1.4 dB apart there
+// on ffmpeg 8 (a room that swings as recorded, as long 4min's, 5 dB);
+// ffmpeg 4.4's runs over their own output leave a pink room 3 to 9 dB apart
+// there, its 50 ms levels swinging by 15 to 25 dB. Null with under 19 such
+// frames.
+function floorSwing(levels, a) {
+  const n = levels.length;
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  const words = a.spoken && a.spoken.on;
+  const at = [];
+  for (const r of a.runs) for (let i = Math.max(0, Math.round(r.from / STEP) + 3); i < Math.min(n, Math.round(r.to / STEP) - 3); i++) if (!(words && words[i])) at.push(smooth(i));
+  return at.length >= 19 ? percentile(at, 0.5) - percentile(at, 0.05) : null;
+}
+
+// How far from their quietest 5 % to their middle the 50 ms levels of what
+// a noise reduction left of a room can be and still hold as a room does,
+// dB (see floorSwing): past that, a reading held to the room around each
+// frame (see speech's `held`) takes the room's swings 4 dB over its
+// quietest moments for words.
+const SWINGS = RISE / 2;
+
+// Whether the room the noise reduction left in a take or a line file swings
+// past what a reading held to the room around each frame takes as a room
+// (see floorSwing), where the room sat within NEAR_VOICE dB of the voice as
+// recorded, was read in dBFS, and the noise reduction ran over its own
+// output (`st`, see clean's settings and passesFor): such a reading takes
+// the swings 4 dB over the room's quietest moments for words, as on ffmpeg
+// 4.4 after its runs. A room that swings as recorded, as long 4min's does
+// by 4 to 5 dB with one run or none, is read as it was: there the reading
+// held to the room around each frame keeps the lines a split of it made.
+const swingsOf = (a, levels, st) => Boolean(st && st.denoise && st.denoise.passes > 1) && nearRoom(a) && a.roomKnown && a.noise > -100 && floorSwing(levels, a) > SWINGS;
+
+// The take's own reading as recorded (`a.spoken`, held to the room around
+// each frame where the room sat within NEAR_VOICE dB of the voice, where a
+// room holds) over the stretch of it from `from` to `to` seconds: { from,
+// to, pauses, spans } in that stretch's own time, or null where it finds no
+// word there.
+function spokenIn(a, from = 0, to = a.duration) {
+  const on = a.spoken && a.spoken.on;
+  if (!on) return null;
+  const a0 = Math.max(0, Math.round(from / STEP));
+  const b0 = Math.min(on.length, Math.round(to / STEP));
+  if (b0 <= a0) return null;
+  const sp = spansOf(on.subarray(a0, b0));
+  if (!sp.spans.length) return null;
+  return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, spans: sp.spans };
+}
+
+// How high the room the noise reduction left reaches, dB: the 95th
+// percentile of the cleaned take's 50 ms levels (from `levels`, its 10 ms
+// levels) in the frames floorSwing reads it in. Null with under 19 of them.
+function roomTop(levels, a) {
+  const n = levels.length;
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  const words = a.spoken && a.spoken.on;
+  const at = [];
+  for (const r of a.runs) for (let i = Math.max(0, Math.round(r.from / STEP) + 3); i < Math.min(n, Math.round(r.to / STEP) - 3); i++) if (!(words && words[i])) at.push(smooth(i));
+  return at.length >= 19 ? { top: percentile(at, 0.95), smooth } : null;
+}
+
+// How long a stretch of the cleaned take can go without standing over the
+// room the noise reduction left (see roomTop) and still be part of the soft
+// end of a line read as recorded, seconds: a reader's soft words falling
+// within a few dB of the room come and go over it, while what ffmpeg 4.4's
+// runs leave of a room reaches over its own 95th percentile seldom, a
+// twentieth of its 50 ms frames.
+const SOFT_GAP = 0.5;
+
+// A reading of a line once cleaned (`m`, see measure), as the take's own
+// reading as recorded over the stretch of it the line holds (see spokenIn),
+// with the cleaned line's room and voice; its edges kept, and moved with
+// the speed where it plays faster. `m` where that finds no word. Given the
+// cleaned take's 10 ms levels (`levels`), the line runs on after its last
+// word as recorded through the frames that stand over the room the noise
+// reduction left, with no gap of SOFT_GAP seconds: the soft words a reader
+// lets a line fall to, a few dB over the room as recorded, which that
+// reading takes for it, that the noise reduction left standing over what
+// it took the room down to (t-u12-s10 on ffmpeg 4.4.2: the soft end of its
+// last sentence, 17.14 to 18.79 s, reaches -44 to -51 dBFS there against the
+// room's -52; lead-p20's room after its words stays under its own). It
+// starts at its first word as recorded: run back so, lead-p20's third line
+// started 0.33 s into the room before it, which reaches over its own 95th
+// percentile in places.
+function heldAsRecorded(m, a, from = 0, to = a.duration, levels = null) {
+  const r = spokenIn(a, from, to);
+  if (!r) return m;
+  let spans = r.spans;
+  const room = levels ? roomTop(levels, a) : null;
+  if (room) {
+    const lo = Math.max(0, Math.round(from / STEP));
+    const hi = Math.min(levels.length, Math.round(to / STEP));
+    const gap = Math.round(SOFT_GAP / STEP);
+    const last = lo + Math.round(r.to / STEP);
+    let end = last;
+    for (let i = last; i < hi && i - end < gap; i++) if (room.smooth(i) > room.top) end = i + 1;
+    if (end > last) spans = spans.map((x, k) => (k === spans.length - 1 ? { from: x.from, to: (end - lo) * STEP } : x));
+  }
+  const pauses = spans.slice(1).map((x, k) => ({ from: spans[k].to, to: x.from }));
+  return { ...(m || { sp: {} }), from: spans[0].from, to: spans[spans.length - 1].to, pauses, sp: { ...(m ? m.sp : {}), spans, pauses }, kept: true };
+}
+
+// A reading of a line file, or of a take fitted as one line, once cleaned
+// (`m`, see measure, on `levels`, its 10 ms levels, with `st` the settings
+// it was cleaned with), held to how the file as recorded (`a`, see analyse)
+// reads, where its room sat within NEAR_VOICE dB of the voice and was read
+// in dBFS: a line file or a take is not bounded by the pauses a split went
+// by. Where the room the noise reduction left does not hold (see
+// swingsOf), a frame 4 dB over the room around it is no word, and the
+// reading is the take's own as recorded (see heldAsRecorded): read on the
+// cleaned take, a line file with a second and
+// a half of its room before and after its words was laid with most of
+// that room, its words starting up to 1.6 s after the line did. Where it
+// holds, a stretch the reading finds before the first word as recorded,
+// shorter than 0.15 s and inside a quiet stretch the room was read in
+// there, is a swing of that room, as over pink noise one frame cluster
+// stood out 0.7 s before the first word; one after the last word stays,
+// where softer words a noise reduction left standing over what it took the
+// room down to sit.
+function asRecorded(m, a, levels, st) {
+  if (!m || m.whole) return m;
+  const lone = leadSwing(a);
+  if (!lone) return m;
+  if (swingsOf(a, levels, st)) return heldAsRecorded(m, a, 0, a.duration, levels);
+  const spans = m.sp.spans.filter((x) => !lone(x));
+  if (!spans.length || spans.length === m.sp.spans.length) return m;
+  const pauses = spans.slice(1).map((x, i) => ({ from: spans[i].to, to: x.from }));
+  return { ...m, from: spans[0].from, pauses, sp: { ...m.sp, spans, pauses } };
+}
+
+// Whether a stretch ({ from, to }, in the take's time) that a reading held
+// to the room around each frame of a cleaned take or line file finds is a
+// swing of the room before its first word (see asRecorded): shorter than
+// 0.15 s, before the first word the take reads as recorded (`a.spoken`) and
+// inside a quiet stretch its room was read in there. Null where the take
+// was not read so: its room not within NEAR_VOICE dB of the voice, or not
+// read in dBFS. That reading smooths each frame with the 20 ms on either
+// side of it, so its first word starts up to 30 ms before the quiet
+// stretch ends.
+function leadSwing(a) {
+  if (!nearRoom(a) || !a.roomKnown || !(a.noise > -100) || !a.spoken || !a.spoken.spans.length) return null;
+  const first = a.spoken.spans[0].from;
+  const lead = a.runs.filter((r) => r.to <= first + 0.05);
+  return (x) => x.to - x.from < 0.15 && x.to <= first && lead.some((r) => x.from >= r.from - 0.015 && x.to <= r.to + 0.015);
+}
+
+// Whether a stretch ({ from, to }, in the take's time) that a reading held
+// to the room around each frame of a cleaned take (`levels`, its 10 ms
+// levels) finds is a swing of the room the noise reduction left, and no
+// word: shorter than 0.15 s, inside a quiet stretch the take's room was read
+// in as recorded (`a.runs`), where the take as recorded reads no word
+// (`a.spoken`), and standing under twice RISE dB over the quietest 5 % of
+// the cleaned take's 50 ms levels within 3 s of it. One run of ffmpeg 8's
+// noise reduction leaves 50 ms of a pink room here and there 5 to 6 dB over
+// its quietest moments, which that reading takes for a word: with the
+// script, a split started a take's first line at one 0.7 s before its first
+// word, and ended a line at one 0.75 s after its last. A soft word the
+// noise reduction left standing stands 10 dB or more over what it took the
+// room down to, and stays. Null where the take was not read so (see
+// leadSwing).
+function roomSwing(a, levels) {
+  if (!leadSwing(a)) return null;
+  const n = levels.length;
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  const said = a.spoken.on;
+  const reach = Math.round(3 / STEP);
+  return (x) => {
+    if (x.to - x.from >= 0.15 || !a.runs.some((r) => x.from >= r.from - 0.015 && x.to <= r.to + 0.015)) return false;
+    const i0 = Math.max(0, Math.round(x.from / STEP));
+    const i1 = Math.min(n, Math.round(x.to / STEP));
+    if (i1 <= i0) return false;
+    for (let i = i0; i < i1; i++) if (said && said[i]) return false;
+    let top = -Infinity;
+    for (let i = i0; i < i1; i++) top = Math.max(top, smooth(i));
+    const around = [];
+    for (let i = Math.max(0, i0 - reach); i < Math.min(n, i1 + reach); i++) around.push(smooth(i));
+    return top < percentile(around, 0.05) + 2 * RISE;
+  };
 }
 
 // A take read (see analyse), refused when it holds no voice or is too long.
@@ -156,10 +381,11 @@ const SPLIT_HELD = 20;
 // A cleaned take as one channel at 48 kHz in memory, with its 10 ms levels
 // and the room after the cleaning (`roomFloor`, see clean's roomAfter), from
 // the take as read (`a`), or read here. A noise reduction that left a loud
-// room as it was is left out (see cleanRun).
-async function cleanTake(file, { clean, skip, log, info = null, a = null }) {
+// room as it was is left out (see cleanRun). A line file learns its noise
+// before its first word where it can (see settings).
+async function cleanTake(file, { clean, skip, log, info = null, a = null, lineFile = false }) {
   a = a || (await readTake(file, { log, info }));
-  const st = settings(a, { skip: clean ? skip : STEPS, fit: true });
+  const st = settings(a, { skip: clean ? skip : STEPS, fit: true, lineFile });
   const r = await cleanRun(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels, roomFloor: r.roomFloor };
 }
@@ -487,6 +713,15 @@ async function fitVoice(inputs, options) {
     // they are.
     const cleanedRead = speech(take.levels, { absent: take.a.absent, silent: take.a.silence });
     const near = wasNear && !music && cleanedRead.voice - cleanedRead.room < NEAR_VOICE;
+    // Where the room the noise reduction left swings, as ffmpeg 4.4's runs
+    // over their own output leave it, a reading held to the room around
+    // each frame takes the swings for words: each line is read as recorded
+    // (see swingsOf, heldAsRecorded). The split still goes by the cleaned
+    // take's pauses, where a sentence's soft end a few dB over the room
+    // reads as speech: as recorded it reads as a pause, and over t-u12-s10's
+    // room on ffmpeg 4.4.2 the script's shares put a cut there, 3 s inside
+    // its first sentence.
+    const swings = !music && swingsOf(take.a, take.levels, take.st);
     if (lines.length === 1) {
       // Where the take speaks as it was read (see analyse), which a reading
       // of the cleaned take has to cover half of to be its words, or stand
@@ -495,8 +730,14 @@ async function fitVoice(inputs, options) {
       // --skip denoise, and all of its sound is the line (see below).
       const read = take.a.speech.spans;
       const said = { from: read[0].from, to: read[read.length - 1].to };
-      const m = [measure(take.audio, { held: !music, wasNear }), measure(take.audio, { room: speech(take.levels, { absent: take.a.absent, silent: take.a.silence }).room, held: !music, wasNear })].find((x) => (music ? fair(x, said.to - said.from) : usable(x, said.to - said.from)));
-      const one = m ? { from: m.from, to: m.to } : music ? said : soundOf(take.a);
+      // Held to how the take reads as recorded, where the room the noise
+      // reduction left does not hold (see asRecorded).
+      const edges = outsideSound(take.a, Math.ceil(take.audio.length / 480));
+      const m = [measure(take.audio, { held: !music, wasNear, absent: edges }), measure(take.audio, { room: speech(take.levels, { absent: edges, silent: take.a.silence }).room, held: !music, wasNear, absent: edges })].map((x) => (music ? x : asRecorded(x, take.a, take.levels, take.st))).find((x) => (music ? fair(x, said.to - said.from) : usable(x, said.to - said.from)));
+      // Over a steady sound that stays, its first word as the take reads as
+      // recorded too (see the line files below).
+      const first = near && m && take.a.spoken && take.a.spoken.spans.length ? take.a.spoken.spans[0].from : null;
+      const one = m ? { from: first !== null && first > m.from + 0.05 && first < m.to ? first : m.from, to: m.to } : music ? said : soundOf(take.a);
       // Word times given with one line say where its words are as well:
       // over a loud room it keeps them all (see widen).
       const timed = p.wordsRead && p.wordsRead.words.length ? p.wordsRead.words : null;
@@ -527,9 +768,12 @@ async function fitVoice(inputs, options) {
       // threshold swallows a reader's words as pause, and the pauses are
       // where that sound holds there too.
       const held = hasText || (near && take.a.speech.voice - take.a.noise < SPLIT_HELD);
-      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear });
+      // A swing of the room the noise reduction left, which that reading of
+      // the cleaned take takes for a word, is pause (see roomSwing).
+      const drop = held && !music ? roomSwing(take.a, take.levels) : null;
+      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear, drop });
       if (!s) {
-        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear });
+        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear, drop });
         const heard = found ? found.pauses.length : 0;
         throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
@@ -581,7 +825,9 @@ async function fitVoice(inputs, options) {
       // reachTimed), unless the noise reduction made that room quiet.
       const spoken = p.to - p.from;
       const ok = (x) => (music ? fair(x, spoken) : usable(x, spoken));
-      const own = measure(audio, { held: !music, wasNear });
+      // Where the room the noise reduction left swings, as the take reads as
+      // recorded over this stretch (see heldAsRecorded).
+      const own = swings ? heldAsRecorded(measure(audio, { held: !music, wasNear }), take.a, from, to, take.levels) : measure(audio, { held: !music, wasNear });
       const against = ok(own) ? null : measure(audio, { room: takeRoom(), held: !music, wasNear });
       const read = ok(own) ? own : ok(against) ? against : null;
       const timed = Boolean(options.words) && (splitBy === "words" || splitBy === "one line");
@@ -647,44 +893,65 @@ async function fitVoice(inputs, options) {
       splitNotes.push(`${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
     }
     let at = 0;
-    // The files laid from their first sound to their last, over a steady
-    // sound that stays under their words (see below).
+    // The files whose lines run on to their last sound, over a steady sound
+    // that stays under their words (see below).
     const bySound = [];
     for (let i = 0; i < files.length; i++) {
       log(`Line ${i + 1}: ${path.basename(files[i])}`);
-      const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i] });
+      const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i], lineFile: true });
       const music = Boolean(reads[i].bed || reads[i].underWords);
       const wasNear = nearRoom(t.a);
-      const own = measure(t.audio, { held: !music, wasNear });
-      if (!own) throw new Error(`${path.basename(files[i])} holds no speech`);
+      const edges = outsideSound(t.a, Math.ceil(t.audio.length / 480));
+      const cleaned = measure(t.audio, { held: !music, wasNear, absent: edges });
+      // A file the take as read finds words in, whose cleaned reading finds
+      // none past the near silence at its ends, its voice under 10 dB over
+      // the sound under it, is laid whole (see below): with that near
+      // silence for its room, a sentence over a drone 9 dB under the voice
+      // was read as all speech, and without it as none.
+      if (!cleaned && !reads[i].speech.spans.length) throw new Error(`${path.basename(files[i])} holds no speech`);
+      // Held to how the file reads as recorded, where the room the noise
+      // reduction left does not hold (see asRecorded).
+      const own = !cleaned || music ? cleaned : asRecorded(cleaned, t.a, t.levels, t.st);
       // Where the file speaks as it was read (see analyse), which the reading
       // of the cleaned file has to cover half of, or stand on a quiet room,
-      // to be where its words are; else all of the file is the line, as a
-      // line of a take is laid whole (see usable). A file with music under
-      // its voice is read as it comes.
+      // to be where its words are; else all of the file's sound is the line,
+      // as a line of a take is laid whole (see usable), past the digital
+      // silence and the near silence a recorder leaves at its ends (see
+      // soundOf). A file with music under its voice is read as it comes.
       const read = reads[i].speech.spans;
-      let m = music || usable(own, read.length ? read[read.length - 1].to - read[0].from : 0) ? own : whole(t.audio, own.sp.room);
+      const sound = soundOf(t.a);
+      const last = Math.min(sound.to, t.audio.length / RATE);
+      let m = own && (music || usable(own, read.length ? read[read.length - 1].to - read[0].from : 0)) ? own : whole(t.audio, own ? own.sp.room : speech(t.levels, { absent: edges, silent: t.a.silence }).room, { from: sound.from, to: last });
       // A steady sound within NEAR_VOICE dB of the voice that stays under the
       // file once cleaned, as --skip denoise, --no-clean or a noise reduction
       // left out keep it: words within about 4 dB of it cannot be told from
-      // it, and a reading of the file's edges can leave them out. The file
-      // was cut around its line, so the line is all of its sound, from its
-      // first sound to its last past digital silence, its pauses as read
-      // inside it (see widen).
+      // it, and a reading of the file's end can leave out the softer words a
+      // reader lets a line fall to. The file was cut around its line, so the
+      // line runs on after its last word that stands out to the file's last
+      // sound (`soft`), its pauses as read inside it, and gives that stretch
+      // up first where it is too long for its time (see place's fitLine). It
+      // starts at its first word that stands out: the room recorded before
+      // it would put the words that much after their cue.
       const stays = wasNear && !music && !m.whole && (() => {
         const sp = speech(t.levels, { absent: t.a.absent, silent: t.a.silence });
         return sp.voice - sp.room < NEAR_VOICE;
       })();
       if (stays) {
-        const s = soundOf(t.a);
-        m = widen(m, s.from, Math.min(s.to, t.audio.length / RATE));
+        // Its first word as the file reads as recorded too, where nothing
+        // took that sound down: the compression can bring the words within
+        // 12 dB of it, and a reading of the cleaned file then takes the sound
+        // before the first word for words, as from where a drone 14 dB under
+        // the voice starts, 0.4 s before them.
+        const said = t.a.spoken && t.a.spoken.spans.length ? t.a.spoken.spans[0].from : null;
+        if (said !== null && said > m.from + 0.05 && said < m.to) m = { ...m, from: said, pauses: m.pauses.filter((x) => x.from >= said) };
+        if (last > m.to + 0.005) m = { ...m, to: last, soft: last - m.to, kept: true };
         bySound.push(path.basename(files[i]));
       }
       // A loud room that --no-clean left as it was, said as for one take.
       const fileNotes = !clean && wasNear && !music ? [`The room is loud, ${Math.floor(t.a.speech.voice - t.a.noise)} dB under the voice, and stays under the words: --no-clean left it as it was.`] : [];
       if (m.whole) {
         lines[i].whole = true;
-        splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file was laid as the line.`);
+        splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line.`);
       }
       const trimmed = trim(t.audio, m);
       const level = await loudness(trimmed.audio, { channels: 1, dualMono: true });
@@ -707,7 +974,10 @@ async function fitVoice(inputs, options) {
       // The reading it was cut by, at the loudness it was brought to, which
       // it is placed by (see place).
       lines[i].m = within({ ...m, sp: { ...m.sp, room: m.sp.room + gain, ...(Number.isFinite(m.sp.voice) ? { voice: m.sp.voice + gain } : {}) } }, trimmed.head);
-      lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(Math.min(m.to + TAIL, t.audio.length / RATE)), at };
+      // Where the line ends in its file (`end`), for where its source ends
+      // once some of the stretch after its last word that stands out has
+      // gone (see place's fitLine).
+      lines[i].source = { file: path.basename(files[i]), from: r3(Math.max(0, m.from - HEAD)), to: r3(Math.min(m.to + TAIL, t.audio.length / RATE)), at, end: m.to, limit: t.audio.length / RATE };
       // How far the noise reduction took this file's room down, read as one
       // take's is (see clean's roomAfter), both at the loudness it was brought
       // to; the step that says so is made over all the files (see cleanSummary).
@@ -723,10 +993,12 @@ async function fitVoice(inputs, options) {
       at += trimmed.audio.length / RATE + 0.25;
     }
     // Said once, naming the files: over a steady sound that stays under
-    // their words they were laid from their first sound to their last.
+    // their words their lines run on to their last sound.
     if (bySound.length) {
       const one = bySound.length === 1;
-      edgesNear = `${one ? `Line file ${bySound[0]}` : `Line files ${list(bySound)}`}: words within about 4 dB of the steady sound under ${one ? "its voice" : "their voices"} cannot be told from it, so ${one ? "its line was laid from the file's" : "their lines were laid from each file's"} first sound to its last, which keeps them; a file with more than its words in it can be trimmed to them.`;
+      edgesNear = one
+        ? `Line file ${bySound[0]}: words within about 4 dB of the steady sound under its voice cannot be told from it. Its line starts at its first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to the file's last sound, which keeps softer words at its end; it gives that stretch up first where it is too long for its time, and its captions end at that last word. A file with more than its words in it can be trimmed to them.`
+        : `Line files ${list(bySound)}: words within about 4 dB of the steady sound under their voices cannot be told from it. Each line starts at its file's first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to its file's last sound, which keeps softer words at its end; a line gives that stretch up first where it is too long for its time, and its captions end at that last word. A file with more than its words in it can be trimmed to them.`;
     }
   }
   // Each take as cleaned, and the name of its file.
@@ -1004,7 +1276,7 @@ async function fitVoice(inputs, options) {
         speed: Math.round(l.speed * 1000) / 1000,
         over: r3(l.over),
         pushed: r3(l.pushed),
-        source: l.source ? { file: l.source.file, from: l.source.from, to: l.source.to } : null,
+        source: l.source ? { file: l.source.file, from: l.source.from, to: l.endCut > 0.005 && Number.isFinite(l.source.end) ? r3(Math.min(l.source.end - l.endCut + TAIL, l.source.limit)) : l.source.to } : null,
       })),
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
@@ -1201,4 +1473,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, humAcross, NAMES };
+module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, asRecorded, heldAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

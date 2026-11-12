@@ -2456,3 +2456,188 @@ test("over line files the steps keep each file's order, and those whose noise re
   // Left out wherever it ran, the step says so as for one take.
   assert.deepEqual(cleanSummary([left, none, left]).steps, [rumble, "Left out the noise reduction, which left the room tone no quieter.", pressed]);
 });
+
+test("a line file's or one line's reading of its cleaned take is the take's own as recorded where the room the noise reduction left swings, as ffmpeg 4.4's runs over their own output leave it, and where it holds a lone swing of it before the first word is no word, while one after the last stays (rule 15, the seventh fix round)", () => {
+  const { asRecorded, floorSwing, swingsOf } = require(path.join(lib, "voice-fit"));
+  const { speech } = require(path.join(lib, "scan"));
+  // 1.5 s of the room, a sentence of two parts, 1.5 s of the room: as
+  // recorded the room holds within a dB at -40 dBFS.
+  const words = (n) => Array.from({ length: n }, (_, i) => -16 - (i % 7));
+  const room = (n, swing = 0) => Array.from({ length: n }, (_, i) => -40 + (i % 2 ? 0.5 : -0.5) + (swing ? (Math.floor(i / 5) % 2 ? swing : 0) : 0));
+  const recorded = Float32Array.from([...room(150), ...words(200), ...room(40), ...words(200), ...room(150)]);
+  const spoken = speech(recorded, { most: 12, held: true });
+  assert.equal(spoken.spans.length, 2, JSON.stringify(spoken.spans));
+  const a = { roomKnown: true, roomWhere: "between", noise: -40, speech: { voice: -16 }, duration: 7.4, spoken, runs: [{ from: 0, to: 1.5 }, { from: 3.5, to: 3.9, between: true }, { from: 5.9, to: 7.4 }] };
+  // Once cleaned, the room 20 dB down: held within a dB, or swinging by 12
+  // dB in 50 ms steps, as ffmpeg 4.4's three runs leave it.
+  const holds = Float32Array.from(recorded, (v) => (v < -30 ? v - 20 : v));
+  const swings = Float32Array.from([...room(150, 12), ...words(200), ...room(40, 12), ...words(200), ...room(150, 12)], (v) => (v < -30 ? v - 20 : v));
+  assert.ok(floorSwing(holds, a) <= 2, String(floorSwing(holds, a)));
+  assert.ok(floorSwing(swings, a) > 2, String(floorSwing(swings, a)));
+  // A reading of the swinging take finds words in its room from its first
+  // frame; held to the take as recorded, the line is its sentence.
+  const m = { from: 0, to: 7.4, pauses: [], sp: { room: -72, voice: -16, spans: [{ from: 0, to: 7.4 }], pauses: [] }, wasNear: true };
+  // The noise reduction ran three times over its own output, as on ffmpeg
+  // 4.4; once, as on ffmpeg 6 or newer, or left out.
+  const runs = { denoise: { nr: 24, passes: 3 } };
+  const once = { denoise: { nr: 24, passes: 1 } };
+  const held = asRecorded(m, a, swings, runs);
+  assert.ok(Math.abs(held.from - 1.5) <= 0.05 && Math.abs(held.to - 5.9) <= 0.05, JSON.stringify({ from: held.from, to: held.to }));
+  assert.equal(held.pauses.length, 1, JSON.stringify(held.pauses));
+  assert.equal(held.sp.room, -72);
+  // A room that swings as recorded is no swing of the noise reduction's
+  // runs: after one run, or none, a reading held to the room around each
+  // frame keeps the lines it read, as long 4min's 4 to 5 dB swings on
+  // ffmpeg 8 do, and a split take goes by the cleaned take's pauses.
+  assert.equal(swingsOf(a, swings, runs), true);
+  for (const st of [once, { denoise: null, left: { nr: 24, passes: 2 } }, {}]) {
+    assert.equal(swingsOf(a, swings, st), false, JSON.stringify(st));
+    assert.equal(asRecorded(m, a, swings, st), m, JSON.stringify(st));
+  }
+  // Where it holds, the reading stands, but for a lone swing of 50 ms 0.7 s
+  // before the first word; a stretch after the last word stays, and so does
+  // a longer one before the first, a softer word's.
+  const blip = { from: 0.8, to: 0.85 };
+  const after = { from: 6.2, to: 6.25 };
+  const read = (spans) => ({ from: spans[0].from, to: spans[spans.length - 1].to, pauses: spans.slice(1).map((s, i) => ({ from: spans[i].to, to: s.from })), sp: { room: -60, voice: -16, spans, pauses: [] }, wasNear: true });
+  const kept = asRecorded(read([blip, { from: 1.5, to: 3.5 }, { from: 3.9, to: 5.9 }, after]), a, holds, runs);
+  assert.deepEqual([kept.from, kept.to], [1.5, 6.25]);
+  const soft = asRecorded(read([{ from: 0.6, to: 0.95 }, { from: 1.5, to: 3.5 }, { from: 3.9, to: 5.9 }]), a, holds, runs);
+  assert.equal(soft.from, 0.6);
+  // A take whose room was not read in dBFS, as text to speech's digital
+  // silence, keeps its reading as it is, and so does one in a quiet room,
+  // which no reading holds to the room around each frame.
+  assert.equal(asRecorded(m, { ...a, noise: -120 }, swings, runs), m);
+  assert.equal(asRecorded(m, { ...a, noise: -60, speech: { voice: -16 } }, swings, runs), m);
+  // A stretch of a take read so: the take's own reading there, in its time.
+  const { heldAsRecorded } = require(path.join(lib, "voice-fit"));
+  const part = heldAsRecorded(m, a, 3.0, 7.4);
+  assert.ok(Math.abs(part.from - 0) < 0.03 && Math.abs(part.to - 2.9) < 0.05, JSON.stringify({ from: part.from, to: part.to }));
+});
+
+test("a line read as the take was recorded, where ffmpeg 4.4's runs leave the room swinging, runs on through the soft words at its end that the noise reduction left standing over that room, which as recorded sit 2 dB over the room, and not into the room alone (rule 15, the seventh fix round)", () => {
+  const { heldAsRecorded } = require(path.join(lib, "voice-fit"));
+  const { speech } = require(path.join(lib, "scan"));
+  // As recorded: 1.5 s of a room at -40 dBFS, a sentence of 3 s, its soft
+  // end of 1.5 s 2 dB over the room, 1.5 s of the room.
+  const words = (n) => Array.from({ length: n }, (_, i) => -16 - (i % 7));
+  const room = (n, swing = 0) => Array.from({ length: n }, (_, i) => -40 + (i % 2 ? 0.5 : -0.5) + (swing ? (Math.floor(i / 5) % 2 ? swing : 0) : 0));
+  const recorded = Float32Array.from([...room(150), ...words(300), ...Array(150).fill(-38), ...room(150)]);
+  const spoken = speech(recorded, { most: 12, held: true });
+  assert.ok(Math.abs(spoken.spans[spoken.spans.length - 1].to - 4.5) <= 0.05, JSON.stringify(spoken.spans));
+  const a = { roomKnown: true, roomWhere: "between", noise: -40, speech: { voice: -16 }, duration: 7.5, spoken, runs: [{ from: 0, to: 1.5 }, { from: 4.5, to: 7.5 }] };
+  // Cleaned: the room 20 dB down and swinging by 12 dB in 50 ms steps, the
+  // soft end's syllables standing 4 to 5 dB over the swings every 0.3 s.
+  const soft = Array.from({ length: 150 }, (_, i) => (i % 30 < 6 ? -43.5 : -60 + (Math.floor(i / 5) % 2 ? 12 : 0)));
+  const cleaned = Float32Array.from([...room(150, 12).map((v) => v - 20), ...words(300), ...soft, ...room(150, 12).map((v) => v - 20)]);
+  const m = { from: 0, to: 7.5, pauses: [], sp: { room: -72, voice: -16, spans: [{ from: 0, to: 7.5 }], pauses: [] } };
+  // As recorded alone the line ends with its loud words; with the cleaned
+  // levels it keeps its soft end, to its last syllable, and starts where
+  // its words do, the swinging room before them no part of it.
+  const bare = heldAsRecorded(m, a);
+  assert.ok(Math.abs(bare.to - 4.5) <= 0.05, String(bare.to));
+  const kept = heldAsRecorded(m, a, 0, 7.5, cleaned);
+  assert.ok(kept.to >= 5.7 && kept.to <= 5.85, String(kept.to));
+  assert.ok(Math.abs(kept.from - 1.5) <= 0.05, String(kept.from));
+  // A sentence with no soft end, the swinging room right after it: no more.
+  const plain = Float32Array.from([...room(150), ...words(300), ...room(300)]);
+  const b = { ...a, spoken: speech(plain, { most: 12, held: true }) };
+  const after = Float32Array.from([...room(150, 12).map((v) => v - 20), ...words(300), ...room(300, 12).map((v) => v - 20)]);
+  assert.ok(Math.abs(heldAsRecorded(m, b, 0, 7.5, after).to - 4.5) <= 0.05, String(heldAsRecorded(m, b, 0, 7.5, after).to));
+});
+
+test("a stretch under 0.15 s that a reading held to the room around each frame finds in a cleaned take's quiet stretch, where the take as recorded reads no word, is a swing of the room standing under 8 dB over it, and a soft word standing more stays (rule 15, the seventh fix round)", () => {
+  const { roomSwing } = require(path.join(lib, "voice-fit"));
+  const { speech } = require(path.join(lib, "scan"));
+  // As recorded: 1.5 s of a room at -40 dBFS, two sentences with a pause of
+  // 2 s between them, 1.5 s of the room.
+  const words = (n) => Array.from({ length: n }, (_, i) => -16 - (i % 7));
+  const room = (n) => Array.from({ length: n }, (_, i) => -40 + (i % 2 ? 0.5 : -0.5));
+  const recorded = Float32Array.from([...room(150), ...words(200), ...room(200), ...words(200), ...room(150)]);
+  const spoken = speech(recorded, { most: 12, held: true });
+  const a = { roomKnown: true, roomWhere: "between", noise: -40, speech: { voice: -16 }, duration: 9, spoken, runs: [{ from: 0, to: 1.5 }, { from: 3.5, to: 5.5, between: true }, { from: 7.5, to: 9 }] };
+  // Cleaned, the room 25 dB down, with 50 ms at 0.75 s 5 dB over it and
+  // 0.1 s at 4.5 s 12 dB over it.
+  const cleaned = Float32Array.from(recorded, (v, i) => (v < -30 ? v - 25 + (i >= 75 && i < 80 ? 5 : 0) + (i >= 450 && i < 460 ? 12 : 0) : v));
+  const swing = roomSwing(a, cleaned);
+  assert.equal(swing({ from: 0.75, to: 0.8 }), true);
+  assert.equal(swing({ from: 4.5, to: 4.6 }), false);
+  // Longer, or over a word as recorded, or outside the quiet stretches: no swing.
+  assert.equal(swing({ from: 0.7, to: 0.9 }), false);
+  assert.equal(swing({ from: 2.0, to: 2.05 }), false);
+  // A take not read so (its room 40 dB under the voice) has none.
+  assert.equal(roomSwing({ ...a, noise: -60 }, cleaned), null);
+});
+
+test("a line file that runs on after its last word that stands out gives that stretch up first where it is too long for its time, before any pause is cut or it is played faster, and its captions end at that word (rule 15, the seventh fix round)", async () => {
+  const { place } = require(path.join(lib, "place"));
+  const synth = require("./synth");
+  // Words from 0.08 to 4.0 s with a pause at 2 s, then 2 s of the file's
+  // room after them, kept as the stretch that may hold softer words.
+  const audio = synth.voice(6.15, [[0.08, 2.0], [2.6, 4.0]], { seed: 651 });
+  const m = { from: 0.08, to: 6.0, soft: 2, pauses: [{ from: 2.0, to: 2.6 }], sp: { room: -40, voice: -16 }, kept: true };
+  const next = synth.voice(1.2, [[0.08, 1.0]], { seed: 652 });
+  const second = { n: 2, time: 6, audio: next, m: { from: 0.08, to: 1.0, pauses: [], sp: { room: -70, voice: -20 } } };
+  // Room for all of it: kept whole.
+  const roomy = await place([{ n: 1, time: 0, audio, m }, { ...second, time: 7 }], { end: 10 });
+  assert.equal(roomy[0].fit, "fits");
+  assert.ok(Math.abs(roomy[0].end - roomy[0].start - 5.92) < 0.01, String(roomy[0].end - roomy[0].start));
+  assert.ok(Math.abs(roomy[0].wordsEnd - (roomy[0].start + 3.92)) < 0.01, String(roomy[0].wordsEnd));
+  assert.equal(roomy[0].endCut, 0);
+  // 5.5 s from its lead to the next cue's gap: the stretch goes first, by
+  // 0.42 s, and nothing else is done; the line still starts on its lead.
+  const tight = await place([{ n: 1, time: 0, audio, m }, second], { end: 10 });
+  assert.equal(tight[0].fit, "fits");
+  assert.ok(Math.abs(tight[0].start - 0.2) < 0.001, String(tight[0].start));
+  assert.ok(tight[0].end <= 6 - 0.3 + 0.005, String(tight[0].end));
+  assert.ok(Math.abs(tight[0].endCut - 0.42) < 0.02, String(tight[0].endCut));
+  assert.equal(tight[0].tightened, 0);
+  // Too long for its words alone: all of the stretch goes, then the pause.
+  const short = await place([{ n: 1, time: 0, audio, m }, { ...second, time: 3.5 }], { end: 10 });
+  assert.ok(Math.abs(short[0].endCut - 2) < 0.01, String(short[0].endCut));
+  assert.ok(short[0].tightened > 0.05, JSON.stringify({ fit: short[0].fit, tightened: short[0].tightened }));
+  // Its captions end at its last word that stands out, not with the room
+  // after it.
+  const caps = build([{ ...roomy[0], text: "One two three four five." }], { end: 10 });
+  assert.ok(caps.phrases[0].end <= roomy[0].wordsEnd + 0.001, JSON.stringify(caps.phrases));
+  assert.ok(caps.captions[0].end <= roomy[0].wordsEnd + 0.25, JSON.stringify(caps.captions));
+});
+
+test("the near silence a recorder leaves before a short file's room starts is no room, so a file of one sentence over a drone with no pause has its room not measured, while a quiet room recorded before the first word of a dense take is read, and so is a model's floor at both ends (rule 5, the seventh fix round)", () => {
+  const { takeRoom, nearSilence, speech } = require(path.join(lib, "scan"));
+  // 45 frames of noise at -85 dBFS, then a sentence over a drone 13 dB
+  // under the voice, its quietest syllables at the drone's level.
+  const sentence = (n, floor) => Array.from({ length: n }, (_, i) => (i % 9 === 0 ? floor : -15 - (i % 5)));
+  const near = (n, at = -85) => Array.from({ length: n }, (_, i) => at + (i % 2 ? 0.5 : -0.5));
+  const levels = Float32Array.from([...near(45), ...sentence(640, -28)]);
+  const sp = speech(levels, {});
+  assert.ok(nearSilence(levels, sp) >= -90 && nearSilence(levels, sp) <= -80, String(nearSilence(levels, sp)));
+  const r = takeRoom(levels, sp, {});
+  assert.equal(r.known, false, JSON.stringify({ known: r.known, level: r.level, where: r.where }));
+  // A second of a quiet room at -72 dBFS before a dense take whose quietest
+  // syllables sit at -50: that is the room, read at the edge.
+  const quiet = Float32Array.from([...near(100, -72), ...sentence(640, -50)]);
+  const q = takeRoom(quiet, speech(quiet, {}), {});
+  assert.ok(q.known && q.where === "edges" && Math.abs(q.level + 72) < 1, JSON.stringify({ known: q.known, level: q.level, where: q.where }));
+  // A model's line dips toward silence between its sounds: its floor at
+  // -85 dBFS at both ends is its room.
+  const peaks = Float32Array.from([...near(45), ...Array.from({ length: 640 }, (_, i) => (i % 40 === 0 ? -80 : i % 9 === 1 ? -40 : -10 - (i % 5))), ...near(45)]);
+  const model = Float32Array.from([...near(45), ...sentence(640, -60), ...near(45)]);
+  assert.equal(nearSilence(model, speech(model, {}), { peaks }), null);
+});
+
+test("a line file learns its noise before its first word, where its recording started on the room alone, rather than in a quiet stretch further on that can be its softer last words; a take whose room was read at its edges does too (rule 6, the seventh fix round)", () => {
+  const { settings } = require(path.join(lib, "clean"));
+  const base = (over) => ({ map: { pan: "" }, info: { audio: { channels: 1 } }, speech: { voice: -14, room: -34, spans: [{ from: 0.5, to: 3.4 }], pauses: [] }, hum: { found: false }, sibilance: null, bed: null, roomKnown: true, noise: -34, roomWhere: "between", ...over });
+  // 0.45 s of the room before the first word, and a quiet stretch of 0.9 s
+  // between the words.
+  const runs = [{ from: 3.4, to: 4.3, between: true }, { from: 0, to: 0.45 }];
+  assert.ok(settings(base({ runs })).denoise.sample.from >= 3.4, "a take learns between its words");
+  assert.ok(settings(base({ runs }), { lineFile: true }).denoise.sample.from < 0.1, "a line file before its first word");
+  // Read at its edges, a stretch of 1 s after the last word and 0.45 s
+  // before the first: the one before.
+  const edges = [{ from: 0, to: 0.45, between: true }, { from: 3.4, to: 4.4, between: true }];
+  assert.ok(settings(base({ runs: edges, roomWhere: "edges" })).denoise.sample.from < 0.1, JSON.stringify(settings(base({ runs: edges, roomWhere: "edges" })).denoise));
+  // Under 0.3 s before it: the other.
+  assert.ok(settings(base({ runs: [{ from: 0, to: 0.2, between: true }, { from: 3.4, to: 4.4, between: true }], roomWhere: "edges" })).denoise.sample.from >= 3.4);
+});

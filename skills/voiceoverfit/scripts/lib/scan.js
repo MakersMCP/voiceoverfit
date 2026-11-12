@@ -760,13 +760,18 @@ function dipsBetween(peaks, first, last, absent = null) {
 // soft sound, so the track keeps being read where its clean read it, in
 // what that clean kept there (see keptEdge), near the level it read there
 // (`roomNear`, dB, from its clean.json).
+// The near silence a recorder or a codec leaves before the room starts or
+// after it stops, a little over digital silence, is no stretch of the room
+// either (see nearSilence): in a short file with no pause of its own it can
+// be all the quiet there is, and read as the room it passed a drone under
+// every word as a room 66 dB under the voice.
 // Returns { known, level (dB, or null), runs, all, where }: `runs` those
 // the room is read in first (`between` set on them), then the others of a
 // steady edge, longest first in each, for the hum and the noise to be
 // learned in; `all` every quiet stretch, for the music test (see
 // soundUnder); `where` the room was read ("between" the words, or at the
 // "edges"). A take whose quietest 5 % is digital silence has it as its room.
-function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roomNear = null } = {}) {
+function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roomNear = null, peaks = null } = {}) {
   const all = quietRuns(levels, sp.room, { absent, silent });
   const digital = sp.room <= -100;
   const unknown = { known: digital, level: digital ? sp.room : null, runs: all, all, where: digital ? silenceWhere(levels, sp) : null };
@@ -781,7 +786,8 @@ function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roo
   const last = sp.spans[sp.spans.length - 1].to;
   const inside = (r) => r.from >= first - 0.015 && r.to <= last + 0.015;
   const between = all.filter(inside);
-  const edges = all.filter((r) => !inside(r) && !fading(levels, r));
+  const floor = nearSilence(levels, sp, { absent, silent, peaks });
+  const edges = all.filter((r) => !inside(r) && !fading(levels, r) && !(floor !== null && levelIn(levels, [r]) <= floor));
   if (!between.length && !edges.length) return unknown;
   // The stretches the room is read in, and the others of a steady edge.
   const read = roomAt === "edges" && edges.length ? edges : between.length ? between : edges;
@@ -791,6 +797,38 @@ function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roo
   // over what it read there holds soft speech, not the room.
   if (roomAt === "edges" && Number.isFinite(roomNear) && level > roomNear + 12) return unknown;
   return { known: true, level, runs: [...read.map((r) => ({ ...r, between: true })), ...rest], all, where: read === between ? "between" : "edges" };
+}
+
+// How far under the quietest moments between a take's first word and its
+// last a stretch at its start or end sits to be no part of its sound, dB:
+// the near silence a recorder or a codec leaves before the room starts or
+// after it stops, a little over digital silence. No word is that far under
+// the sound it was said over, nor is a room under the words that far under
+// the quiet between them.
+const UNDER_ROOM = 20;
+
+// How loud that near silence is at the most, dBFS: a little over digital
+// silence's -90. A quiet room recorded before the first word of a dense take
+// with no pause can sit 20 dB under its quietest syllables too, at -72 dBFS
+// say, and is the room.
+const NEAR_SILENT = -80;
+
+// The level at or under which a stretch at a take's start or end is that
+// near silence (see UNDER_ROOM): UNDER_ROOM dB under the quietest 5 % of
+// the 10 ms levels between its first word and its last (`sp`), digital
+// silence and missing sound left out, and NEAR_SILENT at the most. Null
+// with under 20 of those levels, and where the voice dips toward silence
+// between its sounds, as a model's does (see dipsBetween, on the 10 ms
+// peaks `peaks`): a model's floor at its ends is the room it has.
+function nearSilence(levels, sp, { absent = null, silent = null, peaks = null } = {}) {
+  if (!sp.spans.length) return null;
+  const first = Math.floor(sp.spans[0].from / STEP);
+  const last = Math.min(levels.length, Math.ceil(sp.spans[sp.spans.length - 1].to / STEP));
+  const v = [];
+  for (let i = first; i < last; i++) if (!(absent && absent[i]) && !(silent && silent[i]) && levels[i] > -90) v.push(levels[i]);
+  if (v.length < 20) return null;
+  if (peaks && dipsBetween(peaks, first, last, absent)) return null;
+  return Math.min(NEAR_SILENT, percentile(v, 0.05) - UNDER_ROOM);
 }
 
 // What a clean that read the room at a take's edges kept of them (see
@@ -1665,4 +1703,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, nearRoom, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, nearRoom, nearSilence, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

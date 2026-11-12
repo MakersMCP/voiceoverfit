@@ -54,21 +54,26 @@ function levelsOf(x) {
 // as for a take with music or another sound under the voice, which is no
 // steady sound: its notes would read as words. With `wasNear`, such a sound
 // sat under the take as it was read, and a noise reduction that took it
-// down took soft words with it (see speech).
-function measure(audio, { room = null, held = true, wasNear = false } = {}) {
-  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE, held, wasNear });
+// down took soft words with it (see speech). Frames marked `absent` are no
+// part of its sound, as the near silence a recorder leaves at a file's
+// ends: neither speech nor room (see speech).
+function measure(audio, { room = null, held = true, wasNear = false, absent = null } = {}) {
+  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE, held, wasNear, absent });
   if (!sp.spans.length) return null;
   return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp, ...(wasNear ? { wasNear } : {}) };
 }
 
 // A line taken whole: where its words start and end is not known, since
 // they stand out from no sound around them (see voice-fit), so all of it
-// counts as speech. `room` is the room it was cut with.
-const whole = (audio, room) => ({ from: 0, to: audio.length / RATE, pauses: [], sp: { room }, whole: true });
+// counts as speech, or all of `span` ({ from, to } in seconds), where its
+// sound is, past the digital silence and the near silence at its ends (see
+// voice-fit's soundOf). `room` is the room it was cut with.
+const whole = (audio, room, span = null) => ({ from: span ? span.from : 0, to: span ? span.to : audio.length / RATE, pauses: [], sp: { room }, whole: true });
 
 // A line's edges once it plays `speed` times as fast: as measured, else as
-// they were before, moved by the speed.
-const sped = (m, speed) => ({ ...m, from: m.from / speed, to: m.to / speed, pauses: m.pauses.map((p) => ({ from: p.from / speed, to: p.to / speed })) });
+// they were before, moved by the speed, and so is the stretch after its last
+// word that stands out (`soft`, see endSooner).
+const sped = (m, speed) => ({ ...m, from: m.from / speed, to: m.to / speed, pauses: m.pauses.map((p) => ({ from: p.from / speed, to: p.to / speed })), ...(m.soft ? { soft: m.soft / speed } : {}) });
 
 // Whether a reading of a line covers half of how long its words were known
 // to last (`length`, seconds) or more: over a loud steady sound, a reading
@@ -153,8 +158,27 @@ function trim(audio, span, { copy = true } = {}) {
   return { audio: out, head: span.from - a / RATE };
 }
 
+// A line that runs on after its last word that stands out to its file's
+// last sound (`m.soft`, seconds: a line file over a steady sound that stays,
+// whose soft last words within about 4 dB of that sound may be there, or
+// the room alone, see voice-fit), ended up to `need` seconds sooner, from
+// the end of that stretch, faded out over 15 ms, its TAIL kept after where
+// it now ends. Returns { audio, m, cut }, `cut` being how much of it went.
+function endSooner(audio, m, need) {
+  const cut = Math.max(0, Math.min(m.soft || 0, need));
+  if (cut <= 0.005) return { audio, m, cut: 0 };
+  const to = m.to - cut;
+  const out = Float32Array.from(audio.subarray(0, Math.min(audio.length, Math.round((to + TAIL) * RATE))));
+  const f = Math.min(Math.round(0.015 * RATE), out.length);
+  for (let i = 0; i < f; i++) out[out.length - 1 - i] *= i / f;
+  return { audio: out, m: { ...m, to, soft: m.soft - cut, pauses: m.pauses.filter((p) => p.to <= to) }, cut };
+}
+
 // `m` is the line as it was cut (see voice-fit), or as measured (see
-// measure). A line too long for `available` seconds has its pauses cut,
+// measure). A line too long for `available` seconds that runs on after its
+// last word that stands out gives that stretch up first (see endSooner),
+// before any pause is cut or the line is played faster. Then it has its
+// pauses cut,
 // and its edges and what is left of its pauses move with the cuts (see
 // through). Played faster, a line read on a quiet room (see quiet) is
 // measured again, against the room it had, since atempo's length is near
@@ -169,9 +193,17 @@ async function fitLine(line, available, m = measure(line.audio)) {
   const room = first.sp.room;
   let length = m.to - m.from;
   // The cuts made in the line's own time, which with the speed tell where
-  // a moment of it lands once it is fitted.
-  const result = { tightened: 0, speed: 1, cuts: [] };
+  // a moment of it lands once it is fitted, and what went of the stretch
+  // after its last word that stands out.
+  const result = { tightened: 0, speed: 1, cuts: [], endCut: 0 };
   if (length <= available) return { ...result, audio, m, length };
+  if (m.soft > 0.005) {
+    const e = endSooner(audio, m, length - available);
+    ({ audio, m } = e);
+    result.endCut = e.cut;
+    length = m.to - m.from;
+    if (length <= available + 0.005) return { ...result, audio, m, length };
+  }
   // Pauses inside the line, down to 0.15 s each.
   const t = line.tighten === false ? { removed: 0, cuts: [] } : tighten(m.pauses, length - available, { floor: 0.15 });
   if (t.removed > 0.005) {
@@ -242,9 +274,24 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
       if (!readings.some(Boolean)) throw new Error(`Line ${l.n} holds no speech that stands out from its own sound, so where its words start and end is not known`);
       return whole(l.audio, l.room);
     });
+    const earliest = Math.max(cue + lead, prevEnd + SPACE);
+    // A line that runs on after its last word that stands out (see
+    // endSooner) gives that stretch up first, the moment's last line first,
+    // so the lines start after their cue's lead and end before the next
+    // cue's gap where giving it up is enough.
+    const audios = group.map((l) => l.audio);
+    const endCuts = group.map(() => 0);
+    let excess = measured.reduce((s, m) => s + m.to - m.from, 0) + spaces - (Math.min(slotEnd, hardEnd) - earliest);
+    for (let j = group.length - 1; j >= 0 && excess > 0.005; j--) {
+      if (!(measured[j].soft > 0.005)) continue;
+      const e = endSooner(audios[j], measured[j], excess);
+      audios[j] = e.audio;
+      measured[j] = e.m;
+      endCuts[j] = e.cut;
+      excess -= e.cut;
+    }
     const lengths = measured.map((m) => m.to - m.from);
     const total = lengths.reduce((a, b) => a + b, 0);
-    const earliest = Math.max(cue + lead, prevEnd + SPACE);
     // Too long for its slot by the nearer of its two ends: with a gap under
     // 0.1 s the slot ends after the line's hard end, and a line that fits
     // the slot alone would run over that.
@@ -265,8 +312,8 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
       // Its share of the moment had it started on its cue, as it would
       // without a line before running over into it.
       const fromCue = relaxed && group.length > 1 ? Math.max(0.05, ((hardEnd - cue - spaces) * lengths[j]) / total) : null;
-      let fitted = { tightened: 0, speed: 1, cuts: [], audio: line.audio, m: measured[j], length: lengths[j] };
-      if (relaxed) fitted = await fitLine({ ...line, maxSpeed, tighten: tightenPauses }, share, measured[j]);
+      let fitted = { tightened: 0, speed: 1, cuts: [], endCut: 0, audio: audios[j], m: measured[j], length: lengths[j] };
+      if (relaxed) fitted = await fitLine({ ...line, audio: audios[j], maxSpeed, tighten: tightenPauses }, share, measured[j]);
       const start = at;
       const finish = start + fitted.length;
       const last = j === group.length - 1;
@@ -298,6 +345,11 @@ async function place(lines, { lead = 0.2, gap = 0.3, maxSpeed = 1.1, end = null,
         fromCue,
         tightened: fitted.tightened,
         cuts: fitted.cuts,
+        // What went of the stretch after its last word that stands out (see
+        // fitLine), and where on the timeline that word ends, which its
+        // captions end at.
+        endCut: endCuts[j] + fitted.endCut,
+        wordsEnd: finish - (fitted.m.soft || 0),
         speed: fitted.speed,
         fit: status,
         over,

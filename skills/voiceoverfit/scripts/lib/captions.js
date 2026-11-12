@@ -216,7 +216,11 @@ function chunks(text) {
 // over three times it: a sentence that ends at a dip too slight to be a
 // pause, with a longer one later on, parts there and not at that one.
 function timePhrases(line, texts) {
-  const { start, end } = line;
+  // A line that runs on after its last word that stands out, as a line file
+  // over a steady sound that stays does to keep softer words there (see
+  // place), is timed to that word.
+  const { start } = line;
+  const end = Number.isFinite(line.wordsEnd) && line.wordsEnd > start ? Math.min(line.end, line.wordsEnd) : line.end;
   if (texts.length === 1) return [{ from: start, to: end }];
   if (line.heard && line.heard.length) {
     const m = byWords(line.heard, texts);

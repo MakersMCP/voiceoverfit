@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dir, run, read, decode, rms } = require("./helpers");
+const { dir, run, read, decode, rms, ffmpeg } = require("./helpers");
 const synth = require("./synth");
 
 const write = (name, x) => {
@@ -578,7 +578,7 @@ test("a take fitted as one line whose voice rises under 10 dB over a loud steady
   const lines = lineFiles("one-drone-lines", [drone, synth.voice(4, [[0.3, 3.7]], { seed: 293 })]);
   const g = fit([lines], "fit-one-drone-lines", "--cues", "0,14", "--length", "20", "--skip", "denoise");
   assert.ok(g.lines[0].source.from <= 0.45 && g.lines[0].source.to >= 11.35, JSON.stringify(g.lines[0].source));
-  assert.ok(g.notes.some((n) => /^Line 1 \(01\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file was laid as the line\.$/.test(n)), g.notes.join("\n"));
+  assert.ok(g.notes.some((n) => /^Line 1 \(01\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line\.$/.test(n)), g.notes.join("\n"));
 });
 
 test("word times that start a short line early in a silent pause, as a speech-to-text model can, leave the line where its voice is heard on a quiet room, with no note that its words are not known (rule 15, C1)", () => {
@@ -831,7 +831,7 @@ test("line files whose soft ends went down with a steady sound within 30 dB of t
   f.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `line ${i + 1}: ${JSON.stringify(l.source)}`));
 });
 
-test("line files over a steady sound 14 to 17 dB under the voice that stays under their words, their last 40 % said 12 dB softer, are each laid from the file's first sound to its last, which keeps those words, and the notes and VOICE.md say so; with --no-clean each file also gets the note that the room is loud and stays, and check of the fit's voice.wav reads that room in the lines (rule 15, the line files of the sixth fix round)", () => {
+test("line files over a steady sound 14 to 17 dB under the voice that stays under their words, their last 40 % said 12 dB softer, each start at their first word and run on to the file's last sound, which keeps those words, and the notes and VOICE.md say so; with --no-clean each file also gets the note that the room is loud and stays, and check of the fit's voice.wav reads that room in the lines (rule 15, the line files of the sixth and seventh fix rounds)", () => {
   // As the recheck's softlines-32-12: a sentence from 0.4 to 5.0 s in each
   // file of 5.6 s, its soft end about 2 dB over a drone at -32 dBFS.
   const files = [];
@@ -845,10 +845,10 @@ test("line files over a steady sound 14 to 17 dB under the voice that stays unde
   const at = lineFiles("stays-soft-lines", files);
   for (const flag of ["--skip", "--no-clean"]) {
     const f = fit([at], `fit-stays-soft-lines${flag}`, "--cues", "0,7,14", "--length", "21", ...(flag === "--skip" ? ["--skip", "denoise"] : ["--no-clean"]));
-    f.lines.forEach((l, i) => assert.ok(l.source.from <= 0.3 && l.source.to >= 5.55, `${flag}, line ${i + 1}: ${JSON.stringify(l.source)}`));
-    assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav and 03\.wav: words within about 4 dB of the steady sound under their voices cannot be told from it, so their lines were laid from each file's first sound to its last/.test(n)), f.notes.join("\n"));
+    f.lines.forEach((l, i) => assert.ok(l.source.from >= 0.25 && l.source.from <= 0.4 && l.source.to >= 5.55, `${flag}, line ${i + 1}: ${JSON.stringify(l.source)}`));
+    assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav and 03\.wav: words within about 4 dB of the steady sound under their voices cannot be told from it\. Each line starts at its file's first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to its file's last sound, which keeps softer words at its end; a line gives that stretch up first where it is too long for its time, and its captions end at that last word\. A file with more than its words in it can be trimmed to them\.$/.test(n)), f.notes.join("\n"));
     assert.equal(f.before.edgesNear, true);
-    assert.match(f.md, /\nStarts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts and ends with its file's first and last sound, as a note says\.\n/);
+    assert.match(f.md, /\nStarts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts at its first word that stands out from it and runs on after its last such word to its file's last sound where it has the time, as a note says, and its captions end at that word\.\n/);
     const loud = f.notes.filter((n) => /^Line files? .*: the room is loud, \d+ dB under the voice, and stays under the words: /.test(n));
     if (flag === "--no-clean") {
       assert.ok(loud.length >= 1 && loud.every((n) => /--no-clean left it as it was\.$/.test(n)), f.notes.join("\n"));
@@ -857,10 +857,9 @@ test("line files over a steady sound 14 to 17 dB under the voice that stays unde
       assert.equal(k.row("room").status, "fail", JSON.stringify(k.row("room")));
     } else assert.ok(loud.every((n) => /--skip denoise left the noise reduction out\.$/.test(n)) && loud.length >= 1, f.notes.join("\n"));
   }
-  // By default the line keeps its soft end on any ffmpeg: laid from the
-  // file's first sound to its last where the noise reduction leaves the
-  // sound, as ffmpeg 4.4's does and is left out for, else held to what it
-  // left.
+  // By default the line keeps its soft end on any ffmpeg: run on to the
+  // file's last sound where the noise reduction leaves the sound, as ffmpeg
+  // 4.4's does and is left out for, else held to what it left.
   const d = fit([at], "fit-stays-soft-lines-default", "--cues", "0,7,14", "--length", "21");
   d.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `default, line ${i + 1}: ${JSON.stringify(l.source)}`));
 });
@@ -921,7 +920,7 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
 
-test("line files over a steady sound that stays, with the near silence a recorder leaves before the room starts or after it stops, a little over digital silence, are laid from where that sound starts to where it stops, and check of the fit's voice.wav, and of what a clean of it made, read the room there, never that near silence, with the noise reduction left out and with it run (rule 15, I4's long-lines, the sixth fix round)", () => {
+test("line files over a steady sound that stays, with the near silence a recorder leaves before the room starts or after it stops, a little over digital silence, are laid from their first word to where that sound stops, and check of the fit's voice.wav, and of what a clean of it made, read the room there, never that near silence, with the noise reduction left out and with it run (rule 15, I4's long-lines, the sixth fix round)", () => {
   // Four phrases from 0.4 to 9.0 s with pauses of 0.6 s, the last 40 % of
   // them 12 dB softer, over a drone at -32 dBFS, with noise alone at about
   // -85 dBFS, 50 dB under the file's room and over digital silence's -90:
@@ -945,11 +944,12 @@ test("line files over a steady sound that stays, with the near silence a recorde
   const at = lineFiles("near-silent-edge-lines", files);
   const f = fit([at], "fit-near-silent-edges", "--cues", "0,11,22", "--length", "33", "--skip", "denoise");
   assert.equal(f.before.edgesNear, true);
-  // Each line from where its drone starts, less the 0.08 s kept ahead of a
-  // line, to where it stops, and no further than the 0.15 s kept after one.
-  [[0.3, 9.9], [0, 9.6], [0.2, 9.8]].forEach(([from, to], i) => {
+  // Each line from its first word, 0.4 s after its drone starts, less the
+  // 0.08 s kept ahead of a line, to where its drone stops, and no further
+  // than the 0.15 s kept after a line.
+  [[0.7, 9.9], [0.4, 9.6], [0.6, 9.8]].forEach(([from, to], i) => {
     const s = f.lines[i].source;
-    assert.ok(s.from >= Math.max(0, from - 0.12) && s.from <= from && s.to >= to - 0.05 && s.to <= to + 0.2, `line ${i + 1}: ${JSON.stringify(s)}`);
+    assert.ok(s.from >= from - 0.15 && s.from <= from && s.to >= to - 0.05 && s.to <= to + 0.2, `line ${i + 1}: ${JSON.stringify(s)}`);
   });
   const k = check(f.voice, "check-near-silent-edges");
   assert.equal(k.row("room").status, "fail", JSON.stringify(k.row("room")));
@@ -967,4 +967,141 @@ test("line files over a steady sound that stays, with the near silence a recorde
   const d = fit([at], "fit-near-silent-edges-default", "--cues", "0,11,22", "--length", "33");
   const kd = check(d.voice, "check-near-silent-edges-default");
   assert.ok(kd.audio.room > -60 && ["warn", "fail"].includes(kd.row("room").status), JSON.stringify(kd.row("room")));
+});
+
+test("line files and a take fitted as one line with a second and a half of their room before and after their words, a pink room 24 dB under the voice, start at their first word and end at their last, where ffmpeg 4.4's runs of its noise reduction leave that room swinging as on any ffmpeg; with --skip denoise, the room staying, each starts at its first word too and runs on to its file's last sound, its captions ending at its last word (rule 15, the seventh fix round)", () => {
+  // Three sentences of a reader with pauses of their own, from 1.5 s to 8 s
+  // of each file of 9.5 s.
+  const lead = (k) => {
+    const x = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 801 + k });
+    synth.addPink(x, { level: 0.006, seed: 811 + k });
+    return x;
+  };
+  const at = lineFiles("pink-lead-lines", [0, 1, 2].map(lead));
+  const words = (l, i, tail = 0.4) => assert.ok(l.source.from >= 1.3 && l.source.from <= 1.5 && l.source.to <= 8.0 + tail, `line ${i + 1}: ${JSON.stringify(l.source)}`);
+  const f = fit([at], "fit-pink-lead-lines", "--cues", "0,9,18", "--length", "27");
+  f.lines.forEach((l, i) => words(l, i));
+  const one = fit([write("pink-lead-take.wav", lead(0))], "fit-pink-lead-one", "--cues", "0", "--length", "9");
+  words(one.lines[0], 0);
+  // The three as one take, split by its script: its first line starts and
+  // its last ends where the take was split, by its words.
+  const takes = [0, 1, 2].map(lead);
+  const joined = new Float32Array(takes.reduce((n, x) => n + x.length, 0));
+  takes.reduce((at, x) => (joined.set(x, at), at + x.length), 0);
+  const scriptOf = path.join(dir, "pink-lead-take3.md");
+  fs.writeFileSync(scriptOf, "First sentence of the take.\nSecond sentence of the take.\nThird sentence of the take.\n");
+  const t = fit([write("pink-lead-take3.wav", joined)], "fit-pink-lead-take3", "--cues", "0,9,18", "--length", "27", "--script", scriptOf);
+  t.lines.forEach((l, i) => assert.ok(l.source.from >= 9.5 * i + 1.3 && l.source.from <= 9.5 * i + 1.5 && l.source.to <= 9.5 * i + 8.4, `take, line ${i + 1}: ${JSON.stringify(l.source)}`));
+  // With the room left under the words, and the script for captions.
+  const script = path.join(dir, "pink-lead-lines.md");
+  fs.writeFileSync(script, "First sentence of the take.\nThe second sentence of the take.\nThe third.\n");
+  const s = fit([at], "fit-pink-lead-lines-sd", "--cues", "0,9,18", "--length", "27", "--skip", "denoise", "--script", script);
+  assert.equal(s.before.edgesNear, true);
+  s.lines.forEach((l, i) => {
+    words(l, i, 1.6);
+    assert.ok(Math.abs(l.start - (l.cueTime + 0.2)) < 0.01, `line ${i + 1} starts at ${l.start}`);
+  });
+  const phrases = read(path.join(dir, "fit-pink-lead-lines-sd", "phrases.json")).phrases;
+  s.lines.forEach((l, i) => {
+    const p = phrases.find((x) => x.line === l.n);
+    // Its words from 1.5 to 8.0 s of its file, laid from its start.
+    const wordsEnd = l.start + (8.0 - (l.source.from + 0.08));
+    assert.ok(Math.abs(p.start - l.start) < 0.01 && p.end <= wordsEnd + 0.1 && p.end >= wordsEnd - 0.3, `line ${i + 1}: ${JSON.stringify({ phrase: [p.start, p.end], line: [l.start, l.end], wordsEnd })}`);
+  });
+});
+
+test("a take split by its script, three sentences with a second and a half of ffmpeg's own pink noise before and after each, starts its first line at its first word, where one run of the noise reduction leaves 50 ms of that room 5 dB over its quietest moments 0.7 s before it, which a reading held to the room around each frame took for a word (rule 15, the seventh fix round)", () => {
+  // Each sentence in three parts, under the pink noise of its own seed, as
+  // the run recheck's take-p20 was made; the first seed's noise is the one
+  // whose cleaned room swings 0.7 s in.
+  const lengths = [9.72, 10.3, 6.93];
+  const parts = lengths.map((d, k) => {
+    const v = write(`swing-take-v${k}.wav`, synth.voice(d, [[1.5, 1.5 + (d - 3) * 0.3], [1.85 + (d - 3) * 0.3, 1.5 + (d - 3) * 0.6], [1.9 + (d - 3) * 0.6, d - 1.5]], { seed: 801 + k }));
+    const out = path.join(dir, `swing-take-${k}.wav`);
+    ffmpeg(["-i", v, "-f", "lavfi", "-i", `anoisesrc=color=pink:amplitude=0.06:seed=${21 + k}:r=48000`, "-filter_complex", "[0][1]amix=inputs=2:duration=first:normalize=0", "-c:a", "pcm_s16le", out]);
+    return out;
+  });
+  const file = path.join(dir, "swing-take.wav");
+  ffmpeg(["-i", parts[0], "-i", parts[1], "-i", parts[2], "-filter_complex", "[0][1][2]concat=n=3:v=0:a=1", "-c:a", "pcm_s16le", file]);
+  const script = path.join(dir, "swing-take.md");
+  fs.writeFileSync(script, "First sentence of the take.\nSecond sentence of the take.\nThe third sentence.\n");
+  const f = fit([file], "fit-swing-take", "--cues", "0,10,20", "--length", "30", "--script", script);
+  // Each sentence from 1.5 s into its part to 1.5 s before its end.
+  let at = 0;
+  f.lines.forEach((l, i) => {
+    assert.ok(l.source.from >= at + 1.3 && l.source.from <= at + 1.5 && l.source.to <= at + lengths[i] - 1.5 + 0.4, `line ${i + 1}: ${JSON.stringify(l.source)}`);
+    at += lengths[i];
+  });
+});
+
+test("a line file over a steady sound its voice rises under 10 dB over, laid whole, is all of its sound past the near silence a recorder leaves before it, and check of the fit's voice.wav reads the room there, never that near silence; one of a sentence with no pause over a drone, that near silence before it, has its room not measured, where it passed as -85 dBFS (rule 15, rule 5, the seventh fix round)", () => {
+  const near = (n, seed) => synth.addNoise(new Float32Array(Math.round(n * 48000)), { level: 10 ** (-85 / 20) / 0.606, seed });
+  const after = (lead, x) => {
+    const y = new Float32Array(lead.length + x.length);
+    y.set(lead, 0);
+    y.set(x, lead.length);
+    return y;
+  };
+  // Four phrases from 0.4 to 9.0 s over a drone at -26 dBFS, the last 40 %
+  // 12 dB softer, 0.3 s of noise at -85 dBFS before the drone starts.
+  const files = [0, 1, 2].map((k) => {
+    const x = synth.voice(9.6, [[0.4, 2.4], [3.0, 5.0], [5.6, 7.6], [8.2, 9.0]], { seed: 711 + k });
+    for (let i = Math.round((0.4 + 0.6 * 8.6) * 48000); i < Math.round(9.0 * 48000); i++) x[i] *= 10 ** (-12 / 20);
+    const d = synth.drone(9.6, { level: -26 });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    return after(near(0.3, 721 + k), x);
+  });
+  const f = fit([lineFiles("whole-near-lines", files)], "fit-whole-near-lines", "--cues", "0,11,22", "--length", "34", "--skip", "denoise");
+  const whole = f.lines.filter((l, i) => f.notes.some((n) => n.startsWith(`Line ${i + 1} (`) && /all of the file's sound was laid as the line\.$/.test(n)));
+  assert.ok(whole.length >= 1, f.notes.join("\n"));
+  whole.forEach((l) => assert.ok(l.source.from >= 0.2, JSON.stringify(l.source)));
+  // The others start at their first word, at 0.7 s, the near silence no
+  // room for their reading either, which else takes the drone for words.
+  f.lines.filter((l) => !whole.includes(l)).forEach((l) => assert.ok(l.source.from >= 0.55 && l.source.from <= 0.7, JSON.stringify(l.source)));
+  // The second fitted as one line starts at its first word too, the
+  // compressed words within 12 dB of the drone leaving the reading of the
+  // cleaned take no pause before them.
+  assert.ok(!whole.includes(f.lines[1]), f.notes.join("\n"));
+  const oneOf = fit([write("whole-near-one.wav", files[1])], "fit-whole-near-one", "--cues", "0", "--length", "11", "--skip", "denoise");
+  assert.ok(oneOf.lines[0].source.from >= 0.55 && oneOf.lines[0].source.from <= 0.7, JSON.stringify(oneOf.lines[0].source));
+  const k = check(f.voice, "check-whole-near-lines");
+  assert.notEqual(k.row("room").status, "pass", JSON.stringify(k.row("room")));
+  // A sentence from 0.2 to 6.2 s over a drone at -28 dBFS, 0.45 s of that
+  // noise before it.
+  const one = (k, level = -28) => {
+    const x = synth.voice(6.4, [[0.2, 6.2]], { seed: 901 + k });
+    const d = synth.drone(6.4, { level });
+    for (let i = 0; i < x.length; i++) x[i] += d[i];
+    return after(near(0.45, 911 + k), x);
+  };
+  const c = check(write("near-one.wav", one(0)), "check-near-one");
+  assert.equal(c.row("room").status, "info", JSON.stringify(c.row("room")));
+  assert.match(c.row("room").found, /^not measured: no pause is long enough/);
+  const g = fit([lineFiles("near-one-lines", [0, 1, 2].map((k) => one(k)))], "fit-near-one-lines", "--cues", "0,7,14", "--length", "21", "--skip", "denoise");
+  // Each line past that near silence, which a reading of the cleaned file,
+  // its room not read, would take for the room and the drone for words.
+  g.lines.forEach((l) => assert.ok(l.source.from >= 0.35, JSON.stringify(l.source)));
+  // Over a drone 9 dB under the voice the cleaned reading finds no word past
+  // that near silence: each file is laid whole, all of its sound, where the
+  // fit stopped saying it held no speech.
+  const h = fit([lineFiles("near-loud-lines", [0, 1, 2].map((k) => one(k, -25)))], "fit-near-loud-lines", "--cues", "0,7,14", "--length", "21", "--skip", "denoise");
+  h.lines.forEach((l) => assert.ok(l.source.from >= 0.35 && l.source.to >= 6.8, JSON.stringify(l.source)));
+  assert.ok(h.notes.some((n) => /^Line 1 \(01\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line\.$/.test(n)), h.notes.join("\n"));
+  const kg = check(g.voice, "check-near-one-lines");
+  assert.ok(!(kg.row("room").status === "pass" && kg.audio.room < -60), JSON.stringify(kg.row("room")));
+});
+
+test("a line whose softer last words sit within about 4 dB of a drone, the drone alone for 0.5 s before its first word, has its noise learned there, never in those words, and a clean keeps them (rule 6, the seventh fix round)", () => {
+  const x = synth.voice(5.8, [[0.5, 5.2]], { seed: 931 });
+  for (let i = Math.round(3.6 * 48000); i < Math.round(5.2 * 48000); i++) x[i] *= 10 ** (-18 / 20);
+  const d = synth.drone(5.8, { level: -34 });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  const c = clean(write("soft-end-lead.wav", x), "clean-soft-end-lead");
+  assert.ok(c.steps.some((s) => /noise reduction learned from the quiet stretch at 0\.0\d s|room noise down by \d+ dB, learned from the quiet stretch at 0\.0\d s/.test(s)), c.steps.join("\n"));
+  // Where the noise reduction took the drone down, as ffmpeg 6 or newer's
+  // does, the clean keeps those words. ffmpeg 4.4's leaves this drone as it
+  // was, wherever it learns it, and is left out: the cut of the silence at
+  // the end can then take them, and a note says so.
+  if (c.steps.some((s) => /^Took the room noise down/.test(s))) assert.ok(c.length.after >= 5.2, JSON.stringify(c.length));
+  else assert.ok(c.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, and the cut of the silence at its start or end can take them with it: .*--max-pause 0, which keeps that silence\.$/.test(n)), c.notes.join("\n"));
 });
