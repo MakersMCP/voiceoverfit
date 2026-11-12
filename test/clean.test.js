@@ -516,7 +516,10 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   const checked = run(["check", file, "--out", path.join(dir, "check-over-music-15")]);
   const report = read(path.join(dir, "check-over-music-15", "check.json"));
   assert.equal(report.checks.find((c) => c.key === "room").status, "fail", checked.stdout);
-  const newer = older ? " This ffmpeg's noise reduction, as 4\\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \\(`FFMPEG_PATH`\\) the clean takes more of it out\\." : "";
+  // A newer ffmpeg is named where this one's runs, tried where clean
+  // learns the room, take it down by under what it asks less 6 dB.
+  const trial = report.checks.find((c) => c.key === "room").trial;
+  const newer = trial && trial.drop < trial.nr - 6 ? ` Tried where that clean learns the room, this ffmpeg's noise reduction takes it down by ${Math.max(0, Math.round(trial.drop))} dB of the ${trial.nr} it asks for, as 4\\.4's and 5's take out less than that of ffmpeg 6 or newer: with a newer ffmpeg \\(\`FFMPEG_PATH\`\\) the clean takes more of it out\\.` : "";
   assert.match(fs.readFileSync(path.join(dir, "check-over-music-15", "CHECK.md"), "utf8"), new RegExp(`takes steady noise down; a quieter room does more\\.${newer} If it is music or another sound under the voice rather than a room, give that clean \`--skip denoise\`, or it takes that sound down where it is soft\\.`));
   const r = run(["clean", file, "--out", path.join(dir, "clean-over-music-15")]);
   assert.equal(r.status, 0, r.stderr);

@@ -146,7 +146,11 @@ test("a loud room 21 dB under the voice fails, its fix says it may be music, cle
   const k = check(file, "check-loud-room");
   assert.equal(k.row("room").status, "fail", k.row("room").found);
   assert.equal(k.row("hum").found, "none");
-  const newer = older ? " This ffmpeg's noise reduction, as 4\\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \\(`FFMPEG_PATH`\\) the clean takes more of it out\\." : "";
+  // A newer ffmpeg is named where this one's runs, tried where clean
+  // learns the room, take it down by under what it asks less 6 dB.
+  const trial = k.row("room").trial;
+  assert.equal(Boolean(trial), older, JSON.stringify(k.row("room")));
+  const newer = trial && trial.drop < trial.nr - 6 ? ` Tried where that clean learns the room, this ffmpeg's noise reduction takes it down by ${Math.max(0, Math.round(trial.drop))} dB of the ${trial.nr} it asks for, as 4\\.4's and 5's take out less than that of ffmpeg 6 or newer: with a newer ffmpeg \\(\`FFMPEG_PATH\`\\) the clean takes more of it out\\.` : "";
   assert.match(k.md, new RegExp(`takes steady noise down; a quieter room does more\\.${newer} If it is music or another sound under the voice rather than a room, give that clean \`--skip denoise\``));
   const c = clean(file, "clean-loud-room");
   assert.ok(c.denoise && c.denoise.roomDown >= 2, JSON.stringify(c.denoise));

@@ -12,7 +12,7 @@ const { probe, loudness, decodeAll, MARK, markRead, toStereo } = require("./ffmp
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
-const { analyse, floorOffset, STEPS } = require("./clean");
+const { analyse, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
@@ -461,7 +461,19 @@ async function checkVoice(input, options = {}) {
       // sound in one run than a newer one's (see clean's floorOffset), which
       // the fix for a room it warns of then says.
       const older = status !== "pass" && (await floorOffset()) !== 0;
-      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}) });
+      // For a take as recorded whose room sits within NEAR_VOICE dB of the
+      // voice, on such an ffmpeg: how far the runs a clean would choose take
+      // that room down where it would learn it, against the reduction it
+      // asks for (see clean's denoiseTrial). Three runs of ffmpeg 4.4's take
+      // a pink room 24 dB under the voice down further than one of ffmpeg
+      // 8's, and leave a drone 14 dB under it as it was.
+      let trial = null;
+      if (older && !made && !a.lines && !digital && Number.isFinite(room) && sp.voice - room < NEAR_VOICE) {
+        const st = settings(a, {});
+        const t = st.denoise ? await denoiseTrial(a, st) : null;
+        if (t && t.drop !== null) trial = { nr: st.denoise.nr, drop: r1(t.drop), passes: t.passes };
+      }
+      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -719,7 +731,11 @@ function checkMarkdown(r) {
       // one near the voice the older one can leave as it was.
       const newer = by.room.olderDenoiser ? ", and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's" : "";
       const near = Number.isFinite(r.audio.voice) && Number.isFinite(r.audio.room) && r.audio.voice - r.audio.room < NEAR_VOICE;
-      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${by.room.olderDenoiser && near ? " This ffmpeg's noise reduction, as 4.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg (`FFMPEG_PATH`) the clean takes more of it out." : ""}${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
+      // A newer ffmpeg only where this one's runs, tried where the clean
+      // would learn the room, fall short of what it asks for by FEW dB or
+      // more.
+      const short = by.room.olderDenoiser && near && by.room.trial && by.room.trial.drop < by.room.trial.nr - FEW;
+      if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${short ? ` Tried where that clean learns the room, this ffmpeg's noise reduction takes it down by ${Math.max(0, Math.round(by.room.trial.drop))} dB of the ${by.room.trial.nr} it asks for, as 4.4's and 5's take out less than that of ffmpeg 6 or newer: with a newer ffmpeg (\`FFMPEG_PATH\`) the clean takes more of it out.` : ""}${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}${music ? ", unless that sound is music or another sound under the voice, which --skip denoise keeps" : ""}.`);
       else if (made.denoised === false && made.uneven) fixes.push(`${roomTone}, and ${who} took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more.`);
       // A take whose room was read before its first word has that second.

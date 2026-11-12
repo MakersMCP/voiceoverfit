@@ -2033,10 +2033,17 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
     });
   const older = { olderDenoiser: true };
   const newer = /ffmpeg 6 or newer/;
-  // A take as recorded: a steady sound within 30 dB of the voice.
-  assert.match(md(null, older), /`voiceoverfit clean voice\.wav` takes steady noise down; a quieter room does more\. This ffmpeg's noise reduction, as 4\.4's and 5's, takes out less in one run than that of ffmpeg 6 or newer, and can leave a steady sound this near the voice as it was: with a newer ffmpeg \(`FFMPEG_PATH`\) the clean takes more of it out\./);
+  // A take as recorded: a steady sound within 30 dB of the voice that this
+  // ffmpeg's runs, tried where a clean learns it, take down by under nr
+  // less 6 dB, as 4.4's leaves a drone; not one they take down near nr, as
+  // three runs of 4.4's take a pink room 24 dB under the voice, nor one not
+  // tried (the seventh fix round).
+  assert.match(md(null, { ...older, trial: { nr: 24, drop: 1.2, passes: 1 } }), /`voiceoverfit clean voice\.wav` takes steady noise down; a quieter room does more\. Tried where that clean learns the room, this ffmpeg's noise reduction takes it down by 1 dB of the 24 it asks for, as 4\.4's and 5's take out less than that of ffmpeg 6 or newer: with a newer ffmpeg \(`FFMPEG_PATH`\) the clean takes more of it out\./);
+  assert.doesNotMatch(md(null, { ...older, trial: { nr: 24, drop: 25, passes: 3 } }), newer);
+  assert.doesNotMatch(md(null, { ...older, trial: { nr: 24, drop: 18.5, passes: 2 } }), newer);
+  assert.doesNotMatch(md(null, older), newer);
   assert.doesNotMatch(md(null, {}), newer);
-  assert.doesNotMatch(md(null, older, { room: -55, voice: -18 }), newer);
+  assert.doesNotMatch(md(null, { ...older, trial: { nr: 24, drop: 1, passes: 1 } }, { room: -55, voice: -18 }), newer);
   // A clean or a fit whose noise reduction was left out, or left the room as it was.
   for (const made of [{ by: "clean", skipped: [], denoised: true, left: true, roomDown: -0.3 }, { by: "fit", skipped: [], denoised: true, roomDown: 0.4 }]) {
     assert.match(md(made, older), /left it as loud as it was(, so the run left it out)?: a quieter room does more, and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);

@@ -664,9 +664,19 @@ async function floorOffset() {
 // the whole take is held to nr once more when it is made (see cleanRun).
 const MOST_PASSES = 3;
 async function passesFor(a, st) {
-  if (!st.denoise || !st.denoise.sample || (await floorOffset()) === 0) return 1;
+  return (await denoiseTrial(a, st)).passes;
+}
+
+// That trial (see passesFor): { passes, drop }, the runs chosen and how far
+// they took the learned stretch's room down, dB, or a drop of null where it
+// was not tried, on an ffmpeg whose noise reduction comes near nr in one
+// run or with nothing to try it on. Check reads it to tell whether a newer
+// ffmpeg's would take more of a take's room out than this one's runs do.
+async function denoiseTrial(a, st) {
+  const none = { passes: 1, drop: null };
+  if (!st.denoise || !st.denoise.sample || (await floorOffset()) === 0) return none;
   const spans = a.speech.spans;
-  if (!spans.length) return 1;
+  if (!spans.length) return none;
   const pre = `${front(st)},${chain(st, { until: "denoise" })}`;
   const { sample } = st.denoise;
   const room = await stretchOf(a, pre, sample.from, sample.to);
@@ -709,10 +719,11 @@ async function passesFor(a, st) {
   };
   const before = roomLevel(room);
   const first = await measure(1);
-  if (first.speech === null) return 1;
+  if (first.speech === null) return { passes: 1, drop: before - first.room };
   const off = (m) => Math.abs(before - m.room - st.denoise.nr);
   let passes = 1;
   let best = off(first);
+  let drop = before - first.room;
   let last = first;
   for (let k = 2; k <= MOST_PASSES && before - last.room < st.denoise.nr; k++) {
     const m = await measure(k);
@@ -720,10 +731,11 @@ async function passesFor(a, st) {
     if (off(m) < best) {
       passes = k;
       best = off(m);
+      drop = before - m.room;
     }
     last = m;
   }
-  return passes;
+  return { passes, drop };
 }
 
 // The room tone of a take once it is cleaned (`cleaned`, see run), read the
@@ -1005,4 +1017,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
