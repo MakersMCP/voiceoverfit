@@ -294,7 +294,8 @@ async function musicfitReady(given = "", limit = programs.LIMIT) {
   const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit });
   if (r.err) throw programs.startFailure(cmd[0], r.err, "node");
   if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
-  if (r.code === 0 && !r.signal && /^\s*v?\d+\.\d+\.\d+/m.test(r.stdout)) return;
+  // Its version is the first line it prints on its output.
+  if (r.code === 0 && !r.signal && /^\s*v?\d+\.\d+\.\d+/.test(programs.firstLine(r.stdout) || "")) return;
   throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), { unusable: true });
 }
 

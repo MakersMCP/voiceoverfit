@@ -78,7 +78,7 @@ const FFMPEG = {
   name: "ffmpeg",
   variable: "FFMPEG_PATH",
   args: ["-version"],
-  answers: (stdout) => /^ffmpeg version\b/m.test(stdout),
+  answers: (line) => /^ffmpeg version\b/.test(line),
   names: [programs.exe("ffmpeg")],
   none: `voiceoverfit needs ffmpeg. ${HOW}`,
   advice: {
@@ -93,7 +93,7 @@ const FFPROBE = {
   name: "ffprobe",
   variable: "FFPROBE_PATH",
   args: ["-version"],
-  answers: (stdout) => /^ffprobe version\b/m.test(stdout),
+  answers: (line) => /^ffprobe version\b/.test(line),
   names: [programs.exe("ffprobe")],
   first: () => {
     const named = process.env.FFMPEG_PATH;

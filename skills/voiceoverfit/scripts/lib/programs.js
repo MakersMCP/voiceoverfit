@@ -40,11 +40,16 @@ function enterable(folder) {
   }
 }
 
+// The path the system looks a program up in where PATH is not set at all,
+// as libuv's spawn and glibc's execvp do (_PATH_DEFPATH): a run with no
+// PATH still starts /usr/bin/ffmpeg.
+const DEFAULT_PATH = "/usr/bin:/bin";
+
 // The folders of PATH in order, each as a whole path: one given from the
 // current folder is taken from the folder the run started in. An empty
-// entry is passed over.
+// entry is passed over. With no PATH at all, the system's default path.
 const folders = () =>
-  String(process.env.PATH || "")
+  String(process.env.PATH === undefined && !WINDOWS ? DEFAULT_PATH : process.env.PATH || "")
     .split(path.delimiter)
     .filter(Boolean)
     .map((dir) => path.resolve(dir));
@@ -175,6 +180,17 @@ const firstLine = (text) =>
     .split(/\r?\n/)
     .find((line) => line.trim()) || null;
 
+// What a program asked its version printed on its output before the line
+// that answers, where it answered on a later line: a wrapper's own words,
+// which would go into every sound or report a run reads through that
+// output. null where the answer is the first line it printed there, or
+// where it gave no answer.
+function before(r, answers) {
+  const lines = String(r.stdout || "").split(/\r?\n/).filter((line) => line.trim());
+  const at = lines.findIndex((line) => answers(line));
+  return at > 0 ? lines[0] : null;
+}
+
 // What a program that ran did, where it did not answer: the first line it
 // printed on its error output, where a program says what is wrong, else on
 // its output, and how it ended. ffmpeg and ffprobe give their versions on
@@ -249,13 +265,14 @@ function startFailure(file, err, name = path.basename(file).replace(/\.exe$/i, "
 // A program a run looks for, as ffmpeg.js gives it: { name, variable, args,
 // answers, names, first, none, advice }. `name` is what messages call it,
 // `variable` the one that names it, `args` what asks its version and
-// `answers(stdout)` whether what it printed then answers as it does, after
-// it exited with 0. `names` are its names on PATH. Where the variable is
-// not set, `first()` gives places looked at before PATH, each { file,
-// name, where, next }, of which the first that is there is taken. `none`
-// is the message when there is none, and `advice` the sentence that ends
-// one about a program the run cannot use: `variable` for one the variable
-// names, `next` for ffprobe next to ffmpeg, and `found` for the others.
+// `answers(line)` whether the first line it printed on its output then
+// answers as it does, after it exited with 0. `names` are its names on
+// PATH. Where the variable is not set, `first()` gives places looked at
+// before PATH, each { file, name, where, next }, of which the first that is
+// there is taken. `none` is the message when there is none, and `advice`
+// the sentence that ends one about a program the run cannot use:
+// `variable` for one the variable names, `next` for ffprobe next to ffmpeg,
+// and `found` for the others.
 
 // Where a run found a program, in words that name its place and say what
 // happened there.
@@ -271,8 +288,13 @@ function unusable(spec, place, words) {
   return Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${placed(place, words)}. ${advice}`), { unusable: true });
 }
 
-// Whether what a program did when asked its version answers as `spec`.
-const answered = (spec, r) => !r.err && !r.late && r.code === 0 && !r.signal && spec.answers(r.stdout);
+// Whether what a program did when asked its version answers as `spec`:
+// the first line it printed on its output is its answer. A wrapper that
+// prints a line of its own there first, before the program it runs, puts
+// that line into every sound a run reads from it, as the first samples or
+// the first bytes of ffprobe's JSON; what it prints on its error output is
+// passed over.
+const answered = (spec, r) => !r.err && !r.late && r.code === 0 && !r.signal && spec.answers(firstLine(r.stdout) || "");
 
 // The places in turn: what keeps each from running, then what it did when
 // asked its version. The first that answers is { found: place, stdout }. A
@@ -295,6 +317,7 @@ async function walk(spec, places, limit, { alone = false } = {}) {
       // A file taken away or changed since it was looked at is said to be
       // what it is now.
       if (r.err) seen = barred(place.file) || { on: PASSED.has(r.err.code) ? "passes" : "stops", words: `did not run as ${spec.name}: ${unstartable(place.file, r.err)}` };
+      else if (r.code === 0 && !r.signal && before(r, spec.answers)) seen = { on: "stops", words: `printed ${quoted(before(r, spec.answers))} on its output before its version: that line would go into everything voiceoverfit reads from it` };
       else seen = { on: "stops", words: `did not run as ${spec.name}: ${happened(r)}` };
     }
     if (alone || seen.on === "stops") throw unusable(spec, place, seen.words);
@@ -336,4 +359,4 @@ async function find(spec, limit = LIMIT) {
   throw Object.assign(new Error(spec.none), { unusable: true });
 }
 
-module.exports = { exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, LIMIT };
+module.exports = { exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, firstLine, LIMIT, DEFAULT_PATH };

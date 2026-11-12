@@ -312,3 +312,51 @@ test("the musicfit --music runs is asked its version before any work, and one th
   refused({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
   refused({ VOICEOVERFIT_MUSICFIT: script }, ["--cues", "0,2", "--music", track, "--dry-run"], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
 });
+
+test("a program that prints a line of its own on its output before its version, as a wrapper can, stops a run before any work, since that line would go into every sound and report the run reads from it; one that prints the version and exits with an error does too, and one that says something on its error output goes ahead (the seventh fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
+  const root = path.join(dir, "chatty");
+  const voice = take("chatty.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const stand = (name, body) => {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body, { mode: 0o755 });
+    return file;
+  };
+  const refused = refuser(root, voice);
+  for (const role of ROLES) {
+    const chatty = stand(`out/${role}`, `#!/bin/sh\necho "Using ${real(role)}"\nexec ${JSON.stringify(real(role))} "$@"\n`);
+    refused({ [VARIABLE[role]]: chatty }, ["check"], `voiceoverfit needs ${role}, and ${VARIABLE[role]} points to ${chatty}, which printed "Using ${real(role)}" on its output before its version: that line would go into everything voiceoverfit reads from it. ${ADVICE[VARIABLE[role]]}`);
+    const failing = stand(`failing/${role}`, `#!/bin/sh\necho "${role} version 9.9"\nexit 1\n`);
+    refused({ [VARIABLE[role]]: failing }, ["check"], `voiceoverfit needs ${role}, and ${VARIABLE[role]} points to ${failing}, which did not run as ${role}: it printed "${role} version 9.9" and exited with 1. ${ADVICE[VARIABLE[role]]}`);
+  }
+  // On its error output, as a shell's warning: it goes ahead.
+  const env = { ...base, FFMPEG_PATH: stand("err/ffmpeg", `#!/bin/sh\necho "a word on the error output" >&2\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`) };
+  const r = run(["check", voice, "--out", path.join(root, "err-check")], { env });
+  assert.ok(fs.existsSync(path.join(root, "err-check", "check.json")), r.stderr);
+});
+
+test("with no PATH at all a run looks for ffmpeg and ffprobe where the system does, in /usr/bin and /bin, and finds them there (the seventh fix round)", { skip: (!fs.existsSync("/usr/bin/ffmpeg") && "needs /usr/bin/ffmpeg") || (!linux && "the system's default path is Linux's here") }, () => {
+  const { PATH, ...none } = base;
+  const saved = process.env.PATH;
+  delete process.env.PATH;
+  try {
+    assert.deepEqual(programs.folders(), ["/usr/bin", "/bin"]);
+  } finally {
+    process.env.PATH = saved;
+  }
+  const voice = take("no-path.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const r = spawnSync(process.execPath, [CLI, "check", voice, "--out", path.join(dir, "no-path-check")], { encoding: "utf8", cwd: dir, env: none, timeout: 300000 });
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "no-path-check", "check.json")), r.stderr);
+});
+
+test("a musicfit for --music that exits with 0 and prints no version is refused before any work (the seventh fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are scripts") }, () => {
+  const root = path.join(dir, "musicfit-silent");
+  fs.mkdirSync(root, { recursive: true });
+  const voice = take("musicfit-silent.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const track = path.join(root, "track.wav");
+  fs.copyFileSync(voice, track);
+  const script = path.join(root, "musicfit.js");
+  fs.writeFileSync(script, "process.exit(0);\n");
+  refuser(root, voice)({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed nothing and exited with 0. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+});
