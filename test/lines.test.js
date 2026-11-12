@@ -476,6 +476,37 @@ test("a split by pauses over a loud steady sound that gave one line most of the 
   for (let i = 0; i < x.length; i++) x[i] += d[i];
   const f = fit([write("one-long-line.wav", x)], "fit-one-long-line", "--cues", "0,5,10,15,20,25", "--length", "60");
   assert.ok(f.notes.some((n) => /^Line 3 took \d+ % of the take, and line \d (holds only \d+(\.\d)? s of it|is under a second): the pauses the split went by may not be where the lines end/.test(n)), f.notes.join("\n"));
+  // The line that runs over and the lines it pushes are not told to be
+  // shortened first: the split may have given them other lines' words.
+  assert.ok(f.lines.some((l) => l.fit === "over"), JSON.stringify(f.lines.map((l) => l.fit)));
+  assert.ok(!f.warnings.some((w) => /[Ss]horten (the line|line \d|lines)/.test(w)), f.warnings.join("\n"));
+  assert.ok(f.warnings.some((w) => /^Line 3 needs [\d.]+ s and has [\d.]+ s .*: it runs [\d.]+ s over\. The split may have given it words of another line, as a note says: give the script with --script before shortening it\.$/.test(w)), f.warnings.join("\n"));
+  assert.ok(f.warnings.some((w) => /^Line [4-6] starts [\d.]+ s late, after line \d, which runs over, .* The split may have given (line \d|lines [\d, and]+) words of (another line|other lines), as a note says: give the script with --script before shortening (it|them)\.$/.test(w)), f.warnings.join("\n"));
+  // On a shorter timeline the lines it pushes past the end are not heard,
+  // and their warning says the same.
+  const g = fit([path.join(dir, "one-long-line.wav")], "fit-one-long-line-short", "--cues", "0,5,10,15,20,25", "--length", "38");
+  assert.ok(g.lines.some((l) => l.fit === "lost"), JSON.stringify(g.lines.map((l) => l.fit)));
+  assert.ok(g.warnings.some((w) => /starts? after the end of the timeline, at 38 s, and (is|are) not heard: .* The split may have given the lines before (it|them) words of other lines, as a note says: give the script with --script before shortening them, or hold the last scenes longer\.$/.test(w)), g.warnings.join("\n"));
+});
+
+test("a split by pauses over a steady sound that stays under the words, whose note says the split can go by the wrong pauses, tells a line that runs over and the lines it pushes to give the script, or its word times, before shortening them, as the other notes on a split do (rule 15, the seventh fix round)", () => {
+  // Three sentences of 4 s over a drone 16 dB under the voice, left under
+  // them with --skip denoise, on cues too close for them: no line holds more
+  // than an even share of the take, so only that note says the split may be off.
+  const x = synth.voice(14.5, [[0.4, 4.4], [5.2, 9.2], [10.0, 14.0]], { seed: 971 });
+  const d = synth.drone(14.5, { level: -32 });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  const file = write("stays-split.wav", x);
+  const script = path.join(dir, "stays-split.md");
+  fs.writeFileSync(script, "The first sentence of this take.\nThe second sentence of this take.\nThe third sentence of this take.\n");
+  for (const [name, extra, way] of [["fit-stays-split", [], "the script with --script"], ["fit-stays-split-script", ["--script", script], "the word times with --words"]]) {
+    const f = fit([file], name, "--cues", "0,3,6", "--length", "16", "--skip", "denoise", ...extra);
+    assert.ok(f.notes.some((n) => /and the split can go by the wrong pauses\./.test(n)), f.notes.join("\n"));
+    assert.ok(!f.notes.some((n) => /^Line \d (took|holds)/.test(n)), f.notes.join("\n"));
+    assert.ok(f.lines.some((l) => l.fit === "over"), JSON.stringify(f.lines.map((l) => l.fit)));
+    assert.ok(!f.warnings.some((w) => /[Ss]horten (the line|line \d|lines)/.test(w)), f.warnings.join("\n"));
+    assert.ok(f.warnings.some((w) => w.includes(`as a note says: give ${way} before shortening`)), f.warnings.join("\n"));
+  }
 });
 
 test("word times that give a line a tenth of a second of the take's room leave it no speech, and the fit says so and what to give instead (rule 15)", () => {
@@ -886,12 +917,16 @@ test("a take whose sentences each end in a sound a few dB over a room 22 dB unde
   // line keeps the sound fading after its sentence and ends up to 0.66 s
   // after its last word, short of the next sentence.
   const right = (f) => f.lines.every((l, i) => l.source && l.source.from > (i ? sentences[i - 1][1][1] : 0) && l.source.from <= sentences[i][0][0] + 0.05 && l.source.to >= sentences[i][1][1] - 0.05 && l.source.to < (i + 1 < sentences.length ? sentences[i + 1][0][0] : t));
-  const f = fit([file], "fit-fading-ends-nr", "--cues", "0,5,10,15,20", "--length", String(Math.ceil(t) + 2));
-  assert.ok(/^Took the room noise down by/.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
-  if (!right(f)) {
-    assert.ok(f.notes.some((n) => /^Line \d runs over while line \d holds only [\d.]+ s of the take, under half of an even share: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
-    assert.ok(!f.warnings.some((w) => /runs [\d.]+ s over\. Shorten the line/.test(w)), f.warnings.join("\n"));
-    assert.ok(f.warnings.some((w) => /The split may have given it words of another line, as a note says: give the script with --script before shortening it\./.test(w)), f.warnings.join("\n"));
+  // On cues that give each line time and on cues that do not: where the
+  // split went inside a sentence, the note says so, whether or not a line
+  // then runs over, and no line is told to be shortened.
+  for (const [cues, length] of [["0,5,10,15,20", Math.ceil(t) + 2], ["0,7,14,21,28", 36]]) {
+    const f = fit([file], `fit-fading-ends-nr-${cues.length}`, "--cues", cues, "--length", String(length));
+    assert.ok(/^Took the room noise down by/.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
+    if (right(f)) continue;
+    assert.ok(f.notes.some((n) => /^Line \d holds [\d.]+ s of the take, more than an even share of it, while line \d holds only [\d.]+ s, under half of one: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
+    assert.ok(!f.warnings.some((w) => /[Ss]horten (the line|line \d|lines)/.test(w)), f.warnings.join("\n"));
+    if (f.lines.some((l) => l.fit === "over")) assert.ok(f.warnings.some((w) => /The split may have given (it|line \d|lines [\d, and]+) words of (another line|other lines), as a note says: give the script with --script before shortening (it|them)\./.test(w)), f.warnings.join("\n"));
   }
   const script = path.join(dir, "fading-ends-nr.md");
   fs.writeFileSync(script, ["One two three four five six.", "Seven eight nine ten eleven twelve.", "Thirteen fourteen fifteen sixteen.", "Seventeen eighteen nineteen twenty.", "Twenty one twenty two twenty three."].join("\n") + "\n");

@@ -2094,7 +2094,7 @@ test("the note on a split comes only over a room near the voice, the sound it na
   const right = ["So the board shows every card in one place, and how the work moves along this week when each team tells how much was done.", "Okay.", "Then the chart grows again."];
   assert.equal(splitOff([12.5, 0.47, 4.2], 18, { texts: right }), null);
   // The same script, and the split gave the short line most of the take.
-  assert.match(splitOff([3.1, 0.3, 14.0], 18, { texts: right }), /^Line 3 took 78 % of the take, and line 1 holds only 3\.1 s of it, far from their shares of the script: .*give the word times with --words\.$/);
+  assert.match(splitOff([3.1, 0.3, 14.0], 18, { texts: right }), /^Line 3 holds 4\.5 times its share of the script's letters, and line 1 23 % of its own: .*give the word times with --words\.$/);
   // Without a script, an even share stands in.
   assert.match(splitOff([0.5, 90, 3], 100, { near: true }), /^Line 2 took 90 %/);
 });
@@ -2335,11 +2335,16 @@ test("a line too long for its room ends early enough for the next line to start 
   }
 });
 
-test("the note on a split with a script takes the long line past twice its share of the script's letters and another under half of its own, not at either bound's near side (rule 15, R4)", () => {
+test("the note on a split with a script takes the long line past twice its share of the script's letters and another under half of its own, not at either bound's near side, however much of the take the long one holds (rule 15, R4, the seventh fix round)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
   const texts = ["a".repeat(60), "b".repeat(20), "c".repeat(20)];
   // Line 2 at 2.1 times its share, line 1 at 0.42 of its own: the note.
-  assert.match(splitOff([5, 8.4, 6.6], 15, { texts }), /^Line 2 took 56 % of the take, and line 1 holds only 5 s of it, far from their shares of the script/);
+  assert.match(splitOff([5, 8.4, 6.6], 15, { texts }), /^Line 2 holds 2\.1 times its share of the script's letters, and line 1 42 % of its own: the pauses the split went by may not be where the lines end/);
+  // Eight lines of one length in the script over 245 s, long 4min's: line
+  // 6 at 2.7 times its share holds a third of the take, line 5 at 0.27 of
+  // its own, as the split by its script went over its drone.
+  const eight = Array.from({ length: 8 }, (_, i) => "word ".repeat(40 + (i % 2)));
+  assert.match(splitOff([25, 22, 18, 30, 8, 80, 25, 30], 245, { texts: eight }), /^Line 6 holds 2\.7 times its share of the script's letters, and line 5 27 % of its own/);
   // Line 2 at 1.9 times its share: none.
   assert.equal(splitOff([5, 7.6, 7.4], 15, { texts }), null);
   // Line 1 at 0.52 of its share: none.
@@ -2640,4 +2645,17 @@ test("a line file learns its noise before its first word, where its recording st
   assert.ok(settings(base({ runs: edges, roomWhere: "edges" })).denoise.sample.from < 0.1, JSON.stringify(settings(base({ runs: edges, roomWhere: "edges" })).denoise));
   // Under 0.3 s before it: the other.
   assert.ok(settings(base({ runs: [{ from: 0, to: 0.2, between: true }, { from: 3.4, to: 4.4, between: true }], roomWhere: "edges" })).denoise.sample.from >= 3.4);
+});
+
+test("the note on a split by pauses with no script over a loud room comes where one line holds more than an even share of the take and another under half of one, whether or not a line runs over, and never for a short line beside none over an even share, as a short cue gives one (rule 15, H28, the seventh fix round)", () => {
+  const { splitShort } = require(path.join(lib, "voice-fit"));
+  // fading-ends at 22 dB on ffmpeg 8: two sentences in line 1, half of one
+  // in lines 2 and 3, every line fitting its cue.
+  assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), "Line 1 holds 9.2 s of the take, more than an even share of it, while line 2 holds only 1.7 s, under half of one: the pauses the split went by may not be where the lines end. Over a loud, steady sound under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.");
+  assert.match(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false, bed: true }), /Over music or another sound under the voice/);
+  // Three sentences 3 s apart split right on cues 0, 9 and 10: the last is
+  // short, and none holds more than an even share.
+  assert.equal(splitShort([6.9, 7.38, 4.05], 26.95), null);
+  // A quiet room: none.
+  assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false }), null);
 });
