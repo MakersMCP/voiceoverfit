@@ -2766,6 +2766,25 @@ test("a reading held to the room around each frame takes a stretch over that roo
   // swing there, apart from the words.
   const cleaned = speech(between, { held: true, most: 12, cleaned: true });
   assert.ok(!cleaned.spans.some((x) => x.from > 3.55 && x.to < 5.25), JSON.stringify(cleaned.spans));
+  // Once cleaned, 40 ms of what the noise reduction left 0.9 s before the
+  // first word, and a swing of 0.16 s 0.3 s before that: no word, the
+  // first word reaching half a second only, and a syllable carrying none
+  // further (lead-pm3's third file on ffmpeg 8 was laid from 0.07 s, 1.4 s
+  // before its first word).
+  const lead = make((v) => {
+    for (let i = 56; i < 60; i++) v[i] += 7;
+    for (let i = 10; i < 26; i++) v[i] += 7;
+  });
+  assert.ok(speech(lead, { held: true, most: 12, cleaned: true }).spans[0].from >= 1.4, JSON.stringify(speech(lead, { held: true, most: 12, cleaned: true }).spans));
+  // And 50 ms of it 0.75 s after the last word, a swing of 0.4 s 0.3 s
+  // after that: the swing is the room's, and the line ends at its last
+  // word (take-pm3's second line by its script ran 1.7 s into the pause
+  // after it).
+  const tail = make((v) => {
+    for (let i = 715; i < 720; i++) v[i] += 6;
+    for (let i = 750; i < 790; i++) v[i] += 7;
+  });
+  assert.ok(speech(tail, { held: true, most: 12, cleaned: true }).spans.slice(-1)[0].to <= 6.5, JSON.stringify(speech(tail, { held: true, most: 12, cleaned: true }).spans));
 });
 
 test("a line of a split read on the cleaned take, where ffmpeg 4.4's runs leave the room swinging, keeps the edges that reading gives it and takes its pauses where the take reads them as recorded, between those edges (rule 15, H28, the eighth fix round)", () => {
