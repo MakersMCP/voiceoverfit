@@ -79,6 +79,9 @@ const FFMPEG = {
   variable: "FFMPEG_PATH",
   args: ["-version"],
   answers: (line) => /^ffmpeg version\b/.test(line),
+  // What it prints on its output is the sound a run reads, from its first
+  // byte: an empty line before its version would go into every sample.
+  exact: true,
   names: [programs.exe("ffmpeg")],
   none: `voiceoverfit needs ffmpeg. ${HOW}`,
   advice: {

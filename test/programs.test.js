@@ -386,3 +386,30 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   assert.match(readError("/x/clip.mp4", "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n").message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
 });
+
+test("an ffmpeg wrapper that prints an empty line on its output before ffmpeg's version stops a run before any work, as that line would go into every sound read from it; an ffprobe wrapper that does goes ahead, its JSON read as it is (the eighth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
+  const root = path.join(dir, "blank");
+  const voice = take("blank.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const stand = (name, body) => {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body, { mode: 0o755 });
+    return file;
+  };
+  const blank = stand("ffmpeg/ffmpeg", `#!/bin/sh\necho\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`);
+  refuser(root, voice)({ FFMPEG_PATH: blank }, ["check"], `voiceoverfit needs ffmpeg, and FFMPEG_PATH points to ${blank}, which printed an empty line on its output before its version: that line would go into everything voiceoverfit reads from it. ${ADVICE.FFMPEG_PATH}`);
+  const probe = stand("ffprobe/ffprobe", `#!/bin/sh\necho\nexec ${JSON.stringify(real("ffprobe"))} "$@"\n`);
+  const r = run(["check", voice, "--out", path.join(root, "probe-check")], { env: { ...base, FFPROBE_PATH: probe } });
+  assert.ok(fs.existsSync(path.join(root, "probe-check", "check.json")), r.stderr);
+});
+
+test("a musicfit for --music that prints a line of its own before its version is refused before any work: its version is the first line it prints (the eighth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are scripts") }, () => {
+  const root = path.join(dir, "musicfit-chatty");
+  fs.mkdirSync(root, { recursive: true });
+  const voice = take("musicfit-chatty.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const track = path.join(root, "track.wav");
+  fs.copyFileSync(voice, track);
+  const script = path.join(root, "musicfit.js");
+  fs.writeFileSync(script, 'process.stdout.write("Using musicfit\\n0.2.1\\n");\n');
+  refuser(root, voice)({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed "Using musicfit" and exited with 0. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+});

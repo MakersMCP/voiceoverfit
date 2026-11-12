@@ -180,13 +180,18 @@ const firstLine = (text) =>
     .split(/\r?\n/)
     .find((line) => line.trim()) || null;
 
+// The first line a program printed on its output as it printed it, an
+// empty one too, or null where it printed nothing there.
+const lineOne = (text) => (String(text || "") ? String(text).split(/\r?\n/)[0] : null);
+
 // What a program asked its version printed on its output before the line
 // that answers, where it answered on a later line: a wrapper's own words,
 // which would go into every sound or report a run reads through that
-// output. null where the answer is the first line it printed there, or
-// where it gave no answer.
-function before(r, answers) {
-  const lines = String(r.stdout || "").split(/\r?\n/).filter((line) => line.trim());
+// output, or, for a program whose output is read from its first byte
+// (`exact`), an empty line too. null where the answer is the first line it
+// printed there, or where it gave no answer.
+function before(r, answers, exact = false) {
+  const lines = String(r.stdout || "").split(/\r?\n/).filter((line) => exact || line.trim());
   const at = lines.findIndex((line) => answers(line));
   return at > 0 ? lines[0] : null;
 }
@@ -289,12 +294,14 @@ function unusable(spec, place, words) {
 }
 
 // Whether what a program did when asked its version answers as `spec`:
-// the first line it printed on its output is its answer. A wrapper that
-// prints a line of its own there first, before the program it runs, puts
-// that line into every sound a run reads from it, as the first samples or
-// the first bytes of ffprobe's JSON; what it prints on its error output is
-// passed over.
-const answered = (spec, r) => !r.err && !r.late && r.code === 0 && !r.signal && spec.answers(firstLine(r.stdout) || "");
+// the first line it printed on its output is its answer, and for one whose
+// output is read from its first byte (`exact`, ffmpeg's sound), the first
+// line as it printed it, an empty one too. A wrapper that prints a line of
+// its own there first, before the program it runs, puts that line into
+// every sound a run reads from it, as the first samples or the first bytes
+// of ffprobe's JSON, which an empty line before it leaves as it is; what it
+// prints on its error output is passed over.
+const answered = (spec, r) => !r.err && !r.late && r.code === 0 && !r.signal && spec.answers((spec.exact ? lineOne(r.stdout) : firstLine(r.stdout)) || "");
 
 // The places in turn: what keeps each from running, then what it did when
 // asked its version. The first that answers is { found: place, stdout }. A
@@ -317,7 +324,10 @@ async function walk(spec, places, limit, { alone = false } = {}) {
       // A file taken away or changed since it was looked at is said to be
       // what it is now.
       if (r.err) seen = barred(place.file) || { on: PASSED.has(r.err.code) ? "passes" : "stops", words: `did not run as ${spec.name}: ${unstartable(place.file, r.err)}` };
-      else if (r.code === 0 && !r.signal && before(r, spec.answers)) seen = { on: "stops", words: `printed ${quoted(before(r, spec.answers))} on its output before its version: that line would go into everything voiceoverfit reads from it` };
+      else if (r.code === 0 && !r.signal && before(r, spec.answers, spec.exact) !== null) {
+        const line = before(r, spec.answers, spec.exact);
+        seen = { on: "stops", words: `printed ${line.trim() ? quoted(line) : "an empty line"} on its output before its version: that line would go into everything voiceoverfit reads from it` };
+      }
       else seen = { on: "stops", words: `did not run as ${spec.name}: ${happened(r)}` };
     }
     if (alone || seen.on === "stops") throw unusable(spec, place, seen.words);
