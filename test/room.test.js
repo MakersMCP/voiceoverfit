@@ -928,6 +928,12 @@ test("over a steady sound that stays, a clean that cuts only the silence before 
   const longer = clean(t.file, "clean-drone-stays-longer", "--skip", "denoise", "--length", "30");
   assert.equal(longer.fit.pauses, null, JSON.stringify(longer.fit));
   assert.ok(longer.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, and the cut of the silence at its start or end can take them with it: listen at the cuts in wave\.png, or clean again with --max-pause 0, which keeps that silence\.$/.test(n)), longer.notes.join("\n"));
+  // One shorter than the take that its cuts alone bring it under shortens
+  // no pause, but --max-pause 0 with it would: the way out leaves it off.
+  const between = ((c.length.before + c.length.after) / 2).toFixed(2);
+  const mid = clean(t.file, "clean-drone-stays-between", "--skip", "denoise", "--length", between);
+  assert.equal(mid.fit.pauses, null, JSON.stringify(mid.fit));
+  assert.ok(mid.notes.some((n) => /, or clean again with --max-pause 0 and no --length, which keeps that silence\.$/.test(n)), mid.notes.join("\n"));
 });
 
 test("check of what clean made, whose clean.json says it read the room between the words, found no music there and ran ffmpeg 4.4's noise reduction more than once, reads its uneven pauses as the room, not as music; without that clean.json they read as music (rule 5, the sixth fix round)", () => {
@@ -968,6 +974,11 @@ test("check of what clean made, whose clean.json says it read the room between t
   const room = k.checks.find((c) => c.key === "room");
   assert.match(room.found, /^-\d+ dBFS, \d+ dB under the voice/, room.found);
   assert.doesNotMatch(k.checks.find((c) => c.key === "hum").found, /music/);
+  // A clean that read the room at the edges says nothing of the pauses
+  // between the words: they are read as they are.
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ ...json(2), room: { ...json(2).room, where: "edges" } }));
+  run(["check", voice, "--out", path.join(dir, "check-made-by-runs-edges")]);
+  assert.doesNotMatch(read(path.join(dir, "check-made-by-runs-edges", "check.json")).checks.find((c) => c.key === "room").found, /^-\d+ dBFS, \d+ dB under the voice$/);
   // One run, as ffmpeg 8 makes: the pauses are read as they are.
   fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(json(1)));
   run(["check", voice, "--out", path.join(dir, "check-made-by-one-run")]);

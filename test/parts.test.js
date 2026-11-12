@@ -2678,6 +2678,13 @@ test("the note on a split by pauses with no script over a loud room comes where 
   assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false }), null);
 });
 
+test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence, as text to speech leaves them, and those that kept too little (rule 13, H29)", () => {
+  const { noPauseInLines } = require(path.join(lib, "clean"));
+  assert.equal(noPauseInLines({ fit: { files: 3, taken: -120, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn.");
+  assert.equal(noPauseInLines({ fit: { files: 3, taken: -60, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the line files' pauses, or they had none.");
+  assert.match(noPauseInLines({ fit: { by: "cues.json", taken: -120 } }), /the take's pauses are digital silence, as text to speech or a noise gate leaves them/);
+});
+
 test("VOICE.md names the musicfit a fit ran by its version and where it came from, never by its path on this machine (the seventh fix round)", () => {
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
   const fit = (music) => ({ source: { videoFile: null, voice: "take.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 42, frames: 1260, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: { integrated: -16, truePeak: -1 } }, mix: "mix.wav", video: null, captions: null, lines: [], before: { loudness: -20, truePeak: -3, room: -60, roomAfter: -66, hum: null, where: "between" }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music, videoSound: null });

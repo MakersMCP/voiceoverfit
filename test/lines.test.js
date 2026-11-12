@@ -282,6 +282,9 @@ test("a fit of a dense take over a steady bed, its lines tightened until their p
   const c = clean(f.voice, "clean-dense-bed", "--max-pause", "0");
   assert.equal(c.denoise, null, JSON.stringify(c.denoise));
   assert.ok(c.notes.includes("No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."), c.notes.join(" "));
+  // The fit read the take's room in dBFS: the clean gives no digital
+  // silence for it, as it does for a fit of text to speech (H29).
+  assert.ok(!(c.room && (c.room.byFit || c.room.after === -120)), JSON.stringify(c.room));
 });
 
 test("a fit of a dense take over a loud, steady bed left in, 9 dB under its words, as ffmpeg 4.4's noise reduction leaves such a bed, tightens no more of its lines than their pauses hold, and lays every line in its place, none over another (H4)", () => {
@@ -1139,4 +1142,45 @@ test("a line whose softer last words sit within about 4 dB of a drone, the drone
   // the end can then take them, and a note says so.
   if (c.steps.some((s) => /^Took the room noise down/.test(s))) assert.ok(c.length.after >= 5.2, JSON.stringify(c.length));
   else assert.ok(c.notes.some((n) => /^Words within about 4 dB of the steady sound under this take cannot be told from it, and the cut of the silence at its start or end can take them with it: .*--max-pause 0, which keeps that silence\.$/.test(n)), c.notes.join("\n"));
+});
+
+test("a take fitted as one line whose voice rises under 10 dB over a drone, laid whole, starts past the near silence a recorder leaves before it; a line file whose words run to its end is no longer than the file; line files over white noise 20 dB under the voice, which the noise reduction takes past 30 dB under it, are laid by their words with no note of a sound that stays, and quiet line files given --no-clean get no note of a loud room (rule 15, the tests of the sixth fix round's changes)", () => {
+  // H18's drone take, as the test of H18 makes it, after 0.45 s of noise at
+  // -85 dBFS.
+  const near = synth.addNoise(new Float32Array(Math.round(0.45 * 48000)), { level: 10 ** (-85 / 20) / 0.606, seed: 941 });
+  const x = synth.voice(12, [[0.4, 11.4]], { seed: 291 });
+  const d = synth.drone(12, { level: -24 });
+  for (let i = 0; i < x.length; i++) x[i] += d[i];
+  const y = new Float32Array(near.length + x.length);
+  y.set(near, 0);
+  y.set(x, near.length);
+  const one = fit([write("near-whole-one.wav", y)], "fit-near-whole-one", "--cues", "0", "--length", "14", "--skip", "denoise");
+  assert.ok(one.notes.some((n) => /^Line 1 \([^)]*\) shows no speech that stands out from the sound under it/.test(n)), one.notes.join("\n"));
+  assert.ok(one.lines[0].source.from >= 0.36, JSON.stringify(one.lines[0].source));
+  // Words to 2.95 s of a file of 3 s.
+  const end = fit([lineFiles("words-to-end", [synth.voice(3, [[0.3, 2.95]], { seed: 943 }), synth.voice(3, [[0.3, 2.6]], { seed: 944 })])], "fit-words-to-end", "--cues", "0,4", "--length", "8");
+  assert.ok(end.lines[0].source.to <= 3, JSON.stringify(end.lines[0].source));
+  // White noise 20 dB under the voice, a second and a half of it before and
+  // after the words.
+  const white = [0, 1, 2].map((k) => {
+    const w = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 951 + k });
+    synth.addNoise(w, { level: 0.012, seed: 961 + k });
+    return w;
+  });
+  const f = fit([lineFiles("white-lines", white)], "fit-white-lines", "--cues", "0,9,18", "--length", "27");
+  assert.ok(!f.before.edgesNear && !f.notes.some((n) => /cannot be told from it/.test(n)), f.notes.join("\n"));
+  // By their words, to 8.0 s and the 0.15 s kept after a line, not to the
+  // files' last sound at 9.5 s; on ffmpeg 4.4, whose runs leave the noise
+  // swinging, a line read as recorded can keep a third of a second of it
+  // past its last word, where it reaches over what the runs left of it
+  // there (see heldAsRecorded).
+  f.lines.forEach((l, i) => assert.ok(l.source.to <= 8.6, `line ${i + 1}: ${JSON.stringify(l.source)}`));
+  // A quiet room, kept as it was with --no-clean.
+  const quiet = [0, 1].map((k) => {
+    const q = synth.voice(4, [[0.4, 3.6]], { seed: 971 + k });
+    synth.addNoise(q, { level: 0.0005, seed: 981 + k });
+    return q;
+  });
+  const nc = fit([lineFiles("quiet-lines-nc", quiet)], "fit-quiet-lines-nc", "--cues", "0,5", "--length", "10", "--no-clean");
+  assert.ok(!nc.notes.some((n) => /the room is loud/.test(n)), nc.notes.join("\n"));
 });
