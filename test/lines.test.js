@@ -1327,6 +1327,16 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   assert.match(c.stderr, /holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it/);
 });
 
+test("lines a line that runs over pushes in turn are told of the line that ran over on its own cue, which pushes the lines after it, never of the line just before them, which only that one pushed (the eighth fix round)", () => {
+  const long = synth.voice(8.6, [[0.3, 8.3]], { seed: 1411 });
+  const short = (k) => synth.voice(1.6, [[0.2, 1.4]], { seed: 1412 + k });
+  [long, short(0), short(1), short(2)].forEach((x) => synth.addNoise(x, { level: 0.0004, seed: 1420 }));
+  const f = fit([lineFiles("chain-lines", [long, short(0), short(1), short(2)])], "fit-chain-lines", "--cues", "0,2,4,6", "--length", "16");
+  const of = (n) => f.warnings.find((w) => w.startsWith(`Line ${n} `)) || "";
+  assert.match(of(2), /^Line 2 starts [\d.]+ s late, after line 1, which runs over, and runs [\d.]+ s over\. Started on its cue, it would fit\. Shorten line 1, or give its cue more time\.$/);
+  assert.match(of(3), /^Line 3 starts [\d.]+ s late, after line 1, which runs over and pushes the lines after it, and runs [\d.]+ s over\. Started on its cue, it would fit\. Shorten line 1, or give its cue more time\.$/, f.warnings.join("\n"));
+});
+
 test("a take over a pink room 20 dB under the voice that the noise reduction takes down has the note on the loud room say that words said softer than it went down with it, and VOICE.md say its lines start and end where the words stand out from what the noise reduction left; a clean of it says so of its sentences (rule 13, the eighth fix round)", () => {
   const x = synth.voice(12, [[0.6, 3.6], [4.4, 7.5], [8.4, 11.4]], { seed: 1431 });
   synth.addPink(x, { level: 0.008, seed: 1432 });
@@ -1339,3 +1349,12 @@ test("a take over a pink room 20 dB under the voice that the noise reduction tak
   assert.ok(c.notes.some((n) => /Words said softer than that room, as a reader can let a sentence's end fall, went down with it too: listen at the ends of its sentences in wave\.png\.$/.test(n)), c.notes.join("\n"));
 });
 
+test("where a note says the split by pauses can go by the wrong pauses, the last line cut at the end of the timeline is told to give the script before shortening it (rule 15, the tests of the seventh fix round's changes)", () => {
+  // Over a drone 16 dB under the voice that --skip denoise keeps, split with
+  // no script: the note on words within about 4 dB of that sound says the
+  // split can go by the wrong pauses.
+  const t = fallingTake("cut-last", {});
+  const f = fit([t.file], "fit-cut-last", "--cues", "0,7,14", "--length", "16", "--skip", "denoise");
+  assert.ok(f.notes.some((n) => /the split can go by the wrong pauses/.test(n)), f.notes.join("\n"));
+  assert.ok(f.warnings.some((w) => /^The last line's words run [\d.]+ s past the end of the timeline and were cut there\. The split may have given it words of another line, as a note says: give the script with --script before shortening it, or hold the last scene longer\.$/.test(w)), f.warnings.join("\n"));
+});

@@ -2692,6 +2692,23 @@ test("VOICE.md names the musicfit a fit ran by its version and where it came fro
   assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on music-a\.mp3/);
 });
 
+test("the note on a split by pauses with no script weighs each line against an even share of the speech the lines hold, not of the take with its silences, and comes only where a pause left inside a line is as long as, or near, the shortest one the split cut at (rule 15, the eighth fix round)", () => {
+  const { splitShort, doubtful } = require(path.join(lib, "voice-fit"));
+  // Three sentences 1 s apart, of 7.05, 7.62 and 3.23 s, in a take of
+  // 20.3 s: an even share of the take is 6.77 s, of the lines' speech 5.97.
+  assert.equal(splitShort([7.05, 7.62, 3.23], 20.3), null);
+  // fading-ends at 22 dB keeps its note.
+  assert.match(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), /^Line 1 holds 9\.2 s of the take/);
+  assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { doubt: false }), null);
+  // Cut at pauses of 1.2 s, none inside a line over 0.39 s: no doubt; a
+  // pause of 0.7 s left inside a line beside cuts of 0.85 s: doubt.
+  const p = (from, to) => ({ from, to });
+  const cuts = [p(8.5, 9.7), p(16.4, 17.6), p(21.5, 22.7)];
+  assert.equal(doubtful(cuts, [...cuts, p(3.0, 3.39), p(12.0, 12.3)]), false);
+  const inner = [p(3.0, 3.85), p(9.0, 9.85)];
+  assert.equal(doubtful(inner, [...inner, p(6.0, 6.7)]), true);
+});
+
 test("a reading held to the room around each frame takes a stretch over that room apart from the words, before the first word or after the last, and in a cleaned take in a long pause too, for the room's own swing, and with it raises the rise a frame has to stand over that room to its highest such swing; one next to the words, as a reader's soft word after a short pause, stays a word, and so do a syllable after the last word and, as recorded, a phrase said softer between the words, however long (rule 15, the eighth fix round)", () => {
   const { speech } = require(path.join(lib, "scan"));
   const { random } = require("./synth");
