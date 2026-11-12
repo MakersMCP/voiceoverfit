@@ -1013,3 +1013,15 @@ test("a take of three phrases from 1.5 to 8.0 s of 9.5 s over a pink room 23 dB 
   assert.ok(c.length.after <= 7.6, JSON.stringify(c.length));
 });
 
+test("clean with --max-pause 0 and a --length the pauses alone bring the take to keeps the silence before the first word and after the last, and adds none back at the end; a --length they cannot reach cuts that silence too (rule 13, the eighth fix round)", () => {
+  // Four phrases with pauses of 0.8 to 1.2 s and 0.6 s of quiet room at
+  // each end, 15 s in all.
+  const x = synth.voice(15, [[0.6, 2.5], [3.3, 6.7], [7.6, 10.0], [11.2, 14.4]], { seed: 1311 });
+  synth.addNoise(x, { level: 0.0004, seed: 1312 });
+  const file = write("len-mp0.wav", x);
+  const a = clean(file, "clean-len-mp0", "--max-pause", "0", "--length", "13");
+  assert.ok(!a.cuts.some((k) => k.kind === "head" || k.kind === "tail"), JSON.stringify(a.cuts));
+  assert.ok(!(a.fit.padded > 0.05), JSON.stringify(a.fit));
+  const b = clean(file, "clean-len-mp0-short", "--max-pause", "0", "--length", "11.5");
+  assert.ok(b.cuts.some((k) => k.kind === "head") && b.cuts.some((k) => k.kind === "tail"), JSON.stringify(b.cuts));
+});

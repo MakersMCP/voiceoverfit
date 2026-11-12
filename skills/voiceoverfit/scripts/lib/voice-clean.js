@@ -376,9 +376,14 @@ async function cleanVoice(input, options) {
         // Shorter pauses first, down to a quarter of a second each.
         const shorter = unclear ? [] : joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
         const t = tighten(shorter, length - options.length, { floor: 0.25 });
-        if (t.removed > 0) {
-          fitPauses = t.level;
-          cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.level, head: 0.15, tail: 0.25 }), ...fillers]);
+        // With --max-pause 0 the silence before the first word and after the
+        // last is cut only where the pauses, at a quarter of a second each,
+        // still leave the take over --length: cut with them, the take came
+        // out short and silence was added back at its end.
+        const ends = cutPauses || (!unclear && t.removed < length - options.length - 0.005);
+        if (t.removed > 0 || (ends && !cutPauses)) {
+          if (t.removed > 0) fitPauses = t.level;
+          cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.removed > 0 ? t.level : Infinity, head: ends ? 0.15 : Infinity, tail: ends ? 0.25 : Infinity }), ...fillers]);
           length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
         }
         if (length > options.length + 0.005) {
