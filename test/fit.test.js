@@ -1206,8 +1206,8 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   // take in it) ten seconds past it: the ffmpeg that reads it from the file
   // for another to lay on the timeline, and that other one.
   const lines = fs.readFileSync(log, "utf8").split("\n");
-  const reads = lines.filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f nut pipe:1/.test(l));
-  const laid = lines.filter((l) => / -f nut -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
+  const reads = lines.filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+  const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
   assert.ok(reads.length >= 3 && laid.length >= 2, lines.join("\n"));
   for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.0+ /, l);
   const kb = Number(/maxrss (\d+)/.exec(measured.stderr)[1]);

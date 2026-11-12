@@ -360,3 +360,29 @@ test("a musicfit for --music that exits with 0 and prints no version is refused 
   fs.writeFileSync(script, "process.exit(0);\n");
   refuser(root, voice)({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed nothing and exited with 0. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
 });
+
+test("an ffmpeg kept to the formats users' files come in, as a hosted service's guard keeps it, reads a video's sound, which goes from one ffmpeg to the next in Matroska, and a file of a format it will not open is said to be that, never damaged (the seventh fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
+  const root = path.join(dir, "kept");
+  fs.mkdirSync(root, { recursive: true });
+  // As the guards do: a format whitelist given to every input, without NUT.
+  const formats = "aac,matroska,mov,mp3,mp4,wav,f32le,flac,ogg,webm";
+  const guard = path.join(root, "ffmpeg");
+  fs.writeFileSync(guard, `#!/bin/bash\nargs=()\nfor a in "$@"; do\n  if [ "$a" = "-i" ]; then args+=(-format_whitelist ${formats}); fi\n  args+=("$a")\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "\${args[@]}"\n`, { mode: 0o755 });
+  const env = { ...base, FFMPEG_PATH: guard, FFPROBE_PATH: real("ffprobe") };
+  const voice = take("kept.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  const video = path.join(root, "kept.mp4");
+  const made = spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=6", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const r = run(["check", video, "--out", path.join(root, "kept-check")], { env });
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.ok(fs.existsSync(path.join(root, "kept-check", "check.json")), r.stderr);
+  // A NUT file, which that ffmpeg will not open.
+  const nut = path.join(root, "kept.nut");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", nut]).status, 0);
+  const n = run(["check", nut, "--out", path.join(root, "kept-nut")], { env });
+  assert.equal(n.status, 1, n.stdout);
+  assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4\.$/m);
+  // What it says when it will not open voiceoverfit's own Matroska.
+  const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  assert.match(readError("/x/clip.mp4", "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n").message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
+});

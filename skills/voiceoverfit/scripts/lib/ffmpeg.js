@@ -374,8 +374,8 @@ function ffmpegStream(args, { input = null } = {}) {
 // clock (-copyts): ffmpeg starts a read of an MPEG-TS or MPEG-PS file's
 // sound alone at that sound's first packet, so a sound that starts after
 // the picture would lose its place. It takes the clock's start, and any
-// seek, off the sound's times, and hands the sound on as floats in NUT,
-// times and all. The second lays it on the timeline (TIMELINE) in a filter
+// seek, off the sound's times, and hands the sound on as floats in
+// Matroska (PIPE), times and all. The second lays it on the timeline (TIMELINE) in a filter
 // graph that never sees the sound change its sample rate or channels part
 // way: where it does, ffmpeg builds the graph anew, and the padding would
 // start again from 0 and put the time before the change in once more.
@@ -383,6 +383,12 @@ function ffmpegStream(args, { input = null } = {}) {
 // the second asks for. With `steady`, a file that is not a video goes
 // through the two ffmpegs too, without the timeline, for a filter that has
 // to see the sound whole.
+// The format the first of those two ffmpegs hands the sound to the second
+// in. Matroska carries the times as NUT does, and the second lays the sound
+// out to the same sample, but it is one users' videos come in, so an ffmpeg
+// kept to such formats, as a hosted service's guards keep theirs, opens it;
+// NUT is not, and a video's sound went unread there.
+const PIPE = "matroska";
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
   const at = [...(seek !== null ? ["-ss", String(seek)] : []), ...(length !== null ? ["-t", String(length)] : [])];
   // true is a clock that starts at 0.
@@ -390,8 +396,8 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
   if (!onTimeline && !steady) return { input: [...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: "", first: null };
   const zero = onTimeline ? clock + (seek !== null ? Number(seek) : 0) : 0;
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(onTimeline ? ["-af", `asetpts=PTS-${zero.toFixed(6)}/TB`] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", "nut", "pipe:1"]);
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", "nut", "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first };
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(onTimeline ? ["-af", `asetpts=PTS-${zero.toFixed(6)}/TB`] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first };
 }
 
 // What the first of two ffmpegs hands on, for exec(), and how it ended: a
@@ -461,6 +467,19 @@ function readError(file, said, { given = false } = {}) {
   const name = path.basename(file);
   const As = given ? ArgumentError : Error;
   if (REFUSED.test(said)) return null;
+  // An ffmpeg kept to some formats (-format_whitelist), as a hosted
+  // service's guard keeps its own, refuses the others with "Invalid
+  // argument" too: its setting, never a fault of the file. Its demuxer's name
+  // says which format it refused: the file's, or the one voiceoverfit hands
+  // a video's sound on in between its two ffmpegs (see soundFrom).
+  const kept = /\[([\w,]+) @ [^\]]*\] Format not on whitelist/.exec(said) || (/Format not on whitelist/.test(said) ? [null, null] : null);
+  if (kept) {
+    const fmt = kept[1];
+    const ours = fmt && fmt.split(",").includes(PIPE) && !/\.(mkv|mka|webm)$/i.test(name);
+    const quote = '"Format not on whitelist"';
+    if (ours) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${PIPE}, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${PIPE} with FFMPEG_PATH.`);
+    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${fmt ? `the ${fmt.split(",")[0]} format` : "its format"}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
+  }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
   if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new As(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
