@@ -531,6 +531,12 @@ test("a slide show slower than a frame a second counts its frames at 30, which m
   assert.match(r.stdout, /Note {5}slides\.mp4 shows a frame every 2 s, slower than the 1 to 240 fps voiceoverfit counts frames at, so the frame numbers in cues\.json count at 30 fps\. The seconds are exact\./);
   const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
   assert.equal(args[args.indexOf("--fps") + 1], "30", JSON.stringify(args));
+  // VOICE.md and cues.json name the musicfit that ran by where it came from,
+  // with no path of this machine's (the seventh fix round).
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /\d\. Ran musicfit( \S+)? \(given with --musicfit\) on bounds-track\.wav with --voice voice\.wav: it fitted the track to/);
+  assert.ok(!md.includes(FAKE_MUSICFIT) && !JSON.stringify(c.music).includes(FAKE_MUSICFIT), JSON.stringify(c.music));
+  assert.equal(c.music.musicfit.from, "given with --musicfit");
   // A new take on that fit's cues.json, with --fps, with the video, into
   // its own folder and in the dry run; and a cues.json or a steps.json that
   // gives its rate as 0.5, as an earlier fit could: that rate only says what

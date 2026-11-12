@@ -1148,7 +1148,7 @@ async function fitVoice(inputs, options) {
       if (options.music) {
         const musicDir = out.file("music");
         const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, command: options.musicfit, log });
-        music = { dir: "music", track: path.basename(options.music), command: m.command, cues: m.cues };
+        music = { dir: "music", track: path.basename(options.music), musicfit: { version: m.version, from: m.from }, cues: m.cues };
         bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });
       const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");

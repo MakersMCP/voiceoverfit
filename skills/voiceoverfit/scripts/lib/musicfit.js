@@ -120,6 +120,14 @@ function commands(given = "") {
 
 const HOW = "Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.";
 
+// Where the musicfit a run uses came from, in words a report can carry to
+// whoever reads it, with no path of this machine's in them.
+function whence(given = "") {
+  if (given) return "given with --musicfit";
+  if (String(process.env.VOICEOVERFIT_MUSICFIT || "").trim()) return "given with VOICEOVERFIT_MUSICFIT";
+  return installed() ? "installed with voiceoverfit" : "found on PATH";
+}
+
 function describe(cmd) {
   return cmd.map((p) => (p === process.execPath ? "node" : p)).join(" ");
 }
@@ -267,7 +275,9 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
   } catch {
     // An older musicfit; the files are what matter.
   }
-  return { dir, cues, command: describe(cmd) };
+  // Its version as its own cues.json gives it, and where it came from: the
+  // command, with its path, is for the run's log alone.
+  return { dir, cues, version: cues && typeof cues.musicfit === "string" ? cues.musicfit : null, from: whence(command) };
 }
 
 // The musicfit --music runs, asked its version with this node before any
@@ -288,4 +298,4 @@ async function musicfitReady(given = "", limit = programs.LIMIT) {
   throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), { unusable: true });
 }
 
-module.exports = { runMusicfit, musicfitRuns, musicfitReady, commands, describe, scriptBehind };
+module.exports = { runMusicfit, musicfitRuns, musicfitReady, commands, describe, whence, scriptBehind };

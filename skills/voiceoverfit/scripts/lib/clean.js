@@ -483,10 +483,11 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
     const cut = fit ? ", under the words alone: the fit cuts it at the edges of each line and leaves silence between the lines, so fit the voice alone where you have it, and give the music with --music" : "";
     st.notes.push(`A sound sits under the words at about ${Math.round(a.underWords.level)} dBFS, ${voice} dB under the voice, while the quiet between them reads ${Math.round(a.noise)} dBFS. If that is music or another sound under the voice and not a room, ${st.denoise ? `the noise reduction learned from that quiet takes it down with the room wherever it is soft: run ${fit ? "the fit" : "it"} again with --skip denoise to keep that sound` : "no noise reduction ran, so it stays"}${cut}.`);
   }
-  // Notes of a bed tuned to whole multiples of 50 or 60 Hz read as a hum:
-  // where what was notched has no line on the mains frequency itself, or
-  // sits under a room as loud as music under a voice is, or under music.
-  if (st.notches.length && (!a.hum.harmonics.some((h) => h.k === 1) || (a.roomKnown && snr < 30) || a.bed)) st.notes.push(`Notes of music on whole multiples of ${a.hum.base} Hz read as a hum and are notched out with it: if what was notched is music under the voice rather than a hum, run ${fit ? "the fit" : "it"} again with --skip hum to keep it.`);
+  // Notes of a bed tuned to whole multiples of 50 or 60 Hz read as a hum,
+  // and so do a fan's or a motor's own lines within 1 % of them: where what
+  // was notched has no line on the mains frequency itself, or sits under a
+  // room as loud as music under a voice is, or under music.
+  if (st.notches.length && (!a.hum.harmonics.some((h) => h.k === 1) || (a.roomKnown && snr < 30) || a.bed)) st.notes.push(`Notes of music, or a machine's own lines, on whole multiples of ${a.hum.base} Hz read as a hum and are notched out with it: if what was notched is not a hum, run ${fit ? "the fit" : "it"} again with --skip hum to keep it.`);
   if (a.sibilance !== null && a.sibilance > -8) {
     if (off.has("deess")) st.skipped.push("deess");
     else {

@@ -115,11 +115,15 @@ function cleanMarkdown(given) {
   // No pause between the words, as check says of such a take.
   const pause = (t) => (t > 0 ? sec(t) : "none");
   // Where no pause could be told from the steady sound under the words, the
-  // longest pause after is the take's own as check reads it: none was cut.
-  lines.push(`| Longest pause | ${pause(c.pauses.longestBefore)} | ${pause(c.pauses.longestAfter)}${c.pauses.asChecked ? ", as in the take" : ""} |`);
+  // longest pause after is the take's own as check reads it: none was cut,
+  // and a raised tempo plays it that much faster.
+  const faster = c.fit && c.fit.tempo > 1.0005 ? `${((c.fit.tempo - 1) * 100).toFixed(1)} % faster` : null;
+  lines.push(`| Longest pause | ${pause(c.pauses.longestBefore)} | ${pause(c.pauses.longestAfter)}${c.pauses.asChecked ? (faster ? `, the take's own played ${faster}` : ", as in the take") : ""} |`);
   lines.push(`| Length | ${sec(c.length.before)} | ${sec(c.length.after)} |`, "");
-  if (c.pauses.asChecked) lines.push("No pause was cut, so the longest pause after is the take's own, as check reads the take: check of voice.wav itself reads no pause between the words, since they rise less than 12 dB over the steady sound under them once cleaned and compressed.", "");
-  if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the ${c.room.byFit}, as text to speech leaves it, which no gain brings to a level. Loudness is measured on the voice as it comes out of two speakers.`, "");
+  if (c.pauses.asChecked) lines.push(`No pause was cut, so the longest pause after is the take's own, as check reads the take${faster ? `, played ${faster}` : ""}: check of voice.wav itself reads no pause between the words, since they rise less than 12 dB over the steady sound under them once cleaned and compressed.`, "");
+  // A take's digital silence can be a gate's; line files' is a model's,
+  // those of a gate being too short to tell (see the fit's roomsSilent).
+  if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the ${c.room.byFit}, as text to speech ${c.room.byFit === "take" ? "or a noise gate leaves it" : "leaves it"}, which no gain brings to a level. Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.before !== null) lines.push(`${roomSentence(c.room.where, c.room.recorded)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");

@@ -692,12 +692,12 @@ test("steady notes on whole multiples of 50 Hz with none on 50 Hz itself are not
   synth.addHum(x, { base: 50, level: 0.006, lines: [2, 4, 6] });
   const c = clean(write("tuned-bed.wav", x), "clean-tuned-bed");
   assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
-  assert.ok(c.notes.some((n) => /^Notes of music on whole multiples of 50 Hz read as a hum and are notched out with it: if what was notched is music under the voice rather than a hum, run it again with --skip hum to keep it\.$/.test(n)), c.notes.join(" "));
+  assert.ok(c.notes.some((n) => /^Notes of music, or a machine's own lines, on whole multiples of 50 Hz read as a hum and are notched out with it: if what was notched is not a hum, run it again with --skip hum to keep it\.$/.test(n)), c.notes.join(" "));
   const y = synth.voice(23.5, spans, { seed: 107 });
   synth.addNoise(y, { level: 0.0004, seed: 108 });
   synth.addHum(y, { base: 50, level: 0.006, lines: [1, 2, 3] });
   const h = clean(write("plain-hum.wav", y), "clean-plain-hum");
-  assert.ok(!h.notes.some((n) => /Notes of music/.test(n)), h.notes.join(" "));
+  assert.ok(!h.notes.some((n) => /^Notes of music/.test(n)), h.notes.join(" "));
 });
 
 test("a voice held on one pitch near a multiple of 50 or 60 Hz, its lines under the speech alone, is no hum, in a take and in short line files looked at together (rule 10, rule 12, G22)", () => {
@@ -883,5 +883,5 @@ test("a real hum under a room within 30 dB of the voice gets the note that notes
   synth.addHum(x, { base: 50, lines: [1, 2, 3], level: 0.03 });
   const c = clean(write("hum-loud-room.wav", x), "clean-hum-loud-room");
   assert.ok(c.hum && c.hum.notched.length, JSON.stringify(c.hum));
-  assert.ok(c.notes.some((n) => /^Notes of music on whole multiples of 50 Hz read as a hum and are notched out with it/.test(n)), c.notes.join("\n"));
+  assert.ok(c.notes.some((n) => /^Notes of music, or a machine's own lines, on whole multiples of 50 Hz read as a hum and are notched out with it/.test(n)), c.notes.join("\n"));
 });

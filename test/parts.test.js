@@ -2434,6 +2434,17 @@ test("VOICE.md of a run whose noise reduction was left out says nothing of what 
   const kept = cleanMarkdown(clean(null, { max: null, longestBefore: 1.28, longestAfter: 1.28, removed: 0, asChecked: true }));
   assert.match(kept, /\| Longest pause \| 1\.28 s \| 1\.28 s, as in the take \|/);
   assert.match(kept, /\nNo pause was cut, so the longest pause after is the take's own, as check reads the take: check of voice\.wav itself reads no pause between the words, since they rise less than 12 dB over the steady sound under them once cleaned and compressed\.\n/);
+  // With the tempo raised to fit --length, it is the take's own played
+  // that much faster (the seventh fix round).
+  const faster = cleanMarkdown({ ...clean(null, { max: null, longestBefore: 1.28, longestAfter: 1.2, removed: 0, asChecked: true }), fit: { asked: 45, tempo: 1.067, padded: 0, trimmed: 0.01, pauses: null } });
+  assert.match(faster, /\| Longest pause \| 1\.28 s \| 1\.20 s, the take's own played 6\.7 % faster \|/);
+  assert.match(faster, /\nNo pause was cut, so the longest pause after is the take's own, as check reads the take, played 6\.7 % faster: check of voice\.wav/);
+  assert.doesNotMatch(faster, /as in the take/);
+  // A clean of a fit's track whose room the fit read as digital silence: a
+  // take's can be a noise gate's, line files' a model's.
+  const silentBy = (byFit) => cleanMarkdown({ ...clean(null), room: { recorded: -120, before: -120, after: -120, where: "lines", byFit } });
+  assert.match(silentBy("take"), /the digital silence the fit read in the take, as text to speech or a noise gate leaves it, which no gain/);
+  assert.match(silentBy("line files"), /the digital silence the fit read in the line files, as text to speech leaves it, which no gain/);
   assert.doesNotMatch(cleanMarkdown(clean(null)), /as in the take/);
   const fit = (before, clean, notes = []) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes, music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -40, roomAfter: -39, hum: null, where: "between" };
@@ -2665,4 +2676,11 @@ test("the note on a split by pauses with no script over a loud room comes where 
   assert.equal(splitShort([6.9, 7.38, 4.05], 26.95), null);
   // A quiet room: none.
   assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false }), null);
+});
+
+test("VOICE.md names the musicfit a fit ran by its version and where it came from, never by its path on this machine (the seventh fix round)", () => {
+  const { fitMarkdown } = require(path.join(lib, "report-fit"));
+  const fit = (music) => ({ source: { videoFile: null, voice: "take.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 42, frames: 1260, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: { integrated: -16, truePeak: -1 } }, mix: "mix.wav", video: null, captions: null, lines: [], before: { loudness: -20, truePeak: -3, room: -60, roomAfter: -66, hum: null, where: "between" }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music, videoSound: null });
+  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on music-a\.mp3 with --voice voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
+  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on music-a\.mp3/);
 });
