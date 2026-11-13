@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
-const { scan, highpass80, voiceBand, channelMap, speech, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, HOP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -181,6 +181,10 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // over a room that swung that far (`madeRise`, from the clean.json next
   // to it), at that, so a pause it names is one clean would have read so.
   const spoken = silent ? sp : speech(map.levels, { absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear, ...(Number.isFinite(madeRise) ? { rise: madeRise } : {}) });
+  // The clicks and keystrokes that reading took for no word, away from the
+  // words, for a reading of the cleaned take to take for none either (see
+  // briefMask).
+  const brief = silent || lines ? null : briefMask(spoken, map.levels.length);
   // A room whose 10 ms levels swing more than 4 dB about it, as a room heavy
   // in low sound just above 80 Hz has them, holds no stretch of 0.3 s near
   // one level on those. Its pauses, held on their 50 ms levels (see
@@ -203,6 +207,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     map,
     speech: sp,
     spoken,
+    brief,
     runs,
     hum: h,
     sibilance: silent ? null : sibilance(s.high, sp),

@@ -459,7 +459,7 @@ function roomsAround(smooth, room, roomy) {
   }
   return (i) => marks[Math.min(marks.length - 1, Math.round(i / every))];
 }
-function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false, rise = RISE, cleaned = false } = {}) {
+function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false, rise = RISE, cleaned = false, brief = null } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
   const roomy = (i) => present(i) && !(silent && silent[i]);
@@ -536,6 +536,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   // in a cleaned take, half a second or more from any word.
   const readAt = (over) => {
     const swings = [];
+    const clicks = [];
     let sway = null;
     for (let i = 0; i < n; i++) {
       const r = around ? around(i) : room;
@@ -556,7 +557,38 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
         for (let i = a; i < b; i++) if (present(i) && holds(i) >= (around ? around(i) : room) + over - HOLD_SLACK) return true;
         return false;
       };
-      for (const [a, b] of runsOf(1)) if (!loud(a, b) && !heldOver(a, b)) for (let i = a; i < b; i++) on[i] = 0;
+      for (const [a, b] of runsOf(1)) {
+        if (loud(a, b) || heldOver(a, b)) continue;
+        for (let i = a; i < b; i++) on[i] = 0;
+        clicks.push([a, b]);
+      }
+    }
+    // Where the take as recorded holds such a click or keystroke, half a
+    // second or more from its words (`brief`, see briefMask), a stretch of a
+    // reading of the cleaned take that lies there is no word and no swing of
+    // the room either, unless a stretch with 40 ms over the plain threshold
+    // lies within ATTACH of it, a word it can be part of: a noise reduction
+    // spreads a click past 40 ms, and on ffmpeg 8 a click of 15 ms in each
+    // pause of a take over a loud room read as a word, so clean kept every
+    // pause as two of a second around it, and on ffmpeg 4.4 a double click
+    // before the words set the room's swing at 18 dB. The bursts ffmpeg 4.4's
+    // runs leave of a room are no such word, and kept a click next to them. A
+    // stretch with 40 ms of it outside those frames holds more than the click.
+    if (brief) {
+      const runs = runsOf(1);
+      const inBrief = runs.map(([a, b]) => {
+        let out = 0;
+        let any = false;
+        for (let i = a; i < b; i++) {
+          if (brief[i]) any = true;
+          else out++;
+        }
+        return any && out < 4;
+      });
+      runs.forEach(([a, b], k) => {
+        if (!inBrief[k] || runs.some(([c, d], j) => !inBrief[j] && loud(c, d) && c - b <= reach && a - d <= reach)) return;
+        for (let i = a; i < b; i++) on[i] = 0;
+      });
     }
     // A stretch the held reading alone finds, with no 40 ms over the plain
     // threshold in it, is speech next to one that has them, or next to
@@ -600,8 +632,12 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
         if (!cleaned && first >= 0 && k > first && k < last) return;
         for (let i = a; i < b; i++) on[i] = 0;
         // Long enough to be no stray frame, and apart from the words: the
-        // room's own swing.
-        if ((b - a) * STEP >= LONE) {
+        // room's own swing, unless it lies on a click or a keystroke the take
+        // as recorded holds over the room for under 40 ms (`brief`), however
+        // far ffmpeg 4.4's runs over their own output spread it.
+        let click = false;
+        if (brief) for (let i = a; i < b && !click; i++) click = Boolean(brief[i]);
+        if ((b - a) * STEP >= LONE && !click) {
           let top = -Infinity;
           for (let i = a; i < b; i++) top = Math.max(top, smooth[i] - (around ? around(i) : room));
           swings.push(top);
@@ -619,7 +655,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
       for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - (around ? around(i) : room));
       if (apart.length >= SWAY_FRAMES) sway = percentile(apart, 0.5);
     }
-    return { swings, sway };
+    return { swings, sway, clicks };
   };
   // A room that swings past the rise shows it in the stretches set apart
   // as its own swings: read again with the rise at the highest of them, so
@@ -634,11 +670,12 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   // took a reader's soft words for the room in all of the take. The rise
   // goes no further than a room swings (MOST_SWING).
   const asked = Math.max(RISE, Number.isFinite(rise) ? rise : RISE);
-  const { swings, sway } = readAt(asked);
+  const first = readAt(asked);
+  const { swings, sway } = first;
   const swung = near && sway !== null && sway >= SWAY;
   const top = swung && swings.length ? Math.min(Math.max(...swings) + 0.5, cleaned ? MOST_SWING_CLEANED : MOST_SWING) : -Infinity;
   const used = top > asked ? top : asked;
-  if (used > asked) readAt(used);
+  const { clicks } = used > asked ? readAt(used) : first;
   const sp = spansOf(on);
   // The share of the sound there is, not of the timeline.
   if (absent) {
@@ -648,7 +685,39 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     for (let i = 0; i < n; i++) spoken += on[i];
     sp.share = there ? spoken / there : 0;
   }
-  return { room, voice, threshold, ...sp, ...(near ? { held: true, rise: used } : {}) };
+  return { room, voice, threshold, ...sp, ...(near ? { held: true, rise: used, clicks } : {}) };
+}
+
+// The frames, of `n`, around each click or keystroke the take's reading as
+// recorded took for no word (`sp.clicks`, see speech) that lies ATTACH
+// seconds or more from any word it read there, as a mask for a reading of
+// the cleaned take to take those for no word and no swing (see speech's
+// `brief`): a noise reduction spreads a click, mostly on after it (ffmpeg
+// 8's one run left a click of 15 ms reading as 0.22 s, four keystrokes over
+// 0.44 s as 0.58 s, and ffmpeg 4.4's two runs a click of 15 ms as 0.36 s),
+// so each is widened by BRIEF_BEFORE seconds before it and BRIEF_AFTER
+// after. Null where there are none.
+const BRIEF_BEFORE = 0.06;
+const BRIEF_AFTER = 0.4;
+function briefMask(sp, n) {
+  if (!sp || !sp.clicks || !sp.clicks.length || !sp.on) return null;
+  const reach = Math.round(ATTACH / STEP);
+  const before = Math.round(BRIEF_BEFORE / STEP);
+  const after = Math.round(BRIEF_AFTER / STEP);
+  // How far each frame is from the nearest word.
+  const away = new Int32Array(n);
+  for (let i = 0, at = -2 * n; i < n; i++) away[i] = i - (at = i < sp.on.length && sp.on[i] ? i : at);
+  for (let i = n - 1, at = 3 * n; i >= 0; i--) away[i] = Math.min(away[i], (at = i < sp.on.length && sp.on[i] ? i : at) - i);
+  const mask = new Uint8Array(n);
+  let any = false;
+  for (const [a, b] of sp.clicks) {
+    let far = true;
+    for (let i = Math.max(0, a); i < Math.min(n, b); i++) if (away[i] < reach) far = false;
+    if (!far) continue;
+    any = true;
+    for (let i = Math.max(0, a - before); i < Math.min(n, b + after); i++) mask[i] = 1;
+  }
+  return any ? mask : null;
 }
 
 // Whether a take's room, as clean's analyse read it in the take's pauses
@@ -1935,4 +2004,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, briefMask, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

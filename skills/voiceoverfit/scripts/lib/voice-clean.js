@@ -411,7 +411,10 @@ async function cleanVoice(input, options) {
     // 4 dB took for words in the pauses and the room at either end: the
     // reading sets that swing apart from the words and rises over it (see
     // speech), and clean.json keeps how far, for check of what clean made.
-    const heard = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a), cleaned: Boolean(st.denoise) });
+    // A click or a keystroke the take as recorded holds over the room for
+    // under 40 ms, away from its words, is no word here either, however the
+    // noise reduction spread it (see speech's `brief`).
+    const heard = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a), cleaned: Boolean(st.denoise), brief: a.brief });
     // Where those runs leave a room 20 to 30 dB under the voice in bursts a
     // third of a second apart (see voice-fit's swingsOf), one burst after
     // another reads as a word next to the next, from the first word back to

@@ -2515,6 +2515,74 @@ test("VOICE.md of a run whose noise reduction was left out says nothing of what 
   assert.match(checkMarkdown({ ...r, madeBy: { by: "fit", skipped: [], denoised: true, left: true, roomDown: -0.4, notched: false } }), /the fit's noise reduction left it as loud as it was, so the run left it out/);
 });
 
+test("a stretch of a cleaned take that lies on a click or a keystroke the take as recorded held over its room for under 40 ms is no swing of the room, however far a noise reduction spread it past the frames the take holds it in (rule 15, the tenth fix round)", () => {
+  const { speech } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  const r = random(17);
+  // 10 ms levels of a cleaned take: a room at -60 dBFS swinging 5 dB at
+  // half a hertz, words at -20 from 1.5 to 3.5 s and from 4.4 to 6.4 s.
+  const make = (click) => {
+    const v = new Float32Array(800);
+    for (let i = 0; i < v.length; i++) v[i] = -60 + (r() - 0.5) * 2 + 2.5 * Math.sin(Math.PI * (i * 0.01 - 0.9));
+    for (const [a, b] of [[150, 350], [440, 640]]) for (let i = a; i < b; i++) v[i] = -20 + (r() - 0.5) * 6;
+    // A click spread from 0.2 s to 0.45 s at -51, 9 dB over the room and
+    // under the plain threshold, which the held reading alone finds.
+    if (click) for (let i = 20; i < 45; i++) v[i] = -51 + (r() - 0.5) * 1;
+    return v;
+  };
+  const read = (v, brief = null) => speech(v, { held: true, most: 12, wasNear: true, cleaned: true, brief });
+  const plain = read(make(false));
+  // The take as recorded held it from 0.2 to 0.23 s: the mask covers its
+  // first 60 ms, and 0.19 s of it lies past that.
+  const brief = new Uint8Array(800);
+  for (let i = 17; i < 26; i++) brief[i] = 1;
+  const clicked = make(true);
+  assert.ok(read(clicked).rise > plain.rise + 3, `${read(clicked).rise} against ${plain.rise}`);
+  assert.ok(Math.abs(read(clicked, brief).rise - plain.rise) < 0.25, `${read(clicked, brief).rise} against ${plain.rise}`);
+  // A click the mask holds is no word either, next to a burst of the room
+  // that holds over it for a moment, as ffmpeg 4.4's runs leave them: only
+  // a stretch with 40 ms over the plain threshold, a word, keeps it.
+  const steady = new Float32Array(800);
+  for (let i = 0; i < steady.length; i++) steady[i] = -60 + (r() - 0.5) * 2;
+  for (const [a, b] of [[150, 350], [440, 640]]) for (let i = a; i < b; i++) steady[i] = -20 + (r() - 0.5) * 6;
+  for (let i = 50; i < 60; i++) steady[i] = -38;
+  for (let i = 80; i < 90; i++) steady[i] = -54;
+  const mask = new Uint8Array(800);
+  for (let i = 47; i < 62; i++) mask[i] = 1;
+  assert.ok(read(steady).spans[0].from < 0.7, JSON.stringify(read(steady).spans));
+  assert.ok(read(steady, mask).spans[0].from >= 1.4, JSON.stringify(read(steady, mask).spans));
+});
+
+test("on ffmpeg 4.4 a line read as recorded runs on after its last word through the soft words that stand over the room the runs left, that room read without the clicks and keystrokes the take as recorded holds over it for under 40 ms (rule 15, the tenth fix round)", () => {
+  const { heldAsRecorded } = require(path.join(lib, "voice-fit"));
+  // A cleaned take of 8 s: words to 4 s, then 0.6 s of soft words at -53
+  // dBFS, then the room at -60, four keystrokes at -40 in it from 6 to 6.5 s.
+  const n = 800;
+  const levels = new Float32Array(n);
+  const r = require("./synth").random(23);
+  for (let i = 0; i < n; i++) levels[i] = -60 + (r() - 0.5) * 2;
+  for (let i = 100; i < 400; i++) levels[i] = -20 + (r() - 0.5) * 6;
+  for (let i = 400; i < 460; i++) levels[i] = -53 + (r() - 0.5) * 2;
+  const brief = new Uint8Array(n);
+  for (const t of [600, 613, 626, 639]) {
+    for (let i = t; i < t + 4; i++) levels[i] = -40;
+    for (let i = t - 6; i < t + 20; i++) brief[i] = 1;
+  }
+  // As recorded the words end at 4 s, the room read from 4.6 s on.
+  const on = new Uint8Array(n);
+  for (let i = 100; i < 400; i++) on[i] = 1;
+  const a = { duration: 8, spoken: { on, spans: [{ from: 1, to: 4 }], pauses: [], rise: 4 }, runs: [{ from: 0, to: 0.95 }, { from: 4.6, to: 8 }], absent: null, silence: null };
+  const without = heldAsRecorded(null, { ...a, brief }, 0, 8, levels);
+  const taken = heldAsRecorded(null, a, 0, 8, levels);
+  assert.ok(without.to >= 4.55, JSON.stringify(without.sp.spans));
+  assert.ok(taken.to < 4.3, JSON.stringify(taken.sp.spans));
+  // So where the take as recorded found its room swinging, read wherever
+  // it finds no word (see roomTop).
+  const swung = { ...a, spoken: { ...a.spoken, rise: 6 } };
+  assert.ok(heldAsRecorded(null, { ...swung, brief }, 0, 8, levels).to >= 4.55);
+  assert.ok(heldAsRecorded(null, swung, 0, 8, levels).to < 4.3);
+});
+
 test("over line files the steps keep each file's order, and those whose noise reduction was left out for leaving a loud room as it was are counted after the one that ran in the others (rule 6, the fifth fix round)", () => {
   const { cleanSummary } = require(path.join(lib, "voice-fit"));
   const take = (done, st = {}, drop) => ({ st: { done, skipped: [], notches: [], denoise: null, ...st }, a: { hum: { found: false }, roomKnown: true, bed: null, noise: -40 }, drop });

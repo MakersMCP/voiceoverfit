@@ -1130,3 +1130,47 @@ test("over a pink room 23 dB under the voice, three sentences with a second and 
     assert.ok(Math.abs(k.audio.longestPause.seconds - c.pauses.longestAfter) <= 0.1, `${seed}: ${JSON.stringify(k.row("pause"))} against ${JSON.stringify(c.pauses)}`);
   }
 });
+
+test("a click of 15 ms or keystrokes in each pause of a take over a loud room, which the take as recorded holds over the room for under 40 ms, are no word in clean once the noise reduction has spread them, and raise no swing of the room: clean cuts the pauses as without them, a fit by the script lays the same lines (rule 15, the tenth fix round)", () => {
+  // Three sentences with 1.5 s of a pink room 23 dB under the voice before
+  // and after them and 3 s pauses, as take-p20 has them.
+  const spans = [[1.5, 8.2], [11.2, 18.4], [21.4, 25.4]];
+  const base = () => {
+    const x = synth.voice(26.9, spans, { seed: 1601 });
+    synth.addPink(x, { level: 0.006, seed: 1602 });
+    return x;
+  };
+  // Decaying white noise, as a mouse's click or a key's has it.
+  const burst = (x, at, { peak, ms, seed }) => {
+    const r = synth.random(seed);
+    const n = Math.round((ms / 1000) * 48000);
+    const a = Math.round(at * 48000);
+    for (let i = 0; i < n && a + i < x.length; i++) x[a + i] += peak * (2 * r() - 1) * Math.exp((-6 * i) / n);
+    return x;
+  };
+  const pauses = [9.7, 19.9];
+  const plain = write("pause-plain.wav", base());
+  const clicked = write("pause-clicked.wav", pauses.reduce((x, t, k) => burst(x, t, { peak: 0.5, ms: 15, seed: 1610 + k }), base()));
+  const keyed = write("pause-keyed.wav", pauses.reduce((x, t, k) => [0, 0.13, 0.26, 0.39].reduce((y, d, j) => burst(y, t - 0.2 + d, { peak: 0.3, ms: 25, seed: 1620 + 4 * k + j }), x), base()));
+  const p = clean(plain, "clean-pause-plain");
+  for (const [file, name] of [[clicked, "clicked"], [keyed, "keyed"]]) {
+    const c = clean(file, `clean-pause-${name}`);
+    // On ffmpeg 8 the click read as a word kept each pause as two of a
+    // second around it, 23.17 s where the take without it comes to 20.72.
+    // On ffmpeg 4.4 the bursts its runs leave of the room move a word's
+    // edge by a few hundredths of a second from one take to the next.
+    assert.ok(Math.abs(c.length.after - p.length.after) <= 0.3, `${name}: ${c.length.after} against ${p.length.after}, ${JSON.stringify(c.cuts)}`);
+    assert.ok(Math.abs(c.pauses.longestBefore - p.pauses.longestBefore) <= 0.3, `${name}: ${JSON.stringify(c.pauses)} against ${JSON.stringify(p.pauses)}`);
+    // On ffmpeg 4.4 the runs over their own output read the spread click
+    // as the room's swing, up to 18 dB, and said the room swings so.
+    assert.ok(!(c.room.rise > (p.room.rise || 4) + 1), `${name}: ${JSON.stringify(c.room)} against ${JSON.stringify(p.room)}`);
+    assert.ok(!c.notes.some((n) => /^The room left under the words swings/.test(n)) || p.notes.some((n) => /^The room left under the words swings/.test(n)), `${name}: ${c.notes.join("\n")}`);
+  }
+  // Split by the script, each line holds its sentence and no click.
+  const script = path.join(dir, "pause-clicked.md");
+  fs.writeFileSync(script, "The board shows every card in one place and how the work moves along.\nThis week each team tells how much was done and what is next.\nSo the chart can grow again.\n");
+  const f = run([clicked, "--cues", "0,9,18", "--length", "27", "--script", script, "--out", path.join(dir, "fit-pause-clicked")]);
+  assert.equal(f.status, 0, f.stderr);
+  const lines = read(path.join(dir, "fit-pause-clicked", "cues.json")).lines;
+  lines.forEach((l, i) => assert.ok(l.source.from >= spans[i][0] - 0.3 && l.source.from <= spans[i][0] && l.source.to <= spans[i][1] + 0.5 && !l.apart, `line ${l.n}: ${JSON.stringify(l)}`));
+});
