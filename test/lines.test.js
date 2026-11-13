@@ -1610,10 +1610,13 @@ test("over a room that steps up 6 dB part way, as when an air conditioner comes 
     assert.ok(l.source.from <= sentences[i][0] && l.source.from >= sentences[i][0] - 0.3, `line ${l.n}: ${JSON.stringify(l.source)}`);
     assert.ok(l.source.to >= sentences[i][1] - 0.05 && l.source.to <= sentences[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l.source)}`);
   });
-  // Clean cuts the louder part's 3 s pause and the room after the last
-  // word as it cuts the others, where it kept the louder part's pause
-  // whole while VOICE.md gave a second, and check of what it made reads it
-  // so.
+  // Clean cuts the louder part's 3 s pause as it cuts the others, where it
+  // kept that pause whole while VOICE.md gave a second, and check of what
+  // it made reads it so. The room after the last word it cuts no further
+  // than a reading with one room takes for silence, as it does any sound
+  // there, and that reading, its words where the take as recorded has them,
+  // takes the louder room there for silence: cut as before, where a reading
+  // of the cleaned take alone kept 1.1 s of it (the twelfth fix round).
   const c = clean(mid, "clean-stepped-mid");
   assert.ok(c.cuts.some((k) => k.kind === "pause" && k.from > 15.5 && k.to < 18.7 && k.to - k.from > 1.5), JSON.stringify(c.cuts));
   assert.ok(c.cuts.some((k) => k.kind === "tail"), JSON.stringify(c.cuts));
@@ -1717,11 +1720,14 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   };
   const c = clean(take("kept-up10", 10), "clean-kept-up10");
   for (let k = 1; k < six.length; k++) assert.ok(c.cuts.some((x) => x.kind === "pause" && x.from >= six[k - 1][1] - 0.2 && x.to <= six[k][0] + 0.2 && x.to - x.from >= 0.5), `pause ${k}: ${JSON.stringify(c.cuts)}`);
-  assert.ok(c.length.after < 35, JSON.stringify(c.length));
+  // The louder room after the last word stays where a reading with one room
+  // takes it for sound, as a0b6d21 kept it (the twelfth fix round): 34.10 s
+  // on ffmpeg 8, 35.52 on 4.4.
+  assert.ok(c.length.after < 36, JSON.stringify(c.length));
   assert.ok(!c.notes.some((n) => /^The room changes level part way/.test(n)), c.notes.join("\n"));
 });
 
-test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them and the louder room before the first word and after the last, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh fix round)", () => {
+test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them, the louder room before the first word and after the last no further than a reading with one room takes for silence, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh and twelfth fix rounds)", () => {
   // Three sentences 3 s apart over pink noise some 30 dB under the voice,
   // made louder from `from` to `to` seconds by `gain`.
   const sentences = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]];
@@ -1764,8 +1770,12 @@ test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes o
     });
     assert.ok(!f.warnings.some((w) => /Shorten/.test(w)), `${name}: ${f.warnings.join("\n")}`);
     const c = clean(file, `clean-changing-${name}`);
-    // The flat twin of this take comes to about 18.1 s.
-    assert.ok(c.length.after < 18.8, `${name}: ${JSON.stringify(c.length)} ${JSON.stringify(c.cuts)}`);
+    // The flat twin of this take comes to about 18.1 s; each 3 s pause is
+    // cut, and the louder room before the first word or after the last can
+    // stay, which a reading with one room takes for sound (the twelfth fix
+    // round).
+    assert.equal(c.cuts.filter((k) => k.kind === "pause" && k.to - k.from > 1.5).length, 2, `${name}: ${JSON.stringify(c.cuts)}`);
+    assert.ok(c.length.after < 20.1, `${name}: ${JSON.stringify(c.length)} ${JSON.stringify(c.cuts)}`);
     assert.ok(c.pauses.longestAfter <= 1.05, `${name}: ${JSON.stringify(c.pauses)}`);
     // Check of what clean made reads the second clean left of each pause at
     // the words clean.json gives, where it read the louder part's pauses as

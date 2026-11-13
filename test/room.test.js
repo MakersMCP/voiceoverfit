@@ -1213,3 +1213,59 @@ test("keystrokes that end 0.6 s before a sentence, or typing in a pause, over a 
   const lines = read(path.join(dir, "fit-near-keys-before", "cues.json")).lines;
   lines.forEach((l, i) => assert.ok(l.source.from >= spans[i][0] - 0.3 && l.source.from <= spans[i][0] && l.source.to <= spans[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l)}`));
 });
+
+test("a steady pad of music 20 dB under the voice's peak before the first word of a take over a quiet room, or after its last, stays in what clean made: a room read at two levels is read so between the first word and the last alone, never for the cut of the silence before the first word and after the last, where the pad was taken for the louder part of a room and cut as silence (rule 15, the twelfth fix round)", () => {
+  // Four sentences over pink noise about 50 dB under the voice, with 6 s of
+  // held chords before the first word, or 5 s after the last.
+  const chords = [[523, 659, 784], [440, 523, 659], [349, 440, 523], [392, 494, 587]];
+  const pad = (x, from, to) => {
+    for (let i = Math.round(from * 48000); i < Math.min(x.length, Math.round(to * 48000)); i++) {
+      const t = i / 48000 - from;
+      const fade = Math.min(1, t / 0.05, (to - from - t) / 0.6);
+      x[i] += (0.05 * fade * chords[Math.floor(t * 2) % 4].reduce((s, f, k) => s + Math.sin(2 * Math.PI * f * (i / 48000) + k), 0)) / 3;
+    }
+  };
+  const intro = synth.voice(33, [[7, 12], [14, 18.4], [20.4, 25], [27, 31.2]], { seed: 291 });
+  synth.addPink(intro, { level: 0.001, seed: 292 });
+  pad(intro, 0, 6);
+  const introFile = path.join(dir, "pad-intro.wav");
+  synth.wav(introFile, [intro]);
+  const outro = synth.voice(32, [[1, 6], [8, 12.4], [14.4, 19], [21, 25.2]], { seed: 291 });
+  synth.addPink(outro, { level: 0.001, seed: 292 });
+  pad(outro, 26, 31);
+  const outroFile = path.join(dir, "pad-outro.wav");
+  synth.wav(outroFile, [outro]);
+  // Both: before the first word and after the last, which a reading of the
+  // take's quiet at two levels took for a room that changes level, the
+  // louder stretches lying between the first word and the last of all its
+  // sound, so check said the room changes level and its pauses go unread.
+  const both = synth.voice(38, [[7, 12], [14, 18.4], [20.4, 25], [27, 31.2]], { seed: 291 });
+  synth.addPink(both, { level: 0.001, seed: 292 });
+  pad(both, 0, 6);
+  pad(both, 32, 37);
+  const bothFile = path.join(dir, "pad-both.wav");
+  synth.wav(bothFile, [both]);
+  for (const [file, name] of [[introFile, "intro"], [outroFile, "outro"], [bothFile, "both"]]) {
+    const out = path.join(dir, `clean-pad-${name}`);
+    const r = run(["clean", file, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(out, "clean.json"));
+    if (name !== "outro") assert.ok(!c.cuts.some((k) => k.kind === "head" && k.to > 0.2), JSON.stringify(c.cuts));
+    if (name === "outro") assert.ok(!c.cuts.some((k) => k.kind === "tail" && k.from < 30.5), JSON.stringify(c.cuts));
+    if (name === "both") assert.ok(!c.cuts.some((k) => k.kind === "tail" && k.from < 36.5), JSON.stringify(c.cuts));
+    // The pauses between the sentences are cut to a second as before (with
+    // the pads at both ends read as sound, a few hundredths of a second of
+    // the gap after the first is cut too).
+    assert.equal(c.cuts.filter((k) => k.kind === "pause" && k.seconds > 0.5).length, 3, JSON.stringify(c.cuts));
+    assert.ok(c.length.after > 27, JSON.stringify(c.length));
+    // The pad is no room that changes level: no note says so, nor check of
+    // the take, whose room is louder before the first word or after the last
+    // alone.
+    assert.ok(!c.notes.some((n) => /changes level|two levels/.test(n)), c.notes.join("\n"));
+    const k = run(["check", file, "--out", path.join(dir, `check-pad-${name}`)]);
+    assert.ok(k.status === 0 || k.status === 1, k.stderr);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, `check-pad-${name}`, "CHECK.md"), "utf8").split("## How it was measured")[0], /changes level|two levels/);
+    assert.equal(read(path.join(dir, `check-pad-${name}`, "check.json")).audio.roomChanges, undefined);
+  }
+});
+

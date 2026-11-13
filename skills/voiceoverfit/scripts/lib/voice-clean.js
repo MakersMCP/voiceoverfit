@@ -114,6 +114,43 @@ function asRecordedWords(sp, a, levels, st) {
   return out.spans.length ? { ...sp, ...out, asRecorded: true } : sp;
 }
 
+// Where a take's words start and end as a reading with one room has them,
+// where a room read at two levels (see scan's roomSteps), as recorded
+// (`a.spoken.rooms`) or once cleaned (`heard.rooms`), is louder before the
+// first word of a clean's reading (`sp`) or after its last: { from, to } in
+// seconds, either of them where the room is louder there, or null. That room
+// is read so between the first word and the last alone, never for the cut of
+// the silence before the first word and after the last, which goes no
+// further than this: read at two levels, music 13 to 20 dB under the voice
+// for 6 s before the first word, or after the last, was taken for the louder
+// part of a room and cut as silence, where the kit before it kept it. The
+// reading is the one a clean made before that room was read at two levels:
+// of the cleaned take (`levels`, cleaned with `st`), its words where the
+// take as recorded, read with one room, has them where ffmpeg 4.4's runs
+// leave the room swinging or the cleaned reading lost a pause the take as
+// recorded holds (see asRecordedWords). Read on the cleaned take alone, the
+// louder room after the last word of a take whose room steps up part way
+// stayed, 1.1 s more than that kit kept.
+function oneRoomEnds(a, heard, sp, levels, st) {
+  const maps = [a.spoken && a.spoken.rooms ? a.spoken : null, heard && heard.rooms ? heard : null].filter(Boolean);
+  if (!maps.length || !sp.spans.length) return null;
+  const first = Math.round(sp.spans[0].from / STEP);
+  const last = Math.round(sp.spans[sp.spans.length - 1].to / STEP);
+  const louder = (from, to) => maps.some((r) => {
+    for (let i = Math.max(0, from); i < Math.min(r.rooms.length, to); i++) if (r.rooms[i] >= r.room + 1) return true;
+    return false;
+  });
+  const head = louder(0, first);
+  const tail = louder(last, Infinity);
+  if (!head && !tail) return null;
+  const held = !a.bed && !a.underWords;
+  const spoken = speech(a.map.levels, { absent: a.absent, silent: a.silence, most: PAUSE_UNDER_VOICE, held });
+  const plain = speech(levels, { absent: a.absent, silent: a.silence, most: PAUSE_UNDER_VOICE, held, wasNear: nearRoom(a), cleaned: Boolean(st.denoise), brief: a.brief });
+  const one = asRecordedWords(plain, { ...a, spoken }, levels, st);
+  if (!one.spans.length) return null;
+  return { ...(head ? { from: one.spans[0].from } : {}), ...(tail ? { to: one.spans[one.spans.length - 1].to } : {}) };
+}
+
 // Where the pauses between a words file's words fall in a take (`on`, its
 // reading every 10 ms, and `upto`, its frames of speech before each frame):
 // the share of the time of the pauses of GAP seconds or more between one
@@ -471,6 +508,10 @@ async function cleanVoice(input, options) {
     // voice-fit's heldAsRecorded), within EDGE seconds of which the cleaned
     // reading keeps its own (see asRecordedWords).
     const sp = a.bed || a.underWords || a.lines ? heard : asRecordedWords(heard, a, cleaned.levels, st);
+    // Where a room read at two levels is louder before the first word or
+    // after the last, the cut there goes no further than a reading with one
+    // room takes for words, so an intro or an outro stays (see oneRoomEnds).
+    const oneRoom = a.bed || a.underWords || a.lines ? null : oneRoomEnds(a, heard, sp, cleaned.levels, st);
     // A voice that rises under 12 dB over the sound under it once cleaned, as
     // over a loud steady sound the noise reduction left: its soft words
     // cannot be told from that sound, so no pause is cut.
@@ -566,7 +607,8 @@ async function cleanVoice(input, options) {
         for (const f of fillers) for (let i = Math.floor(f.from / STEP); i < Math.ceil(f.to / STEP) && i < on.length; i++) on[i] = 0;
         return { ...r, ...spansOf(on) };
       };
-      const joined = out(sp);
+      const cut = out(sp);
+      const joined = oneRoom ? { ...cut, head: Number.isFinite(oneRoom.from) ? Math.min(cut.head, oneRoom.from) : cut.head, tail: Number.isFinite(oneRoom.to) ? Math.min(cut.tail, a.duration - oneRoom.to) : cut.tail } : cut;
       saying = joined.spans;
       // Where no pause can be told, the pauses kept are those check reads.
       between = unclear ? out(told).pauses : joined.pauses;
@@ -608,14 +650,19 @@ async function cleanVoice(input, options) {
     // Where a pause there was kept whole, VOICE.md gives the longest pause
     // after as a second all the same, and a note names it: one of the room's
     // own quiet stretches in that part (see scan's ownQuiet), of that reading
-    // and away from the take's ends, over a second and a quarter, of which
-    // the cuts took under a quarter of a second (a note that said so where
-    // every pause of that part was cut misled).
+    // and between the first word and the last, over a second and a quarter,
+    // of which the cuts took under a quarter of a second (a note that said so
+    // where every pause of that part was cut misled).
     if (loudRead && !isVideo) {
       const lv = loudRead === heard ? cleaned.levels : a.map.levels;
       const louder = (t) => loudRead.rooms[Math.max(0, Math.min(loudRead.rooms.length - 1, Math.round(t / STEP)))] >= loudRead.room + 3;
       const taken = (p) => cuts.reduce((t, c) => t + Math.max(0, Math.min(c.to, p.to) - Math.max(c.from, p.from)), 0);
-      const kept = ownQuiet(lv, loudRead.voice - 6, { absent, silent: a.silence }).some((q) => q.from > 0.05 && q.to < a.duration - 0.05 && louder((q.from + q.to) / 2) && q.to - q.from > maxPause + 0.25 && taken(q) < 0.25);
+      // Between the first word and the last: music before the first word or
+      // after the last, which can read as the louder part of such a room
+      // there, is no pause, and stays (see oneRoomEnds).
+      const first = sp.spans.length ? sp.spans[0].from : 0;
+      const last = sp.spans.length ? sp.spans[sp.spans.length - 1].to : a.duration;
+      const kept = ownQuiet(lv, loudRead.voice - 6, { absent, silent: a.silence }).some((q) => q.from > Math.max(0.05, first) && q.to < Math.min(a.duration - 0.05, last) && louder((q.from + q.to) / 2) && q.to - q.from > maxPause + 0.25 && taken(q) < 0.25);
       if (kept) notes.push("The room changes level part way, as when an air conditioner comes on, and in its louder part it sits within about 12 dB of the voice, where a pause cannot be told from the words, so the pauses there were kept: the longest pause after is that of the rest of the take.");
     }
     let raw = cleaned.raw;
