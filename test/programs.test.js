@@ -199,7 +199,19 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
     // their messages come in either order and at times on one line, which a
     // line over 200 characters shows with its middle cut out: only its start,
     // the program's path, is the same every time.
-    ["a program for another processor", "arm", (file, role) => new RegExp(`did not run as ${role}: it printed "${file.slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*" and exited with \\d+`), !other && "needs an x86-64 or ARM64 machine"],
+    // A machine that runs the other processor's programs through an emulator,
+    // as the virtual machine Docker Desktop runs containers in can, starts it
+    // there, and the run quotes what the emulator printed.
+    [
+      "a program for another processor",
+      "arm",
+      (file, role) => {
+        const said = printed(file, role);
+        if (!said.startsWith(`did not run as ${role}: it printed "${file}`)) return said;
+        return new RegExp(`did not run as ${role}: it printed "${file.slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*" and exited with \\d+`);
+      },
+      !other && "needs an x86-64 or ARM64 machine",
+    ],
     ["a Windows program", "pe", printed],
     ["a macOS program", "macho", printed],
     ["a program that says nothing when asked its version", "silent", (file, role) => `did not run as ${role}: it printed nothing and exited with 0`],
@@ -211,9 +223,20 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
     refused({ FFMPEG_PATH: "no-program-by-this-name" }, ["check"], `voiceoverfit needs ffmpeg, and FFMPEG_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFMPEG_PATH}`);
     refused({ FFPROBE_PATH: "no-program-by-this-name" }, ["check"], `voiceoverfit needs ffprobe, and FFPROBE_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFPROBE_PATH}`);
   });
-  await t.test("a file in a folder this user may not enter", { skip: asRoot && "root enters any folder" }, () => {
+  await t.test("a file in a folder this user may not enter", { skip: asRoot && "root enters any folder" }, (t2) => {
     fs.chmodSync(at("locked"), 0o000);
     try {
+      // A folder shared into a container, as Docker Desktop's are, can let
+      // its owner in whatever its bits say: no such case is made there.
+      const entered = (() => {
+        try {
+          fs.accessSync(at("locked", ROLES[0]), fs.constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      if (entered) return t2.skip("this filesystem lets the folder's owner in");
       named("locked", () => "may not be run: permission denied");
     } finally {
       fs.chmodSync(at("locked"), 0o755);
