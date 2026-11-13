@@ -1116,6 +1116,11 @@ async function fitVoice(inputs, options) {
     // holds its own sound, so when every line was, the take goes too.
     for (const l of lines) l.audio = null;
     const lastEnd = placed.reduce((m, l) => Math.max(m, l.end), 0);
+    // A room that swings past 6 dB under the lines, as read where it was set
+    // apart from the words (see speech): words within that of it cannot be
+    // told from it, at a line's start or end.
+    const swing = lines.reduce((m, l) => Math.max(m, l.m && l.m.sp && l.m.sp.held && Number.isFinite(l.m.sp.rise) ? l.m.sp.rise : 0), 0);
+    if (swing > 6) splitNotes.push(`The room left under the lines swings up to ${Math.round(swing)} dB over its quietest moments, as a room that varies does, or as ffmpeg 4.4's runs of the noise reduction leave one, so words said within that of it cannot be told from it and can be left out at a line's start or end: listen at the lines' edges in wave.png.`);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);
     // Without a video or a length, the timeline ends where the lines do:

@@ -451,6 +451,10 @@ async function cleanVoice(input, options) {
     // last; --max-pause 0 keeps both, unless --length tightens the pauses,
     // as it does with --max-pause 0 too where the take is longer than it.
     const kinds = new Set(cuts.filter((c) => c.kind !== "filler").map((c) => c.kind));
+    // A room that swings past 6 dB under the words, as read where it was set
+    // apart from them (see speech): words within that of it cannot be told
+    // from it, and a cut can take them.
+    if (kinds.size && sp.held && sp.rise > 6) notes.push(`The room left under the words swings ${Math.round(sp.rise)} dB over its quietest moments, as a room that varies does, or as ffmpeg 4.4's runs of the noise reduction leave one, so words said within that of it cannot be told from it, and a cut can take them: listen at the cuts in wave.png, or clean again with --max-pause 0${options.length !== undefined && (fitPauses !== null || a.duration > options.length + 0.005) ? " and no --length" : ""}, which keeps ${kinds.has("pause") ? "every pause" : "the silence before the first word and after the last"}.`);
     if (stays && kinds.size) {
       const how = kinds.has("pause") ? "a cut can take them with a pause" : "the cut of the silence at its start or end can take them with it";
       const tightens = options.length !== undefined && (fitPauses !== null || a.duration > options.length + 0.005);

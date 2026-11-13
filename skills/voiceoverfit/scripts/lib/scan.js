@@ -383,6 +383,30 @@ function channelMap(s) {
 // RISE.
 const RISE = 4;
 
+// How far the room heard apart from the words has to stand over its
+// quietest moments for half of its frames, dB, for the stretches set apart
+// from the words to tell its swing (see speech): a steady room's 50 ms
+// levels sit within about half a dB of the quietest 5 % around them for half
+// of the time, a breath, a rustle or a click on its own leaving that so, while
+// a pink room swinging 3 to 6 dB at a quarter or half a hertz sits 1 to 4 dB
+// over it, and what one run of a noise reduction leaves of it 0.9 to 7 dB.
+// SWAY_FRAMES is how much of that room, in 10 ms frames, it takes to tell.
+const SWAY = 0.8;
+const SWAY_FRAMES = 50;
+
+// How far the room's swing can raise the rise, dB: a room swings 3 to 6 dB
+// as recorded (traffic, a fan that varies), and what a noise reduction
+// leaves of it up to about 17 dB (one run of ffmpeg 8's over a pink room
+// swinging 6 dB, or ffmpeg 4.4's runs over a steady one). A stretch set apart
+// that stands further over it is some other sound.
+const MOST_SWING = 8;
+const MOST_SWING_CLEANED = 18;
+
+// How far under the rise the level a stretch holds for 40 ms can sit, dB,
+// for it to hold over the room (see holds in speech): a soft word's 10 ms
+// levels hold within about a dB of its 50 ms level.
+const HOLD_SLACK = 1.5;
+
 // How far from a stretch of speech that has a frame over the plain
 // threshold (the louder of the room plus 8 dB and the voice less 30 dB) a
 // stretch the held reading alone finds can lie and still be speech, seconds:
@@ -401,7 +425,8 @@ const RISE = 4;
 // fan that varies); in a take a noise reduction cleaned (`cleaned`), whose
 // swings ffmpeg 4.4's runs leave brief and frequent, shorter than LONE.
 // From LONE on, such a stretch apart from the words tells how far the room
-// swings (see speech).
+// swings (see speech); a click or a keystroke, which holds over the room for
+// under 40 ms, is no stretch at all.
 const ATTACH = 0.5;
 const SYLLABLE = 1;
 const LONE = 0.1;
@@ -493,10 +518,25 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   };
   const reach = Math.round(ATTACH / STEP);
   const further = Math.round(SYLLABLE / STEP);
+  // The level a stretch holds for 40 ms or more at frame i: the middle of
+  // the 10 ms levels within 30 ms of it, so a click or a keystroke, a frame
+  // or three over the room, leaves the room's own level there. A soft word
+  // holds within about a dB of its 50 ms level (HOLD_SLACK).
+  const holds = (i) => {
+    const w = [];
+    for (let k = Math.max(0, i - 3); k <= Math.min(n - 1, i + 3); k++) if (present(k)) w.push(levels[k]);
+    w.sort((x, y) => x - y);
+    return w.length ? w[Math.floor(w.length / 2)] : FLOOR;
+  };
   // One reading at a rise, the stretches it set apart as the room's own
-  // swings returned: how far each stood over the room around it at the most.
+  // swings returned, how far each stood over the room around it at the most,
+  // with how far the room heard apart from the words stands over its
+  // quietest moments for half of its frames (`sway`, null with too little
+  // of it to tell): before the first word and after the last, and anywhere
+  // in a cleaned take, half a second or more from any word.
   const readAt = (over) => {
     const swings = [];
+    let sway = null;
     for (let i = 0; i < n; i++) {
       const r = around ? around(i) : room;
       const by = Boolean(around) && roomy(i) && close(r);
@@ -505,6 +545,19 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     }
     for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
     for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
+    // A stretch with no 40 ms over the plain threshold in it that holds over
+    // the room around it for under 40 ms (see holds), as a click or a
+    // keystroke does, is no word wherever it lies: smoothed over 50 ms, two
+    // clicks of a mouse 90 ms apart stood 7 dB over a drone for 0.14 s, a
+    // soft word between two others in a pause as recorded and, before the
+    // first word, the room's swing.
+    if (near) {
+      const heldOver = (a, b) => {
+        for (let i = a; i < b; i++) if (present(i) && holds(i) >= (around ? around(i) : room) + over - HOLD_SLACK) return true;
+        return false;
+      };
+      for (const [a, b] of runsOf(1)) if (!loud(a, b) && !heldOver(a, b)) for (let i = a; i < b; i++) on[i] = 0;
+    }
     // A stretch the held reading alone finds, with no 40 ms over the plain
     // threshold in it, is speech next to one that has them, or next to
     // such a stretch that is, as a reader's soft words follow one another
@@ -554,19 +607,37 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
           swings.push(top);
         }
       });
+      // The room heard apart from the words: as recorded before the first
+      // word and after the last, in a cleaned take anywhere, half a second
+      // or more from any word.
+      const lead = first >= 0 ? spans[first][0] - reach : n;
+      const tail = last >= 0 ? spans[last][1] + reach : 0;
+      const away = new Int32Array(n);
+      for (let i = 0, at = -n; i < n; i++) away[i] = i - (at = on[i] ? i : at);
+      for (let i = n - 1, at = 2 * n; i >= 0; i--) away[i] = Math.min(away[i], (at = on[i] ? i : at) - i);
+      const apart = [];
+      for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - (around ? around(i) : room));
+      if (apart.length >= SWAY_FRAMES) sway = percentile(apart, 0.5);
     }
-    return swings;
+    return { swings, sway };
   };
   // A room that swings past the rise shows it in the stretches set apart
   // as its own swings: read again with the rise at the highest of them, so
   // that a crest of it next to the words is no word either (a line file
   // over pink noise swinging 6 dB at a quarter of a hertz ran on 0.7 s past
   // its last word). Soft words within that rise of such a room cannot be
-  // told from its swing.
+  // told from its swing. A room heard apart from the words that holds for
+  // half of its frames does not swing, and a stretch set apart in it is a
+  // sound of its own, a breath or a rustle, which raises nothing: one before
+  // the first word of a take over a drone, or what a noise reduction left of
+  // one in a pause while it took the drone down, read as that room's swing,
+  // took a reader's soft words for the room in all of the take. The rise
+  // goes no further than a room swings (MOST_SWING).
   const asked = Math.max(RISE, Number.isFinite(rise) ? rise : RISE);
-  const swings = readAt(asked);
-  const top = swings.length ? Math.max(...swings) + 0.5 : -Infinity;
-  const used = near && top > asked ? top : asked;
+  const { swings, sway } = readAt(asked);
+  const swung = near && sway !== null && sway >= SWAY;
+  const top = swung && swings.length ? Math.min(Math.max(...swings) + 0.5, cleaned ? MOST_SWING_CLEANED : MOST_SWING) : -Infinity;
+  const used = top > asked ? top : asked;
   if (used > asked) readAt(used);
   const sp = spansOf(on);
   // The share of the sound there is, not of the timeline.

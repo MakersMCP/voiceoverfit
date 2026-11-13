@@ -2729,15 +2729,49 @@ test("a reading held to the room around each frame takes a stretch over that roo
     for (let i = 20; i < 60; i++) v[i] += 7;
   });
   assert.ok(spans(crest)[0][0] >= 1.4, JSON.stringify(spans(crest)));
-  // And 6 dB up from 6.45 to 6.9 s, right after the last word: with the
+  // A room that swings 5 dB at half a hertz, 6.5 dB up from 0.2 to 0.6 s,
+  // where it swings low, and 3 dB up from 6.45 to 6.9 s, right after the
+  // last word, where it swings up, 6 dB over its quietest moments: with the
   // room's swing read before the first word, no word either.
-  const both = make((v) => {
-    for (let i = 20; i < 60; i++) v[i] += 7;
-    for (let i = 645; i < 690; i++) v[i] += 6;
+  const swinging = (edit) =>
+    make((v) => {
+      for (let i = 0; i < v.length; i++) if (!(i >= 150 && i < 350) && !(i >= 440 && i < 640)) v[i] += 2.5 * Math.sin(Math.PI * (i * 0.01 - 0.9));
+      edit(v);
+    });
+  const both = swinging((v) => {
+    for (let i = 20; i < 60; i++) v[i] += 6.5;
+    for (let i = 645; i < 690; i++) v[i] += 3;
   });
   const last = spans(both).slice(-1)[0];
   assert.ok(last[1] <= 6.5, JSON.stringify(spans(both)));
-  assert.ok(speech(both, { held: true, most: 12 }).rise > 7, String(speech(both, { held: true, most: 12 }).rise));
+  assert.ok(speech(both, { held: true, most: 12 }).rise > 6, String(speech(both, { held: true, most: 12 }).rise));
+  // The same over a room whose sound holds: the stretch before the first
+  // word is a sound of its own, a breath or a rustle, no swing of the room,
+  // and the one right after the last word is a soft word, as below; a
+  // breath before the first word held a reader's soft words for the room in
+  // all of a take (the ninth fix round).
+  const lone = make((v) => {
+    for (let i = 20; i < 60; i++) v[i] += 7;
+    for (let i = 645; i < 690; i++) v[i] += 6;
+  });
+  assert.equal(speech(lone, { held: true, most: 12 }).rise, 4);
+  assert.ok(spans(lone).slice(-1)[0][1] >= 6.85, JSON.stringify(spans(lone)));
+  // Two clicks of a mouse 90 ms apart, 20 dB over the room for 20 ms each,
+  // a second before the first word: they hold over the room for under
+  // 40 ms, and are neither a word nor a swing, in a room that swings or not.
+  for (const [name, v] of [["steady", make((x) => [10, 11, 19, 20].forEach((i) => (x[i] += 20)))], ["swinging", swinging((x) => [10, 11, 19, 20].forEach((i) => (x[i] += 20)))]]) {
+    const read = speech(v, { held: true, most: 12 });
+    assert.ok(read.spans[0].from >= 1.4, `${name}: ${JSON.stringify(read.spans)}`);
+    assert.ok(read.rise < 9, `${name}: ${read.rise}`);
+  }
+  // In a cleaned take whose room, taken 25 dB down, swings, a stretch 25 dB
+  // over it raises the rise to no more than what a noise reduction leaves
+  // of a room swings, 18 dB.
+  const deep = new Float32Array(800);
+  for (let i = 0; i < deep.length; i++) deep[i] = -70 + (r() - 0.5) * 2 + 2.5 * Math.sin(Math.PI * (i * 0.01 - 0.9));
+  for (const [a, b] of [[150, 350], [440, 640]]) for (let i = a; i < b; i++) deep[i] = -10 + (r() - 0.5) * 6;
+  for (let i = 20; i < 60; i++) deep[i] = -45 + (r() - 0.5) * 2;
+  assert.ok(speech(deep, { held: true, most: 12, wasNear: true, cleaned: true }).rise <= 18, String(speech(deep, { held: true, most: 12, wasNear: true, cleaned: true }).rise));
   // A soft word 6 dB over the room 0.3 s after the last word, the room
   // steady elsewhere: a word.
   const soft = make((v) => {
@@ -2771,20 +2805,30 @@ test("a reading held to the room around each frame takes a stretch over that roo
   // first word reaching half a second only, and a syllable carrying none
   // further (lead-pm3's third file on ffmpeg 8 was laid from 0.07 s, 1.4 s
   // before its first word).
-  const lead = make((v) => {
+  // What a noise reduction left of a room that swings 5 dB at half a hertz,
+  // 40 dB under the words (the ninth fix round: in a room whose sound holds,
+  // a stretch apart from the words tells no swing).
+  const cleanedSwing = (edit) => {
+    const v = new Float32Array(800);
+    for (let i = 0; i < v.length; i++) v[i] = -60 + (r() - 0.5) * 2 + 2.5 * Math.sin(Math.PI * (i * 0.01 - 0.9));
+    for (const [a, b] of [[150, 350], [440, 640]]) for (let i = a; i < b; i++) v[i] = -20 + (r() - 0.5) * 6;
+    edit(v);
+    return v;
+  };
+  const lead = cleanedSwing((v) => {
     for (let i = 56; i < 60; i++) v[i] += 7;
     for (let i = 10; i < 26; i++) v[i] += 7;
   });
-  assert.ok(speech(lead, { held: true, most: 12, cleaned: true }).spans[0].from >= 1.4, JSON.stringify(speech(lead, { held: true, most: 12, cleaned: true }).spans));
+  assert.ok(speech(lead, { held: true, most: 12, wasNear: true, cleaned: true }).spans[0].from >= 1.4, JSON.stringify(speech(lead, { held: true, most: 12, wasNear: true, cleaned: true }).spans));
   // And 50 ms of it 0.75 s after the last word, a swing of 0.4 s 0.3 s
   // after that: the swing is the room's, and the line ends at its last
   // word (take-pm3's second line by its script ran 1.7 s into the pause
   // after it).
-  const tail = make((v) => {
+  const tail = cleanedSwing((v) => {
     for (let i = 715; i < 720; i++) v[i] += 6;
     for (let i = 750; i < 790; i++) v[i] += 7;
   });
-  assert.ok(speech(tail, { held: true, most: 12, cleaned: true }).spans.slice(-1)[0].to <= 6.5, JSON.stringify(speech(tail, { held: true, most: 12, cleaned: true }).spans));
+  assert.ok(speech(tail, { held: true, most: 12, wasNear: true, cleaned: true }).spans.slice(-1)[0].to <= 6.5, JSON.stringify(speech(tail, { held: true, most: 12, wasNear: true, cleaned: true }).spans));
 });
 
 test("a line of a split read on the cleaned take, where ffmpeg 4.4's runs leave the room swinging, keeps the edges that reading gives it and takes its pauses where the take reads them as recorded, between those edges (rule 15, H28, the eighth fix round)", () => {

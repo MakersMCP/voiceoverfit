@@ -271,4 +271,16 @@ function wav(file, channels, { rate = 48000, float = false } = {}) {
   fs.writeFileSync(file, buf);
 }
 
-module.exports = { voice, addNoise, addPink, addHum, humPart, brown, pad, drone, ttsLine, wav, random };
+// Clicks of a mouse or keys added to `x` at each time in `at` (seconds): a
+// short burst of a high tone, `ms` long, its peak at `peak`, shaped so it
+// starts at once and dies away, as a click does.
+function clicks(x, at, { peak = 0.5, ms = 15, hz = 3000, rate = 48000 } = {}) {
+  const n = Math.round((ms / 1000) * rate);
+  for (const t of at) {
+    const a = Math.round(t * rate);
+    for (let i = 0; i < n && a + i < x.length; i++) x[a + i] += peak * Math.sin((2 * Math.PI * hz * i) / rate) * Math.exp((-5 * i) / n);
+  }
+  return x;
+}
+
+module.exports = { voice, addNoise, addPink, addHum, humPart, brown, pad, drone, ttsLine, wav, random, clicks };

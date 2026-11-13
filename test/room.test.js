@@ -676,9 +676,9 @@ test("a take of text to speech whose room is digital silence keeps it after the 
 // A take of four sentences over a drone, each sentence's last 40 % (or with
 // `head`, its first) said `soft` dB softer, with `gap` seconds between them:
 // where its words are.
-function fallingOverDrone(name, { drone = -32, soft = 8, gap = 1.6, head = false } = {}) {
+function fallingOverDrone(name, { drone = -32, soft = 8, gap = 1.6, head = false, lead = 0.5, extra = null } = {}) {
   const spans = [];
-  let t = 0.5;
+  let t = lead;
   for (const len of [4.2, 3.6, 4.8, 3.9]) {
     spans.push([t, t + len]);
     t += len + gap;
@@ -687,6 +687,7 @@ function fallingOverDrone(name, { drone = -32, soft = 8, gap = 1.6, head = false
   for (const [a, b] of spans) for (let i = Math.round((head ? a : a + 0.6 * (b - a)) * 48000); i < Math.round((head ? a + 0.4 * (b - a) : b) * 48000); i++) x[i] *= 10 ** (-soft / 20);
   const d = synth.drone(t, { level: drone });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
+  if (extra) extra(x, spans);
   return { file: write(`${name}.wav`, x), spans };
 }
 
@@ -1024,4 +1025,49 @@ test("clean with --max-pause 0 and a --length the pauses alone bring the take to
   assert.ok(!(a.fit.padded > 0.05), JSON.stringify(a.fit));
   const b = clean(file, "clean-len-mp0-short", "--max-pause", "0", "--length", "11.5");
   assert.ok(b.cuts.some((k) => k.kind === "head") && b.cuts.some((k) => k.kind === "tail"), JSON.stringify(b.cuts));
+});
+
+test("a double click of a mouse before the first word of a take over a drone, which holds over the room for under 40 ms, and a breath of noise in a pause that the noise reduction leaves standing over the drone it takes down, set no swing of the room: clean cuts no soft word with a pause, and check of the clicked take reads its pauses as without the click (rule 15, the ninth fix round)", () => {
+  // A29's take, the first 40 % of each sentence said 12 dB softer, 6 dB
+  // over a drone 18 dB under the voice, a second of the drone before the
+  // first word; the click 0.9 s before it.
+  const plain = fallingOverDrone("drone-unclicked", { drone: -36, soft: 12, head: true, lead: 1 });
+  const clicked = fallingOverDrone("drone-clicked", { drone: -36, soft: 12, head: true, lead: 1, extra: (x) => synth.clicks(x, [0.1, 0.19]) });
+  const breath = fallingOverDrone("drone-breath", {
+    drone: -36,
+    soft: 12,
+    head: true,
+    lead: 1,
+    extra: (x, spans) => {
+      // 0.3 s of noise in the middle of the pause after the second sentence.
+      const mid = (spans[1][1] + spans[2][0]) / 2;
+      const n = synth.addNoise(new Float32Array(Math.round(0.3 * 48000)), { level: 0.0105, seed: 77 });
+      const a = Math.round((mid - 0.15) * 48000);
+      for (let i = 0; i < n.length; i++) x[a + i] += n[i] * Math.sin((Math.PI * i) / n.length);
+    },
+  });
+  const words = (c, t, what) => {
+    for (const cut of c.cuts) for (const [a, b] of t.spans) assert.ok(cut.to <= a + 0.02 || cut.from >= b - 0.02, `${what}: ${JSON.stringify(cut)} over ${a} to ${b}`);
+  };
+  words(clean(clicked.file, "clean-drone-clicked-sd", "--skip", "denoise"), clicked, "clicked, --skip denoise");
+  words(clean(clicked.file, "clean-drone-clicked"), clicked, "clicked");
+  words(clean(breath.file, "clean-drone-breath"), breath, "breath");
+  const a = check(plain.file, "check-drone-unclicked");
+  const k = check(clicked.file, "check-drone-clicked");
+  assert.ok(Math.abs(k.audio.longestPause.seconds - a.audio.longestPause.seconds) <= 0.15, `${JSON.stringify(k.row("pause"))} against ${JSON.stringify(a.row("pause"))}`);
+  // A double click in the middle of each pause is no soft word between two
+  // others either: the pauses are read and cut whole, as without it.
+  const inPauses = fallingOverDrone("drone-clicked-pauses", {
+    drone: -36,
+    soft: 12,
+    head: true,
+    lead: 1,
+    extra: (x, spans) => synth.clicks(x, spans.slice(1).flatMap(([from], j) => [(spans[j][1] + from) / 2 - 0.045, (spans[j][1] + from) / 2 + 0.045])),
+  });
+  const p = check(inPauses.file, "check-drone-clicked-pauses");
+  assert.ok(Math.abs(p.audio.longestPause.seconds - a.audio.longestPause.seconds) <= 0.15, `${JSON.stringify(p.row("pause"))} against ${JSON.stringify(a.row("pause"))}`);
+  const unclicked = clean(plain.file, "clean-drone-unclicked-sd", "--skip", "denoise");
+  const cut = clean(inPauses.file, "clean-drone-clicked-pauses-sd", "--skip", "denoise");
+  words(cut, inPauses, "clicked in the pauses, --skip denoise");
+  assert.equal(cut.cuts.filter((x) => x.kind === "pause").length, unclicked.cuts.filter((x) => x.kind === "pause").length, `${JSON.stringify(cut.cuts)} against ${JSON.stringify(unclicked.cuts)}`);
 });

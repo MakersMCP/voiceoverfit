@@ -532,9 +532,9 @@ test("word times that give a line a tenth of a second of the take's room leave i
 // noise (`pink`, its level), the last 40 % of each line said 8 dB softer, as
 // a reader lets a sentence fall: where each line's words are, and the
 // script and the word times for them.
-function fallingTake(name, { soft = 8, drone = -34, head = false, pink = null } = {}) {
-  const spans = [[0.6, 6.6], [7.6, 12.6], [13.6, 17.8]];
-  const x = synth.voice(18.4, spans, { seed: 271 });
+function fallingTake(name, { soft = 8, drone = -34, head = false, pink = null, shift = 0, extra = null, spans: given = null } = {}) {
+  const spans = (given || [[0.6, 6.6], [7.6, 12.6], [13.6, 17.8]]).map(([a, b]) => [a + shift, b + shift]);
+  const x = synth.voice(18.4 + shift, spans, { seed: 271 });
   const g = 10 ** (-soft / 20);
   for (const [a, b] of spans) {
     const from = head ? a : a + 0.6 * (b - a);
@@ -543,9 +543,10 @@ function fallingTake(name, { soft = 8, drone = -34, head = false, pink = null } 
   }
   if (pink) synth.addPink(x, { level: pink, seed: 272 });
   else {
-    const d = synth.drone(18.4, { level: drone });
+    const d = synth.drone(18.4 + shift, { level: drone });
     for (let i = 0; i < x.length; i++) x[i] += d[i];
   }
+  if (extra) extra(x);
   const file = write(`${name}.wav`, x);
   const said = "the board shows every card in one place and how the work moves along this week when each team tells how much was done".split(" ");
   const words = [];
@@ -1247,6 +1248,13 @@ test("line files, a take on one cue and a take split by its script, each sentenc
   assert.ok(c.cuts.some((x) => x.kind === "head") && c.cuts.filter((x) => x.kind === "pause").length >= 2, JSON.stringify(c.cuts));
   const kc = check(c.voice, "check-swing-take-clean");
   assert.ok(kc.audio.longestPause.seconds <= 1.1, JSON.stringify(kc.row("pause")));
+  // Where the room left under the words swings past 6 dB, the notes say
+  // that words within that of it can be cut or left out (the ninth fix
+  // round).
+  const swingNote = /^The room left under the (words|lines) swings (up to )?\d+ dB over its quietest moments, as a room that varies does, or as ffmpeg 4\.4's runs of the noise reduction leave one, so words said within that of it cannot be told from it/;
+  assert.equal(c.notes.some((n) => swingNote.test(n)), c.room.rise > 6, `${JSON.stringify(c.room)} ${c.notes.join("\n")}`);
+  assert.ok(c.room.rise > 6 || !c.notes.some((n) => swingNote.test(n)));
+  assert.ok(f.notes.some((n) => swingNote.test(n)), f.notes.join("\n"));
 });
 
 test("line files with a second and a half of their pink room before and after their words, 23 dB under the voice, and 0.3 s of the near silence a recorder leaves at each end, over a twentieth of the file, are read as the same files without it: check fails that room, and a fit and a clean run their noise reduction and say the room is loud; a sentence with no pause over a drone after such near silence, at -85 or -77 dBFS, has its room not measured, and a clean of it, a fit of it on one cue and a fit of three such line files say why no noise reduction ran, VOICE.md naming the line files whose room was not measured (rule 5, rule 13, the eighth fix round)", () => {
@@ -1375,4 +1383,36 @@ test("where a note says the split by pauses can go by the wrong pauses, the last
   const f = fit([t.file], "fit-cut-last", "--cues", "0,7,14", "--length", "16", "--skip", "denoise");
   assert.ok(f.notes.some((n) => /the split can go by the wrong pauses/.test(n)), f.notes.join("\n"));
   assert.ok(f.warnings.some((w) => /^The last line's words run [\d.]+ s past the end of the timeline and were cut there\. The split may have given it words of another line, as a note says: give the script with --script before shortening it, or hold the last scene longer\.$/.test(w)), f.warnings.join("\n"));
+});
+
+test("a double click of a mouse before the first word of a take over a drone sets no swing of the room, which held a reader's soft words for the room through all of the take: split by its pauses and script, each line keeps its words, by default and with --skip denoise (rule 15, the ninth fix round)", () => {
+  // H16's take, the last 40 % of each sentence said 8 dB softer over a drone
+  // 16 dB under the voice, its first word after a second of the drone and
+  // the click 0.9 s before it.
+  const t = fallingTake("falling-clicked", { shift: 0.4, extra: (x) => synth.clicks(x, [0.1, 0.19]) });
+  for (const flags of [["--skip", "denoise"], []]) {
+    const f = fit([t.file], `fit-falling-clicked${flags.length ? "-sd" : ""}`, "--cues", "0,8,16", "--length", "24", "--script", t.script, ...flags);
+    leftOut(f, t.spans).forEach((lost, i) => assert.ok(lost < 0.25, `${flags.join(" ") || "default"}, line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${t.spans[i]}`));
+  }
+});
+
+test("a breath before the first word of a take over a steady pink room, a lone stretch of noise in a room whose sound holds, sets no swing of that room: split by its pauses and script with --skip denoise, each line keeps its last words said 16 dB softer (rule 15, the ninth fix round)", () => {
+  const t = fallingTake("falling-pink-breath", {
+    soft: 16,
+    pink: 0.01,
+    shift: 1,
+    extra: (x) => {
+      const n = synth.addPink(new Float32Array(Math.round(0.35 * 48000)), { level: 0.016, seed: 79 });
+      const a = Math.round(0.4 * 48000);
+      for (let i = 0; i < n.length; i++) x[a + i] += n[i] * Math.sin((Math.PI * i) / n.length);
+    },
+  });
+  const f = fit([t.file], "fit-falling-pink-breath", "--cues", "0,8,16", "--length", "24", "--script", t.script, "--skip", "denoise");
+  // As much of each line as without the breath, within a frame or two: with
+  // it, the breath held a reader's soft last words for the room, and lines
+  // 1 and 3 lost 1.6 and 0.3 s more of them.
+  const u = fallingTake("falling-pink-unbreathed", { soft: 16, pink: 0.01, shift: 1 });
+  const g = fit([u.file], "fit-falling-pink-unbreathed", "--cues", "0,8,16", "--length", "24", "--script", u.script, "--skip", "denoise");
+  const plain = leftOut(g, u.spans);
+  leftOut(f, t.spans).forEach((lost, i) => assert.ok(lost <= plain[i] + 0.05, `line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${t.spans[i]}, ${lost} s lost against ${plain[i]} without the breath`));
 });
