@@ -191,6 +191,87 @@ test("word times of another dense take, which cover more than half of this one's
   assert.equal(own2.status, 0, own2.stderr);
 });
 
+test("a take's own word times are taken where a breath fills most of each pause between its sentences, or a filler its speech-to-text model left out sits in each, while the take pauses inside its sentences too: the take speaks in a pause between its words only where its speech runs into it from the words and stands within 12 dB of its voice (the eleventh fix round)", () => {
+  const synth = require("./synth");
+  // Eight sentences, each with a pause of 0.3 s inside it, 0.65 s apart.
+  const sentences = [];
+  let t = 1.0;
+  for (let s = 0; s < 8; s++) {
+    const a = 1.3 + ((s * 7) % 5) * 0.15;
+    const b = 1.1 + ((s * 3) % 4) * 0.2;
+    sentences.push([[t, t + a], [t + a + 0.3, t + a + 0.3 + b]]);
+    t += a + 0.3 + b + 0.65;
+  }
+  const seconds = t + 1;
+  const phrases = sentences.flat();
+  const timed = (spans, extra = []) => {
+    const list = [];
+    for (const [from, to] of spans) {
+      const k = Math.max(1, Math.round((to - from) / 0.4));
+      const len = (to - from - 0.05 * (k - 1)) / k;
+      for (let j = 0; j < k; j++) list.push({ word: "word", start: Number((from + j * (len + 0.05)).toFixed(2)), end: Number(Math.min(to, from + j * (len + 0.05) + len).toFixed(2)) });
+    }
+    return { language: "en", words: [...list, ...extra].sort((x, y) => x.start - y.start) };
+  };
+  // A breath of 0.5 s in each pause between the sentences, band-passed noise
+  // that swells and falls, 20 dB under the voice's peak.
+  const x = synth.voice(seconds, phrases, { seed: 11 });
+  const rnd = synth.random(91);
+  for (let s = 0; s + 1 < sentences.length; s++) {
+    const mid = (sentences[s][1][1] + sentences[s + 1][0][0]) / 2;
+    const a0 = Math.round((mid - 0.25) * 48000);
+    const n = Math.round(0.5 * 48000);
+    const noise = new Float32Array(n);
+    let lp = 0;
+    let prev = 0;
+    let hp = 0;
+    let top = 0;
+    for (let i = 0; i < n; i++) {
+      lp += 0.35 * (rnd() * 2 - 1 - lp);
+      hp = 0.9 * hp + lp - prev;
+      prev = lp;
+      noise[i] = hp;
+      top = Math.max(top, Math.abs(hp));
+    }
+    for (let i = 0; i < n; i++) x[a0 + i] += (0.05 * noise[i] * Math.sin((Math.PI * i) / n) ** 1.5) / top;
+  }
+  synth.addNoise(x, { level: 0.0005, seed: 92 });
+  const breaths = path.join(dir, "own-words-breaths.wav");
+  synth.wav(breaths, [x]);
+  const breathWords = path.join(dir, "own-words-breaths.json");
+  fs.writeFileSync(breathWords, JSON.stringify(timed(phrases)));
+  const b = run(["clean", breaths, "--out", path.join(dir, "clean-own-words-breaths"), "--words", breathWords]);
+  assert.equal(b.status, 0, b.stdout + b.stderr);
+  // An "um" of 0.45 s in each pause of 0.8 s between the sentences, which a
+  // model that leaves fillers out gives no time: taken, and no filler cut.
+  const umSentences = [];
+  const ums = [];
+  t = 1.0;
+  for (let s = 0; s < 8; s++) {
+    const a = 1.3 + ((s * 7) % 5) * 0.15;
+    const b2 = 1.1 + ((s * 3) % 4) * 0.2;
+    umSentences.push([[t, t + a], [t + a + 0.35, t + a + 0.35 + b2]]);
+    const end = t + a + 0.35 + b2;
+    if (s < 7) ums.push([end + 0.175, end + 0.625]);
+    t = end + 0.8;
+  }
+  const y = synth.voice(t + 1, [...umSentences.flat(), ...ums].sort((p, q) => p[0] - q[0]), { seed: 11 });
+  synth.addNoise(y, { level: 0.0005 });
+  const umTake = path.join(dir, "own-words-um.wav");
+  synth.wav(umTake, [y]);
+  const left = path.join(dir, "own-words-um-left-out.json");
+  fs.writeFileSync(left, JSON.stringify(timed(umSentences.flat())));
+  const u = run(["clean", umTake, "--out", path.join(dir, "clean-own-words-um"), "--words", left]);
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  assert.match(fs.readFileSync(path.join(dir, "clean-own-words-um", "VOICE.md"), "utf8"), /has no um or uh in it, so no filler was cut/);
+  // With the ums in the words file, they are cut.
+  const kept = path.join(dir, "own-words-um-kept.json");
+  fs.writeFileSync(kept, JSON.stringify(timed(umSentences.flat(), ums.map(([from, to]) => ({ word: "um", start: Number(from.toFixed(2)), end: Number(to.toFixed(2)) })))));
+  const k = run(["clean", umTake, "--out", path.join(dir, "clean-own-words-um-kept"), "--words", kept]);
+  assert.equal(k.status, 0, k.stdout + k.stderr);
+  assert.equal(read(path.join(dir, "clean-own-words-um-kept", "clean.json")).fillers.cut.length, 7);
+});
+
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {
   const file = take("left.wav", { stereo: "left", rate: 44100, float: true, noise: 0.002 });
   const out = path.join(dir, "clean-left");
