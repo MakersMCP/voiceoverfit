@@ -1278,7 +1278,7 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   // VOICE.md no longer says it goes under the video as it is (the tenth
   // fix round).
   assert.match(f.md, /It is on the cues' timeline alone, not on that of narr\.mp4, the video the voice comes from, as a note below says\./);
-  assert.match(f.md, /- `voice\.wav` is as long as the cues' timeline, not as narr\.mp4: fit again with narr\.mp4 as `--video` before laying it under that video\./);
+  assert.match(f.md, /- `voice\.wav` follows the cues' timeline, not narr\.mp4's: fit again with narr\.mp4 as `--video` before laying it under that video\./);
   assert.doesNotMatch(f.md, /goes under it as it is|exactly as long as the timeline/);
   const g = fit([narr], "fit-narr-video", "--cues", "0,3,6", "--video", narr);
   assert.ok(!g.notes.some((n) => /has moving pictures, and no video was given/.test(n)), g.notes.join("\n"));
@@ -1290,11 +1290,15 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   assert.ok(h.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, as long as --length asks, 12 s, and no mix was made\. Give that video as --video too, and leave out --length, to have/.test(n)), h.notes.join("\n"));
   assert.ok(h.warnings.some((w) => /^Line 3 ends \d+\.\d\d s past the end of narr\.mp4, the video the voice comes from; give it as --video to fit the lines to it\.$/.test(w)), h.warnings.join("\n"));
   assert.ok(!f.warnings.some((w) => /past the end of narr\.mp4/.test(w)), f.warnings.join("\n"));
+  // On the cues of that fit's cues.json, which states the length, voice.wav
+  // is as long as it says (the eleventh fix round).
+  const c = fit([narr], "fit-narr-cuesfile", "--cues", path.join(dir, "fit-narr-length", "cues.json"));
+  assert.ok(c.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, as long as cues\.json says, 12 s, and no mix was made\./.test(n)), c.notes.join("\n"));
   const track = path.join(dir, "narr-music.wav");
   synth.wav(track, [Float32Array.from({ length: 48000 * 20 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000))]);
   const m = fit([narr], "fit-narr-music", "--cues", "0,3,6", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"));
   assert.ok(m.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and mix\.wav has the voice over the music alone, with no mix\.mp4\./.test(n)), m.notes.join("\n"));
-  assert.match(m.md, /- `mix\.wav` is as long as the cues' timeline, not as narr\.mp4/);
+  assert.match(m.md, /- `mix\.wav` follows the cues' timeline, not narr\.mp4's/);
 });
 
 test("line files with a second and a half of their pink room before and after their words, 23 dB under the voice, and 0.3 s of the near silence a recorder leaves at each end, over a twentieth of the file, are read as the same files without it: check fails that room, and a fit and a clean run their noise reduction and say the room is loud; a sentence with no pause over a drone after such near silence, at -85 or -77 dBFS, has its room not measured, and a clean of it, a fit of it on one cue and a fit of three such line files say why no noise reduction ran, VOICE.md naming the line files whose room was not measured (rule 5, rule 13, the eighth fix round)", () => {
@@ -1773,4 +1777,38 @@ test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes o
   // Check of the take as recorded reads the louder part's 3 s pauses.
   const t = check(shapes.up10, "check-changing-up10");
   assert.ok(t.audio.longestPause.seconds >= 2.5, JSON.stringify(t.row("pause")));
+});
+
+test("line files of a sentence over a loud room with a click of 15 ms a second before its first word and after its last, which the file as recorded holds over the room for under 40 ms, are laid from their words with no sound apart from them (rule 15, the tenth and eleventh fix rounds)", () => {
+  const out = path.join(dir, "click-lines");
+  fs.mkdirSync(out, { recursive: true });
+  for (const k of [1, 2]) {
+    const x = synth.voice(10, [[1.5, 8]], { seed: 1801 + k });
+    synth.addPink(x, { level: 0.006, seed: 1810 + k });
+    for (const [at, seed] of [[0.5, 1820 + k], [9, 1830 + k]]) {
+      const r = synth.random(seed);
+      const n = Math.round(0.015 * 48000);
+      for (let i = 0; i < n; i++) x[Math.round(at * 48000) + i] += 0.5 * (2 * r() - 1) * Math.exp((-6 * i) / n);
+    }
+    synth.wav(path.join(out, `0${k}.wav`), [x]);
+  }
+  const f = fit([out], "fit-click-lines", "--cues", "0,10", "--length", "20");
+  for (const l of f.lines) assert.ok(l.source.from >= 1.2 && l.source.from <= 1.5 && l.source.to <= 8.5 && !l.apart, JSON.stringify(l));
+});
+
+test("line files over a loud pink room kept with --skip denoise, a breath 0.55 s before the first word, start at that breath with the note on an early start, and are not said to start with a sound apart from their words as well (rule 15, the tenth fix round)", () => {
+  const out = path.join(dir, "breath-early-lines");
+  fs.mkdirSync(out, { recursive: true });
+  for (const k of [1, 2]) {
+    const x = synth.voice(8.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 7.5]], { seed: 1490 + k });
+    synth.addPink(x, { level: 0.02, seed: 1495 + k });
+    const r = synth.random(1499 + k);
+    for (let i = Math.round(0.6 * 48000); i < Math.round(0.95 * 48000); i++) x[i] += 0.06 * Math.sin((Math.PI * (i / 48000 - 0.6)) / 0.35) ** 2 * (r() * 2 - 1);
+    synth.wav(path.join(out, `0${k}.wav`), [x]);
+  }
+  const f = fit([out], "fit-breath-early-lines", "--cues", "0,10", "--length", "20", "--skip", "denoise");
+  for (const l of f.lines) {
+    assert.ok(l.early >= 0.5, JSON.stringify(l));
+    assert.ok(!(l.apart && l.apart.first), JSON.stringify(l));
+  }
 });

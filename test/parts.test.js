@@ -3225,6 +3225,12 @@ test("a reading of a cleaned take misses a pause the take as recorded holds wher
   const run = Uint8Array.from(cleaned);
   run.fill(1, 400, 700);
   assert.equal(lostPause({ ...spansOf(run), room: -70, voice: -22 }, a, louder), true);
+  // That louder room where the cleaned reading still holds most of the
+  // pause, a sound of 0.2 s at its start the only word in it: not lost.
+  const most = Uint8Array.from(cleaned);
+  most.fill(0, 520, 580);
+  most.fill(1, 420, 440);
+  assert.equal(lostPause({ ...spansOf(most), room: -70, voice: -22 }, a, louder), false);
   // Over a room that changes level as recorded, a second of its louder part
   // read as speech once cleaned before the first word: lost, though no pause
   // between the words is.
@@ -3238,6 +3244,17 @@ test("a reading of a cleaned take misses a pause the take as recorded holds wher
   const b = { spoken: { ...spansOf(said), room: -50, voice: -20, rooms }, runs: [] };
   assert.equal(lostPause({ ...spansOf(head), room: -70, voice: -22 }, b, before), true);
   assert.equal(lostPause({ ...spansOf(head), room: -70, voice: -22 }, a, before), false);
+});
+
+test("a words file whose pauses fall where the take reads as speech all through, as over a loud room whose pauses read as speech, is weighed by its words alone, the take itself pausing for under half of their time (the tenth fix round)", () => {
+  const { otherTake } = require(path.join(lib, "voice-clean"));
+  // A take read as speech from 0.5 to 29.9 s, and its own words with a pause
+  // of 0.7 s every 5 s.
+  const on = new Uint8Array(3000);
+  on.fill(1, 50, 2990);
+  const words = [];
+  for (let t = 0.5; t + 0.35 <= 29.9; t += 0.4) if (t % 5 < 4.3) words.push({ start: t, end: t + 0.35 });
+  assert.equal(otherTake(words, on), null);
 });
 
 test("a line's sound apart from its words is told from the stretches the take as recorded reads, where given: on ffmpeg 4.4 the bursts its runs leave of the room stand between a breath and the words once cleaned (rule 15, the eleventh fix round)", () => {

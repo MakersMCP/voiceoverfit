@@ -204,7 +204,7 @@ function fitMarkdown(fit) {
     lines.push("");
   }
   lines.push("## Using it", "");
-  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` is as long as the cues' timeline, not as ${voiceName}: fit again with ${voiceName} as \`--video\` before laying it under that video.`);
+  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: fit again with ${voiceName} as \`--video\` before laying it under that video.`);
   else lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
   // A take split by a words file has its phrases timed by its word times.
