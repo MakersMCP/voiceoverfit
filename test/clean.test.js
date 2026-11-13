@@ -191,19 +191,8 @@ test("word times of another dense take, which cover more than half of this one's
   assert.equal(own2.status, 0, own2.stderr);
 });
 
-test("a take's own word times are taken where a breath fills most of each pause between its sentences, or a filler its speech-to-text model left out sits in each, while the take pauses inside its sentences too: the take speaks in a pause between its words only where its speech runs into it from the words and stands within 12 dB of its voice (the eleventh fix round)", () => {
+test("a take's own word times are taken where a filler its speech-to-text model left out sits in each pause between its sentences, or a breath apart from the words, while the take pauses inside its sentences too: the take speaks in a pause between its words only where its speech runs into it from the words (the eleventh fix round); a breath that fills most of each pause, joined to the words, still has them refused, a limit README's Limits state (the twelfth)", () => {
   const synth = require("./synth");
-  // Eight sentences, each with a pause of 0.3 s inside it, 0.65 s apart.
-  const sentences = [];
-  let t = 1.0;
-  for (let s = 0; s < 8; s++) {
-    const a = 1.3 + ((s * 7) % 5) * 0.15;
-    const b = 1.1 + ((s * 3) % 4) * 0.2;
-    sentences.push([[t, t + a], [t + a + 0.3, t + a + 0.3 + b]]);
-    t += a + 0.3 + b + 0.65;
-  }
-  const seconds = t + 1;
-  const phrases = sentences.flat();
   const timed = (spans, extra = []) => {
     const list = [];
     for (const [from, to] of spans) {
@@ -213,40 +202,60 @@ test("a take's own word times are taken where a breath fills most of each pause 
     }
     return { language: "en", words: [...list, ...extra].sort((x, y) => x.start - y.start) };
   };
-  // A breath of 0.5 s in each pause between the sentences, band-passed noise
-  // that swells and falls, 20 dB under the voice's peak.
-  const x = synth.voice(seconds, phrases, { seed: 11 });
-  const rnd = synth.random(91);
-  for (let s = 0; s + 1 < sentences.length; s++) {
-    const mid = (sentences[s][1][1] + sentences[s + 1][0][0]) / 2;
-    const a0 = Math.round((mid - 0.25) * 48000);
-    const n = Math.round(0.5 * 48000);
-    const noise = new Float32Array(n);
-    let lp = 0;
-    let prev = 0;
-    let hp = 0;
-    let top = 0;
-    for (let i = 0; i < n; i++) {
-      lp += 0.35 * (rnd() * 2 - 1 - lp);
-      hp = 0.9 * hp + lp - prev;
-      prev = lp;
-      noise[i] = hp;
-      top = Math.max(top, Math.abs(hp));
+  // Eight sentences, each with a pause of 0.3 s inside it, `gap` s apart,
+  // and a breath of `long` s in the middle of each pause between them,
+  // band-passed noise that swells and falls, 20 dB under the voice's peak.
+  const breathing = (name, gap, long) => {
+    const sentences = [];
+    let t = 1.0;
+    for (let s = 0; s < 8; s++) {
+      const a = 1.3 + ((s * 7) % 5) * 0.15;
+      const b = 1.1 + ((s * 3) % 4) * 0.2;
+      sentences.push([[t, t + a], [t + a + 0.3, t + a + 0.3 + b]]);
+      t += a + 0.3 + b + gap;
     }
-    for (let i = 0; i < n; i++) x[a0 + i] += (0.05 * noise[i] * Math.sin((Math.PI * i) / n) ** 1.5) / top;
-  }
-  synth.addNoise(x, { level: 0.0005, seed: 92 });
-  const breaths = path.join(dir, "own-words-breaths.wav");
-  synth.wav(breaths, [x]);
-  const breathWords = path.join(dir, "own-words-breaths.json");
-  fs.writeFileSync(breathWords, JSON.stringify(timed(phrases)));
-  const b = run(["clean", breaths, "--out", path.join(dir, "clean-own-words-breaths"), "--words", breathWords]);
-  assert.equal(b.status, 0, b.stdout + b.stderr);
+    const phrases = sentences.flat();
+    const x = synth.voice(t + 1, phrases, { seed: 11 });
+    const rnd = synth.random(91);
+    for (let s = 0; s + 1 < sentences.length; s++) {
+      const mid = (sentences[s][1][1] + sentences[s + 1][0][0]) / 2;
+      const a0 = Math.round((mid - long / 2) * 48000);
+      const n = Math.round(long * 48000);
+      const noise = new Float32Array(n);
+      let lp = 0;
+      let prev = 0;
+      let hp = 0;
+      let top = 0;
+      for (let i = 0; i < n; i++) {
+        lp += 0.35 * (rnd() * 2 - 1 - lp);
+        hp = 0.9 * hp + lp - prev;
+        prev = lp;
+        noise[i] = hp;
+        top = Math.max(top, Math.abs(hp));
+      }
+      for (let i = 0; i < n; i++) x[a0 + i] += (0.05 * noise[i] * Math.sin((Math.PI * i) / n) ** 1.5) / top;
+    }
+    synth.addNoise(x, { level: 0.0005, seed: 92 });
+    const file = path.join(dir, `${name}.wav`);
+    synth.wav(file, [x]);
+    const words = path.join(dir, `${name}.json`);
+    fs.writeFileSync(words, JSON.stringify(timed(phrases)));
+    return run(["clean", file, "--out", path.join(dir, `clean-${name}`), "--words", words]);
+  };
+  // A breath of 0.3 s in pauses of 0.8 s, with a quarter of a second of quiet
+  // on either side of it: taken.
+  const apart = breathing("own-words-breath-apart", 0.8, 0.3);
+  assert.equal(apart.status, 0, apart.stdout + apart.stderr);
+  // A breath of 0.5 s in pauses of 0.65 s, joined to the words on either
+  // side: refused, as a0b6d21 refused it.
+  const filled = breathing("own-words-breaths", 0.65, 0.5);
+  assert.equal(filled.status, 2, filled.stdout + filled.stderr);
+  assert.match(filled.stderr, /own-words-breaths\.json puts its words where own-words-breaths\.wav does not speak them: \d+ % of the pauses between its words fall where own-words-breaths\.wav speaks/);
   // An "um" of 0.45 s in each pause of 0.8 s between the sentences, which a
   // model that leaves fillers out gives no time: taken, and no filler cut.
   const umSentences = [];
   const ums = [];
-  t = 1.0;
+  let t = 1.0;
   for (let s = 0; s < 8; s++) {
     const a = 1.3 + ((s * 7) % 5) * 0.15;
     const b2 = 1.1 + ((s * 3) % 4) * 0.2;
@@ -270,6 +279,52 @@ test("a take's own word times are taken where a breath fills most of each pause 
   const k = run(["clean", umTake, "--out", path.join(dir, "clean-own-words-um-kept"), "--words", kept]);
   assert.equal(k.status, 0, k.stdout + k.stderr);
   assert.equal(read(path.join(dir, "clean-own-words-um-kept", "clean.json")).fillers.cut.length, 7);
+});
+
+test("word times of another take whose pauses fall where this take lets its sentences fall 16 dB softer are refused, as a real narration's soft ends had them taken once a pause counted only the frames within 12 dB of the voice, and the take's own are taken (the twelfth fix round)", () => {
+  const synth = require("./synth");
+  // Eight sentences 0.8 s apart, the last 45 % of each said 16 dB softer.
+  const sentences = [];
+  let t = 1.0;
+  for (let s = 0; s < 8; s++) {
+    const long = 2.6 + ((s * 5) % 4) * 0.3;
+    sentences.push([t, t + long]);
+    t += long + 0.8;
+  }
+  const x = synth.voice(t + 0.6, sentences, { seed: 21 });
+  for (const [a, b] of sentences) for (let i = Math.round((a + 0.55 * (b - a)) * 48000); i < Math.round(b * 48000) + 2400; i++) x[i] *= 10 ** (-16 / 20);
+  synth.addPink(x, { level: 0.0012, seed: 22 });
+  const file = path.join(dir, "soft-ends.wav");
+  synth.wav(file, [x]);
+  const wordsIn = (spans) => {
+    const list = [];
+    for (const [from, to] of spans) {
+      const k = Math.max(1, Math.round((to - from) / 0.4));
+      const len = (to - from - 0.05 * (k - 1)) / k;
+      for (let j = 0; j < k; j++) list.push({ word: "word", start: Number((from + j * (len + 0.05)).toFixed(2)), end: Number(Math.min(to, from + j * (len + 0.05) + len).toFixed(2)) });
+    }
+    return { language: "en", words: list };
+  };
+  const own = path.join(dir, "soft-ends-own.json");
+  fs.writeFileSync(own, JSON.stringify(wordsIn(sentences)));
+  // Another take's: its pauses of 0.8 s fall 70 to 76 % of the way through
+  // each of this take's sentences, in their soft ends.
+  const other = [];
+  let u = 1.0;
+  sentences.forEach(([a, b], s) => {
+    const at = a + (0.7 + 0.03 * (s % 3)) * (b - a);
+    other.push([u, at]);
+    u = at + 0.8;
+  });
+  other.push([u, sentences[7][1]]);
+  const otherWords = path.join(dir, "soft-ends-other.json");
+  fs.writeFileSync(otherWords, JSON.stringify(wordsIn(other)));
+  const refused = run(["clean", file, "--out", path.join(dir, "clean-soft-ends-other"), "--words", otherWords]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /soft-ends-other\.json puts its words where soft-ends\.wav does not speak them: \d+ % of the pauses between its words fall where soft-ends\.wav speaks, as another take's would/);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-soft-ends-other", "clean.json")));
+  const taken = run(["clean", file, "--out", path.join(dir, "clean-soft-ends-own"), "--words", own]);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
 });
 
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {
