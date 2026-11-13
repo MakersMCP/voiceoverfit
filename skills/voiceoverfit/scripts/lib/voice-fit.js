@@ -14,7 +14,7 @@ const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
-const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, HEAD, TAIL } = require("./place");
+const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
@@ -148,6 +148,67 @@ function doubtful(cuts, pauses) {
   const shortest = cuts.reduce((m, p) => Math.min(m, p.to - p.from), Infinity);
   const inside = pauses.filter((p) => !cuts.includes(p)).reduce((m, p) => Math.max(m, p.to - p.from), 0);
   return inside * DOUBT >= shortest;
+}
+
+// How far apart a line's first stretch of sound can stand from the next,
+// or its last from the one before, seconds, and still be read as a word of
+// it without a word of warning: a breath, a click or a keystroke before the
+// first word or after the last that holds 40 ms over the threshold reads as
+// a word, as a word on its own that far from the rest can be one too. Such
+// a stretch is under SHORT seconds long (a breath 0.35 s, four keystrokes
+// 0.4 s), where a phrase before a pause of its own is longer, and never
+// comes within CLEAR dB of the line's voice for 40 ms, as a word said at
+// the line's own level does: a reader's first word before a pause of its
+// own had 33 of the 67 fits the table's runs flagged so.
+const APART = 0.5;
+const SHORT = 0.6;
+
+// Where a line's reading (`m`, see measure, on `audio`) starts with a
+// stretch of sound under SHORT seconds long APART seconds or more before the
+// next, or ends with one that far after the one before, that holds 40 ms
+// over its threshold, as a word does and a soft syllable over a loud room
+// does not, and is not said at the line's own level (see firstClear):
+// { first, last }, the gap in seconds or 0, or null. A line that runs on to
+// its file's last sound (`soft`) ends where that sound does, as its note
+// says.
+function standsApart(m, audio) {
+  const s = m && !m.whole && m.sp && m.sp.spans && Number.isFinite(m.sp.threshold) ? m.sp.spans.filter((x) => x.to > m.from + 0.005 && x.from < m.to - 0.005) : [];
+  if (s.length < 2) return null;
+  const levels = levelsOf(audio);
+  const loud = (x) => {
+    for (let i = Math.max(0, Math.round(x.from / STEP)), run = 0; i < Math.min(levels.length, Math.round(x.to / STEP)); i++) if ((run = levels[i] > m.sp.threshold ? run + 1 : 0) >= 4) return true;
+    return false;
+  };
+  const clear = (x) => {
+    const at = firstClear(levels, m.sp.voice, x.from);
+    return at !== null && at < x.to;
+  };
+  const alone = (x, gap) => gap >= APART && x.to - x.from < SHORT && loud(x) && !clear(x);
+  const first = alone(s[0], s[1].from - s[0].to) ? s[1].from - s[0].to : 0;
+  const last = !m.soft && alone(s[s.length - 1], s[s.length - 1].from - s[s.length - 2].to) ? s[s.length - 1].from - s[s.length - 2].to : 0;
+  return first || last ? { first: r2(first), last: r2(last) } : null;
+}
+
+// The first 10 ms frame from `from` seconds on that starts 40 ms of 50 ms
+// levels within CLEAR dB of `voice` (`levels` every 10 ms), the line's voice
+// as its reading gives it, in seconds: where its first word stands out
+// clearly, said at the line's own level. Null where none is.
+const CLEAR = 6;
+function firstClear(levels, voice, from = 0) {
+  if (!levels || !Number.isFinite(voice)) return null;
+  const at = voice - CLEAR;
+  const n = levels.length;
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  for (let i = Math.max(0, Math.round(from / STEP)), run = 0; i < n; i++) if ((run = smooth(i) >= at ? run + 1 : 0) >= 4) return (i - 3) * STEP;
+  return null;
 }
 
 // How the take is to be split again, in words, with a script or without:
@@ -725,6 +786,10 @@ async function fitVoice(inputs, options) {
   // Each line's words in the words file, when the take was split by them.
   let byWord = null;
   const splitNotes = [];
+  // A take that is a video with moving pictures, given with no video: the
+  // fit lays the voice on the timeline of the cues alone and mixes nothing,
+  // and voice.wav ends with the last line, not with that video.
+  if (!videoInfo && files.length === 1 && infos[0] && infos[0].video && !infos[0].video.still) splitNotes.push(`${path.basename(files[0])} has moving pictures, and no video was given, so voice.wav is on the timeline of the cues alone, ending with its last line, and no mix was made. Give that video as --video too to have the voice laid under it, as long as it, with its own sound left out of the mix.`);
   let roomAfter = null;
   // Whether a hum was found over line files together (see humAcross).
   let humTogether = false;
@@ -923,6 +988,8 @@ async function fitVoice(inputs, options) {
       const against = ok(own) ? null : measure(audio, { room: takeRoom(), held: !music, wasNear, cleaned: reduced });
       const cleanRead = take.a.faint ? null : ok(own) ? own : ok(against) ? against : null;
       const read = swings ? pausesAsRecorded(cleanRead, take.a, from, to) : cleanRead;
+      // Its pauses as recorded, which a tightening cuts (see below).
+      if (swings && read && read !== cleanRead) lines[i].recordedPauses = true;
       const timed = Boolean(options.words) && (splitBy === "words" || splitBy === "one line");
       const onQuiet = (x) => (timed ? reachTimed(x, audio, p.from - from, p.to - from) : x);
       const m = read ? (music ? read : quiet(read) && !(timed && wasNear) ? onQuiet(read) : widen(read, p.from - from, p.to - from)) : spoken >= 0.2 && to - from >= 0.2 ? whole(audio, takeRoom()) : null;
@@ -931,6 +998,7 @@ async function fitVoice(inputs, options) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line.`);
       }
+      lines[i].apart = standsApart(m, audio);
       const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
       // The room the line was cut with, and the reading it was cut by, which
@@ -996,6 +1064,9 @@ async function fitVoice(inputs, options) {
     // The files whose lines run on to their last sound, over a steady sound
     // that stays under their words (see below).
     const bySound = [];
+    // Those of them whose line starts well before its first word that
+    // stands out clearly (see firstClear).
+    const early = [];
     for (let i = 0; i < files.length; i++) {
       log(`Line ${i + 1}: ${path.basename(files[i])}`);
       const t = await cleanTake(files[i], { clean, skip, log: () => {}, info: infos[i], a: reads[i], lineFile: true });
@@ -1046,6 +1117,14 @@ async function fitVoice(inputs, options) {
         if (said !== null && said > m.from + 0.05 && said < m.to) m = { ...m, from: said, pauses: m.pauses.filter((x) => x.from >= said) };
         if (last > m.to + 0.005) m = { ...m, to: last, soft: last - m.to, kept: true };
         bySound.push(path.basename(files[i]));
+        // Crests of that sound, or softer words, that reach the first word
+        // that stands out clearly one from the next carry the line's start
+        // back with them: said, where it is over APART seconds before it.
+        const clear = firstClear(t.levels, m.sp.voice, m.from);
+        if (clear !== null && clear - m.from > APART) {
+          early.push({ name: path.basename(files[i]), n: i + 1, by: r2(clear - m.from) });
+          lines[i].early = r2(clear - m.from);
+        }
       }
       // A loud room that --no-clean left as it was, said as for one take.
       const fileNotes = !clean && wasNear && !music ? [`The room is loud, ${Math.floor(t.a.speech.voice - t.a.noise)} dB under the voice, and stays under the words: --no-clean left it as it was.`] : [];
@@ -1053,6 +1132,7 @@ async function fitVoice(inputs, options) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line.`);
       }
+      lines[i].apart = standsApart(m, t.audio);
       const trimmed = trim(t.audio, m);
       const level = await loudness(trimmed.audio, { channels: 1, dualMono: true });
       // A line under 0.4 s has no integrated loudness; its speech's power
@@ -1096,10 +1176,25 @@ async function fitVoice(inputs, options) {
     // their words their lines run on to their last sound.
     if (bySound.length) {
       const one = bySound.length === 1;
+      // A line that starts well before that word, where crests of the sound
+      // or softer words reach it one from the next, is said so: as one
+      // stretch, all of them were the line's start.
+      const others = early.slice(1).map((e) => `${e.name}'s ${e.by} s`);
+      const before = early.length ? ` ${one ? "It" : `${early[0].name}'s line`} starts ${early[0].by} s before that word all the same${others.length ? `, and ${list(others)}` : ""}: crests of that sound, or softer words, reach it one from the next there, so listen at ${early.length === 1 ? "its start" : "their starts"} in wave.png.` : "";
       edgesNear = one
-        ? `Line file ${bySound[0]}: words within about 4 dB of the steady sound under its voice cannot be told from it. Its line starts at its first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to the file's last sound, which keeps softer words at its end; it gives that stretch up first where it is too long for its time, and its captions end at that last word. A file with more than its words in it can be trimmed to them.`
-        : `Line files ${list(bySound)}: words within about 4 dB of the steady sound under their voices cannot be told from it. Each line starts at its file's first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to its file's last sound, which keeps softer words at its end; a line gives that stretch up first where it is too long for its time, and its captions end at that last word. A file with more than its words in it can be trimmed to them.`;
+        ? `Line file ${bySound[0]}: words within about 4 dB of the steady sound under its voice cannot be told from it. Its line starts at its first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to the file's last sound, which keeps softer words at its end; it gives that stretch up first where it is too long for its time, and its captions end at that last word.${before} A file with more than its words in it can be trimmed to them.`
+        : `Line files ${list(bySound)}: words within about 4 dB of the steady sound under their voices cannot be told from it. Each line starts at its file's first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to its file's last sound, which keeps softer words at its end; a line gives that stretch up first where it is too long for its time, and its captions end at that last word.${before} A file with more than its words in it can be trimmed to them.`;
     }
+  }
+  // A line that starts with a stretch of sound APART seconds or more before
+  // the rest of its words, or ends with one that far after them, is said so:
+  // a breath, a click or a keystroke that holds 40 ms over the sound around
+  // it reads as a word there, as a word on its own does.
+  const apartLines = lines.filter((l) => l.apart);
+  if (apartLines.length) {
+    const parts = apartLines.map((l) => `line ${l.n} ${[...(l.apart.first ? [`starts with a sound ${r2(l.apart.first)} s before the rest of its words`] : []), ...(l.apart.last ? [`ends with one ${r2(l.apart.last)} s after ${l.apart.first ? "them" : "the rest of its words"}`] : [])].join(" and ")}`);
+    const said = list(parts);
+    splitNotes.push(`${said[0].toUpperCase()}${said.slice(1)}: a breath, a click or a keystroke reads as a word where it holds 40 ms over the sound around it, as a word on its own does, so listen there in wave.png${splitBy === "files" ? ", and trim the file to its words where that sound is none" : ""}.`);
   }
   // Each take as cleaned, and the name of its file.
   const takes = take ? [take] : lines.map((l) => l.take);
@@ -1126,6 +1221,11 @@ async function fitVoice(inputs, options) {
     // told from it, at a line's start or end.
     const swing = lines.reduce((m, l) => Math.max(m, l.m && l.m.sp && l.m.sp.held && Number.isFinite(l.m.sp.rise) ? l.m.sp.rise : 0), 0);
     if (swing > 6) splitNotes.push(`The room left under the lines swings up to ${Math.round(swing)} dB over its quietest moments, as a room that varies does, or as ffmpeg 4.4's runs of the noise reduction leave one, so words said within that of it cannot be told from it and can be left out at a line's start or end: listen at the lines' edges in wave.png.`);
+    // A line tightened by its pauses as the take was recorded, where ffmpeg
+    // 4.4's runs leave the room swinging: a sentence's soft end inside it
+    // reads as part of the pause after it there, and can go with it.
+    const asRecordedCut = placed.filter((l) => l.recordedPauses && l.tightened > 0.005);
+    if (asRecordedCut.length) splitNotes.push(`${asRecordedCut.length === 1 ? `Line ${asRecordedCut[0].n} was` : `Lines ${list(asRecordedCut.map((l) => String(l.n)))} were`} tightened by ${asRecordedCut.length === 1 ? "its" : "their"} pauses as the take was recorded, since ffmpeg 4.4's runs of the noise reduction leave the room swinging: a sentence's soft end inside a line reads as part of the pause after it there, and can go with that pause. Listen at the sentences' ends in wave.png.`);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);
     // Without a video or a length, the timeline ends where the lines do:
@@ -1332,7 +1432,11 @@ async function fitVoice(inputs, options) {
         warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, ${after}, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. ${ahead.some(blames) || blames(l) ? mayHold(`lines ${all}`, true) : `Shorten lines ${all}, or give their ${unitName}s more time.`}` : `Started on its ${unitName}, it would fit. ${ahead.some(blames) ? mayHold(named, ahead.length > 1) : `Shorten ${named}, or give ${ahead.length > 1 ? `their ${unitName}s` : `its ${unitName}`} more time.`}`}`);
         continue;
       }
-      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. ${blames(l) ? mayHold("it") : `Shorten the line, or give its ${unitName} more time.`}`);
+      // A line file laid whole holds the sound before and after its words
+      // as well: trimmed to them, or recorded where the voice stands out,
+      // it may fit as it is.
+      const trimFirst = l.whole && splitBy === "files" && l.source ? `${l.source.file} was laid whole, the sound before and after its words with them: trim it to its words, or record it where the voice stands out from the sound under it, before shortening the line, or give its ${unitName} more time.` : null;
+      warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. ${trimFirst || (blames(l) ? mayHold("it") : `Shorten the line, or give its ${unitName} more time.`)}`);
     }
     // The take before and voice.wav after, as clean reports them; a room of
     // digital silence the filters rang into a little stays that (see
@@ -1416,6 +1520,13 @@ async function fitVoice(inputs, options) {
         // after its last word that stands out, to fit its time (see place's
         // endSooner).
         ...(l.endCut > 0.005 ? { endCut: r3(l.endCut) } : {}),
+        // A stretch of sound half a second or more apart from the rest of
+        // its words, at its start or its end (see standsApart).
+        ...(l.apart ? { apart: l.apart } : {}),
+        // How long before its first word that stands out clearly a line file
+        // over a sound that stays starts, where that sound's crests or softer
+        // words reach the word one from the next (see firstClear).
+        ...(l.early ? { early: l.early } : {}),
         tightened: r3(l.tightened),
         speed: Math.round(l.speed * 1000) / 1000,
         over: r3(l.over),
@@ -1536,7 +1647,7 @@ function cleanSummary(takes) {
   if (takes.length > 1 && drops.length) {
     const ran = /^Took the room noise down|^Ran noise reduction/;
     const first = steps.findIndex((d) => ran.test(d));
-    steps[first] = denoiseAcross(drops);
+    steps[first] = denoiseAcross(drops, takes.filter((t) => t.st.denoise).reduce((m, t) => Math.max(m, t.st.denoise.passes || 1), 1));
     for (let i = steps.length - 1; i > first; i--) if (ran.test(steps[i])) steps.splice(i, 1);
     const out = steps.findIndex((d) => /^Left out the noise reduction/.test(d));
     if (out >= 0) {
@@ -1551,16 +1662,19 @@ function cleanSummary(takes) {
 // The noise reduction over line files, each with its own drop (dB, or null
 // when its room was not measured): how far the room came down in those it
 // came down in, in one step. No figure known is said as such.
-function denoiseAcross(drops) {
+function denoiseAcross(drops, passes = 1) {
+  // Where ffmpeg 4.4's denoiser ran over its own output in a line file, as
+  // a take's step says of it.
+  const runs = passes > 1 ? `, running up to ${passes === 2 ? "twice" : `${passes} times`} over its own output in a line file (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
   const known = drops.filter(Number.isFinite);
-  if (!known.length) return "Ran noise reduction on the line files.";
+  if (!known.length) return `Ran noise reduction on the line files${runs}.`;
   const down = known.filter((d) => d >= 1).sort((a, b) => a - b);
-  if (!down.length) return "Ran noise reduction, but the room tone is no quieter after it in any line file.";
+  if (!down.length) return `Ran noise reduction${runs}, but the room tone is no quieter after it in any line file.`;
   const lo = Math.round(down[0]);
   const hi = Math.round(down[down.length - 1]);
   const by = lo === hi ? `${hi} dB` : `${lo} to ${hi} dB`;
   const rest = known.length - down.length;
-  return `Took the room noise down by ${by}${rest ? `, and in ${rest === 1 ? "one line file" : `${rest} line files`} the room tone is no quieter after it` : ""}.`;
+  return `Took the room noise down by ${by}${runs}${rest ? `, and in ${rest === 1 ? "one line file" : `${rest} line files`} the room tone is no quieter after it` : ""}.`;
 }
 
 // What each take's reading and cleaning say they left out, and why (see

@@ -343,7 +343,7 @@ test("line files have the noise reduction's drop given over all of them in one s
   const spans = [[0.4, 2.5], [3.2, 5.6], [6.3, 8.0], [8.7, 11.2]];
   const files = lineFiles("noisy-drop-lines", [41, 43, 45].map((seed) => synth.addNoise(synth.voice(11.8, spans, { seed }), { level: 0.003, seed: seed + 1 })));
   const f = fit([files], "fit-noisy-drop", "--cues", "0,13,26", "--length", "40");
-  assert.ok(f.clean.steps.some((s) => /^Took the room noise down by \d+( to \d+)? dB(, and in (one line file|\d+ line files) the room tone is no quieter after it)?\.$/.test(s)), f.clean.steps.join(" "));
+  assert.ok(f.clean.steps.some((s) => /^Took the room noise down by \d+( to \d+)? dB(, running up to (twice|\d+ times) over its own output in a line file \(ffmpeg 4\.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down\))?(, and in (one line file|\d+ line files) the room tone is no quieter after it)?\.$/.test(s)), f.clean.steps.join(" "));
   assert.ok(Number.isFinite(f.clean.roomDown), JSON.stringify(f.clean));
   assert.match(f.md, /took the room noise down by \d+( to \d+)? dB/);
   // What a noise reduction does with a room that changes level, as a take's VOICE.md says it.
@@ -957,7 +957,12 @@ test("a take whose sentences each end in a sound a few dB over a room 22 dB unde
     // sentence ends in stands over what the runs left of the room, and the
     // pause after it reads shorter (H28; tightened by 0.81 s, it ran 0.53 s
     // over where 1.38 s let it fit).
-    if (cues === "0,5,10,15,20" && /over its own output/.test(f.clean.steps.join(" "))) assert.ok(f.lines.some((l) => l.tightened >= 1.3), f.lines.map((l) => `${l.n}: ${l.tightened}`).join(" "));
+    if (cues === "0,5,10,15,20" && /over its own output/.test(f.clean.steps.join(" "))) {
+      assert.ok(f.lines.some((l) => l.tightened >= 1.3), f.lines.map((l) => `${l.n}: ${l.tightened}`).join(" "));
+      // And a note says a sentence's soft end inside such a line can go
+      // with the pause after it (the ninth fix round).
+      assert.ok(f.notes.some((n) => /^Lines? [\d, and]+ (was|were) tightened by (its|their) pauses as the take was recorded, since ffmpeg 4\.4's runs of the noise reduction leave the room swinging: a sentence's soft end inside a line reads as part of the pause after it there, and can go with that pause\./.test(n)), f.notes.join("\n"));
+    }
   }
   const script = path.join(dir, "fading-ends-nr.md");
   fs.writeFileSync(script, ["One two three four five six.", "Seven eight nine ten eleven twelve.", "Thirteen fourteen fifteen sixteen.", "Seventeen eighteen nineteen twenty.", "Twenty one twenty two twenty three."].join("\n") + "\n");
@@ -1263,6 +1268,17 @@ test("line files, a take on one cue and a take split by its script, each sentenc
   assert.ok(f.notes.some((n) => swingNote.test(n)), f.notes.join("\n"));
 });
 
+test("a take that is a video with moving pictures, given with no video, is laid on the timeline of the cues alone with a note that says so and how to have it under that video (the ninth fix round)", () => {
+  const v = path.join(dir, "narr-voice.wav");
+  synth.wav(v, [synth.voice(9, [[0.4, 2.5], [3.2, 5.6], [6.3, 8.4]], { seed: 1501 })]);
+  const narr = path.join(dir, "narr.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x120:r=15:d=9", "-i", v, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", narr]);
+  const f = fit([narr], "fit-narr-novideo", "--cues", "0,3,6");
+  assert.ok(f.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending with its last line, and no mix was made\. Give that video as --video too/.test(n)), f.notes.join("\n"));
+  const g = fit([narr], "fit-narr-video", "--cues", "0,3,6", "--video", narr);
+  assert.ok(!g.notes.some((n) => /has moving pictures, and no video was given/.test(n)), g.notes.join("\n"));
+});
+
 test("line files with a second and a half of their pink room before and after their words, 23 dB under the voice, and 0.3 s of the near silence a recorder leaves at each end, over a twentieth of the file, are read as the same files without it: check fails that room, and a fit and a clean run their noise reduction and say the room is loud; a sentence with no pause over a drone after such near silence, at -85 or -77 dBFS, has its room not measured, and a clean of it, a fit of it on one cue and a fit of three such line files say why no noise reduction ran, VOICE.md naming the line files whose room was not measured (rule 5, rule 13, the eighth fix round)", () => {
   const noise = (n, seed, level = -85) => synth.addNoise(new Float32Array(Math.round(n * 48000)), { level: 10 ** (level / 20) / 0.606, seed });
   const around = (a, x, b) => {
@@ -1327,6 +1343,16 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   assert.ok(f.notes.some((n) => /^Line 2 \(02\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line\.$/.test(n)), f.notes.join("\n"));
   assert.ok(f.notes.some((n) => /^Line file 02\.wav: no voice in the take rises 10 dB over the steady sound under it/.test(n)), f.notes.join("\n"));
   assert.match(f.md, /Line file 02\.wav has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
+  // Check of the fit's track says the line laid whole holds no voice that
+  // stands out, where it passed the track (the ninth fix round).
+  const cf = check(f.voice, "check-fit-faint-lines");
+  assert.equal(cf.row("speech").status, "warn", cf.row("speech").found);
+  assert.match(cf.row("speech").found, /, but line 2 \(02\.wav\) holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
+  assert.match(cf.md, /- Line 2, 02\.wav, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  // Too long for its cue, the line laid whole is told to be trimmed to its
+  // words first, the sound before and after them in it.
+  const tight = fit([at], "fit-faint-lines-tight", "--cues", "0,10", "--length", "16");
+  assert.ok(tight.warnings.some((w) => /^Line 2 needs [\d.]+ s and has [\d.]+ s[^:]*: it runs [\d.]+ s over\. 02\.wav was laid whole, the sound before and after its words with them: trim it to its words, or record it where the voice stands out from the sound under it, before shortening the line, or give its cue more time\.$/.test(w)), tight.warnings.join("\n"));
   const one = fit([faint], "fit-faint-one", "--cues", "0", "--length", "9");
   assert.ok(one.notes.some((n) => /shows no speech that stands out from the sound under it/.test(n)), one.notes.join("\n"));
   const two = run([faint, "--cues", "0,4", "--length", "9", "--out", path.join(dir, "fit-faint-two")]);
@@ -1444,6 +1470,72 @@ test("a breath before the first word of a take over a steady pink room, a lone s
   const g = fit([u.file], "fit-falling-pink-unbreathed", "--cues", "0,8,16", "--length", "24", "--script", u.script, "--skip", "denoise");
   const plain = leftOut(g, u.spans);
   leftOut(f, t.spans).forEach((lost, i) => assert.ok(lost <= plain[i] + 0.05, `line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${t.spans[i]}, ${lost} s lost against ${plain[i]} without the breath`));
+});
+
+test("a line that starts or ends with a sound half a second or more apart from the rest of its words, a breath or a keystroke that reads as a word, is said so in a note, in its row of VOICE.md and in cues.json (rule 15, the ninth fix round)", () => {
+  // A breath, band-passed noise 18 dB over a pink room 23 dB under the
+  // voice, 0.8 s before each file's first word.
+  const file = (k) => {
+    const x = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 1450 + k });
+    synth.addPink(x, { level: 0.006, seed: 1460 + k });
+    const n = synth.addNoise(new Float32Array(Math.round(0.35 * 48000)), { level: 0.08, seed: 1470 + k });
+    const a = Math.round(0.35 * 48000);
+    for (let i = 0; i < n.length; i++) x[a + i] += n[i] * Math.sin((Math.PI * i) / n.length);
+    return x;
+  };
+  const f = fit([lineFiles("breath-lines", [0, 1, 2].map(file))], "fit-breath-lines", "--cues", "0,10,20", "--length", "30");
+  const apart = f.lines.filter((l) => l.apart && l.apart.first >= 0.5);
+  assert.ok(apart.length >= 1, JSON.stringify(f.lines.map((l) => [l.n, l.apart, l.source])));
+  assert.ok(f.notes.some((n) => /^Lines? \d.* starts? with a sound [\d.]+ s before the rest of its words.*: a breath, a click or a keystroke reads as a word where it holds 40 ms over the sound around it, as a word on its own does, so listen there in wave\.png, and trim the file to its words where that sound is none\.$/.test(n)), f.notes.join("\n"));
+  for (const l of apart) assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*starts with a sound ${l.apart.first.toFixed(2)} s before the rest of its words`));
+  // A phrase of two seconds before a pause of 0.8 s of its own is no such
+  // sound: the line is not flagged.
+  const phrase = (k) => {
+    const x = synth.voice(9.5, [[1.5, 3.5], [4.3, 8.0]], { seed: 1455 + k });
+    synth.addPink(x, { level: 0.006, seed: 1465 + k });
+    return x;
+  };
+  const g = fit([lineFiles("phrase-lines", [0, 1].map(phrase))], "fit-phrase-lines", "--cues", "0,10", "--length", "20");
+  assert.ok(!g.lines.some((l) => l.apart), JSON.stringify(g.lines.map((l) => [l.n, l.apart])));
+  // Nor is a word said at the line's own level before a pause of its own,
+  // as a reader's "So" or "Hello" can be: 0.4 s, then 0.6 s of the room.
+  const word = (k) => {
+    const x = synth.voice(9.5, [[1.5, 1.9], [2.5, 8.0]], { seed: 1475 + k });
+    synth.addPink(x, { level: 0.006, seed: 1485 + k });
+    return x;
+  };
+  const w = fit([lineFiles("word-lines", [0, 1].map(word))], "fit-word-lines", "--cues", "0,10", "--length", "20");
+  assert.ok(!w.lines.some((l) => l.apart), JSON.stringify(w.lines.map((l) => [l.n, l.apart])));
+  // Nor a phrase of 1.5 s said 10 dB softer than the rest, before a pause of
+  // 0.8 s of its own: longer than a breath or keystrokes.
+  const aside = (k) => {
+    const x = synth.voice(9.5, [[1.5, 3.0], [3.8, 8.0]], { seed: 1495 + k });
+    for (let i = Math.round(1.5 * 48000); i < Math.round(3.0 * 48000); i++) x[i] *= 10 ** (-10 / 20);
+    synth.addPink(x, { level: 0.006, seed: 1505 + k });
+    return x;
+  };
+  const v = fit([lineFiles("aside-lines", [0, 1].map(aside))], "fit-aside-lines", "--cues", "0,10", "--length", "20");
+  assert.ok(!v.lines.some((l) => l.apart), JSON.stringify(v.lines.map((l) => [l.n, l.apart])));
+});
+
+test("a line file over a loud steady sound that stays, kept with --skip denoise, whose sound's crests reach its first word one from the next, says how long before that word its line starts (rule 15, the ninth fix round)", () => {
+  // ffmpeg's brown noise 12 dB under a voice with a second and a half of it
+  // before the first word.
+  const v = write("crest-voice.wav", synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 1481 }));
+  const out = path.join(dir, "crest-lines");
+  fs.mkdirSync(out, { recursive: true });
+  for (const [k, seed] of [[1, 1482], [2, 1483]]) ffmpeg(["-i", v, "-f", "lavfi", "-i", `anoisesrc=color=brown:amplitude=0.3:seed=${seed}:r=48000`, "-filter_complex", "[0][1]amix=inputs=2:duration=first:normalize=0", "-c:a", "pcm_s16le", path.join(out, `0${k}.wav`)]);
+  const f = fit([out], "fit-crest-lines", "--cues", "0,10", "--length", "20", "--skip", "denoise");
+  const early = f.lines.filter((l) => l.early);
+  for (const l of f.lines) {
+    // Laid from more than half a second before the first word, where it
+    // says so.
+    if (l.source.from + 0.08 < 1.5 - 0.5) assert.ok(l.early >= 0.5, JSON.stringify(l));
+  }
+  for (const l of early) {
+    assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*starts ${l.early.toFixed(2)} s before its first word that stands out clearly`));
+    assert.ok(f.notes.some((n) => new RegExp(`starts ${l.early.toFixed(2)} s before that word all the same`).test(n)), f.notes.join("\n"));
+  }
 });
 
 test("a take split right by its pauses with no script, a long sentence, an \"Okay.\" and a short sentence cut at pauses far longer than any left inside them, gets no note that the split may be off, even with one line over half of the speech the lines hold beside one under a second (rule 15, the ninth fix round)", () => {

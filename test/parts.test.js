@@ -2079,6 +2079,13 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null })), /changes level/);
 });
 
+test("the noise reduction step over line files says where ffmpeg 4.4's denoiser ran over its own output, and that each run takes soft words further down, as a take's step does (the ninth fix round)", () => {
+  const { denoiseAcross } = require(path.join(lib, "voice-fit"));
+  assert.equal(denoiseAcross([17.2, 18.9], 3), "Took the room noise down by 17 to 19 dB, running up to 3 times over its own output in a line file (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down).");
+  assert.equal(denoiseAcross([14], 1), "Took the room noise down by 14 dB.");
+  assert.match(denoiseAcross([0.4, 0.2], 2), /^Ran noise reduction, running up to twice over its own output in a line file \(.*\), but the room tone is no quieter after it in any line file\.$/);
+});
+
 test("the note on a split that went by the wrong pauses names the script first where there is none, since word times go with one, and is told by the lines as measured, a line under a second or a fifth of an even share beside one over half the take (rule 13, rule 15, the limit on ffmpeg 4.4)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
   const lengths = [0.5, 90, 3];

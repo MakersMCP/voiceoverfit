@@ -19,6 +19,9 @@ const STATUS = {
 
 function what(l) {
   const parts = [];
+  if (l.early) parts.push(`starts ${sec(l.early)} before its first word that stands out clearly`);
+  if (l.apart && l.apart.first) parts.push(`starts with a sound ${sec(l.apart.first)} before the rest of its words`);
+  if (l.apart && l.apart.last) parts.push(`ends with a sound ${sec(l.apart.last)} after the rest of its words`);
   if (l.endCut > 0.005) parts.push(`its end ${sec(l.endCut)} sooner, past its last word that stands out`);
   if (l.tightened > 0.005) parts.push(`pauses ${sec(l.tightened)} shorter`);
   if (l.speed > 1.0005) parts.push(`${((l.speed - 1) * 100).toFixed(1)} % faster`);
@@ -126,7 +129,7 @@ function fitMarkdown(fit) {
   // from what it left.
   const down = c.before && c.before.softDown;
   const taken = byFile ? " Where the noise reduction took a loud room down, words said softer than that room went down with it, and a line's edges are where its words stand out from what it left, as a note says." : "";
-  const edges = c.before && c.before.edgesNear ? (byFile ? `Starts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts at its first word that stands out from it and runs on after its last such word to its file's last sound where it has the time, as a note says, and its captions end at that word.${down ? taken : ""}` : "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says.") : down ? "Starts and ends are where the words stand out from what the noise reduction left of the loud room under them: words said softer than that room went down with it, as a note says." : "Starts and ends are where the first word starts and the last one ends.";
+  const edges = c.before && c.before.edgesNear ? (byFile ? `Starts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts at its first word that stands out from it${c.lines.some((l) => l.early) ? ", or where its row says before it," : ""} and runs on after its last such word to its file's last sound where it has the time, as a note says, and its captions end at that word.${down ? taken : ""}` : "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says.") : down ? "Starts and ends are where the words stand out from what the noise reduction left of the loud room under them: words said softer than that room went down with it, as a note says." : "Starts and ends are where the first word starts and the last one ends.";
   const of = byFile ? "all of its file's sound" : "all of its stretch of the take";
   lines.push("", `${edges}${whole ? ` A line laid whole is ${of}, as its note says, since where its words start and end is not known.` : ""}`, "");
 

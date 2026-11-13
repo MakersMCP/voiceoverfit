@@ -119,8 +119,12 @@ function fitOf(file, info = null) {
     const hum = h ? { base: h.base, level: num(h.level) ? h.level : null, notched: h.notched !== false } : across;
     // The room after the cleaning, or with --no-clean as the take had it.
     const room = fit.clean ? b.roomAfter : b.room;
+    // The lines whose file, or the take fitted as one line, held no voice
+    // that stands out from the steady sound under it, which the fit laid
+    // whole (its before.faint).
+    const faint = Array.isArray(b.faint) ? fit.lines.filter((l) => l && l.source && b.faint.includes(l.source.file) && Number.isInteger(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) ? l.source.file : null })) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
     // The take's own room as the fit read it, null where it was not measured.
-    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), by: "cues.json" };
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), by: "cues.json" };
   }
   const comment = info && typeof info.comment === "string" ? info.comment : "";
   if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
@@ -397,6 +401,7 @@ async function checkVoice(input, options = {}) {
   const checks = [];
   const add = (key, label, status, expected, found, extra = {}) => checks.push({ key, name: label, status, expected, found, ...extra });
 
+  const fitFaint = !mix && !a.silent && a.lines && a.fit && Array.isArray(a.fit.faint) && a.fit.faint.length ? a.fit.faint : null;
   if (mix) add("speech", "voice", "info", "", `a fit's mix: the voice over ${timeline.bed}`);
   // For a track a run made with its noise reduction, whether this ffmpeg's
   // takes out less of a steady sound in one run than a newer one's (see
@@ -405,6 +410,10 @@ async function checkVoice(input, options = {}) {
   // words 6 to 10 dB over a loud fan or noise do, is said so (see analyse's
   // `faint`), as no silent or muted file.
   else if (a.silent) add("speech", "voice", "fail", "a voice", a.faint ? "none that stands out: nothing in it rises 10 dB over the steady sound under it" : "none: the track is silent, or nothing in it rises above its own background", { ...(made && made.denoised === true && (await floorOffset()) !== 0 ? { olderDenoiser: true } : {}), ...(a.faint ? { faint: true } : {}) });
+  // A fit's line whose file held no voice that stands out from the steady
+  // sound under it was laid whole, that sound with it: the rest of the track
+  // can hold a voice that does, which this reading finds.
+  else if (fitFaint) add("speech", "voice", "warn", "a voice in every line", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}, but ${fitFaint.length === 1 ? `line ${fitFaint[0].n}${fitFaint[0].file ? ` (${fitFaint[0].file})` : ""} holds` : `lines ${list(fitFaint.map((x) => String(x.n)))} hold`} no voice that stands out from the steady sound under ${fitFaint.length === 1 ? "it" : "them"}, as the fit read it, and ${fitFaint.length === 1 ? "was" : "were"} laid whole`, { faintLines: fitFaint });
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
@@ -843,6 +852,11 @@ function checkMarkdown(r) {
       fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), but nothing in it rises 10 dB over its own background. Words can sit that near a loud steady sound under them, and ${how}. The VOICE.md of the run that made it gives that sound's level.`);
     } else if (by.speech && by.speech.faint && sounding) fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), and its sound rises over the steady sound under it in places, but nothing in it rises 10 dB over that sound, as words can sit that near a loud fan or noise. A quieter room, or a speech model made for it, gives words that stand out.`);
     else fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
+  }
+  // A fit's line whose file held no voice that stands out, laid whole.
+  if (by.speech && by.speech.faintLines) {
+    const f = by.speech.faintLines;
+    fixes.push(`${f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${f[0].file},` : ""} holds` : `Lines ${list(f.map((x) => String(x.n)))} hold`} no voice that rises 10 dB over the steady sound under ${f.length === 1 ? "it" : "them"}, so the fit laid all of ${f.length === 1 ? "its" : "their"} sound as ${f.length === 1 ? "the line" : "the lines"}, that sound with the words, as its cues.json says. A quieter room, or a speech model made for it, gives words that stand out.`);
   }
   if (fixes.length) {
     lines.push("## What to fix", "");
