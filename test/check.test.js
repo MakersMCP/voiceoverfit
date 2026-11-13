@@ -1001,9 +1001,11 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   const fitted = run(["check", path.join(fit, "music", "fitted.wav")]);
   assert.equal(fitted.status, 2, fitted.stderr);
   assert.match(fitted.stderr, /fitted\.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check\. musicfit's FIT\.md next to it says how it was fitted and how loud it is/);
-  // A clean of it goes to a folder named after the fit's, not music/.
+  // A clean of it is refused, in the dry run too: it would take the music
+  // down wherever it is soft (the eleventh fix round).
   const dry = run(["clean", path.join(fit, "music", "mix.wav"), "--dry-run"]);
-  assert.match(dry.stdout, /^Would clean the recording into [^\n]*voiceoverfit-clean-fit-music-check-music-mix\n/);
+  assert.equal(dry.status, 2, dry.stdout + dry.stderr);
+  assert.match(dry.stderr, /mix\.wav is a fit's mix, the voice over the music, which a clean would take down wherever it is soft, as it takes down a room\. Its voice is that fit's voice\.wav, which the fit cleaned: clean voice\.wav, or fit again from a cleaned take\./);
   // The fit again, with its music, and the dry run of it.
   for (const extra of [["--dry-run"], []]) assert.equal(run([...args, ...extra]).status, 0, extra.join(" "));
   // A check given music/ itself, as a client that names the folder writes it.

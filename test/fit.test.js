@@ -587,6 +587,17 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   assert.equal(path.basename(args[args.indexOf("--voice") + 1]), "voice.wav");
   assert.ok(fs.existsSync(path.join(out, "mix.wav")));
   assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 12) < 0.01);
+  // A clean of that mix is refused before any work, in the dry run too: it
+  // would take the music down wherever it is soft (the eleventh fix round).
+  for (const dry of [[], ["--dry-run"]]) {
+    const k = run(["clean", path.join(out, "mix.wav"), "--out", path.join(dir, "clean-fit-music-mix"), ...dry]);
+    assert.equal(k.status, 2, k.stdout + k.stderr);
+    assert.match(k.stderr, /mix\.wav is a fit's mix, the voice over the music, which a clean would take down wherever it is soft, as it takes down a room\. Its voice is that fit's voice\.wav, which the fit cleaned: clean voice\.wav, or fit again from a cleaned take\./);
+    assert.ok(!fs.existsSync(path.join(dir, "clean-fit-music-mix")));
+  }
+  // Its voice.wav is cleaned as before.
+  const v = run(["clean", path.join(out, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "clean-fit-music-voice")]);
+  assert.equal(v.status, 0, v.stderr);
   const failed = path.join(dir, "fit-music-failed");
   const f = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", failed], { env: { ...process.env, FAKE_MUSICFIT_FAIL: "1" } });
   assert.equal(f.status, 1);

@@ -314,6 +314,13 @@ async function planClean(input, options) {
   // clean.mp4 has that picture over the clean sound.
   const still = Boolean(info.video && info.video.still);
   const isVideo = Boolean(info.video) && !still;
+  // A fit's mix with music or the video's own sound under the voice, as its
+  // cues.json or its mark says (see voice-check's timelineOf): a clean would
+  // take that sound down wherever it is soft, as it takes down a room, and
+  // check of what it made then read the music as a room 30 dB under the
+  // voice. The voice in it is the fit's voice.wav, which the fit cleaned.
+  const sat = timelineOf(file, info);
+  if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${name} is a fit's mix, the voice over ${sat.bed}, which a clean would take down wherever it is soft, as it takes down a room. Its voice is that fit's voice.wav, which the fit cleaned: clean voice.wav, or fit again from a cleaned take.`);
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");
