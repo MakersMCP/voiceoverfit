@@ -257,8 +257,13 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // not count at is no rate to read them by.
     const rate = Number(framed.fps);
     if (!counts(rate)) throw new ArgumentError(`${path.basename(file)} gives its frame rate as ${rate}; voiceoverfit counts frames at ${FPS_LOW} to ${FPS_HIGH} fps, as --fps takes them`);
-    // A cut is a number of frames; anything else is no time.
-    const cues = framed.cuts.map((f, i) => ({ n: i + 1, time: typeof f === "number" ? f / rate : NaN, label: `${f}f` }));
+    // A cut is a number of frames; anything else is no time. Each is where
+    // one shot gives way to the next, as launch-film's check and reframekit
+    // read such a file, so the opening shot, from 0, has a cue of its own,
+    // and a cut at 0 adds none: given one cue a cut, the opening shot was
+    // left with no line, and the count of lines one short.
+    const opening = framed.cuts.length && framed.cuts[0] === 0 ? [] : [{ time: 0, label: "0f" }];
+    const cues = [...opening, ...framed.cuts.map((f) => ({ time: typeof f === "number" ? f / rate : NaN, label: `${f}f` }))].map((c, i) => ({ n: i + 1, ...c }));
     return check({ kind: "seconds", file, cues, fps: rate });
   }
   if (list) {

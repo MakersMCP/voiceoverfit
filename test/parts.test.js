@@ -129,6 +129,11 @@ test("lines go to steps with notes, to steps as moments, or to cues, and a count
   assert.throws(() => assign({ lines: [{ text: "a", cue: 3 }, { text: "b", cue: 2 }] }, cues), /comes before step 3/);
   const framed = readCues(write("framed.json", { fps: 25, cuts: [0, 50, 125] }));
   assert.deepEqual(framed.cues.map((c) => c.time), [0, 2, 5]);
+  // Cuts are where one shot gives way to the next, as launch-film's check
+  // and reframekit read the same file: the opening shot has a cue of its
+  // own (the eleventh fix round).
+  const shots = readCues(write("shots.json", { fps: 30, cuts: [96, 225] }));
+  assert.deepEqual(shots.cues.map((c) => c.time), [0, 3.2, 7.5]);
   assert.deepEqual(readCues("0, 30f, 1:05", { fps: 30 }).cues.map((c) => c.time), [0, 1, 65]);
   assert.throws(() => readCues("0, 1:05, 30f", { fps: 30 }), /go back in time at cue 3/);
   assert.throws(() => readCues(write("music-cues.json", { musicfit: "0.1.2", beats: [] })), /musicfit's cues\.json/);
