@@ -2134,6 +2134,14 @@ test("the note on a split that went by the wrong pauses names the script first w
   // H4 on 4.4.2: no line under a second, eight lines over 245 s, one of them most of it.
   assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245), /^Line 7 holds 88 % of the 232 s the lines hold, and line 3 holds only 1\.3 s:/);
   assert.equal(splitOff([20, 25, 30, 130, 40], 245), null);
+  // Lines weighed against the speech they hold, not the take with the room
+  // at its ends: a line of 7 s beside one of 0.8 s holds most of 10.8 s,
+  // though not half of a take of 25 s, and a line of 1.5 s beside three that
+  // hold 26 s is a fifth of their even share, not of a take of 60 s (the
+  // tenth fix round: the bound and the share read against the take passed
+  // every split test).
+  assert.match(splitOff([7, 0.8, 3], 25), /^Line 1 holds 65 % of the 10\.8 s the lines hold, and line 2 is under a second:/);
+  assert.equal(splitOff([20, 1.5, 3, 3], 60), null);
 });
 
 test("the note on a split comes only over a room near the voice, the sound it names, and with a script only where the lines as measured stray far from their shares of its letters, so a quiet take split right, a long line beside a word or two, gets none (rule 15, R4)", () => {
