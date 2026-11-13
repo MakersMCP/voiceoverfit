@@ -1007,11 +1007,22 @@ test("over a pink room 23 dB under the voice, two sentences 2.5 s apart with 1.5
 test("a take of three phrases from 1.5 to 8.0 s of 9.5 s over a pink room 23 dB under the voice has the room before its first word and after its last cut by clean on any ffmpeg, also where ffmpeg 4.4's runs of its noise reduction leave that room in bursts a third of a second apart, which read as words chained one to the next (rule 15, the eighth fix round)", () => {
   const x = synth.voice(9.5, [[1.5, 3.4], [3.75, 5.3], [5.7, 8.0]], { seed: 801 });
   synth.addPink(x, { level: 0.006, seed: 811 });
-  const c = clean(write("room-ends.wav", x), "clean-room-ends");
+  const file = write("room-ends.wav", x);
+  const c = clean(file, "clean-room-ends");
   const head = c.cuts.find((k) => k.kind === "head");
   const tail = c.cuts.find((k) => k.kind === "tail");
   assert.ok(head && head.to >= 1.0 && tail && tail.from <= 8.7, JSON.stringify(c.cuts));
   assert.ok(c.length.after <= 7.6, JSON.stringify(c.length));
+  // Its longest pause before is the one check reads in the take, and check
+  // of what it made reads the room within a few dB of its After: on 4.4.2
+  // the runs' bursts read as words had clean give no pause before, and
+  // check of what it made read the 0.3 s kept before the first word, where
+  // the denoiser starts quieter, 25 dB under that After (the ninth fix
+  // round).
+  const before = check(file, "check-room-ends-take");
+  assert.ok(Math.abs(c.pauses.longestBefore - before.audio.longestPause.seconds) <= 0.1, `${JSON.stringify(c.pauses)} against ${JSON.stringify(before.row("pause"))}`);
+  const k = check(c.voice, "check-clean-room-ends");
+  assert.ok(Math.abs(k.audio.room - c.room.after) <= 6, `${k.row("room").found} against ${c.room.after}`);
 });
 
 test("clean with --max-pause 0 and a --length the pauses alone bring the take to keeps the silence before the first word and after the last, and adds none back at the end; a --length they cannot reach cuts that silence too (rule 13, the eighth fix round)", () => {
@@ -1070,4 +1081,21 @@ test("a double click of a mouse before the first word of a take over a drone, wh
   const cut = clean(inPauses.file, "clean-drone-clicked-pauses-sd", "--skip", "denoise");
   words(cut, inPauses, "clicked in the pauses, --skip denoise");
   assert.equal(cut.cuts.filter((x) => x.kind === "pause").length, unclicked.cuts.filter((x) => x.kind === "pause").length, `${JSON.stringify(cut.cuts)} against ${JSON.stringify(unclicked.cuts)}`);
+});
+
+test("over a pink room 23 dB under the voice, three sentences with a second and a half of it before and after each, as one take, have both pauses cut to a second and the room at either end by clean on any ffmpeg, whatever the noise's seed, and check of what clean made reads its longest pause where clean left it, at a second: where ffmpeg 4.4's runs leave that room in bursts, the take's pauses are read where it pauses as recorded, and clean.json says where it kept the words (rule 15, A44, A48, the ninth fix round)", () => {
+  for (const seed of [91, 561, 551]) {
+    const x = synth.voice(26.95, [[1.5, 8.22], [11.22, 18.52], [21.52, 25.45]], { seed: 1440 });
+    synth.addPink(x, { level: 0.006, seed });
+    const c = clean(write(`take3-p20-${seed}.wav`, x), `clean-take3-p20-${seed}`);
+    assert.equal(c.cuts.filter((k) => k.kind === "pause").length, 2, `${seed}: ${JSON.stringify(c.cuts)}`);
+    assert.ok(c.pauses.longestBefore >= 2.5 && c.pauses.longestAfter <= 1.02, `${seed}: ${JSON.stringify(c.pauses)}`);
+    assert.ok(c.length.after <= 21.6, `${seed}: ${JSON.stringify(c.length)}`);
+    // Check of what clean made reads its pauses where clean left them: on
+    // 4.4.2 where clean.json says it kept the words, as the bursts the runs
+    // left read as words chained into the pauses (0.79 to 0.88 s for a
+    // pause clean left at a second).
+    const k = check(c.voice, `check-clean-take3-p20-${seed}`);
+    assert.ok(Math.abs(k.audio.longestPause.seconds - c.pauses.longestAfter) <= 0.1, `${seed}: ${JSON.stringify(k.row("pause"))} against ${JSON.stringify(c.pauses)}`);
+  }
 });

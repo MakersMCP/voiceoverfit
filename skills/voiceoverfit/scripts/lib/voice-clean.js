@@ -37,26 +37,70 @@ function stepNames(st) {
 
 // Peaks (dBFS) and levels (dB) every 10 ms of a sound, read in chunks.
 // How far the cleaned reading of a take's first word or last can reach
-// past where the take reads them as recorded, seconds (see asRecordedEnds).
+// past where the take reads them as recorded, seconds (see asRecordedWords).
 const EDGE = 0.15;
 
-// A clean's reading of the cleaned take (`sp`, see speech), its frames
-// before the take's first word and after its last as it reads as recorded
-// (see voice-fit's heldAsRecorded) no words, beyond EDGE seconds, where
-// ffmpeg 4.4's runs over their own output leave the room swinging (see
-// voice-fit's swingsOf); as it is elsewhere.
-function asRecordedEnds(sp, a, levels, st) {
+// A clean's reading of the cleaned take (`sp`, see speech), where ffmpeg
+// 4.4's runs over their own output leave the room swinging (see voice-fit's
+// swingsOf): words where the take as recorded (`a.spoken`) reads them and the
+// cleaned reading does too, within EDGE seconds, the cleaned reading's own
+// within EDGE before the first of them, and after the last as far as it runs
+// on through the soft words the runs left standing (see voice-fit's
+// heldAsRecorded); the rest is pause, before the first word, between the
+// words and after the last, with `asRecorded` set. As it is elsewhere. Read
+// on the cleaned take alone, the bursts those runs leave of a pink room 23
+// dB under the voice, a third of a second apart, chained one to the next
+// from a word into the pause after it, so clean kept 1.75 to 2.7 s of a 3 s
+// pause where its report gave a second; read as recorded alone, a crest of
+// a room that swings in a long pause is a word, which the cleaned reading
+// sets apart.
+function asRecordedWords(sp, a, levels, st) {
   const { swingsOf, heldAsRecorded } = require("./voice-fit");
-  if (!sp.spans.length || !swingsOf(a, levels, st)) return sp;
+  const said = a.spoken && a.spoken.on;
+  if (!sp.spans.length || !said || !swingsOf(a, levels, st)) return sp;
   const ends = heldAsRecorded(null, a, 0, a.duration, levels);
   if (!ends || !Number.isFinite(ends.from)) return sp;
-  const on = Uint8Array.from(sp.on);
-  const from = Math.max(0, Math.round((ends.from - EDGE) / STEP));
-  const to = Math.min(on.length, Math.round((ends.to + EDGE) / STEP));
-  on.fill(0, 0, from);
-  on.fill(0, to);
+  const n = sp.on.length;
+  const reach = Math.round(EDGE / STEP);
+  // Frames within EDGE of one that a reading takes for a word.
+  const near = (word) => {
+    const out = new Uint8Array(n);
+    for (let i = 0, at = -Infinity; i < n; i++) {
+      if (word(i)) at = i;
+      if (i - at <= reach) out[i] = 1;
+    }
+    for (let i = n - 1, at = Infinity; i >= 0; i--) {
+      if (word(i)) at = i;
+      if (at - i <= reach) out[i] = 1;
+    }
+    return out;
+  };
+  const recorded = (i) => i < said.length && Boolean(said[i]);
+  const cleaned = (i) => Boolean(sp.on[i]);
+  const byHeard = near(cleaned);
+  let first = -1;
+  let last = -1;
+  for (let i = 0; i < n; i++) if (recorded(i)) last = first < 0 ? (first = i) : i;
+  if (last < 0) return sp;
+  // Before the first word as recorded the cleaned reading keeps what lies
+  // within EDGE of it, and after the last what it runs on through; between
+  // them a word is one both read.
+  const from = Math.max(0, first - reach);
+  const to = Math.min(n, Math.round((ends.to + EDGE) / STEP));
+  const on = new Uint8Array(n);
+  for (let i = 0; i < n; i++) on[i] = (recorded(i) && byHeard[i]) || (cleaned(i) && ((i >= from && i < first) || (i > last && i < to))) ? 1 : 0;
+  // A gap shorter than a pause is no pause, as the reading has it.
+  const gap = Math.round(0.15 / STEP);
+  for (let i = 0, start = -1; i <= n; i++) {
+    if (i < n && !on[i]) {
+      if (start < 0) start = i;
+    } else {
+      if (start > 0 && i < n && i - start < gap) on.fill(1, start, i);
+      start = -1;
+    }
+  }
   const out = spansOf(on);
-  return out.spans.length ? { ...sp, ...out } : sp;
+  return out.spans.length ? { ...sp, ...out, asRecorded: true } : sp;
 }
 
 async function measureRaw(raw) {
@@ -276,12 +320,13 @@ async function cleanVoice(input, options) {
     // Where those runs leave a room 20 to 30 dB under the voice in bursts a
     // third of a second apart (see voice-fit's swingsOf), one burst after
     // another reads as a word next to the next, from the first word back to
-    // the take's start and on from its last to its end, and the room there
-    // was never cut: the take starts and ends where it reads as recorded,
-    // its end run on through the soft words the runs left standing over
-    // what they took the room down to (see voice-fit's heldAsRecorded),
-    // within EDGE seconds of which the cleaned reading keeps its own.
-    const sp = a.bed || a.underWords || a.lines ? heard : asRecordedEnds(heard, a, cleaned.levels, st);
+    // the take's start, on from its last to its end and through the pauses
+    // between, and the room there was never cut: the take speaks and pauses
+    // where it reads as recorded, its end run on through the soft words the
+    // runs left standing over what they took the room down to (see
+    // voice-fit's heldAsRecorded), within EDGE seconds of which the cleaned
+    // reading keeps its own (see asRecordedWords).
+    const sp = a.bed || a.underWords || a.lines ? heard : asRecordedWords(heard, a, cleaned.levels, st);
     // A voice that rises under 12 dB over the sound under it once cleaned, as
     // over a loud steady sound the noise reduction left: its soft words
     // cannot be told from that sound, so no pause is cut.
@@ -289,6 +334,8 @@ async function cleanVoice(input, options) {
     // Where the voice speaks and pauses for the longest pause before and
     // after: as it was cleaned, or where no pause can be told in it, as
     // check reads the take (see analyse's `spoken`), whose pauses it keeps.
+    // Where it read the take's words as recorded, its pauses are where check
+    // reads them in the take (see asRecordedWords).
     const told = unclear ? a.spoken : sp;
     // A steady sound within NEAR_VOICE dB of the voice that stays under the
     // words once cleaned, as --skip denoise, a noise reduction left out (see
@@ -321,6 +368,9 @@ async function cleanVoice(input, options) {
     let tempoFactor = 1;
     // The pauses between the words that the cuts are made in, fillers out.
     let between = told.pauses;
+    // Where it speaks once fillers are out, for where clean read its words
+    // as recorded (see asRecordedWords).
+    let saying = sp.spans;
     // Whether the tempo stopped at --max-speed short of the length asked.
     let held = false;
     let padded = 0;
@@ -368,6 +418,7 @@ async function cleanVoice(input, options) {
         return { ...r, ...spansOf(on) };
       };
       const joined = out(sp);
+      saying = joined.spans;
       // Where no pause can be told, the pauses kept are those check reads.
       between = unclear ? out(told).pauses : joined.pauses;
       cuts = merge([...(cutPauses ? pauseCutsTo(joined, a.duration, { max: maxPause }) : []), ...fillers]);
@@ -518,6 +569,13 @@ async function cleanVoice(input, options) {
     const left = between.map((p) => ({ from: 0, to: (p.to - p.from - cuts.reduce((t, c) => t + Math.max(0, Math.min(c.to, p.to) - Math.max(c.from, p.from)), 0)) / tempoFactor }));
     const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null, silent: silentAfter }), raw.frames / RATE, { under: spAfter.spans }) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
+    // Where clean read the take's words as recorded (see asRecordedWords),
+    // where they are in voice.wav, after the cuts and at its tempo, so check
+    // of what clean made reads its speech and pauses there: on the cleaned
+    // take the bursts ffmpeg 4.4's runs leave of the room read as words.
+    const shifted = mapper(cuts);
+    const end = raw.frames / RATE;
+    const wordsKept = sp.asRecorded && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
     const result = {
       voiceoverfit: version,
       kind: "clean",
@@ -562,7 +620,7 @@ async function cleanVoice(input, options) {
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
-      speech: { share: Math.round(spAfter.share * 100) / 100 },
+      speech: { share: Math.round((wordsKept ? wordsKept.reduce((t, x) => t + x[1] - x[0], 0) / Math.max(end, 1e-9) : spAfter.share) * 100) / 100, ...(wordsKept ? { spans: wordsKept, asRecorded: true } : {}) },
       // The run's settings, as its flags give them, so CHECK.md can give the
       // same clean again with one step put back or one pause bound changed,
       // to be run where the take is: the words file and this folder as paths
