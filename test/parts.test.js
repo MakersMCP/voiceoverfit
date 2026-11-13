@@ -3101,6 +3101,140 @@ test("the near silence a recorder leaves at a file's ends is found against the q
   assert.ok(markedLoud >= 10, String(markedLoud));
 });
 
+test("a room that steps up or down, or comes on and goes off again, part way through a take is read from the take's own quiet, its louder part's room at its own level from the last stretch of the quieter to the first of the louder, where the room rises in a pause; a dense take's soft syllables, which hold a quarter of a second at a time, and a voice that fades out at the take's end are no such room (rule 15, the eleventh fix round)", () => {
+  const { roomSteps, STEP } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  const r = random(41);
+  // 10 ms levels of a take of 24.4 s: words at -18 dBFS from 1.6 to 7.6, 10.6
+  // to 15.6 and 18.6 to 22.8 s over a room at -47 that `louder` raises.
+  const take = (louder) => {
+    const v = new Float32Array(2440);
+    for (let i = 0; i < v.length; i++) v[i] = -47 + louder(i * STEP) + (r() - 0.5) * 3;
+    for (const [a, b] of [[160, 760], [1060, 1560], [1860, 2280]]) for (let i = a; i < b; i++) v[i] = -18 + (r() - 0.5) * 8;
+    return v;
+  };
+  const smooth = (v) => Float32Array.from(v, (_, i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(v.length - 1, i + 2); k++) {
+      p += 10 ** (v[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c);
+  });
+  const read = (v) => roomSteps(v, smooth(v), { room: -49, voice: -16 });
+  // 10 dB louder from 9 s on, in the first pause: the louder part's room from
+  // where it rises, the rest at the take's.
+  const up = read(take((t) => (t >= 9 ? 10 : 0)));
+  assert.ok(up, "found");
+  assert.ok(up[Math.round(8.5 / STEP)] < -47, String(up[Math.round(8.5 / STEP)]));
+  assert.ok(up[Math.round(9.3 / STEP)] > -42, String(up[Math.round(9.3 / STEP)]));
+  assert.ok(up[Math.round(20 / STEP)] > -42, String(up[Math.round(20 / STEP)]));
+  // Louder until 9 s, and louder from 9 to 17 s only.
+  const down = read(take((t) => (t < 9 ? 8 : 0)));
+  assert.ok(down && down[Math.round(0.5 / STEP)] > -44 && down[Math.round(20 / STEP)] < -47);
+  const cycle = read(take((t) => (t >= 9 && t < 17 ? 8 : 0)));
+  assert.ok(cycle && cycle[Math.round(2 / STEP)] < -47 && cycle[Math.round(16 / STEP)] > -44 && cycle[Math.round(18 / STEP)] < -47);
+  // A room that holds has none, nor one that comes on and goes off twice.
+  assert.equal(read(take(() => 0)), null);
+  assert.equal(read(take((t) => ((t >= 9 && t < 10.5) || (t >= 16 && t < 18) ? 8 : 0))), null);
+  // Soft syllables 12 dB over the room for a quarter of a second at a time,
+  // all after a second of it before the first word, as a dense take has them.
+  const dense = new Float32Array(2000);
+  for (let i = 0; i < dense.length; i++) dense[i] = i < 100 ? -47 + (r() - 0.5) * 3 : -18 + (r() - 0.5) * 8;
+  for (let k = 0; k < 6; k++) for (let i = 300 + k * 250; i < 325 + k * 250; i++) dense[i] = -35 + (r() - 0.5) * 2;
+  assert.equal(read(dense), null);
+  // The voice fading from -20 to -44 dBFS over the take's last 4 s.
+  const fade = take(() => 0);
+  for (let i = 2040; i < 2440; i++) fade[i] = Math.max(-47 + (r() - 0.5) * 3, -20 - ((i - 2040) / 400) * 30);
+  for (let i = 0; i < 2040; i++) if (fade[i] < -40) fade[i] = -18 + (r() - 0.5) * 8;
+  assert.equal(read(fade), null);
+  // A breath or a held syllable of 0.6 s 18 dB over the room in the first
+  // sentence, the room 10 dB louder from the middle of the second pause on:
+  // the louder part is found all the same, as it was not with that held
+  // breath counted as a louder part of its own (the eleventh fix round).
+  const held = take((t) => (t >= 17 ? 10 : 0));
+  for (let i = 400; i < 460; i++) held[i] = -29 + (r() - 0.5);
+  const late = read(held);
+  assert.ok(late, "found");
+  assert.ok(late[Math.round(5 / STEP)] < -47 && late[Math.round(20 / STEP)] > -42, `${late[Math.round(5 / STEP)]} ${late[Math.round(20 / STEP)]}`);
+  // Louder until 9 s, a soft last word of 0.6 s 6 dB over that louder room
+  // whose nearest louder stretch before it lies 5 s back: it is taken down
+  // to the louder room around it, where the room there rose 4 dB toward it
+  // and read the word as a pause (the eleventh fix round).
+  const soft = take((t) => (t < 9 ? 10 : 0));
+  for (let i = 680; i < 740; i++) soft[i] = -31 + (r() - 0.5);
+  const off = read(soft);
+  assert.ok(off, "found");
+  for (const t of [3, 5, 7]) assert.ok(off[Math.round(t / STEP)] < -38, `${t} s: ${off[Math.round(t / STEP)]}`);
+});
+
+test("over a room that steps up in a pause, the room a reading holds each frame to reaches the louder level 20 ms ahead of the step, so a step the noise reduction smeared over 40 ms reads as no word in that pause (rule 15, the eleventh fix round)", () => {
+  const { speech, STEP } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  // 10 ms levels of a cleaned take of 24.4 s: words at -24 dBFS from 1.6 to
+  // 6.6, 8.6 to 13 and 15 to 19.6 s, the room at -64 that steps to -36 at
+  // 7.57 s in the first pause over 60 ms, as ffmpeg 8 left a 10 dB step;
+  // a tick at 7.98 s parts the louder room's first stretch from the next.
+  for (const seed of [43, 44]) {
+    const r = random(seed);
+    const v = new Float32Array(2440);
+    for (let i = 0; i < v.length; i++) v[i] = (i < 757 ? -64 : -36) + (r() - 0.5) * 2;
+    [-64, -61, -54, -42, -39, -37.5, -37, -37].forEach((x, k) => (v[757 + k] = x));
+    v[798] = -28;
+    v[799] = -29;
+    for (const [a, b] of [[160, 660], [860, 1300], [1500, 1960]]) for (let i = a; i < b; i++) v[i] = -24 + (r() - 0.5) * 8;
+    const sp = speech(v, { most: 12, held: true, wasNear: true, cleaned: true, steps: true });
+    assert.ok(sp.rooms, "steps found");
+    // Before, the room rose in a straight line over the smear, 4 dB under
+    // its 50 ms levels, and 40 ms there read as a word that parted the 2 s
+    // pause in two pauses under a second, which a clean left whole.
+    assert.deepEqual(sp.spans.filter((x) => x.from > 6.7 && x.to < 8.5), [], `seed ${seed}`);
+    assert.equal(sp.spans.length, 3, sp.spans.map((x) => `${x.from}-${x.to}`).join(" "));
+    const at = (t) => sp.rooms[Math.round(t / STEP)];
+    assert.ok(at(7.5) < -60 && at(7.59) > -40, `${at(7.5)} ${at(7.59)}`);
+  }
+});
+
+test("a reading of a cleaned take misses a pause the take as recorded holds where the room the cleaning left there stands 10 dB or more over the rest for most of it, or, over a room that changes level part way, where a second of the louder part's room reads as speech once cleaned that reads as pause as recorded; a sound in a pause over a room that holds one level, which the cleaned reading takes for a word, is none such (rule 15, the tenth and eleventh fix rounds)", () => {
+  const { lostPause } = require(path.join(lib, "voice-fit"));
+  const { spansOf } = require(path.join(lib, "scan"));
+  // As recorded: words from 1 to 4 s and 7 to 10 s, a pause of 3 s between.
+  const n = 1100;
+  const said = new Uint8Array(n);
+  for (const [a, b] of [[100, 400], [700, 1000]]) said.fill(1, a, b);
+  const a = { spoken: { ...spansOf(said), room: -50, voice: -20 }, runs: [] };
+  // Cleaned: the room at -70, and in the pause a sound from 5.2 to 5.8 s that
+  // reads as a word, its longest stretch of pause under half of it.
+  const levels = new Float32Array(n).fill(-70);
+  for (const [x, y] of [[100, 400], [700, 1000]]) levels.fill(-22, x, y);
+  levels.fill(-50, 520, 580);
+  const cleaned = new Uint8Array(n);
+  for (const [x, y] of [[100, 400], [520, 580], [700, 1000]]) cleaned.fill(1, x, y);
+  const sp = { ...spansOf(cleaned), room: -70, voice: -22 };
+  assert.equal(lostPause(sp, a, levels), false);
+  // The same pause where the room left stands 12 dB over the rest, read as
+  // speech once cleaned: lost.
+  const louder = Float32Array.from(levels);
+  louder.fill(-58, 400, 700);
+  const run = Uint8Array.from(cleaned);
+  run.fill(1, 400, 700);
+  assert.equal(lostPause({ ...spansOf(run), room: -70, voice: -22 }, a, louder), true);
+  // Over a room that changes level as recorded, a second of its louder part
+  // read as speech once cleaned before the first word: lost, though no pause
+  // between the words is.
+  const rooms = new Float32Array(n).fill(-50);
+  rooms.fill(-42, 0, 120);
+  const before = Float32Array.from(levels);
+  before.fill(-55, 0, 100);
+  const head = Uint8Array.from(cleaned);
+  head.fill(0, 520, 580);
+  head.fill(1, 0, 400);
+  const b = { spoken: { ...spansOf(said), room: -50, voice: -20, rooms }, runs: [] };
+  assert.equal(lostPause({ ...spansOf(head), room: -70, voice: -22 }, b, before), true);
+  assert.equal(lostPause({ ...spansOf(head), room: -70, voice: -22 }, a, before), false);
+});
+
 test("a burst of typing that the take as recorded holds over the room for under 40 ms is masked frame by frame, however near the words, but for what lies within 0.15 s of a word (rule 15, the eleventh fix round)", () => {
   const { briefMask, spansOf, STEP } = require(path.join(lib, "scan"));
   // Words from 1 to 3 s and 5 to 7 s, and ten keystrokes 0.15 s apart from

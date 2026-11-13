@@ -32,9 +32,11 @@ function weight(text) {
 // pass for a pause between lines; with `wasNear`, also where the noise
 // reduction took such a sound down. A stretch of speech `drop` takes for no
 // word ({ from, to } in seconds) is pause too. `cleaned` says a noise
-// reduction ran on the take (see speech's SWING).
-function candidates(levels, absent = null, silent = null, held = false, wasNear = false, drop = null, rise = undefined, cleaned = true, brief = null) {
-  const sp = speech(levels, { minPause: 0.06, absent, silent, held, wasNear, rise, cleaned, brief });
+// reduction ran on the take (see speech's SWING). With `steps`, over a room
+// that changes level part way, a pause is read against the room there (see
+// scan's roomSteps).
+function candidates(levels, absent = null, silent = null, held = false, wasNear = false, drop = null, rise = undefined, cleaned = true, brief = null, steps = false) {
+  const sp = speech(levels, { minPause: 0.06, absent, silent, held, wasNear, rise, cleaned, brief, steps });
   const spans = drop ? sp.spans.filter((x) => !drop(x)) : sp.spans;
   if (spans.length === sp.spans.length || !spans.length) return { sp, pauses: sp.pauses };
   const pauses = spans.slice(1).map((x, i) => ({ from: spans[i].to, to: x.from }));
@@ -89,8 +91,8 @@ function choose(P, K, { first, between, last }) {
 
 // Picks count - 1 pauses. Returns { cuts: [pause], parts: [{ from, to }] }
 // where parts are the stretches of speech each line gets.
-function byPauses(levels, count, texts = null, { absent = null, silent = null, held = false, wasNear = false, drop = null, rise = undefined, cleaned = true, brief = null } = {}) {
-  const { sp, pauses } = candidates(levels, absent, silent, held, wasNear, drop, rise, cleaned, brief);
+function byPauses(levels, count, texts = null, { absent = null, silent = null, held = false, wasNear = false, drop = null, rise = undefined, cleaned = true, brief = null, steps = false } = {}) {
+  const { sp, pauses } = candidates(levels, absent, silent, held, wasNear, drop, rise, cleaned, brief, steps);
   if (!sp.spans.length) throw new Error("the take holds no speech");
   const start = sp.spans[0].from;
   const end = sp.spans[sp.spans.length - 1].to;

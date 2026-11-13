@@ -1586,7 +1586,7 @@ test("a take split right by its pauses with no script, a long sentence, an \"Oka
   assert.ok(!f.notes.some((n) => /may not be where the lines end/.test(n)), f.notes.join("\n"));
 });
 
-test("over a room that steps up 6 dB part way, as when an air conditioner comes on, which the noise reduction leaves in its louder part, a fit by the script splits by the pauses as recorded, and clean cuts the louder part's pause as the others and says where it kept the words; where even so the pauses are too few, the refusal says the room changes level (rule 15, the tenth fix round)", () => {
+test("over a room that steps up 6 dB part way, as when an air conditioner comes on, which the noise reduction leaves in its louder part, a fit by the script lays each line from its words, and clean cuts the louder part's pause as the others; where even so the pauses are too few, the refusal says the room changes level (rule 15, the tenth and eleventh fix rounds)", () => {
   // Three sentences 3 s apart over pink noise at -42 dBFS that rises 6 dB
   // from 12 s on, in the second sentence, or from 9 s on, in the first
   // pause.
@@ -1608,33 +1608,87 @@ test("over a room that steps up 6 dB part way, as when an air conditioner comes 
   });
   // Clean cuts the louder part's 3 s pause and the room after the last
   // word as it cuts the others, where it kept the louder part's pause
-  // whole while VOICE.md gave a second, and clean.json says where it kept
-  // the words, which check of what it made reads.
+  // whole while VOICE.md gave a second, and check of what it made reads it
+  // so.
   const c = clean(mid, "clean-stepped-mid");
   assert.ok(c.cuts.some((k) => k.kind === "pause" && k.from > 15.5 && k.to < 18.7 && k.to - k.from > 1.5), JSON.stringify(c.cuts));
   assert.ok(c.cuts.some((k) => k.kind === "tail"), JSON.stringify(c.cuts));
   assert.ok(c.length.after < 19, JSON.stringify(c.length));
-  assert.equal(c.speech.asRecorded, true, JSON.stringify(c.speech));
   const k = check(c.voice, "check-stepped-mid-clean");
   assert.ok(k.audio.longestPause.seconds <= 1.1, JSON.stringify(k.row("pause")));
-  // Where the room rises in a pause, the part of it after the rise reads
-  // as speech as recorded too, a limit README's Limits state: the lines
-  // still hold their sentences.
+  // Where the room rises in a pause, each line starts at its words, where
+  // read against the take's 5 % the part of that pause after the rise read
+  // as speech, and line 2 started 1.4 s before its words (the eleventh fix
+  // round).
   const early = stepped("stepped-early", 9);
   const g = fit([early], "fit-stepped-early", "--cues", "0,8,16", "--length", "24", "--script", script);
-  g.lines.forEach((l, i) => assert.ok(l.source.from <= sentences[i][0] + 0.05 && l.source.to >= sentences[i][1] - 0.05, `line ${l.n}: ${JSON.stringify(l.source)}`));
+  g.lines.forEach((l, i) => assert.ok(l.source.from >= sentences[i][0] - 0.3 && l.source.from <= sentences[i][0] + 0.05 && l.source.to >= sentences[i][1] - 0.05, `line ${l.n}: ${JSON.stringify(l.source)}`));
   // The room 12 dB louder from the first pause on, within 7 dB of the
-  // voice, which reads as speech as recorded too: too few pauses, said with
-  // the level change and the word times as the way out.
+  // voice, which reads as speech as recorded: the noise reduction takes it
+  // down, and the cleaned take's pauses are read against the room there,
+  // each line holding its sentence (the eleventh fix round: refused before).
   const loud = (() => {
     const x = synth.voice(24.4, sentences, { seed: 271 });
     const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 272 });
     for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 9 * 48000 ? 4 : 1);
     return write("stepped-loud.wav", x);
   })();
-  const r = run([loud, "--cues", "0,8,16", "--length", "24", "--script", script, "--out", path.join(dir, "fit-stepped-loud")]);
+  const h = fit([loud], "fit-stepped-loud-cleaned", "--cues", "0,8,16", "--length", "24", "--script", script);
+  h.lines.forEach((l, i) => assert.ok(l.source.from >= sentences[i][0] - 0.3 && l.source.from <= sentences[i][0] + 0.1 && l.source.to >= sentences[i][1] - 0.2 && l.source.to <= sentences[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l.source)}`));
+  // Clean keeps that part's pauses, which its reading, a pause 12 dB under
+  // the voice, cannot tell from the words there, and says so.
+  const kl = clean(loud, "clean-stepped-loud");
+  assert.ok(kl.notes.includes("The room changes level part way, as when an air conditioner comes on, and in its louder part it sits within about 12 dB of the voice, where a pause cannot be told from the words, so the pauses there were kept: the longest pause after is that of the rest of the take."), kl.notes.join("\n"));
+  assert.ok(!c.notes.some((n) => /^The room changes level part way/.test(n)), c.notes.join("\n"));
+  // Kept with --skip denoise, that room stays within 7 dB of the voice and
+  // its pauses read as speech: the split by pauses can go inside a sentence,
+  // and a note says the room changes level and gives the word times.
+  const kept = fit([loud], "fit-stepped-loud-kept", "--cues", "0,8,16", "--length", "24", "--script", script, "--skip", "denoise");
+  assert.ok(kept.notes.some((n) => /^The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split can go by the wrong ones: give word times with --words to split it by the words\.$/.test(n)), kept.notes.join("\n"));
+  // The room 12 dB louder from the middle of the second pause on, kept with
+  // --skip denoise: the split by the script looks right, line 3 running from
+  // the rise to the take's end, and the note says the room changes level all
+  // the same, where it said nothing (the eleventh fix round).
+  const late3 = (() => {
+    const x = synth.voice(24.4, sentences, { seed: 271 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 272 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 16.6 * 48000 ? 4 : 1);
+    return write("stepped-late3.wav", x);
+  })();
+  const k3 = fit([late3], "fit-stepped-late3-kept", "--cues", "0,8,16", "--length", "24", "--script", script, "--skip", "denoise");
+  assert.ok(k3.notes.some((n) => /^The take's room changes level part way/.test(n)), k3.notes.join("\n"));
+  // Words only after the room rises within 7 dB of the voice, kept with
+  // --skip denoise, where the louder room fills every gap between them: too
+  // few pauses, said with the level change and the word times as the way
+  // out.
+  const late = (() => {
+    const x = synth.voice(24.4, [[10.6, 22.8]], { seed: 273 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 274 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 9 * 48000 ? 4 : 1);
+    return write("stepped-late.wav", x);
+  })();
+  const r = run([late, "--cues", "0,8,16", "--length", "24", "--script", script, "--skip", "denoise", "--out", path.join(dir, "fit-stepped-late")]);
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stderr, /The take has 1 pause for 3 lines, too few to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech\. Give word times with --words, or one file per line/);
+  assert.match(r.stderr, /The take has 0 pauses for 3 lines, too few to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech\. Give word times with --words, or one file per line/);
+  // Over a room that changes level far under the voice, a take with too few
+  // pauses for its words is split or refused as any is: the room is not why.
+  // On ffmpeg 8 the script splits it at a pause inside its long sentence, and
+  // ffmpeg 4.4 refuses it for too few pauses.
+  const one = (() => {
+    const x = synth.voice(24.4, [[1.6, 7.6], [10.6, 22.8]], { seed: 273 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.0032, seed: 274 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 9 * 48000 ? 2.5 : 1);
+    return write("stepped-one-pause.wav", x);
+  })();
+  const o = run([one, "--cues", "0,8,16", "--length", "24", "--script", script, "--out", path.join(dir, "fit-stepped-one-pause")]);
+  if (o.status === 0) {
+    const made = read(path.join(dir, "fit-stepped-one-pause", "cues.json"));
+    assert.ok(!made.notes.some((n) => /changes level/.test(n)), made.notes.join("\n"));
+  } else {
+    assert.equal(o.status, 1, o.stderr);
+    assert.match(o.stderr, /too few to split it\. Give one file per line/);
+    assert.doesNotMatch(o.stderr, /changes level/);
+  }
   // A take with too few pauses over a room that holds is refused as before.
   const flat = (() => {
     const x = synth.voice(16, [[1.0, 15.0]], { seed: 275 });
@@ -1644,4 +1698,79 @@ test("over a room that steps up 6 dB part way, as when an air conditioner comes 
   const q = run([flat, "--cues", "0,5,10", "--length", "16", "--script", script, "--out", path.join(dir, "fit-flat-one")]);
   assert.equal(q.status, 1, q.stderr);
   assert.doesNotMatch(q.stderr, /changes level/);
+});
+
+test("clean of a take whose room steps up 10 dB in the first pause, near enough the voice once cleaned that its louder part could hold pauses it cannot tell, cuts each pause there to a second and says nothing of pauses kept (rule 13, the eleventh fix round)", () => {
+  // Six sentences 2 s apart over pink noise at -42 dBFS that rises 10 dB at
+  // 7.6 s, in the first pause: on ffmpeg 8 clean cut every pause to a
+  // second, yet a note said the louder part's pauses were kept.
+  const six = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [21.6, 26.0], [28.0, 32.6], [34.6, 38.8]];
+  const take = (name, db) => {
+    const x = synth.voice(40.4, six, { seed: 281 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 282 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 7.6 * 48000 ? 10 ** (db / 20) : 1);
+    return write(`${name}.wav`, x);
+  };
+  const c = clean(take("kept-up10", 10), "clean-kept-up10");
+  for (let k = 1; k < six.length; k++) assert.ok(c.cuts.some((x) => x.kind === "pause" && x.from >= six[k - 1][1] - 0.2 && x.to <= six[k][0] + 0.2 && x.to - x.from >= 0.5), `pause ${k}: ${JSON.stringify(c.cuts)}`);
+  assert.ok(c.length.after < 35, JSON.stringify(c.length));
+  assert.ok(!c.notes.some((n) => /^The room changes level part way/.test(n)), c.notes.join("\n"));
+});
+
+test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them and the louder room before the first word and after the last, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh fix round)", () => {
+  // Three sentences 3 s apart over pink noise some 30 dB under the voice,
+  // made louder from `from` to `to` seconds by `gain`.
+  const sentences = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]];
+  const changing = (name, gain, from, to = Infinity, ramp = 0) => {
+    const x = synth.voice(24.4, sentences, { seed: 281 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.0032, seed: 282 });
+    for (let i = 0; i < x.length; i++) {
+      const t = i / 48000;
+      x[i] += room[i] * (t >= from && t < to ? (ramp && t < from + ramp ? 1 + ((gain - 1) * (t - from)) / ramp : gain) : 1);
+    }
+    return write(`${name}.wav`, x);
+  };
+  const script = path.join(dir, "changing.md");
+  fs.writeFileSync(script, "The board shows every card in one place and how the work moves along.\nThis week each team tells how much was done.\nSo the chart can grow again next week.\n");
+  const shapes = {
+    // 10 dB louder from the first pause on: as recorded the louder part read
+    // as speech all through, and a clean cut none of its pauses.
+    up10: changing("changing-up10", 10 ** (10 / 20), 9),
+    // 8 dB louder until the first pause: the room before the first word and
+    // in the first pause read as speech once cleaned, and line 1 was laid
+    // from the take's start.
+    down8: changing("changing-down8", 10 ** (8 / 20), 0, 9),
+    // 8 dB louder from the first pause to the second.
+    cycle8: changing("changing-cycle8", 10 ** (8 / 20), 9, 17),
+    // 8 dB louder from the middle of the last pause on: line 3 ran from the
+    // rise to the end of the take, said to fit.
+    last8: changing("changing-last8", 10 ** (8 / 20), 17),
+    // Rising 8 dB from 8 to 12 s, over the first pause and the second
+    // sentence: on ffmpeg 4.4.2 line 2 was laid as 0.7 s of the room alone.
+    ramp8: changing("changing-ramp8", 10 ** (8 / 20), 8, Infinity, 4),
+    // 4 dB louder from the first pause on, which the noise reduction left
+    // standing 6 dB and more over the rest: clean kept 2.4 s of that pause.
+    up4: changing("changing-up4", 10 ** (4 / 20), 9),
+  };
+  for (const [name, file] of Object.entries(shapes)) {
+    const f = fit([file], `fit-changing-${name}`, "--cues", "0,8,16", "--length", "24", "--script", script);
+    f.lines.forEach((l, i) => {
+      assert.ok(l.source.from >= sentences[i][0] - 0.3 && l.source.from <= sentences[i][0] + 0.05, `${name} line ${l.n}: ${JSON.stringify(l.source)}`);
+      assert.ok(l.source.to >= sentences[i][1] - 0.1 && l.source.to <= sentences[i][1] + 0.5, `${name} line ${l.n}: ${JSON.stringify(l.source)}`);
+    });
+    assert.ok(!f.warnings.some((w) => /Shorten/.test(w)), `${name}: ${f.warnings.join("\n")}`);
+    const c = clean(file, `clean-changing-${name}`);
+    // The flat twin of this take comes to about 18.1 s.
+    assert.ok(c.length.after < 18.8, `${name}: ${JSON.stringify(c.length)} ${JSON.stringify(c.cuts)}`);
+    assert.ok(c.pauses.longestAfter <= 1.05, `${name}: ${JSON.stringify(c.pauses)}`);
+    // Check of what clean made reads the second clean left of each pause at
+    // the words clean.json gives, where it read the louder part's pauses as
+    // speech, the longest under half a second over a room that cycled.
+    const k = check(c.voice, `check-changing-${name}-clean`);
+    assert.ok(k.audio.longestPause.seconds >= 0.9 && k.audio.longestPause.seconds <= 1.1, `${name}: ${JSON.stringify(k.row("pause"))}`);
+    assert.ok(Array.isArray(c.speech.spans) && (c.speech.roomChanges === true || c.speech.asRecorded === true), `${name}: ${JSON.stringify(c.speech).slice(0, 200)}`);
+  }
+  // Check of the take as recorded reads the louder part's 3 s pauses.
+  const t = check(shapes.up10, "check-changing-up10");
+  assert.ok(t.audio.longestPause.seconds >= 2.5, JSON.stringify(t.row("pause")));
 });

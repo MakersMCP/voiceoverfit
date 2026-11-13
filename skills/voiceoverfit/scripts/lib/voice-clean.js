@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
 const { analyse, settings, cleanRun, denoised, stillSilent } = require("./clean");
-const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
+const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
@@ -455,7 +455,10 @@ async function cleanVoice(input, options) {
     // A click or a keystroke the take as recorded holds over the room for
     // under 40 ms, away from its words, is no word here either, however the
     // noise reduction spread it (see speech's `brief`).
-    const heard = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a), cleaned: Boolean(st.denoise), brief: a.brief });
+    // Over a room the take as recorded shows changing level part way, its
+    // pauses are read against the room there (see scan's roomSteps), where
+    // what the noise reduction left of it changes level too.
+    const heard = speech(cleaned.levels, { absent, silent: a.silence, room: inLines && inLines.known ? inLines.room : null, most: PAUSE_UNDER_VOICE, held: !a.bed && !a.underWords, wasNear: nearRoom(a), cleaned: Boolean(st.denoise), brief: a.brief, steps: !a.bed && !a.underWords && Boolean(a.spoken && a.spoken.changes) });
     // Where those runs leave a room 20 to 30 dB under the voice in bursts a
     // third of a second apart (see voice-fit's swingsOf), one burst after
     // another reads as a word next to the next, from the first word back to
@@ -522,6 +525,11 @@ async function cleanVoice(input, options) {
     // Said once --length has done what it does (see below).
     const unclearNote = unclear && asked ? `The voice rises ${sp.voice - sp.room >= 10 ? `only ${Math.round(sp.voice - sp.room)} dB` : "less than 10 dB"} over the steady sound under it once cleaned, too little to tell its soft words from that sound, so no pause was cut, nor what comes before the first word or after the last` : null;
     if (unclearNote) notes.push(unclearNote);
+    // Over a room that changes level part way whose louder part sits within
+    // about 12 dB of the voice once cleaned, or as recorded where the cleaned
+    // take shows no such change, a pause there cannot be told from the words
+    // (see scan's louderNear).
+    const loudRead = !cutPauses || a.bed || a.underWords || !(a.spoken && a.spoken.changes) ? null : heard.rooms ? (louderNear(heard) ? heard : null) : louderNear(a.spoken) ? a.spoken : null;
     if (isVideo) notes.push("The sound belongs to a video, so nothing was cut from it: its pauses and its length stay, in step with the picture.");
     const streams = streamsLine(name, info, info.video ? "clean.mp4" : null);
     if (streams) notes.push(streams);
@@ -594,6 +602,19 @@ async function cleanVoice(input, options) {
           }
         }
       }
+    }
+    // Where a pause there was kept whole, VOICE.md gives the longest pause
+    // after as a second all the same, and a note names it: one of the room's
+    // own quiet stretches in that part (see scan's ownQuiet), of that reading
+    // and away from the take's ends, over a second and a quarter, of which
+    // the cuts took under a quarter of a second (a note that said so where
+    // every pause of that part was cut misled).
+    if (loudRead && !isVideo) {
+      const lv = loudRead === heard ? cleaned.levels : a.map.levels;
+      const louder = (t) => loudRead.rooms[Math.max(0, Math.min(loudRead.rooms.length - 1, Math.round(t / STEP)))] >= loudRead.room + 3;
+      const taken = (p) => cuts.reduce((t, c) => t + Math.max(0, Math.min(c.to, p.to) - Math.max(c.from, p.from)), 0);
+      const kept = ownQuiet(lv, loudRead.voice - 6, { absent, silent: a.silence }).some((q) => q.from > 0.05 && q.to < a.duration - 0.05 && louder((q.from + q.to) / 2) && q.to - q.from > maxPause + 0.25 && taken(q) < 0.25);
+      if (kept) notes.push("The room changes level part way, as when an air conditioner comes on, and in its louder part it sits within about 12 dB of the voice, where a pause cannot be told from the words, so the pauses there were kept: the longest pause after is that of the rest of the take.");
     }
     let raw = cleaned.raw;
     if (cuts.length) {
@@ -718,10 +739,14 @@ async function cleanVoice(input, options) {
     // Where clean read the take's words as recorded (see asRecordedWords),
     // where they are in voice.wav, after the cuts and at its tempo, so check
     // of what clean made reads its speech and pauses there: on the cleaned
-    // take the bursts ffmpeg 4.4's runs leave of the room read as words.
+    // take the bursts ffmpeg 4.4's runs leave of the room read as words. So
+    // too over a room that changes level part way (`roomChanges`), whose
+    // shortened pauses no longer show what clean read the room's change by
+    // (see scan's roomSteps).
     const shifted = mapper(cuts);
     const end = raw.frames / RATE;
-    const wordsKept = sp.asRecorded && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
+    const changes = !sp.asRecorded && !a.bed && !a.underWords && !a.lines && Boolean(a.spoken && a.spoken.changes);
+    const wordsKept = (sp.asRecorded || changes) && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
     const result = {
       voiceoverfit: version,
       kind: "clean",
@@ -769,7 +794,7 @@ async function cleanVoice(input, options) {
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
-      speech: { share: Math.round((wordsKept ? wordsKept.reduce((t, x) => t + x[1] - x[0], 0) / Math.max(end, 1e-9) : spAfter.share) * 100) / 100, ...(wordsKept ? { spans: wordsKept, asRecorded: true } : {}) },
+      speech: { share: Math.round((wordsKept ? wordsKept.reduce((t, x) => t + x[1] - x[0], 0) / Math.max(end, 1e-9) : spAfter.share) * 100) / 100, ...(wordsKept ? { spans: wordsKept, ...(changes ? { roomChanges: true } : { asRecorded: true }) } : {}) },
       // The run's settings, as its flags give them, so CHECK.md can give the
       // same clean again with one step put back or one pause bound changed,
       // to be run where the take is: the words file and this folder as paths

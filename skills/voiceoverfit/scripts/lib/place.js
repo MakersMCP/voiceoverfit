@@ -58,9 +58,12 @@ function levelsOf(x) {
 // part of its sound, as the near silence a recorder leaves at a file's
 // ends: neither speech nor room (see speech). `cleaned` says a noise
 // reduction ran on it, which leaves the room's swings brief (see speech's
-// SWING): a line over a room --skip denoise kept is read as recorded.
-function measure(audio, { room = null, held = true, wasNear = false, absent = null, rise = undefined, cleaned = true, brief = null } = {}) {
-  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE, held, wasNear, absent, rise, cleaned, brief });
+// SWING): a line over a room --skip denoise kept is read as recorded. With
+// `steps`, over a room that changes level part way, a pause is read against
+// the room there (see scan's roomSteps), or with `rooms` against the room
+// a reading of all of the take found at each of the line's frames.
+function measure(audio, { room = null, held = true, wasNear = false, absent = null, rise = undefined, cleaned = true, brief = null, steps = false, rooms = null } = {}) {
+  const sp = speech(levelsOf(audio), { room, most: PAUSE_UNDER_VOICE, held, wasNear, absent, rise, cleaned, brief, steps, rooms });
   if (!sp.spans.length) return null;
   return { from: sp.spans[0].from, to: sp.spans[sp.spans.length - 1].to, pauses: sp.pauses, sp, ...(wasNear ? { wasNear } : {}) };
 }

@@ -459,7 +459,176 @@ function roomsAround(smooth, room, roomy) {
   }
   return (i) => marks[Math.min(marks.length - 1, Math.round(i / every))];
 }
-function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false, rise = RISE, cleaned = false, brief = null } = {}) {
+// A room that changes level part way, as an air conditioner coming on or
+// going off does: the take's own quiet (see ownQuiet), stretches of 0.25 s
+// or more held within 6 dB and more than 6 dB under the voice, sits at its
+// room (`room`, within 4 dB of it) and, a second or more of each, STEP_UP
+// dB or more over it, and those at each lie together in time: all of one
+// before all of the other, or one between two stretches of the other, as a
+// room that steps up or down, ramps, or comes on and goes off again leaves
+// them. A reader's soft phrases and held vowels lie among the pauses, at
+// the room, instead (take-p20, t-u12-s10, boy-drone-28, long 4min and the
+// swinging rooms of the table hold none so). Read with the plain threshold,
+// 8 dB over the take's quietest 5 %, the louder part's room reads as speech
+// from a step of about 8 dB, and held to the room around each frame from
+// one of 6 dB near the step, so its pauses are lost.
+//
+// Returns the room at each of the n frames, or null: the take's quietest
+// 5 % (`room`) where it sits at its room, and where it sits louder each
+// louder stretch's level as far under its middle as the room's stretches
+// sit over `room`, from the middle of one stretch to the next in a straight
+// line, so a room that ramps up is followed; a stretch that stands over those
+// within STEP_REACH seconds on both sides of it, or 3 dB or more over the
+// next one on a side that has none so near, is taken down to them, as a soft
+// phrase in the louder part would be (a soft last word of 0.6 s, the next
+// louder stretch 7 s before it, raised the room there 6 dB and read as a
+// pause). Between the last stretch at one
+// level and the first at the other, each level goes on, frame by frame, as
+// far as the room stays nearer it than the other, as where the room rises
+// in a pause, also into the stretches at the other level where it rose
+// slowly, and a straight line runs over the rest, as over a sentence the
+// room rose under. `smooth` is the 50 ms levels, `voice` the voice's level
+// (dB).
+const STEP_UP = 6;
+const CHANGE_UP = 4;
+const STEP_REACH = 3;
+const VOICE_BODY = 3;
+const UP_HOLD = 0.5;
+const UP_SLOPE = 2;
+function roomSteps(levels, smooth, { room, voice, absent = null, silent = null, up: stepUp = STEP_UP }) {
+  const n = levels.length;
+  if (!(voice > room + 10)) return null;
+  const quiet = ownQuiet(levels, voice - 6, { absent, silent });
+  const seconds = (xs) => xs.reduce((t, q) => t + q.to - q.from, 0);
+  const frame = (t) => Math.max(0, Math.min(n, Math.round(t / STEP)));
+  // A louder stretch is a pause of the louder room where it lasts UP_HOLD
+  // seconds and holds level, the middle of its first third within UP_SLOPE dB
+  // of its last third's: a dense take's soft syllables hold a quarter of a
+  // second at a time at scattered levels, and the voice or music fading
+  // out at a take's end falls through them.
+  const steady = (q) => {
+    const a = frame(q.from);
+    const z = frame(q.to);
+    const third = Math.max(1, Math.floor((z - a) / 3));
+    return Math.abs(percentile(Array.from(smooth.subarray(a, a + third)), 0.5) - percentile(Array.from(smooth.subarray(z - third, z)), 0.5)) <= UP_SLOPE;
+  };
+  const marks = quiet
+    .filter((q) => Math.abs(q.level - room) <= stepUp - 2 || (q.level >= room + stepUp && q.to - q.from >= UP_HOLD && steady(q)))
+    .map((q) => ({ ...q, up: q.level >= room + stepUp }))
+    .sort((x, y) => x.from - y.from);
+  // The runs of one level after the other, in time: two, or three.
+  const blocks = [];
+  for (const q of marks) {
+    const b = blocks[blocks.length - 1];
+    if (b && b.up === q.up) b.items.push(q);
+    else blocks.push({ up: q.up, items: [q] });
+  }
+  // A louder block of under a second between two at the room is a breath or
+  // a held syllable among the pauses, as a room that changes level leaves
+  // none, and the blocks on either side of it are one: on a real voice over
+  // an air conditioner that came on in the third pause, a held breath of
+  // 0.6 s at 18 dB over the room in the first sentence left the louder
+  // part's pauses read as speech. A short stretch at the room between two
+  // louder ones is the room going off for a while, and stays.
+  for (let k = 1; k + 1 < blocks.length; ) {
+    if (blocks[k].up && seconds(blocks[k].items) < 1) blocks.splice(k - 1, 3, { up: false, items: [...blocks[k - 1].items, ...blocks[k + 1].items] });
+    else k++;
+  }
+  if (blocks.length < 2 || blocks.length > 3 || blocks.some((b) => seconds(b.items) < 1)) return null;
+  // The louder part's quiet is the louder room's: half or more of the take's
+  // own quiet over the stretch of the take it spans, as a room's pauses
+  // fill it. A long take over a drone held some 5 dB more of its quiet over
+  // it in one part, short of the louder level for most of it.
+  for (const b of blocks.filter((x) => x.up)) {
+    const from = b.items[0].from;
+    const to = b.items[b.items.length - 1].to;
+    if (seconds(b.items) < 0.5 * seconds(quiet.filter((q) => q.to > from && q.from < to))) return null;
+  }
+  // How far the room's own stretches sit over its quietest 5 %, as their
+  // middle: each louder stretch stands for the room that far under its own.
+  const lows = blocks.filter((b) => !b.up).flatMap((b) => b.items.map((q) => q.level - room));
+  const over = Math.max(0, Math.min(3, percentile(lows, 0.5)));
+  for (const b of blocks.filter((x) => x.up)) {
+    b.items.forEach((q, k) => {
+      const near = (side) => {
+        const there = b.items.filter((x, j) => (side < 0 ? j < k : j > k));
+        const close = there.filter((x) => (side < 0 ? x.to >= q.from - STEP_REACH : x.from <= q.to + STEP_REACH));
+        if (close.length) return close.reduce((m, x) => Math.min(m, x.level), Infinity);
+        // The next one further off, where this one stands 3 dB or more over it.
+        const next = there[side < 0 ? there.length - 1 : 0];
+        return next && next.level + 3 <= q.level ? next.level : Infinity;
+      };
+      const both = Math.max(near(-1), near(1));
+      q.at = Math.max(room + stepUp - over, (Number.isFinite(both) ? Math.min(q.level, both) : q.level) - over);
+      q.mid = frame((q.from + q.to) / 2);
+    });
+  }
+  const out = new Float32Array(n).fill(room);
+  for (const b of blocks.filter((x) => x.up)) {
+    const first = b.items[0];
+    const last = b.items[b.items.length - 1];
+    for (let i = frame(first.from); i < Math.min(n, first.mid); i++) out[i] = first.at;
+    b.items.forEach((q, k) => {
+      const next = b.items[k + 1];
+      if (next) for (let i = q.mid, z = next.mid; i < z; i++) out[i] = q.at + ((next.at - q.at) * (i - q.mid)) / Math.max(1, z - q.mid);
+    });
+    for (let i = last.mid; i < frame(last.to); i++) out[i] = last.at;
+  }
+  // From one block to the next: each level goes on as far as the room
+  // holds nearer it than the other, three frames in a row out of it ending
+  // that, and short of a word; a straight line runs over what is left.
+  for (let k = 0; k + 1 < blocks.length; k++) {
+    const b = blocks[k];
+    const c = blocks[k + 1];
+    const last = b.items[b.items.length - 1];
+    const first = c.items[0];
+    const was = b.up ? last.at : room;
+    const will = c.up ? first.at : room;
+    const mid = (last.level + first.level) / 2;
+    const top = Math.max(last.level, first.level) + 6;
+    // Within 3 dB of a level, on its side of the other: a room that ramps
+    // from one to the other leaves it on the way.
+    const nearer = (i, level) => (level > mid ? smooth[i] > Math.max(mid, level - 3) : smooth[i] < Math.min(mid, level + 3)) && smooth[i] < top;
+    let z = frame(first.from);
+    for (let miss = 0, i = z - 1; i >= frame(last.from) + 1; i--) {
+      miss = nearer(i, first.level) ? 0 : miss + 1;
+      if (miss >= 3) break;
+      if (!miss) z = i;
+    }
+    let a = Math.min(frame(last.to), z);
+    for (let miss = 0, i = a; i < z; i++) {
+      miss = nearer(i, last.level) ? 0 : miss + 1;
+      if (miss >= 3) break;
+      if (!miss) a = i + 1;
+    }
+    for (let i = frame(last.to); i < a; i++) out[i] = was;
+    for (let i = z; i < frame(first.from); i++) out[i] = will;
+    // Through the room's own stretches between the two levels on the way,
+    // as a room that ramps up over a pause leaves them.
+    const lowLevel = Math.min(last.level, first.level);
+    const highLevel = Math.max(last.level, first.level);
+    const points = [{ i: a, v: was }, ...quiet.filter((q) => frame(q.from) >= a && frame(q.to) <= z && q.level > lowLevel + 1 && q.level < highLevel - 1).map((q) => ({ i: frame((q.from + q.to) / 2), v: Math.max(room, q.level - over) })), { i: z, v: will }];
+    for (let k = 0; k + 1 < points.length; k++) {
+      const p = points[k];
+      const q = points[k + 1];
+      for (let i = p.i; i < q.i; i++) out[i] = p.v + ((q.v - p.v) * (i - p.i + 0.5)) / Math.max(1, q.i - p.i);
+    }
+  }
+  // A louder block at either end of the take goes on to that end.
+  if (blocks[0].up) for (let i = 0; i < frame(blocks[0].items[0].from); i++) out[i] = blocks[0].items[0].at;
+  const end = blocks[blocks.length - 1];
+  if (end.up) for (let i = frame(end.items[end.items.length - 1].to); i < n; i++) out[i] = end.items[end.items.length - 1].at;
+  for (let i = 0; i < n; i++) out[i] = Math.max(room, out[i]);
+  // Each frame's room is the highest within 20 ms of it: the 50 ms levels a
+  // held reading compares with it rise 20 ms ahead of a step, and at a step
+  // in a pause that the noise reduction smeared over 40 ms, a straight line
+  // through the smear read as a word of 40 ms parting that pause in two.
+  const wide = Float32Array.from(out);
+  for (let i = 0; i < n; i++) for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) wide[i] = Math.max(wide[i], out[k]);
+  return wide;
+}
+
+function speech(levels, { minPause = 0.15, absent = null, silent = null, room: given = null, most = null, held = false, wasNear = false, rise = RISE, cleaned = false, brief = null, steps = false, rooms: map = null } = {}) {
   const n = levels.length;
   const present = (i) => !absent || !absent[i];
   const roomy = (i) => present(i) && !(silent && silent[i]);
@@ -486,14 +655,35 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   const voice = active.length >= 5 ? percentile(active, 0.9) : room;
   // `most` holds only where a voice stands out: a sound with none, all of
   // it near its own room, shows no speech.
-  const threshold = Math.min(Math.max(room + 8, voice - 30, -90), Number.isFinite(most) && voice > room + 10 ? voice - most : Infinity);
+  const cap = Number.isFinite(most) && voice > room + 10 ? voice - most : Infinity;
+  const threshold = Math.min(Math.max(room + 8, voice - 30, -90), cap);
+  // Over a room that changes level part way (see roomSteps), with `steps`,
+  // the room at each frame stands for the take's quietest 5 % there: its
+  // threshold and the room a held reading rises over, so the louder part's
+  // pauses read as pauses. A stretch of a take is read by the take's own
+  // (`rooms`, at each of its frames), which more of the take tells.
+  const rooms = map && map.length ? Float32Array.from({ length: n }, (_, i) => Math.max(room, map[Math.min(map.length - 1, i)])) : steps && !Number.isFinite(given) ? roomSteps(levels, smooth, { room, voice, absent, silent }) : null;
+  // Whether the room changes level by CHANGE_UP dB or more as this reading
+  // has it, short of the step it reads by: what a noise reduction learned in
+  // one part leaves of the other can stand further over the rest once
+  // cleaned (a room that rose 4 dB as recorded stood 6 dB and more over the
+  // rest once ffmpeg 8 cleaned it), so a reading of the cleaned take reads
+  // it against the room there too (see voice-clean and voice-fit).
+  const changes = Boolean(rooms) || (steps && !Number.isFinite(given) && Boolean(roomSteps(levels, smooth, { room, voice, absent, silent, up: CHANGE_UP })));
+  // The room there raises the threshold no further than VOICE_BODY dB under
+  // the voice: a louder room nearer it reads as speech, where a threshold
+  // over the voice read the words there as pauses and a split went by them.
+  const ceiling = Math.max(threshold, voice - VOICE_BODY);
+  const above = rooms ? (i) => Math.min(Math.max(rooms[i] + 8, voice - 30, -90), cap, ceiling) : () => threshold;
   // Held where the room around a frame sits within NEAR_VOICE dB of the
   // voice and 10 dB or more under it, or anywhere 10 dB or more under it
   // where the room sat that near as the take was read (`wasNear`): a noise
   // reduction that took that room down took soft words a few dB over it
   // down with it, and they stand over what it left about as they stood
   // over the room.
-  const around = held && voice > room + 10 ? roomsAround(smooth, room, roomy) : null;
+  const nearby = held && voice > room + 10 ? roomsAround(smooth, room, roomy) : null;
+  const around = nearby && rooms ? (i) => Math.max(nearby(i), rooms[i]) : nearby;
+  const roomAt = around || (rooms ? (i) => rooms[i] : () => room);
   const close = (r) => voice > r + 10 && (wasNear || voice - r < NEAR_VOICE);
   let near = false;
   const on = new Uint8Array(n);
@@ -513,7 +703,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
   };
   const gap = Math.round(minPause / STEP);
   const loud = (a, b) => {
-    for (let i = a, run = 0; i < b; i++) if ((run = present(i) && levels[i] > threshold ? run + 1 : 0) >= 4) return true;
+    for (let i = a, run = 0; i < b; i++) if ((run = present(i) && levels[i] > above(i) ? run + 1 : 0) >= 4) return true;
     return false;
   };
   const reach = Math.round(ATTACH / STEP);
@@ -539,10 +729,10 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     const clicks = [];
     let sway = null;
     for (let i = 0; i < n; i++) {
-      const r = around ? around(i) : room;
+      const r = roomAt(i);
       const by = Boolean(around) && roomy(i) && close(r);
       near = near || by;
-      on[i] = present(i) && (levels[i] > threshold || (by && smooth[i] > r + over)) ? 1 : 0;
+      on[i] = present(i) && (levels[i] > above(i) || (by && smooth[i] > r + over)) ? 1 : 0;
     }
     for (const [a, b] of runsOf(1)) if ((b - a) * STEP < 0.04) for (let i = a; i < b; i++) on[i] = 0;
     for (const [a, b] of runsOf(0)) if (a > 0 && b < n && b - a < gap) for (let i = a; i < b; i++) on[i] = 1;
@@ -554,7 +744,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     // first word, the room's swing.
     if (near) {
       const heldOver = (a, b) => {
-        for (let i = a; i < b; i++) if (present(i) && holds(i) >= (around ? around(i) : room) + over - HOLD_SLACK) return true;
+        for (let i = a; i < b; i++) if (present(i) && holds(i) >= roomAt(i) + over - HOLD_SLACK) return true;
         return false;
       };
       for (const [a, b] of runsOf(1)) {
@@ -639,7 +829,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
         if (brief) for (let i = a; i < b && !click; i++) click = Boolean(brief[i]);
         if ((b - a) * STEP >= LONE && !click) {
           let top = -Infinity;
-          for (let i = a; i < b; i++) top = Math.max(top, smooth[i] - (around ? around(i) : room));
+          for (let i = a; i < b; i++) top = Math.max(top, smooth[i] - roomAt(i));
           swings.push(top);
         }
       });
@@ -655,7 +845,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
       // A click's or a keystroke's frames are none of it (see `brief`): on
       // ffmpeg 4.4 a double click a second before a line file's first word
       // read as the room swinging 10 dB.
-      for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && !(brief && brief[i]) && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - (around ? around(i) : room));
+      for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && !(brief && brief[i]) && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - roomAt(i));
       if (apart.length >= SWAY_FRAMES) sway = percentile(apart, 0.5);
     }
     return { swings, sway, clicks };
@@ -688,7 +878,7 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
     for (let i = 0; i < n; i++) spoken += on[i];
     sp.share = there ? spoken / there : 0;
   }
-  return { room, voice, threshold, ...sp, ...(near ? { held: true, rise: used, clicks } : {}) };
+  return { room, voice, threshold, ...sp, ...(near ? { held: true, rise: used, clicks } : {}), ...(rooms ? { rooms } : {}), ...(changes ? { changes } : {}) };
 }
 
 // The frames, of `n`, around each click or keystroke the take's reading as
@@ -729,6 +919,17 @@ function briefMask(sp, n) {
     }
   }
   return any ? mask : null;
+}
+
+// Whether a reading over a room that changes level part way (`sp.rooms`,
+// see roomSteps) has its louder part within PAUSE_UNDER_VOICE dB of the
+// voice, its quietest moments within two more: its pauses read as speech
+// there, as over any room that near.
+function louderNear(sp) {
+  if (!sp || !sp.rooms) return false;
+  let top = -Infinity;
+  for (const v of sp.rooms) top = Math.max(top, v);
+  return top >= sp.voice - PAUSE_UNDER_VOICE - 2;
 }
 
 // Whether a take's room, as clean's analyse read it in the take's pauses
@@ -2015,4 +2216,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, UNDER_ROOM, briefMask, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };

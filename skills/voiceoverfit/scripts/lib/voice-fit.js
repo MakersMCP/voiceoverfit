@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, spansOf, ownQuiet, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, louderNear, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
@@ -339,6 +339,17 @@ const swingsOf = (a, levels, st) => Boolean(st && st.denoise && st.denoise.passe
 // the take as recorded can read as part of the pause after it, leave the
 // rest of that pause at the room's level. Such pauses are read as recorded
 // (see voice-clean's asRecordedWords, and the split).
+//
+// So too, over a room the take as recorded shows changing level part way
+// (see scan's roomSteps, `a.spoken.rooms`), where the cleaned reading takes
+// a second or more of the louder part's room for speech that the take as
+// recorded reads as pause, standing LEFT_OVER dB or more over the cleaned
+// room: before the first word, after the last, or any part of a pause.
+// Where the room steps down part way, the noise learned after the step
+// leaves the room before it standing; where it rises in the last pause, the
+// room after the last word; and where it rises late in a pause, under half
+// of it. Each was kept by clean, a line laid over it from the take's start
+// or to its end, while VOICE.md gave the longest pause as a second.
 const LEFT_OVER = 10;
 function lostPause(sp, a, levels) {
   const said = a.spoken;
@@ -353,6 +364,12 @@ function lostPause(sp, a, levels) {
     }
     return 10 * Math.log10(p / c + 1e-30);
   };
+  if (said.rooms && said.on) {
+    const louder = said.room + STEP_UP - 2;
+    let lost = 0;
+    for (let i = 0; i < n; i++) if (said.rooms[i] >= louder && !said.on[i] && sp.on[i] && !(a.absent && a.absent[i]) && smooth(i) >= sp.room + LEFT_OVER) lost++;
+    if (lost * STEP >= 1) return true;
+  }
   for (const p of said.pauses) {
     if (p.to - p.from < 1) continue;
     const a0 = Math.max(0, Math.round(p.from / STEP));
@@ -370,26 +387,43 @@ function lostPause(sp, a, levels) {
   return false;
 }
 
+// Whether a take or a line file over a room that changes level part way
+// (see roomChanges) was cleaned so that its louder part's room reads as
+// speech (see lostPause), as a reading of the cleaned sound (`levels`, its
+// 10 ms levels, cleaned with `st`) held to the room around each frame and
+// to the room there has it.
+function steppedOf(a, levels, st) {
+  if (!levels || !roomMayChange(a)) return false;
+  const sp = speech(levels, { absent: a.absent, silent: a.silence, most: PAUSE_UNDER_VOICE, held: true, wasNear: nearRoom(a), cleaned: Boolean(st && st.denoise), brief: a.brief, steps: true });
+  return lostPause(sp, a, levels);
+}
+
 // Whether a take's room changes level part way, as its own quiet as
-// recorded shows it (see scan's ownQuiet): a second or more of stretches
-// held near one level 6 dB or more over the room (`a.noise`) and more than
-// 6 dB under the voice, and a second or more within 4 dB of the room, those
-// over it all after those at it or all before them, as a room that steps up
-// or down leaves them, where a reader's held vowels lie anywhere (take-p20,
-// t-u12-s10, boy-drone-28, long 4min and the swinging rooms of the table
-// have none so). Over such a room the pauses of the louder part can read as
-// speech, as recorded too where it rises past the threshold, so a split by
-// pauses has too few.
+// recorded shows it (see scan's roomSteps): a room that steps up or down,
+// or comes on and goes off again. The take as recorded reads the louder
+// part's pauses against the room there, but where that room sits within
+// 12 dB of the voice they read as speech all the same, so a split by pauses
+// has too few.
 function roomChanges(a) {
-  if (!a.map || a.bed || a.underWords || a.lines || !a.roomKnown || !(a.noise > -100) || !a.speech) return false;
-  const quiet = ownQuiet(a.map.levels, a.speech.voice - 6, { absent: a.absent, silent: a.silence });
-  const low = quiet.filter((q) => Math.abs(q.level - a.noise) <= 4);
-  const high = quiet.filter((q) => q.level >= a.noise + 6);
-  const held = (xs) => xs.reduce((t, q) => t + q.to - q.from, 0);
-  if (held(low) < 1 || held(high) < 1) return false;
-  const lowFrom = Math.min(...low.map((q) => q.from));
-  const lowTo = Math.max(...low.map((q) => q.to));
-  return Math.min(...high.map((q) => q.from)) >= lowTo - 0.05 || Math.max(...high.map((q) => q.to)) <= lowFrom + 0.05;
+  return !a.bed && !a.underWords && !a.lines && a.roomKnown && a.noise > -100 && Boolean(a.spoken && a.spoken.rooms);
+}
+
+// Whether the take's room changes level part way by a few dB or more, short
+// of what its reading as recorded is held to (see scan's CHANGE_UP): what a
+// noise reduction learned in one part leaves of the other can stand further
+// over the rest once cleaned, so the cleaned take's pauses are read against
+// the room there (see scan's roomSteps).
+function roomMayChange(a) {
+  return !a.bed && !a.underWords && !a.lines && a.roomKnown && a.noise > -100 && Boolean(a.spoken && a.spoken.changes);
+}
+
+// Whether that room's louder part sits within PAUSE_UNDER_VOICE dB of the
+// voice as recorded, its quietest moments within two more, where its pauses
+// read as speech as over any room that near (see scan's roomSteps). A take
+// over a louder room far under the voice that holds too few pauses holds too
+// few for its words, not for the room.
+function roomNearVoice(a) {
+  return roomChanges(a) && louderNear(a.spoken);
 }
 
 // The take's own reading as recorded (`a.spoken`, held to the room around
@@ -508,6 +542,11 @@ function heldAsRecorded(m, a, from = 0, to = a.duration, levels = null) {
 // room down to sit.
 function asRecorded(m, a, levels, st) {
   if (!m || m.whole) return m;
+  // Over a room that changes level part way, where what the cleaning left
+  // of its louder part still reads as speech (see steppedOf), the line's
+  // words are where the file reads them as recorded, with no run on after
+  // the last: that part's room stands over what was left of the rest.
+  if (steppedOf(a, levels, st)) return heldAsRecorded(m, a, 0, a.duration);
   const lone = leadSwing(a);
   if (!lone) return m;
   if (swingsOf(a, levels, st)) return heldAsRecorded(m, a, 0, a.duration, levels);
@@ -902,6 +941,17 @@ async function fitVoice(inputs, options) {
   // whether its pauses leave room for doubt (see doubtful).
   let splitShown = false;
   let doubt = true;
+  // Whether a split went by the pauses as recorded, the cleaned take
+  // reading the louder part of a room that changes level as speech (see
+  // lostPause).
+  let stepped = false;
+  // The room at each frame of the cleaned take, where it changes level part
+  // way (see scan's roomSteps).
+  let cleanedRooms = null;
+  // Whether the split goes by a reading that leaves the louder part of a
+  // room that changes level as the take has it: as recorded, or cleaned with
+  // no noise reduction to take it down.
+  let splitNear = false;
   if (files.length === 1) {
     take = await cleanTake(files[0], { clean, skip, log, info: infos[0], whole: lines.length === 1 });
     // The room after cleaning, measured before the lines are cut from the
@@ -964,6 +1014,10 @@ async function fitVoice(inputs, options) {
     // Music or another sound under the voice is no steady sound: a reading
     // of it is taken as it comes (see the lines below).
     const music = Boolean(take.a.bed || take.a.underWords);
+    // A room that changes level part way, as the take as recorded shows it
+    // (see roomMayChange): the cleaned take's pauses are read against the
+    // room there too (see scan's roomSteps).
+    const steps = !music && roomMayChange(take.a);
     // Such a sound that stays under the words once cleaned, within
     // NEAR_VOICE dB of the voice, as --skip denoise or --no-clean keep it,
     // or a noise reduction left out (see cleanRun). Words within about 4 dB
@@ -993,7 +1047,7 @@ async function fitVoice(inputs, options) {
       // Held to how the take reads as recorded, where the room the noise
       // reduction left does not hold (see asRecorded).
       const edges = outsideSound(take.a, Math.ceil(take.audio.length / 480));
-      const m = take.a.faint ? null : [measure(take.audio, { held: !music, wasNear, absent: edges, cleaned: reduced, brief: take.a.brief }), measure(take.audio, { room: speech(take.levels, { absent: edges, silent: take.a.silence }).room, held: !music, wasNear, absent: edges, cleaned: reduced, brief: take.a.brief })].map((x) => (music ? x : asRecorded(x, take.a, take.levels, take.st))).find((x) => (music ? fair(x, said.to - said.from) : usable(x, said.to - said.from)));
+      const m = take.a.faint ? null : [measure(take.audio, { held: !music, wasNear, absent: edges, cleaned: reduced, brief: take.a.brief, steps }), measure(take.audio, { room: speech(take.levels, { absent: edges, silent: take.a.silence }).room, held: !music, wasNear, absent: edges, cleaned: reduced, brief: take.a.brief })].map((x) => (music ? x : asRecorded(x, take.a, take.levels, take.st))).find((x) => (music ? fair(x, said.to - said.from) : usable(x, said.to - said.from)));
       // Over a steady sound that stays, its first word as the take reads as
       // recorded too (see the line files below).
       const first = near && m && take.a.spoken && take.a.spoken.spans.length ? take.a.spoken.spans[0].from : null;
@@ -1034,18 +1088,20 @@ async function fitVoice(inputs, options) {
       // Where the cleaned take misses a pause the take as recorded holds, as
       // over a room that steps up part way, the split goes by the pauses as
       // recorded (see lostPause).
-      const heldRead = music ? null : speech(take.levels, { absent: take.a.absent, silent: take.a.silence, most: PAUSE_UNDER_VOICE, held: true, wasNear, cleaned: reduced, brief: take.a.brief });
-      const stepped = !music && lostPause(heldRead, take.a, take.levels);
+      const heldRead = music ? null : speech(take.levels, { absent: take.a.absent, silent: take.a.silence, most: PAUSE_UNDER_VOICE, held: true, wasNear, cleaned: reduced, brief: take.a.brief, steps });
+      cleanedRooms = heldRead && heldRead.rooms ? heldRead.rooms : null;
+      stepped = !music && lostPause(heldRead, take.a, take.levels);
+      splitNear = !music && (stepped || !reduced);
       const by = stepped ? { levels: take.a.map.levels, wasNear: false, drop: null, cleaned: false, brief: null } : { levels: take.levels, wasNear, drop, cleaned: reduced, brief: take.a.brief };
-      const s = byPauses(by.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief });
+      const s = byPauses(by.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief, steps });
       if (!s) {
-        const found = byPauses(by.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief });
+        const found = byPauses(by.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief, steps });
         const heard = found ? found.pauses.length : 0;
         // A room that changes level part way (see roomChanges): --skip
         // denoise reads the pauses as recorded, as the split already does
         // where the noise reduction lost one (see lostPause), and as
         // recorded a room 9 dB or more louder still reads as speech.
-        if (!music && roomChanges(take.a)) throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech. Give ${byTheWords(hasText)}, or one file per line`);
+        if (!music && roomNearVoice(take.a)) throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech. Give ${byTheWords(hasText)}, or one file per line`);
         throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
       parts = s.parts;
@@ -1098,10 +1154,21 @@ async function fitVoice(inputs, options) {
       const spoken = p.to - p.from;
       const ok = (x) => (music ? fair(x, spoken) : usable(x, spoken));
       const brief = take.a.brief ? take.a.brief.subarray(Math.min(take.a.brief.length, Math.round(from / STEP))) : null;
-      const own = measure(audio, { held: !music, wasNear, cleaned: reduced, brief });
+      // Over a room that changes level part way, against the room the
+      // reading of all of the cleaned take found there (see roomSteps): a
+      // line's own stretch tells too little of a room that ramps up.
+      const rooms = steps && cleanedRooms ? cleanedRooms.subarray(Math.min(cleanedRooms.length, Math.round(from / STEP))) : null;
+      const own = measure(audio, { held: !music, wasNear, cleaned: reduced, brief, rooms });
       const against = ok(own) ? null : measure(audio, { room: takeRoom(), held: !music, wasNear, cleaned: reduced, brief });
       const cleanRead = take.a.faint ? null : ok(own) ? own : ok(against) ? against : null;
-      const read = swings ? pausesAsRecorded(cleanRead, take.a, from, to) : cleanRead;
+      // Where the split went by the pauses as recorded, the cleaned take
+      // reading the louder part of a room that changes level as speech, the
+      // line's edges and pauses are where the take reads them as recorded
+      // too (see heldAsRecorded): read on the cleaned take, a line over a
+      // room that rose in the pause before it started where the room rose,
+      // 1.4 s before its words, and was played faster and told to be
+      // shortened for it.
+      const read = stepped ? heldAsRecorded(cleanRead, take.a, from, to) : swings ? pausesAsRecorded(cleanRead, take.a, from, to) : cleanRead;
       // Its pauses as recorded, which a tightening cuts (see below).
       if (swings && read && read !== cleanRead) lines[i].recordedPauses = true;
       const timed = Boolean(options.words) && (splitBy === "words" || splitBy === "one line");
@@ -1137,11 +1204,25 @@ async function fitVoice(inputs, options) {
       // under half of one says so too (see splitShort).
       const shortNote = !offNote && splitBy === "pauses" ? splitShort(lines.map((l) => l.laid), take.a.duration, { near: nearRoom(take.a), bed: Boolean(take.a.bed), doubt }) : null;
       if (offNote || shortNote) splitNotes.push(offNote || shortNote);
+      // Over a room that changes level part way, where a note says the split
+      // may be off, that may be why: within 12 dB of the voice its louder
+      // part's pauses read as speech, and the words are the way out, as a
+      // split refused for it says (see roomChanges). With no script, such a
+      // take was split at a gap of 0.08 s between two words, its notes
+      // naming the script alone, and with the script refused for the room.
+      const odd = offNote || shortNote || splitNotes.some((n) => /^(A line starts at a gap of only|One line ends at a pause of)/.test(n));
+      // So too where the reading it went by leaves that louder part near the
+      // voice, as with --skip denoise, however the lines came out: by the
+      // script, a line over a room 12 dB louder from the second pause on ran
+      // from the rise to the take's end, 2 s before its words, with no word
+      // of it.
+      const changed = (Boolean(odd) || splitNear) && !take.a.bed && roomNearVoice(take.a);
+      if (changed) splitNotes.push(`The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split can go by the wrong ones: give ${byTheWords(hasText)} to split it by the words.`);
       // The note on words near a steady sound that stays says the split can
       // go by the wrong pauses too: on ffmpeg 4.4, which leaves long 4min's
       // drone as it was, its split by the script was up to 15 s off its
       // words, every line within its share of the letters.
-      splitShown = Boolean(offNote || shortNote || edgesNear);
+      splitShown = Boolean(offNote || shortNote || edgesNear || changed);
     }
   } else {
     // One file per line, each cleaned and brought to the same loudness, so
@@ -1187,7 +1268,7 @@ async function fitVoice(inputs, options) {
       const music = Boolean(reads[i].bed || reads[i].underWords);
       const wasNear = nearRoom(t.a);
       const edges = outsideSound(t.a, Math.ceil(t.audio.length / 480));
-      const cleaned = measure(t.audio, { held: !music, wasNear, absent: edges, cleaned: Boolean(t.st.denoise), brief: t.a.brief });
+      const cleaned = measure(t.audio, { held: !music, wasNear, absent: edges, cleaned: Boolean(t.st.denoise), brief: t.a.brief, steps: !music && roomMayChange(t.a) });
       // A file the take as read finds words in, whose cleaned reading finds
       // none past the near silence at its ends, its voice under 10 dB over
       // the sound under it, is laid whole (see below): with that near
@@ -1862,4 +1943,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

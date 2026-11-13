@@ -180,7 +180,9 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // Its rise, where the clean that made the track says it read its pauses
   // over a room that swung that far (`madeRise`, from the clean.json next
   // to it), at that, so a pause it names is one clean would have read so.
-  const spoken = silent ? sp : speech(map.levels, { absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear, ...(Number.isFinite(madeRise) ? { rise: madeRise } : {}) });
+  // Over a room that changes level part way, the louder part's pauses are
+  // read against the room there (see scan's roomSteps).
+  const spoken = silent ? sp : speech(map.levels, { absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear, ...(Number.isFinite(madeRise) ? { rise: madeRise } : {}), steps: !lines && !bed && !underWords });
   // The clicks and keystrokes that reading took for no word, for a reading
   // of the cleaned take to take for none either, however the noise
   // reduction spread them (see briefMask).
