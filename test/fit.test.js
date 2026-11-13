@@ -598,6 +598,20 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   // Its voice.wav is cleaned as before.
   const v = run(["clean", path.join(out, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "clean-fit-music-voice")]);
   assert.equal(v.status, 0, v.stderr);
+  // The mix of a fit given --no-clean is refused all the same, and the
+  // refusal says its voice.wav is the voice as it was recorded, where it
+  // said the fit cleaned it (the twelfth fix round); so is a copy of it,
+  // by the mark, which says "not cleaned".
+  const raw = path.join(dir, "fit-music-no-clean");
+  assert.equal(run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--no-clean", "--out", raw]).status, 0);
+  const copy = path.join(dir, "copied-mix", "mix.wav");
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(path.join(raw, "mix.wav"), copy);
+  for (const mix of [path.join(raw, "mix.wav"), copy]) {
+    const n = run(["clean", mix, "--dry-run"]);
+    assert.equal(n.status, 2, n.stdout + n.stderr);
+    assert.match(n.stderr, /mix\.wav is a fit's mix, the voice over the music, which a clean would take down wherever it is soft, as it takes down a room\. Its voice is that fit's voice\.wav, the voice alone as it was recorded, since the fit cleaned nothing \(--no-clean\): clean voice\.wav\./);
+  }
   const failed = path.join(dir, "fit-music-failed");
   const f = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", failed], { env: { ...process.env, FAKE_MUSICFIT_FAIL: "1" } });
   assert.equal(f.status, 1);
@@ -1956,6 +1970,18 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.equal(s.status, 0, s.stderr);
   assert.match(s.stdout, /\n {3}2 .* step 2 {2}/);
   assert.doesNotMatch(s.stdout, / cue \d+ {2}/);
+});
+
+test("a take whose voice does not stand out from the sound under it is refused before any split, in words that do not read as a refused split's, whose way out is word times (the twelfth fix round)", () => {
+  const synth = require("./synth");
+  const x = synth.voice(10, [[1, 3.5], [6, 8.5]], { seed: 371, peak: 0.2 });
+  synth.addPink(x, { level: 0.03, seed: 372 });
+  const faint = path.join(dir, "faint-take.wav");
+  synth.wav(faint, [x]);
+  const r = run([faint, "--cues", "0,5", "--length", "10", "--out", path.join(dir, "fit-faint-take")]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /faint-take\.wav holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, so it shows no pause to split at\. Give one file per line, which are laid whole, or a take in a quieter room/);
+  assert.doesNotMatch(r.stderr, /to split it/);
 });
 
 test("--words with a folder of line files is refused before any work, in the dry run too, as with the same files given one by one: there is no take to split by its words", () => {

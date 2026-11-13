@@ -361,7 +361,9 @@ async function planClean(input, options) {
   // check of what it made then read the music as a room 30 dB under the
   // voice. The voice in it is the fit's voice.wav, which the fit cleaned.
   const sat = timelineOf(file, info);
-  if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${name} is a fit's mix, the voice over ${sat.bed}, which a clean would take down wherever it is soft, as it takes down a room. Its voice is that fit's voice.wav, which the fit cleaned: clean voice.wav, or fit again from a cleaned take.`);
+  // A fit given --no-clean (its cues.json's clean, or the mark's "not
+  // cleaned") left its voice.wav as the take was recorded.
+  if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${name} is a fit's mix, the voice over ${sat.bed}, which a clean would take down wherever it is soft, as it takes down a room. Its voice is that fit's voice.wav, ${sat.cleaned === false ? "the voice alone as it was recorded, since the fit cleaned nothing (--no-clean): clean voice.wav." : "which the fit cleaned: clean voice.wav, or fit again from a cleaned take."}`);
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");

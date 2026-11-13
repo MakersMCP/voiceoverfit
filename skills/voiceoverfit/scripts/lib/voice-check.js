@@ -64,13 +64,13 @@ function timelineOf(file, info = null) {
   // musicfit's mix in a fit's music/: the voice over the music, on the
   // fit's timeline, its cues.json in the folder above.
   const above = fitAbove(file);
-  if (above && name === "mix.wav") return { by: "fit", report: "cues.json", above: true, bed: "the music", video: Boolean(above.video) };
+  if (above && name === "mix.wav") return { by: "fit", report: "cues.json", above: true, bed: "the music", video: Boolean(above.video), ...(above.clean === null ? { cleaned: false } : {}) };
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
     const own = fit.source && typeof fit.source.videoFile === "string" && sayable(fit.source.videoFile) ? `${fit.source.videoFile}'s own sound` : "the video's own sound";
     const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [own] : [])];
     const quiet = name !== fit.file && Boolean(fit.loudness && fit.loudness.mix && fit.loudness.mix.quietVideoSound);
-    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}) };
+    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
   }
   const clean = read("clean.json");
   if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: clean.input };
@@ -78,7 +78,7 @@ function timelineOf(file, info = null) {
   const m = info && MARK.exec(info.comment || "");
   if (m) {
     const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
-    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment) };
+    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment), ...(m[1] === "fit" && !markRead(info.comment).cleaned ? { cleaned: false } : {}) };
   }
   // A still picture over a recording keeps no timeline.
   if (info && info.video && !info.video.still) return { by: "video", report: null };

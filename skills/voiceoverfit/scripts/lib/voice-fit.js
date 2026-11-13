@@ -661,7 +661,7 @@ async function readTake(file, { log, info = null, whole = false }) {
   info = info || (await probe(file));
   if (info.duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const a = await analyse(file, { log, info });
-  if (a.silent && a.faint && !whole) throw new Error(`${path.basename(file)} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, so it shows no pause to split it at. Give one file per line, which are laid whole, or a take in a quieter room`);
+  if (a.silent && a.faint && !whole) throw new Error(`${path.basename(file)} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, so it shows no pause to split at. Give one file per line, which are laid whole, or a take in a quieter room`);
   if (a.silent && !a.faint) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
   if (a.duration > MAX_SECONDS) throw new ArgumentError(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   return a;
