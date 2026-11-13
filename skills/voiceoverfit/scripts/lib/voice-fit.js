@@ -150,6 +150,16 @@ function doubtful(cuts, pauses) {
   return inside * DOUBT >= shortest;
 }
 
+// The pauses the take as recorded holds (`recorded`, { from, to } in
+// seconds) inside a line of a split (`parts`) that the reading the split went
+// by does not hold (`kept`): none of its pauses covers half of one. On ffmpeg
+// 4.4, typing in a gap of 2 s that the noise reduction spread over it lost
+// that gap, and the split cut inside a line at a pause of 1.46 s with no note
+// that it may be off.
+function lostInside(parts, kept, recorded) {
+  return recorded.filter((p) => parts.some((part) => p.from >= part.from && p.to <= part.to) && !kept.some((q) => q.from < p.to && q.to > p.from && q.to - q.from >= 0.5 * (p.to - p.from)));
+}
+
 // How far apart a line's first stretch of sound can stand from the next,
 // or its last from the one before, seconds, and still be read as a word of
 // it without a word of warning: a breath, a click or a keystroke before the
@@ -175,9 +185,15 @@ const SHORT = 0.6;
 // its last word, on four keystrokes a fifth of a second after a burst of
 // the room, got no note, the gap before the last stretch alone being
 // weighed. A line that runs on to its file's last sound (`soft`) ends where
-// that sound does, as its note says.
-function standsApart(m, audio) {
-  const s = m && !m.whole && m.sp && m.sp.spans && Number.isFinite(m.sp.threshold) ? m.sp.spans.filter((x) => x.to > m.from + 0.005 && x.from < m.to - 0.005) : [];
+// that sound does, as its note says. Given `recorded` ({ spans }, in the
+// time of `audio`), the stretches are where the take reads them as recorded,
+// between the line's edges: on ffmpeg 4.4, whose runs over their own output
+// leave the room in bursts that stand between the words and such a sound
+// once cleaned, a split line that ended on a breath 1.38 s after its last
+// word got no note.
+function standsApart(m, audio, recorded = null) {
+  const spans = recorded && recorded.spans ? recorded.spans : m && m.sp ? m.sp.spans : null;
+  const s = m && !m.whole && m.sp && spans && Number.isFinite(m.sp.threshold) ? spans.filter((x) => x.to > m.from + 0.005 && x.from < m.to - 0.005) : [];
   if (s.length < 2) return null;
   const levels = levelsOf(audio);
   const loud = (x) => {
@@ -1105,7 +1121,11 @@ async function fitVoice(inputs, options) {
         throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
       parts = s.parts;
-      doubt = doubtful(s.cuts, s.pauses);
+      // A pause the take as recorded holds inside a line, which the reading
+      // the split went by does not, counts as one left inside it (see
+      // lostInside).
+      const lost = by.levels === take.a.map.levels || !take.a.spoken ? [] : lostInside(s.parts, s.pauses, take.a.spoken.pauses);
+      doubt = doubtful(s.cuts, [...s.pauses, ...lost]);
       splitBy = hasText ? "pauses and the script" : "pauses";
       if (near) edgesNear = `Words within about 4 dB of the steady sound under this take cannot be told from it, so a line can lose them at its start or end, and the split can go by the wrong pauses. Listen at the lines' edges in wave.png, and give ${hasText ? "the script's word times with --words" : "the script with --script, and its word times with --words,"} to keep every word.`;
       // A cut at a short pause while a longer one is left inside a line
@@ -1179,7 +1199,9 @@ async function fitVoice(inputs, options) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${r2(p.from)} to ${r2(p.to)} s in the take) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of that stretch of the take was laid as the line.`);
       }
-      lines[i].apart = standsApart(m, audio);
+      // On ffmpeg 4.4, whose runs leave the room in bursts once cleaned, a
+      // sound apart from the words is told as the take was recorded.
+      lines[i].apart = standsApart(m, audio, swings ? spokenIn(take.a, from, to) : null);
       const t = trim(audio, m, { copy: false });
       lines[i].audio = t.audio;
       // The room the line was cut with, and the reading it was cut by, which
@@ -1943,4 +1965,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

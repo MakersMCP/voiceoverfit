@@ -3235,6 +3235,26 @@ test("a reading of a cleaned take misses a pause the take as recorded holds wher
   assert.equal(lostPause({ ...spansOf(head), room: -70, voice: -22 }, a, before), false);
 });
 
+test("a line's sound apart from its words is told from the stretches the take as recorded reads, where given: on ffmpeg 4.4 the bursts its runs leave of the room stand between a breath and the words once cleaned (rule 15, the eleventh fix round)", () => {
+  const { standsApart } = require(path.join(lib, "voice-fit"));
+  const synth = require("./synth");
+  const rate = 48000;
+  const x = new Float32Array(Math.round(10 * rate));
+  const add = (from, to, level, seed) => {
+    const r = synth.random(seed);
+    for (let i = Math.round(from * rate); i < Math.round(to * rate); i++) x[i] += 10 ** (level / 20) * 1.7 * (r() - 0.5);
+  };
+  add(0, 10, -60, 1);
+  add(1.5, 7.6, -20, 2);
+  add(8.8, 9.2, -36, 3);
+  // The cleaned reading: bursts of the room every 0.3 s from the words to the
+  // breath; as recorded, the words and the breath alone.
+  const cleaned = [[1.5, 7.6], [7.9, 7.95], [8.2, 8.25], [8.5, 8.55], [8.8, 9.2]].map(([from, to]) => ({ from, to }));
+  const m = { from: 1.5, to: 9.2, sp: { spans: cleaned, threshold: -45, voice: -20 } };
+  assert.equal(standsApart(m, x), null);
+  assert.deepEqual(standsApart(m, x, { spans: [{ from: 1.5, to: 7.6 }, { from: 8.8, to: 9.2 }] }), { first: 0, last: 1.2 });
+});
+
 test("a burst of typing that the take as recorded holds over the room for under 40 ms is masked frame by frame, however near the words, but for what lies within 0.15 s of a word (rule 15, the eleventh fix round)", () => {
   const { briefMask, spansOf, STEP } = require(path.join(lib, "scan"));
   // Words from 1 to 3 s and 5 to 7 s, and ten keystrokes 0.15 s apart from
@@ -3279,4 +3299,19 @@ test("the frames a click or a keystroke as recorded spread over are no part of h
     assert.equal(sp.rise, 4, `seed ${seed}`);
     assert.deepEqual(sp.spans.map((x) => [Math.round(x.from * 10) / 10, Math.round(x.to * 10) / 10]), [[1.4, 6]]);
   }
+});
+
+test("a pause the take as recorded holds inside a line that the reading a split went by does not hold counts as one left inside that line, where the split weighs whether it may be off (rule 15, the eleventh fix round)", () => {
+  const { lostInside, doubtful } = require(path.join(lib, "voice-fit"));
+  // Lines from 1 to 12 s and 13.5 to 20 s, cut at a pause of 1.46 s; as
+  // recorded line 1 holds a gap of 2 s from 6 to 8 s that the split's reading
+  // lost to typing, and a pause of 0.3 s it kept.
+  const parts = [{ from: 1, to: 12 }, { from: 13.5, to: 20 }];
+  const cut = { from: 12.04, to: 13.5 };
+  const kept = [cut, { from: 4, to: 4.3 }];
+  const recorded = [{ from: 4, to: 4.3 }, { from: 6, to: 8 }, { from: 12.04, to: 13.5 }];
+  const lost = lostInside(parts, kept, recorded);
+  assert.deepEqual(lost, [{ from: 6, to: 8 }]);
+  assert.equal(doubtful([cut], kept), false);
+  assert.equal(doubtful([cut], [...kept, ...lost]), true);
 });
