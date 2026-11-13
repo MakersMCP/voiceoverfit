@@ -1294,3 +1294,30 @@ test("a fit by the script of a take with a pad of music about 18 dB under the vo
   }
 });
 
+test("check of what clean made reads its speech and pauses where clean kept the words, where clean took a click the take as recorded holds for under 40 ms for no word, so a click 0.6 s before a sentence, which the noise reduction spread into the half second clean kept of the pause, is no word there either and the longest pause is VOICE.md's (rule 15, the twelfth fix round)", () => {
+  // Three sentences with 1.5 s of a pink room 23 dB under the voice before
+  // and after them and 3 s pauses, a click of 15 ms 0.6 s before the second
+  // and the third.
+  const spans = [[1.5, 8.2], [11.2, 18.4], [21.4, 25.4]];
+  const x = synth.voice(26.9, spans, { seed: 1801 });
+  synth.addPink(x, { level: 0.006, seed: 1802 });
+  for (const [k, t] of [spans[1][0], spans[2][0]].entries()) {
+    const r = synth.random(1810 + k);
+    const n = Math.round(0.015 * 48000);
+    const a = Math.round((t - 0.6) * 48000);
+    for (let i = 0; i < n; i++) x[a + i] += 0.5 * (2 * r() - 1) * Math.exp((-6 * i) / n);
+  }
+  const file = path.join(dir, "click-kept.wav");
+  synth.wav(file, [x]);
+  const out = path.join(dir, "clean-click-kept");
+  assert.equal(run(["clean", file, "--out", out]).status, 0);
+  const c = read(path.join(out, "clean.json"));
+  // On ffmpeg 4.4, whose runs leave the room in bursts, clean reads the
+  // take's words as recorded and gives those (`asRecorded`).
+  assert.ok(Array.isArray(c.speech.spans) && (c.speech.clicks === true || c.speech.asRecorded === true), JSON.stringify(c.speech).slice(0, 200));
+  assert.ok(Math.abs(c.pauses.longestAfter - 1) <= 0.05, JSON.stringify(c.pauses));
+  const k = run(["check", path.join(out, "voice.wav"), "--out", path.join(dir, "check-click-kept")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const lp = read(path.join(dir, "check-click-kept", "check.json")).audio.longestPause;
+  assert.ok(lp && Math.abs(lp.seconds - c.pauses.longestAfter) <= 0.05, `${JSON.stringify(lp)} against ${JSON.stringify(c.pauses)}`);
+});

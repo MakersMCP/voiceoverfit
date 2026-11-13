@@ -225,10 +225,11 @@ function madeBy(file, info = null) {
     // The digital silence a fit read in its take or line files, which a
     // clean of the fit's track kept as its room (see voice-clean's byFit).
     const byFit = c.room && ["line files", "take"].includes(c.room.byFit) && Number.isFinite(c.room.after) && c.room.after <= -100 ? c.room.byFit : null;
-    // Where that clean read the take's words as recorded, or over a room
-    // that changes level part way, where they are in what it made (see
-    // voice-clean's asRecordedWords and its wordsKept).
-    const spans = c.speech && (c.speech.asRecorded === true || c.speech.roomChanges === true) && Array.isArray(c.speech.spans) && c.speech.spans.every((x) => Array.isArray(x) && x.length === 2 && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] >= x[0]) ? c.speech.spans : null;
+    // Where that clean read the take's words as recorded, over a room that
+    // changes level part way, or where it took a click or a keystroke for no
+    // word, where they are in what it made (see voice-clean's
+    // asRecordedWords and its wordsKept).
+    const spans = c.speech && (c.speech.asRecorded === true || c.speech.roomChanges === true || c.speech.clicks === true) && Array.isArray(c.speech.spans) && c.speech.spans.every((x) => Array.isArray(x) && x.length === 2 && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] >= x[0]) ? c.speech.spans : null;
     return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(spans && spans.length ? { spans } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");

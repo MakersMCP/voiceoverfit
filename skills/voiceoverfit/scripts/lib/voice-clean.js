@@ -813,7 +813,12 @@ async function cleanVoice(input, options) {
     const shifted = mapper(cuts);
     const end = raw.frames / RATE;
     const changes = !sp.asRecorded && !a.bed && !a.underWords && !a.lines && Boolean(a.spoken && a.spoken.changes);
-    const wordsKept = (sp.asRecorded || changes) && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
+    // So too where its reading took a click or a keystroke the take as
+    // recorded holds for no word (`a.brief`, see speech), which a reading of
+    // what it made, where the noise reduction spread it, would take for one
+    // in a pause clean kept, where VOICE.md gives that pause whole.
+    const clicks = !sp.asRecorded && !changes && !a.bed && !a.underWords && !a.lines && Boolean(a.brief);
+    const wordsKept = (sp.asRecorded || changes || clicks) && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
     const result = {
       voiceoverfit: version,
       kind: "clean",
@@ -861,7 +866,7 @@ async function cleanVoice(input, options) {
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,
-      speech: { share: Math.round((wordsKept ? wordsKept.reduce((t, x) => t + x[1] - x[0], 0) / Math.max(end, 1e-9) : spAfter.share) * 100) / 100, ...(wordsKept ? { spans: wordsKept, ...(changes ? { roomChanges: true } : { asRecorded: true }) } : {}) },
+      speech: { share: Math.round((wordsKept ? wordsKept.reduce((t, x) => t + x[1] - x[0], 0) / Math.max(end, 1e-9) : spAfter.share) * 100) / 100, ...(wordsKept ? { spans: wordsKept, ...(changes ? { roomChanges: true } : clicks ? { clicks: true } : { asRecorded: true }) } : {}) },
       // The run's settings, as its flags give them, so CHECK.md can give the
       // same clean again with one step put back or one pause bound changed,
       // to be run where the take is: the words file and this folder as paths
