@@ -427,14 +427,21 @@ async function cleanVoice(input, options) {
         // Shorter pauses first, down to a quarter of a second each.
         const shorter = unclear ? [] : joined.pauses.map((p) => ({ ...p, to: p.from + Math.min(p.to - p.from, cutPauses ? maxPause : Infinity) }));
         const t = tighten(shorter, length - options.length, { floor: 0.25 });
-        // With --max-pause 0 the silence before the first word and after the
-        // last is cut only where the pauses, at a quarter of a second each,
-        // still leave the take over --length: cut with them, the take came
-        // out short and silence was added back at its end.
-        const ends = cutPauses || (!unclear && t.removed < length - options.length - 0.005);
-        if (t.removed > 0 || (ends && !cutPauses)) {
+        // What the pauses, at a quarter of a second each, still leave the
+        // take over --length is cut from the silence before the first word,
+        // down to 0.15 s of it, then after the last, down to 0.25 s, and no
+        // more: cut whole, with --max-pause 0 they took 2.6 s where 0.03 s
+        // was needed, and the rest was added back as silence at the end.
+        const kept = (ends, keep) => (ends > keep + 0.05 ? keep : ends);
+        const head0 = cutPauses ? kept(joined.head, 0.3) : joined.head;
+        const tail0 = cutPauses ? kept(joined.tail, 0.5) : joined.tail;
+        let left = unclear ? 0 : length - options.length - t.removed;
+        const fromHead = left > 0.005 ? Math.max(0, Math.min(left, head0 - 0.15)) : 0;
+        left -= fromHead;
+        const fromTail = left > 0.005 ? Math.max(0, Math.min(left, tail0 - 0.25)) : 0;
+        if (t.removed > 0 || fromHead > 0 || fromTail > 0) {
           if (t.removed > 0) fitPauses = t.level;
-          cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.removed > 0 ? t.level : Infinity, head: ends ? 0.15 : Infinity, tail: ends ? 0.25 : Infinity }), ...fillers]);
+          cuts = merge([...pauseCutsTo(joined, a.duration, { max: cutPauses ? maxPause : 0, level: t.removed > 0 ? t.level : Infinity, head: cutPauses || fromHead > 0 ? head0 - fromHead : Infinity, tail: cutPauses || fromTail > 0 ? tail0 - fromTail : Infinity }), ...fillers]);
           length = a.duration - cuts.reduce((s, c) => s + (c.to - c.from), 0);
         }
         if (length > options.length + 0.005) {

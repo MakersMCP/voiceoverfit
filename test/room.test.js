@@ -1036,6 +1036,18 @@ test("clean with --max-pause 0 and a --length the pauses alone bring the take to
   assert.ok(!(a.fit.padded > 0.05), JSON.stringify(a.fit));
   const b = clean(file, "clean-len-mp0-short", "--max-pause", "0", "--length", "11.5");
   assert.ok(b.cuts.some((k) => k.kind === "head") && b.cuts.some((k) => k.kind === "tail"), JSON.stringify(b.cuts));
+  // A --length the pauses at a quarter of a second each fall just short of:
+  // only what they leave is cut from the silence before the first word, and
+  // nothing is added back (the ninth fix round: 2.6 s of that silence went,
+  // and 0.57 s of silence was added back at the end).
+  const c = clean(file, "clean-len-mp0-near", "--max-pause", "0", "--length", "12.5");
+  assert.ok(!(c.fit.padded > 0.05), JSON.stringify(c.fit));
+  assert.ok(!c.cuts.some((k) => k.kind === "tail"), JSON.stringify(c.cuts));
+  const head = c.cuts.find((k) => k.kind === "head");
+  assert.ok(head && head.to <= 0.5, JSON.stringify(c.cuts));
+  // So with the pauses at a second, as clean cuts them by default.
+  const d = clean(file, "clean-len-near", "--length", "12.5");
+  assert.ok(!(d.fit.padded > 0.05), JSON.stringify(d.fit));
 });
 
 test("a double click of a mouse before the first word of a take over a drone, which holds over the room for under 40 ms, and a breath of noise in a pause that the noise reduction leaves standing over the drone it takes down, set no swing of the room: clean cuts no soft word with a pause, and check of the clicked take reads its pauses as without the click (rule 15, the ninth fix round)", () => {
