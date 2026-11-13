@@ -4,12 +4,12 @@
   "description": "Fit a voice to a video: clean and level a recording or a text-to-speech take, place each line on its step or scene so it ends before the next one, and write captions from the script.",
   "license": "MIT",
   "author": "Emin Budak",
-  "homepage": "https://github.com/EminBudak/voiceoverfit#readme",
+  "homepage": "https://github.com/MakersMCP/voiceoverfit#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EminBudak/voiceoverfit.git"
+    "url": "git+https://github.com/MakersMCP/voiceoverfit.git"
   },
-  "bugs": "https://github.com/EminBudak/voiceoverfit/issues",
+  "bugs": "https://github.com/MakersMCP/voiceoverfit/issues",
   "bin": {
     "voiceoverfit": "skills/voiceoverfit/scripts/voiceoverfit.js"
   },

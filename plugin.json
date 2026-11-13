@@ -7,8 +7,8 @@
     "name": "Emin Budak",
     "url": "https://eminbudak.com"
   },
-  "homepage": "https://github.com/EminBudak/voiceoverfit",
-  "repository": "https://github.com/EminBudak/voiceoverfit",
+  "homepage": "https://github.com/MakersMCP/voiceoverfit",
+  "repository": "https://github.com/MakersMCP/voiceoverfit",
   "license": "MIT",
   "keywords": ["voiceover", "voice", "captions", "audio", "video", "loudness"]
 }
