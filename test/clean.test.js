@@ -150,6 +150,22 @@ test("fillers in a words file are cut at their edges, and a file without any say
   assert.match(m.stderr, /episode-words-ms\.json times its words to 999\.95 s \(its times read as milliseconds\) and fillers\.wav is 8 s long: give the words file of that take\./);
 });
 
+test("word times of another take that end inside this one, which would cut its fillers from other words, are refused, and the take's own are taken (the ninth fix round)", () => {
+  // Two takes of four phrases at other times, 20 s each.
+  const a = take("words-a.wav", { seconds: 20, spans: [[0.5, 2.0], [2.6, 5.5], [9.0, 12.5], [13.1, 16.0]] });
+  const b = take("words-b.wav", { seconds: 20, spans: [[3.0, 4.2], [6.0, 8.8], [10.5, 11.0], [17.0, 19.5]] });
+  const words = path.join(dir, "words-a.json");
+  const list = [];
+  for (const [from, to] of [[0.5, 2.0], [2.6, 5.5], [9.0, 12.5], [13.1, 16.0]]) for (let t = from; t < to - 0.05; t += 0.4) list.push({ word: list.length % 9 === 4 ? "um" : "word", start: Number(t.toFixed(2)), end: Number(Math.min(to, t + 0.35).toFixed(2)) });
+  fs.writeFileSync(words, JSON.stringify({ words: list }));
+  const own = run(["clean", a, "--out", path.join(dir, "clean-words-own"), "--words", words]);
+  assert.equal(own.status, 0, own.stderr);
+  const other = run(["clean", b, "--out", path.join(dir, "clean-words-other"), "--words", words]);
+  assert.equal(other.status, 2, other.stdout + other.stderr);
+  assert.match(other.stderr, /words-a\.json puts its words where words-b\.wav does not speak them: \d+ % of their time falls on its speech, hardly more than anywhere in it would, so its fillers would be cut from other words\. Give the words file of that take\./);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-words-other", "clean.json")));
+});
+
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {
   const file = take("left.wav", { stereo: "left", rate: 44100, float: true, noise: 0.002 });
   const out = path.join(dir, "clean-left");

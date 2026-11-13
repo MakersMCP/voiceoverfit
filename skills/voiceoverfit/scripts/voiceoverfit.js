@@ -99,7 +99,10 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
   --words <file>      word times that keep the fillers, as JSON with a start
                       and an end for each word: um, uh, er and the like are
                       cut out at their edges, in an English take. An SRT or
-                      VTT times only its captions, so no filler is cut
+                      VTT times only its captions, so no filler is cut.
+                      Refused when its words run past the end of the take,
+                      or fall where it does not speak them, as another
+                      take's do
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
                       unless --length needs it)

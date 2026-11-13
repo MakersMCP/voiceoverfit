@@ -288,6 +288,34 @@ async function cleanVoice(input, options) {
     if (a.faint) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, and a clean of it cannot tell them from that sound. A quieter room, or a speech model made for it, gives words that stand out`);
     throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
   }
+  // Word times of another take, or of another recording of this one, put
+  // its fillers where this take speaks other words: refused where their
+  // time falls on its speech hardly more than anywhere would, half way from
+  // that to all of it at the least, and covers under half of its speech
+  // (another take's words over take-p20 fell on its speech 63 % of their
+  // time, where 56 % of it is speech, and covered 42 % of that speech).
+  if (words && words.words.length) {
+    const on = (a.spoken || a.speech).on;
+    const cover = new Uint8Array(on.length);
+    let said = 0;
+    let all = 0;
+    for (const w of words.words) {
+      for (let i = Math.max(0, Math.floor(w.start / STEP)); i < Math.min(on.length, Math.ceil(w.end / STEP)); i++) {
+        said += on[i] ? 1 : 0;
+        cover[i] = 1;
+      }
+      all += Math.max(0, Math.ceil(w.end / STEP) - Math.floor(w.start / STEP));
+    }
+    let speech = 0;
+    let covered = 0;
+    for (let i = 0; i < on.length; i++) {
+      if (!on[i]) continue;
+      speech++;
+      covered += cover[i];
+    }
+    const share = on.length ? speech / on.length : 0;
+    if (all > 0 && speech > 0 && covered < 0.5 * speech && said < (share + 0.3 * (1 - share)) * all) throw new ArgumentError(`${path.basename(options.words)} puts its words where ${name} does not speak them: ${Math.round((said / all) * 100)} % of their time falls on its speech, hardly more than anywhere in it would, so its fillers would be cut from other words. Give the words file of that take.`);
+  }
   const st = settings(a, { skip });
   const out = stage(plan);
   try {
