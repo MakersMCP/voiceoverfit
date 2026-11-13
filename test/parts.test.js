@@ -697,6 +697,42 @@ test("a words file's times are milliseconds when they are all whole numbers and 
   assert.equal(whole.words[39].end, 40);
 });
 
+test("word times are weighed against a take in one pass over the words and one over the take, so 100,000 words that each cover a two-hour take cost no more than a few; another take's words are told by where they pause, a take's own taken (the tenth fix round)", () => {
+  const { otherTake } = require(path.join(lib, "voice-clean"));
+  // A two-hour take read every 10 ms, speaking 4 s of every 5.
+  const n = 720000;
+  const on = new Uint8Array(n);
+  for (let i = 0; i < n; i++) on[i] = i % 500 < 400 ? 1 : 0;
+  // A loop over each word's frames would take 7e10 steps here.
+  const started = Date.now();
+  assert.equal(otherTake(Array.from({ length: 100000 }, () => ({ start: 0, end: 7200 })), on), null);
+  assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
+  // A dense take of 30 s, speaking from 0.5 s on with a pause of 0.7 s
+  // every 5 s; another dense take's words, pausing where this one speaks,
+  // and this take's own, pausing where it pauses.
+  const take = new Uint8Array(3000);
+  for (let i = 50; i < 3000; i++) take[i] = (i - 50) % 500 < 430 ? 1 : 0;
+  const wordsOf = (pauses) => {
+    const out = [];
+    let t = 0.5;
+    for (const p of pauses) {
+      for (; t + 0.35 <= p; t += 0.4) out.push({ start: t, end: t + 0.35 });
+      t = p + 0.7;
+    }
+    for (; t + 0.35 <= 29.9; t += 0.4) out.push({ start: t, end: t + 0.35 });
+    return out;
+  };
+  const own = wordsOf([4.8, 9.8, 14.8, 19.8, 24.8]);
+  const other = wordsOf([2.6, 7.4, 12.1, 17.3, 22.6]);
+  assert.equal(otherTake(own, take), null);
+  const told = otherTake(other, take);
+  assert.equal(told && told.by, "pauses", JSON.stringify(told));
+  assert.ok(told.share > 0.5, JSON.stringify(told));
+  // Run from each word straight into the next, the take's own words have
+  // no pause to weigh, and cover its speech: taken.
+  assert.equal(otherTake(own.map((w, i) => ({ ...w, end: i + 1 < own.length ? own[i + 1].start : w.end })), take), null);
+});
+
 test("a words file of 150,000 words, as a recording of some 14 hours gives, is read, and so many pauses and quiet stretches are taken, where a list spread into one call stops at some 125,000", () => {
   const { readWords } = require(path.join(lib, "words"));
   const { tighten } = require(path.join(lib, "edit"));

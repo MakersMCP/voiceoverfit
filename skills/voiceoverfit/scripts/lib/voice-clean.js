@@ -103,6 +103,92 @@ function asRecordedWords(sp, a, levels, st) {
   return out.spans.length ? { ...sp, ...out, asRecorded: true } : sp;
 }
 
+// Where the pauses between a words file's words fall in a take (`on`, its
+// reading every 10 ms, and `upto`, its frames of speech before each frame):
+// the share of the time of the pauses of GAP seconds or more between one
+// word and the next that falls where the take speaks, where that is most of
+// it, else null. A take's own words pause where it pauses (3 to 7 % of that
+// time on its speech in the table's takes); another take's pause where it
+// speaks about as often as it speaks, and in a dense take, mostly speech,
+// they cover more than half of its speech as well, which lets them through
+// the rule on their words alone (dense-a's words over dense-b, two takes of
+// six sentences 0.6 s apart: 86 % of their 3.4 s of pauses on its speech).
+// Shorter pauses, between the words of a sentence, can read as speech over
+// a loud room, where a word's decay fills them (boy-drone-24's own words:
+// 47 % of their pauses of a quarter of a second on its speech). Weighed only
+// where those pauses add up to a second and the take itself pauses for half
+// as long between its first word and its last: words that run into one
+// another, or a take whose voice does not stand out from a loud room, tell
+// nothing so.
+const GAP = 0.5;
+function pausesOn(words, on, upto) {
+  const n = on.length;
+  const sorted = words.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end)).sort((x, y) => x.start - y.start);
+  const frame = (t) => Math.max(0, Math.min(n, Math.round(t / STEP)));
+  let gap = 0;
+  let spoken = 0;
+  for (let j = 1, end = sorted.length ? sorted[0].end : 0; j < sorted.length; j++) {
+    if (sorted[j].start - end >= GAP) {
+      const a0 = frame(end);
+      const b0 = frame(sorted[j].start);
+      gap += b0 - a0;
+      spoken += upto[b0] - upto[a0];
+    }
+    end = Math.max(end, sorted[j].end);
+  }
+  let first = 0;
+  while (first < n && !on[first]) first++;
+  let last = n - 1;
+  while (last > first && !on[last]) last--;
+  const pausing = last > first ? last + 1 - first - (upto[last + 1] - upto[first]) : 0;
+  return gap * STEP >= 1 && pausing >= 0.5 * gap && spoken > 0.5 * gap ? spoken / gap : null;
+}
+
+// Whether word times (`words`, { start, end } in seconds) are another
+// take's, or another recording's of this one, against a take's reading
+// (`on`, every 10 ms): their time falls on its speech hardly more than
+// anywhere in it would, half way from that to all of it at the least, while
+// they cover under half of its speech (another take's words over take-p20
+// fell on its speech 63 % of their time, where 56 % of it is speech, and
+// covered 42 % of that speech), or most of the pauses between them fall
+// where it speaks (see pausesOn). { by: "words" or "pauses", share }, or
+// null where they can be its own. Counted with each word's first and last
+// frame and the take's frames of speech summed once, so a words file of many
+// long words costs one pass over the words and one over the take, where a
+// loop over each word's frames kept clean busy for minutes with words that
+// overlap.
+function otherTake(words, on) {
+  const n = on.length;
+  const upto = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) upto[i + 1] = upto[i] + (on[i] ? 1 : 0);
+  const edges = new Int32Array(n + 1);
+  let said = 0;
+  let all = 0;
+  for (const w of words) {
+    const from = Math.floor(w.start / STEP);
+    const to = Math.ceil(w.end / STEP);
+    all += Math.max(0, to - from);
+    const a0 = Math.max(0, from);
+    const b0 = Math.min(n, to);
+    if (!(b0 > a0)) continue;
+    said += upto[b0] - upto[a0];
+    edges[a0]++;
+    edges[b0]--;
+  }
+  let speech = 0;
+  let covered = 0;
+  for (let i = 0, k = 0; i < n; i++) {
+    k += edges[i];
+    if (!on[i]) continue;
+    speech++;
+    if (k > 0) covered++;
+  }
+  const share = n ? speech / n : 0;
+  if (all > 0 && speech > 0 && covered < 0.5 * speech && said < (share + 0.3 * (1 - share)) * all) return { by: "words", share: said / all };
+  const gaps = pausesOn(words, on, upto);
+  return gaps === null ? null : { by: "pauses", share: gaps };
+}
+
 async function measureRaw(raw) {
   const peaks = [];
   const levels = [];
@@ -289,32 +375,13 @@ async function cleanVoice(input, options) {
     throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background`);
   }
   // Word times of another take, or of another recording of this one, put
-  // its fillers where this take speaks other words: refused where their
-  // time falls on its speech hardly more than anywhere would, half way from
-  // that to all of it at the least, and covers under half of its speech
-  // (another take's words over take-p20 fell on its speech 63 % of their
-  // time, where 56 % of it is speech, and covered 42 % of that speech).
+  // its fillers where this take speaks other words, and are refused (see
+  // otherTake).
   if (words && words.words.length) {
-    const on = (a.spoken || a.speech).on;
-    const cover = new Uint8Array(on.length);
-    let said = 0;
-    let all = 0;
-    for (const w of words.words) {
-      for (let i = Math.max(0, Math.floor(w.start / STEP)); i < Math.min(on.length, Math.ceil(w.end / STEP)); i++) {
-        said += on[i] ? 1 : 0;
-        cover[i] = 1;
-      }
-      all += Math.max(0, Math.ceil(w.end / STEP) - Math.floor(w.start / STEP));
-    }
-    let speech = 0;
-    let covered = 0;
-    for (let i = 0; i < on.length; i++) {
-      if (!on[i]) continue;
-      speech++;
-      covered += cover[i];
-    }
-    const share = on.length ? speech / on.length : 0;
-    if (all > 0 && speech > 0 && covered < 0.5 * speech && said < (share + 0.3 * (1 - share)) * all) throw new ArgumentError(`${path.basename(options.words)} puts its words where ${name} does not speak them: ${Math.round((said / all) * 100)} % of their time falls on its speech, hardly more than anywhere in it would, so its fillers would be cut from other words. Give the words file of that take.`);
+    const other = otherTake(words.words, (a.spoken || a.speech).on);
+    const named = path.basename(options.words);
+    if (other && other.by === "words") throw new ArgumentError(`${named} puts its words where ${name} does not speak them: ${Math.round(other.share * 100)} % of their time falls on its speech, hardly more than anywhere in it would, so its fillers would be cut from other words. Give the words file of that take.`);
+    if (other) throw new ArgumentError(`${named} puts its words where ${name} does not speak them: ${Math.round(other.share * 100)} % of the pauses between its words fall where ${name} speaks, as another take's would, so its fillers would be cut from other words. Give the words file of that take.`);
   }
   const st = settings(a, { skip });
   const out = stage(plan);
@@ -699,4 +766,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, NAMES };
+module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, NAMES };

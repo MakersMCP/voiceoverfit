@@ -166,6 +166,31 @@ test("word times of another take that end inside this one, which would cut its f
   assert.ok(!fs.existsSync(path.join(dir, "clean-words-other", "clean.json")));
 });
 
+test("word times of another dense take, which cover more than half of this one's speech as both are mostly speech, are refused by where they pause, and a take's own are taken, also where they run from each word straight into the next (the tenth fix round)", () => {
+  // Two takes of six sentences 0.6 to 0.7 s apart, at other times, 30 s each.
+  const sentencesA = [[0.4, 4.1], [4.75, 9.6], [10.25, 15.9], [16.5, 20.0], [20.65, 25.3], [25.95, 29.6]];
+  const sentencesB = [[0.6, 5.5], [6.15, 9.5], [10.1, 14.4], [15.05, 20.7], [21.35, 25.6], [26.25, 29.7]];
+  const a = take("dense-words-a.wav", { seconds: 30, spans: sentencesA });
+  const b = take("dense-words-b.wav", { seconds: 30, spans: sentencesB });
+  const list = [];
+  for (const [from, to] of sentencesA) for (let t = from; t < to - 0.05; t += 0.4) list.push({ word: list.length % 11 === 5 ? "um" : "word", start: Number(t.toFixed(2)), end: Number(Math.min(to, t + 0.35).toFixed(2)) });
+  const words = path.join(dir, "dense-words-a.json");
+  fs.writeFileSync(words, JSON.stringify({ language: "en", words: list }));
+  const other = run(["clean", b, "--out", path.join(dir, "clean-dense-other"), "--words", words]);
+  assert.equal(other.status, 2, other.stdout + other.stderr);
+  assert.match(other.stderr, /dense-words-a\.json puts its words where dense-words-b\.wav does not speak them: \d+ % of the pauses between its words fall where dense-words-b\.wav speaks, as another take's would, so its fillers would be cut from other words\. Give the words file of that take\./);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-dense-other", "clean.json")));
+  const own = run(["clean", a, "--out", path.join(dir, "clean-dense-own"), "--words", words]);
+  assert.equal(own.status, 0, own.stderr);
+  assert.ok(read(path.join(dir, "clean-dense-own", "clean.json")).fillers.cut.length > 0);
+  // The same words, each running on to where the next starts, so no pause
+  // lies between them: taken.
+  const joined = path.join(dir, "dense-words-joined.json");
+  fs.writeFileSync(joined, JSON.stringify({ language: "en", words: list.map((w, i) => ({ ...w, end: i + 1 < list.length ? list[i + 1].start : w.end })) }));
+  const own2 = run(["clean", a, "--out", path.join(dir, "clean-dense-joined"), "--words", joined]);
+  assert.equal(own2.status, 0, own2.stderr);
+});
+
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {
   const file = take("left.wav", { stereo: "left", rate: 44100, float: true, noise: 0.002 });
   const out = path.join(dir, "clean-left");
