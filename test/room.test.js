@@ -1174,3 +1174,42 @@ test("a click of 15 ms or keystrokes in each pause of a take over a loud room, w
   const lines = read(path.join(dir, "fit-pause-clicked", "cues.json")).lines;
   lines.forEach((l, i) => assert.ok(l.source.from >= spans[i][0] - 0.3 && l.source.from <= spans[i][0] && l.source.to <= spans[i][1] + 0.5 && !l.apart, `line ${l.n}: ${JSON.stringify(l)}`));
 });
+
+test("keystrokes that end 0.6 s before a sentence, or typing in a pause, over a loud room, which the take as recorded holds over the room for under 40 ms, are no word in clean once the noise reduction has spread them toward the words, each keystroke judged on its own: clean cuts the pauses as without them, and a fit by the script lays each line from its words (rule 15, the eleventh fix round)", () => {
+  // Three sentences with 1.5 s of a pink room 23 dB under the voice before
+  // and after them and 3 s pauses, as take-p20 has them.
+  const spans = [[1.5, 8.2], [11.2, 18.4], [21.4, 25.4]];
+  const base = () => {
+    const x = synth.voice(26.9, spans, { seed: 1701 });
+    synth.addPink(x, { level: 0.006, seed: 1702 });
+    return x;
+  };
+  const burst = (x, at, { peak, ms, seed }) => {
+    const r = synth.random(seed);
+    const n = Math.round((ms / 1000) * 48000);
+    const a = Math.round(at * 48000);
+    for (let i = 0; i < n && a + i < x.length; i++) x[a + i] += peak * (2 * r() - 1) * Math.exp((-6 * i) / n);
+    return x;
+  };
+  const plain = clean(write("near-plain.wav", base()), "clean-near-plain");
+  // Four keystrokes, 0.13 s apart, ending 0.6 s before the second and third
+  // sentences: spread by the noise reduction up to 0.4 s on after them, they
+  // were read as a word within half a second of that sentence, which kept
+  // them, and a line started with them, 1.2 s before its words.
+  const before = write("near-keys-before.wav", [spans[1][0], spans[2][0]].reduce((x, t, k) => [0, 0.13, 0.26, 0.39].reduce((y, d, j) => burst(y, t - 0.6 - 0.425 + d, { peak: 0.3, ms: 25, seed: 1710 + 4 * k + j }), x), base()));
+  // Ten keystrokes 0.15 s apart in each pause, from 0.4 s after a sentence:
+  // the first is within half a second of it, and read so as a burst of
+  // typing, the whole burst was kept as words.
+  const typing = write("near-typing.wav", [spans[0][1], spans[1][1]].reduce((x, t, k) => Array.from({ length: 10 }, (_, j) => j).reduce((y, j) => burst(y, t + 0.4 + 0.15 * j, { peak: 0.3, ms: 25, seed: 1730 + 10 * k + j }), x), base()));
+  for (const [file, name] of [[before, "before"], [typing, "typing"]]) {
+    const c = clean(file, `clean-near-${name}`);
+    assert.ok(Math.abs(c.length.after - plain.length.after) <= 0.3, `${name}: ${c.length.after} against ${plain.length.after}, ${JSON.stringify(c.cuts)}`);
+    assert.ok(Math.abs(c.pauses.longestBefore - plain.pauses.longestBefore) <= 0.3, `${name}: ${JSON.stringify(c.pauses)} against ${JSON.stringify(plain.pauses)}`);
+  }
+  const script = path.join(dir, "near-keys.md");
+  fs.writeFileSync(script, "The board shows every card in one place and how the work moves along.\nThis week each team tells how much was done and what is next.\nSo the chart can grow again.\n");
+  const f = run([before, "--cues", "0,9,18", "--length", "27", "--script", script, "--out", path.join(dir, "fit-near-keys-before")]);
+  assert.equal(f.status, 0, f.stderr);
+  const lines = read(path.join(dir, "fit-near-keys-before", "cues.json")).lines;
+  lines.forEach((l, i) => assert.ok(l.source.from >= spans[i][0] - 0.3 && l.source.from <= spans[i][0] && l.source.to <= spans[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l)}`));
+});

@@ -3100,3 +3100,49 @@ test("the near silence a recorder leaves at a file's ends is found against the q
   }
   assert.ok(markedLoud >= 10, String(markedLoud));
 });
+
+test("a burst of typing that the take as recorded holds over the room for under 40 ms is masked frame by frame, however near the words, but for what lies within 0.15 s of a word (rule 15, the eleventh fix round)", () => {
+  const { briefMask, spansOf, STEP } = require(path.join(lib, "scan"));
+  // Words from 1 to 3 s and 5 to 7 s, and ten keystrokes 0.15 s apart from
+  // 0.4 s after the first, one stretch once the gaps under 0.15 s between
+  // them are filled, as the reading as recorded takes them. Masked whole or
+  // not at all, it was kept as a word for its keystrokes within half a
+  // second of the words.
+  const n = 800;
+  const on = new Uint8Array(n);
+  on.fill(1, 100, 300);
+  on.fill(1, 500, 700);
+  const mask = briefMask({ ...spansOf(on), clicks: [[340, 478]] }, n);
+  assert.ok(mask);
+  // The keystroke 0.4 s after the words is masked past 0.15 s of them, and
+  // the last, 0.25 s before the next words, as far as 0.15 s of those.
+  assert.equal(mask[Math.round(3.1 / STEP)], 0);
+  assert.equal(mask[Math.round(3.42 / STEP)], 1);
+  assert.equal(mask[Math.round(4.6 / STEP)], 1);
+  assert.equal(mask[Math.round(4.9 / STEP)], 0);
+});
+
+test("the frames a click or a keystroke as recorded spread over are no part of how far the room heard apart from the words sways either, so they do not make a steady room seem to swing and raise the rise to a stretch set apart from the words (rule 15, the eleventh fix round)", () => {
+  const { speech } = require(path.join(lib, "scan"));
+  const { random } = require("./synth");
+  // 10 ms levels of a cleaned line: a steady room at -60 dBFS, words from
+  // 1.4 to 6 s, a soft stretch 6 dB over the room from 0.05 to 0.2 s, and
+  // what the noise reduction left of a double click at 0.4 s, 10 dB over
+  // the room to 0.82 s, which the take as recorded held for under 40 ms.
+  for (const seed of [51, 52]) {
+    const r = random(seed);
+    const v = new Float32Array(650);
+    for (let i = 0; i < v.length; i++) v[i] = -60 + (r() - 0.5) * 0.6;
+    for (let i = 140; i < 600; i++) v[i] = -25 + (r() - 0.5) * 8;
+    for (let i = 5; i < 20; i++) v[i] = -54 + (r() - 0.5) * 0.6;
+    for (let i = 40; i < 82; i++) v[i] = -50 + (r() - 0.5) * 2;
+    const brief = new Uint8Array(v.length);
+    brief.fill(1, 34, 82);
+    const sp = speech(v, { held: true, wasNear: true, cleaned: true, most: 12, brief });
+    // Counted, the click's frames made the room sway past 0.8 dB, and the
+    // rise followed the soft stretch to 6.6 dB, as a line file's note on
+    // ffmpeg 4.4 then said the room swings 10 dB.
+    assert.equal(sp.rise, 4, `seed ${seed}`);
+    assert.deepEqual(sp.spans.map((x) => [Math.round(x.from * 10) / 10, Math.round(x.to * 10) / 10]), [[1.4, 6]]);
+  }
+});

@@ -563,32 +563,32 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
         clicks.push([a, b]);
       }
     }
-    // Where the take as recorded holds such a click or keystroke, half a
-    // second or more from its words (`brief`, see briefMask), a stretch of a
-    // reading of the cleaned take that lies there is no word and no swing of
-    // the room either, unless a stretch with 40 ms over the plain threshold
-    // lies within ATTACH of it, a word it can be part of: a noise reduction
-    // spreads a click past 40 ms, and on ffmpeg 8 a click of 15 ms in each
-    // pause of a take over a loud room read as a word, so clean kept every
-    // pause as two of a second around it, and on ffmpeg 4.4 a double click
-    // before the words set the room's swing at 18 dB. The bursts ffmpeg 4.4's
-    // runs leave of a room are no such word, and kept a click next to them. A
-    // stretch with 40 ms of it outside those frames holds more than the click.
+    // Where the take as recorded holds such a click or keystroke, the frames
+    // a noise reduction spreads it over (`brief`, see briefMask) are no word
+    // and no swing of the room in a reading of the cleaned take either, and
+    // what is left of a stretch that lay on them goes with them, but for a
+    // word, with 40 ms over the plain threshold in it: on ffmpeg 8 a click
+    // of 15 ms in each pause of a take over a loud room read as a word, so
+    // clean kept every pause as two of a second around it, and on ffmpeg 4.4
+    // a double click before the words set the room's swing at 18 dB. A
+    // word's frames are not among them (see briefMask), so a stretch of the
+    // cleaned reading that runs from a word into a click's spread loses the
+    // spread alone: kept whole for the word in it, keystrokes 0.6 s before a
+    // sentence over a loud room started a line with them, 1.2 s before its
+    // words.
     if (brief) {
-      const runs = runsOf(1);
-      const inBrief = runs.map(([a, b]) => {
-        let out = 0;
-        let any = false;
-        for (let i = a; i < b; i++) {
-          if (brief[i]) any = true;
-          else out++;
-        }
-        return any && out < 4;
-      });
-      runs.forEach(([a, b], k) => {
-        if (!inBrief[k] || runs.some(([c, d], j) => !inBrief[j] && loud(c, d) && c - b <= reach && a - d <= reach)) return;
-        for (let i = a; i < b; i++) on[i] = 0;
-      });
+      const lay = new Uint8Array(n);
+      for (const [a, b] of runsOf(1)) {
+        let touches = false;
+        for (let i = a; i < b && !touches; i++) touches = Boolean(brief[i]);
+        if (touches) lay.fill(1, a, b);
+      }
+      for (let i = 0; i < n; i++) if (brief[i]) on[i] = 0;
+      for (const [c, d] of runsOf(1)) {
+        let was = false;
+        for (let i = c; i < d && !was; i++) was = Boolean(lay[i]);
+        if (was && !loud(c, d)) for (let i = c; i < d; i++) on[i] = 0;
+      }
     }
     // A stretch the held reading alone finds, with no 40 ms over the plain
     // threshold in it, is speech next to one that has them, or next to
@@ -652,7 +652,10 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
       for (let i = 0, at = -n; i < n; i++) away[i] = i - (at = on[i] ? i : at);
       for (let i = n - 1, at = 2 * n; i >= 0; i--) away[i] = Math.min(away[i], (at = on[i] ? i : at) - i);
       const apart = [];
-      for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - (around ? around(i) : room));
+      // A click's or a keystroke's frames are none of it (see `brief`): on
+      // ffmpeg 4.4 a double click a second before a line file's first word
+      // read as the room swinging 10 dB.
+      for (let i = 0; i < n; i++) if (roomy(i) && !on[i] && !(brief && brief[i]) && away[i] > reach && (cleaned || i < lead || i >= tail)) apart.push(smooth[i] - (around ? around(i) : room));
       if (apart.length >= SWAY_FRAMES) sway = percentile(apart, 0.5);
     }
     return { swings, sway, clicks };
@@ -689,21 +692,29 @@ function speech(levels, { minPause = 0.15, absent = null, silent = null, room: g
 }
 
 // The frames, of `n`, around each click or keystroke the take's reading as
-// recorded took for no word (`sp.clicks`, see speech) that lies ATTACH
-// seconds or more from any word it read there, as a mask for a reading of
-// the cleaned take to take those for no word and no swing (see speech's
-// `brief`): a noise reduction spreads a click, mostly on after it (ffmpeg
-// 8's one run left a click of 15 ms reading as 0.22 s, four keystrokes over
-// 0.44 s as 0.58 s, and ffmpeg 4.4's two runs a click of 15 ms as 0.36 s),
-// so each is widened by BRIEF_BEFORE seconds before it and BRIEF_AFTER
-// after. Null where there are none.
+// recorded took for no word (`sp.clicks`, see speech), as a mask for a
+// reading of the cleaned take to take those for no word and no swing (see
+// speech's `brief`): a noise reduction spreads a click, mostly on after it
+// (ffmpeg 8's one run left a click of 15 ms reading as 0.22 s, four
+// keystrokes over 0.44 s as 0.58 s, and ffmpeg 4.4's two runs a click of 15
+// ms as 0.36 s), so each is widened by BRIEF_BEFORE seconds before it and
+// BRIEF_AFTER after, but for the frames within BRIEF_SPARE seconds of a
+// word, a burst of typing read as one stretch as a click is. A click
+// within half a second of a word, masked only where it lay half a second or
+// more from all of them, read as part of that word once spread, so a line
+// started with keystrokes 0.6 s before its words and clean kept a pause
+// whole around typing 0.4 s after a sentence. Null where there are none.
 const BRIEF_BEFORE = 0.06;
 const BRIEF_AFTER = 0.4;
+// How near a word as recorded a frame can be and still be masked, seconds:
+// a noise reduction can leave a word's soft onset or decay standing a little
+// past where the take as recorded reads it (see voice-clean's EDGE).
+const BRIEF_SPARE = 0.15;
 function briefMask(sp, n) {
   if (!sp || !sp.clicks || !sp.clicks.length || !sp.on) return null;
-  const reach = Math.round(ATTACH / STEP);
   const before = Math.round(BRIEF_BEFORE / STEP);
   const after = Math.round(BRIEF_AFTER / STEP);
+  const spare = Math.round(BRIEF_SPARE / STEP);
   // How far each frame is from the nearest word.
   const away = new Int32Array(n);
   for (let i = 0, at = -2 * n; i < n; i++) away[i] = i - (at = i < sp.on.length && sp.on[i] ? i : at);
@@ -711,11 +722,11 @@ function briefMask(sp, n) {
   const mask = new Uint8Array(n);
   let any = false;
   for (const [a, b] of sp.clicks) {
-    let far = true;
-    for (let i = Math.max(0, a); i < Math.min(n, b); i++) if (away[i] < reach) far = false;
-    if (!far) continue;
-    any = true;
-    for (let i = Math.max(0, a - before); i < Math.min(n, b + after); i++) mask[i] = 1;
+    for (let i = Math.max(0, a - before); i < Math.min(n, b + after); i++) {
+      if (away[i] <= spare) continue;
+      mask[i] = 1;
+      any = true;
+    }
   }
   return any ? mask : null;
 }
