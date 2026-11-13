@@ -164,13 +164,18 @@ const APART = 0.5;
 const SHORT = 0.6;
 
 // Where a line's reading (`m`, see measure, on `audio`) starts with a
-// stretch of sound under SHORT seconds long APART seconds or more before the
-// next, or ends with one that far after the one before, that holds 40 ms
-// over its threshold, as a word does and a soft syllable over a loud room
-// does not, and is not said at the line's own level (see firstClear):
-// { first, last }, the gap in seconds or 0, or null. A line that runs on to
-// its file's last sound (`soft`) ends where that sound does, as its note
-// says.
+// sound under SHORT seconds long APART seconds or more before the rest of
+// its words, or ends with one that far after them, that holds 40 ms over its
+// threshold, as a word does and a soft syllable over a loud room does not,
+// and is not said at the line's own level (see firstClear): { first, last },
+// the gap in seconds or 0, or null. Such a sound is the stretches before the
+// first gap of APART seconds or more, or after the last, as many as there
+// are, their sound together under SHORT seconds: a cluster of keystrokes can
+// read as several stretches, and on ffmpeg 4.4 a line that ended 1.4 s after
+// its last word, on four keystrokes a fifth of a second after a burst of
+// the room, got no note, the gap before the last stretch alone being
+// weighed. A line that runs on to its file's last sound (`soft`) ends where
+// that sound does, as its note says.
 function standsApart(m, audio) {
   const s = m && !m.whole && m.sp && m.sp.spans && Number.isFinite(m.sp.threshold) ? m.sp.spans.filter((x) => x.to > m.from + 0.005 && x.from < m.to - 0.005) : [];
   if (s.length < 2) return null;
@@ -183,9 +188,20 @@ function standsApart(m, audio) {
     const at = firstClear(levels, m.sp.voice, x.from);
     return at !== null && at < x.to;
   };
-  const alone = (x, gap) => gap >= APART && x.to - x.from < SHORT && loud(x) && !clear(x);
-  const first = alone(s[0], s[1].from - s[0].to) ? s[1].from - s[0].to : 0;
-  const last = !m.soft && alone(s[s.length - 1], s[s.length - 1].from - s[s.length - 2].to) ? s[s.length - 1].from - s[s.length - 2].to : 0;
+  // The stretches from a to b (inclusive) as one sound, apart from the rest
+  // by `gap` seconds.
+  const alone = (a, b, gap) => {
+    const x = { from: s[a].from, to: s[b].to };
+    let sound = 0;
+    for (let k = a; k <= b; k++) sound += s[k].to - s[k].from;
+    return gap >= APART && sound < SHORT && loud(x) && !clear(x);
+  };
+  let a = 0;
+  while (a < s.length - 1 && s[a + 1].from - s[a].to < APART) a++;
+  const first = a < s.length - 1 && alone(0, a, s[a + 1].from - s[a].to) ? s[a + 1].from - s[a].to : 0;
+  let b = s.length - 1;
+  while (b > 0 && s[b].from - s[b - 1].to < APART) b--;
+  const last = !m.soft && b > 0 && alone(b, s.length - 1, s[b].from - s[b - 1].to) ? s[b].from - s[b - 1].to : 0;
   return first || last ? { first: r2(first), last: r2(last) } : null;
 }
 
@@ -1816,4 +1832,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, standsApart, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

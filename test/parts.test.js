@@ -2515,6 +2515,43 @@ test("VOICE.md of a run whose noise reduction was left out says nothing of what 
   assert.match(checkMarkdown({ ...r, madeBy: { by: "fit", skipped: [], denoised: true, left: true, roomDown: -0.4, notched: false } }), /the fit's noise reduction left it as loud as it was, so the run left it out/);
 });
 
+test("a line that ends with a cluster of keystrokes read as several stretches, the last a fifth of a second after the one before, is said to end with a sound apart from its words, the gap measured from its words; a phrase that long is not (rule 15, the tenth fix round)", () => {
+  const { standsApart } = require(path.join(lib, "voice-fit"));
+  const synth = require("./synth");
+  const rate = 48000;
+  const noise = (x, from, to, level, seed) => {
+    const r = synth.random(seed);
+    for (let i = Math.round(from * rate); i < Math.min(x.length, Math.round(to * rate)); i++) x[i] += 10 ** (level / 20) * 1.7 * (r() - 0.5);
+  };
+  // Words to 6.17 s, a burst of the room at 7.24 s, and four keystrokes of
+  // 40 ms from 7.48 s, over a room 35 dB under the voice.
+  const x = new Float32Array(Math.round(8.1 * rate));
+  noise(x, 0, 8.1, -55, 1);
+  noise(x, 0.09, 6.17, -20, 2);
+  noise(x, 7.24, 7.28, -36, 3);
+  for (const [k, t] of [7.48, 7.66, 7.8, 7.94].entries()) noise(x, t, t + 0.04, -34, 4 + k);
+  const m = (spans) => ({ from: 0.09, to: 8.0, sp: { spans: spans.map(([from, to]) => ({ from, to })), threshold: -45, voice: -20 } });
+  // As ffmpeg 4.4 read it: the keystrokes as one stretch, the burst before it.
+  assert.deepEqual(standsApart(m([[0.09, 6.17], [7.24, 7.28], [7.48, 7.98]]), x), { first: 0, last: 1.07 });
+  // As three stretches of keystrokes, each a fifth of a second or less apart.
+  assert.deepEqual(standsApart(m([[0.09, 6.17], [7.24, 7.28], [7.48, 7.52], [7.66, 7.84], [7.94, 7.98]]), x), { first: 0, last: 1.07 });
+  // The same cluster before the first word, a burst of the room after it:
+  // the stretches before the first gap of half a second are one sound.
+  const z = new Float32Array(Math.round(8.1 * rate));
+  noise(z, 0, 8.1, -55, 1);
+  for (const [k, t] of [0.1, 0.24, 0.38, 0.52].entries()) noise(z, t, t + 0.04, -34, 10 + k);
+  noise(z, 0.75, 0.79, -36, 14);
+  noise(z, 1.4, 7.5, -20, 15);
+  assert.deepEqual(standsApart({ from: 0.1, to: 7.5, sp: { spans: [{ from: 0.1, to: 0.56 }, { from: 0.75, to: 0.79 }, { from: 1.4, to: 7.5 }], threshold: -45, voice: -20 } }, z), { first: 0.61, last: 0 });
+  // Sound that holds 0.6 s or more past the gap is a phrase of its own.
+  const y = new Float32Array(Math.round(9 * rate));
+  noise(y, 0, 9, -55, 1);
+  noise(y, 0.09, 6.17, -20, 2);
+  noise(y, 7.24, 7.6, -34, 3);
+  noise(y, 7.8, 8.2, -34, 4);
+  assert.equal(standsApart({ ...m([[0.09, 6.17], [7.24, 7.6], [7.8, 8.2]]), to: 8.2 }, y), null);
+});
+
 test("a stretch of a cleaned take that lies on a click or a keystroke the take as recorded held over its room for under 40 ms is no swing of the room, however far a noise reduction spread it past the frames the take holds it in (rule 15, the tenth fix round)", () => {
   const { speech } = require(path.join(lib, "scan"));
   const { random } = require("./synth");
