@@ -3337,3 +3337,62 @@ test("a pause the take as recorded holds inside a line that the reading a split 
   assert.equal(doubtful([cut], kept), false);
   assert.equal(doubtful([cut], [...kept, ...lost]), true);
 });
+
+test("the parts of the reading of a room at two levels that taking back passed every test: a louder part's quiet holds half of the quiet over its span, its stretches each hold half a second and level, the louder part near the voice is within 14 dB of it, and a second of the louder part read as speech once cleaned is lost only where it stands 10 dB over the cleaned room (rule 15, the eleventh fix round's parts, tested in the twelfth)", () => {
+  const { roomSteps, louderNear, spansOf, STEP } = require(path.join(lib, "scan"));
+  const { lostPause } = require(path.join(lib, "voice-fit"));
+  const { random } = require("./synth");
+  const r = random(43);
+  const smooth = (v) => Float32Array.from(v, (_, i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(v.length - 1, i + 2); k++) {
+      p += 10 ** (v[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c);
+  });
+  const read = (v) => roomSteps(v, smooth(v), { room: -49, voice: -16 });
+  // Sentences of 2.4 s with pauses of `pause` s, words at -18 dBFS over a
+  // room at -47, `quiet(t)` dB over it in the pause at t.
+  const take = (seconds, pause, quiet) => {
+    const v = new Float32Array(Math.round(seconds / STEP));
+    for (let i = 0; i < v.length; i++) v[i] = -47 + quiet(i * STEP) + (r() - 0.5) * 2;
+    for (let t = 1; t + 2.4 < seconds; t += 2.4 + pause) for (let i = Math.round(t / STEP); i < Math.round((t + 2.4) / STEP); i++) v[i] = -18 + (r() - 0.5) * 8;
+    return v;
+  };
+  // Pauses of 1.2 s, those of the second half of the take 3 dB over the
+  // room, every fourth of them 8 dB over it: most of that part's quiet is
+  // not at the louder level, as a long take over a drone whose quiet sits
+  // some 5 dB higher for most of it has it, and no room at two levels is
+  // read.
+  const drone = take(60, 1.2, (t) => (t < 30 ? 0 : Math.floor((t - 1) / 3.6) % 4 === 0 ? 8 : 3));
+  assert.equal(read(drone), null);
+  // Pauses of 0.4 s, all 10 dB over the room from 20 s on: each louder
+  // stretch is under half a second, as a reader's soft syllables are, so no
+  // room at two levels is read.
+  assert.equal(read(take(40, 0.4, (t) => (t < 20 ? 0 : 10))), null);
+  // A sound that falls from 14 to 6 dB over the room through each pause from
+  // 20 s on: no stretch of it holds level, so none is read.
+  const falling = take(40, 1.2, (t) => (t < 20 ? 0 : 14 - 8 * (((t - 1) % 3.6) - 2.4) / 1.2));
+  assert.equal(read(falling), null);
+  // The louder part of a room 13 dB under the voice is near it; 15 dB is not.
+  assert.equal(louderNear({ rooms: Float32Array.from([-50, -50, -31]), voice: -18 }), true);
+  assert.equal(louderNear({ rooms: Float32Array.from([-50, -50, -33]), voice: -18 }), false);
+  // A second and a half of the louder part's room before the first word read
+  // as speech once cleaned, standing 5 dB over the cleaned room: not lost.
+  const n = 1100;
+  const said = new Uint8Array(n);
+  for (const [a, b] of [[200, 400], [700, 1000]]) said.fill(1, a, b);
+  const rooms = new Float32Array(n).fill(-50);
+  rooms.fill(-42, 0, 170);
+  const a = { spoken: { ...spansOf(said), room: -50, voice: -20, rooms }, runs: [] };
+  const levels = new Float32Array(n).fill(-70);
+  for (const [x, y] of [[200, 400], [700, 1000]]) levels.fill(-22, x, y);
+  levels.fill(-65, 0, 160);
+  const heard = Uint8Array.from(said);
+  heard.fill(1, 0, 160);
+  assert.equal(lostPause({ ...spansOf(heard), room: -70, voice: -22 }, a, levels), false);
+  levels.fill(-56, 0, 160);
+  assert.equal(lostPause({ ...spansOf(heard), room: -70, voice: -22 }, a, levels), true);
+});
