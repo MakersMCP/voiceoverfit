@@ -784,7 +784,12 @@ function checkMarkdown(r) {
       else if (made.by === "fit" && made.roomDown >= 1 && Number.isFinite(by.room.fitAfter) && r.audio.room - by.room.fitAfter >= 3) {
         const fitLevel = level || (Number.isFinite(made.lufs) && made.lufs !== -16 ? ` --lufs ${made.lufs}` : "");
         fixes.push(`${roomTone} after the fit took it down by ${Math.round(made.roomDown)} dB, and between the words it sits ${Math.round(r.audio.room - by.room.fitAfter)} dB over the ${dbfs(by.room.fitAfter)} the fit left in the take's pauses, where it learned the room: \`voiceoverfit clean ${given} --max-pause 0${fitLevel}\` learns it in the lines' own pauses and takes it down there, keeping the timing. What that leaves needs a quieter room, or a speech model made for it.`);
-      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, ${made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
+      // A newer ffmpeg also where the room is the After of a clean that ran
+      // ffmpeg 4.4's noise reduction several times (see cleanAfter), on
+      // whatever ffmpeg the check runs: one run of ffmpeg 8's took near0's
+      // room down 22 dB where 4.4's three took 13, and this fix sent every
+      // such clean on the hosted worker to a quieter room.
+      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, ${(made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser) || by.room.byClean ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
     }
     // A sound under the words the room does not hold: whatever the room's
     // status, it may be music, which a noise reduction would take down.

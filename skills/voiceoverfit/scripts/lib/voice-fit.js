@@ -205,6 +205,14 @@ function standsApart(m, audio) {
   return first || last ? { first: r2(first), last: r2(last) } : null;
 }
 
+// A line's sound apart from its words (see standsApart) beside how long
+// before its first word that stands out clearly a line file over a sound
+// that stays starts (`early`): a start the note on an early start accounts
+// for is no start with a sound apart too, which said it twice and
+// otherwise (lead-br12's first file, 1.64 s early, its start also 0.59 s
+// apart, a breath, a click or a keystroke).
+const besideEarly = (apart, early) => (apart && early && apart.first ? (apart.last ? { first: 0, last: apart.last } : null) : apart);
+
 // The first 10 ms frame from `from` seconds on that starts 40 ms of 50 ms
 // levels within CLEAR dB of `voice` (`levels` every 10 ms), the line's voice
 // as its reading gives it, in seconds: where its first word stands out
@@ -717,7 +725,7 @@ async function planFit(inputs, options) {
   // demo.mp4.
   if (videoInfo && videoInfo.video.still) {
     const name = path.basename(videoFile);
-    throw new ArgumentError(options.video ? `${name} is a still picture, not a video; give the video with --video` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
+    throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
   }
   if (videoInfo && !(picture > 0)) throw new ArgumentError(`${path.basename(videoFile)} has a picture, but ffprobe finds no length for it`);
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
@@ -873,9 +881,17 @@ async function fitVoice(inputs, options) {
   let byWord = null;
   const splitNotes = [];
   // A take that is a video with moving pictures, given with no video: the
-  // fit lays the voice on the timeline of the cues alone and mixes nothing,
-  // and voice.wav ends with the last line, not with that video.
-  if (!videoInfo && files.length === 1 && infos[0] && infos[0].video && !infos[0].video.still) splitNotes.push(`${path.basename(files[0])} has moving pictures, and no video was given, so voice.wav is on the timeline of the cues alone, ending with its last line, and no mix was made. Give that video as --video too to have the voice laid under it, as long as it, with its own sound left out of the mix.`);
+  // fit lays the voice on the timeline of the cues alone, as long as
+  // --length or the cues file says, else to half a second past its last
+  // line, not as long as that video, and mixes it with the music alone, if
+  // any. Said as it was written: with --length the note said voice.wav ends
+  // with its last line, and with --music that no mix was made.
+  const moving = !videoInfo && files.length === 1 && infos[0] && infos[0].video && !infos[0].video.still ? path.basename(files[0]) : null;
+  if (moving) {
+    const ends = options.length !== undefined ? `as long as --length asks, ${r2(length)} s` : cueSet.length ? `as long as ${path.basename(cueSet.file)} says, ${r2(cueSet.length)} s` : "ending half a second after its last line";
+    const mixed = options.music ? "mix.wav has the voice over the music alone, with no mix.mp4" : "no mix was made";
+    splitNotes.push(`${moving} has moving pictures, and no video was given, so voice.wav is on the timeline of the cues alone, ${ends}, and ${mixed}. Give that video as --video too${options.length !== undefined ? ", and leave out --length," : ""} to have the voice laid under it, as long as it, with its own sound left out of the mix.`);
+  }
   let roomAfter = null;
   // Whether a hum was found over line files together (see humAcross).
   let humTogether = false;
@@ -1230,7 +1246,7 @@ async function fitVoice(inputs, options) {
         lines[i].whole = true;
         splitNotes.push(`Line ${i + 1} (${path.basename(files[i])}) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line.`);
       }
-      lines[i].apart = standsApart(m, t.audio);
+      lines[i].apart = besideEarly(standsApart(m, t.audio), lines[i].early);
       const trimmed = trim(t.audio, m);
       const level = await loudness(trimmed.audio, { channels: 1, dualMono: true });
       // A line under 0.4 s has no integrated loudness; its speech's power
@@ -1290,7 +1306,7 @@ async function fitVoice(inputs, options) {
   // it reads as a word there, as a word on its own does.
   const apartLines = lines.filter((l) => l.apart);
   if (apartLines.length) {
-    const parts = apartLines.map((l) => `line ${l.n} ${[...(l.apart.first ? [`starts with a sound ${r2(l.apart.first)} s before the rest of its words`] : []), ...(l.apart.last ? [`ends with one ${r2(l.apart.last)} s after ${l.apart.first ? "them" : "the rest of its words"}`] : [])].join(" and ")}`);
+    const parts = apartLines.map((l) => `line ${l.n} ${[...(l.apart.first ? [`starts with a sound ${r2(l.apart.first)} s before the rest of its words`] : []), ...(l.apart.last ? [`ends with ${l.apart.first ? "one" : "a sound"} ${r2(l.apart.last)} s after ${l.apart.first ? "them" : "the rest of its words"}`] : [])].join(" and ")}`);
     const said = list(parts);
     splitNotes.push(`${said[0].toUpperCase()}${said.slice(1)}: a breath, a click or a keystroke reads as a word where it holds 40 ms over the sound around it, as a word on its own does, so listen there in wave.png${splitBy === "files" ? ", and trim the file to its words where that sound is none" : ""}.`);
   }
@@ -1326,6 +1342,14 @@ async function fitVoice(inputs, options) {
     if (asRecordedCut.length) splitNotes.push(`${asRecordedCut.length === 1 ? `Line ${asRecordedCut[0].n} was` : `Lines ${list(asRecordedCut.map((l) => String(l.n)))} were`} tightened by ${asRecordedCut.length === 1 ? "its" : "their"} pauses as the take was recorded, since ffmpeg 4.4's runs of the noise reduction leave the room swinging: a sentence's soft end inside a line reads as part of the pause after it there, and can go with that pause. Listen at the sentences' ends in wave.png.`);
     const seconds = length || Math.ceil((lastEnd + 0.5) * 10) / 10;
     if (seconds > MAX_SECONDS) throw new ArgumentError(`The lines run to ${span(seconds)}; voiceoverfit places voice on up to ${BOUND} of video`);
+    // Lines that end past the end of the video the voice comes from, given
+    // as the voice alone: laid on the cues, they would run past it under
+    // that video, which the fit read the length of.
+    if (moving) {
+      const own = infos[0].video.end || infos[0].duration;
+      const over = placed.filter((l) => l.fit !== "lost" && l.end > own + 0.005);
+      if (over.length) warnings.push(`${over.length === 1 ? `Line ${over[0].n} ends ${r2(over[0].end - own)} s` : `Lines ${list(over.map((l) => String(l.n)))} end up to ${r2(Math.max(...over.map((l) => l.end)) - own)} s`} past the end of ${moving}, the video the voice comes from; give it as --video to fit the lines to it.`);
+    }
     // Without a video or a length, the timeline ends where the lines do:
     // only now is the drop's place known to be inside it, or not.
     if (hit !== undefined && hit > seconds - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end of the timeline, which is at ${r2(seconds)} s, just after the last line. Give an earlier --hit, or --length.`);
@@ -1592,6 +1616,9 @@ async function fitVoice(inputs, options) {
         videoFound,
         fromVideo,
         ...(fromVideoBy ? { fromVideoBy } : {}),
+        // The voice is a video with moving pictures, given with no video:
+        // voice.wav is on the cues' timeline alone, not that video's.
+        ...(moving ? { voiceIsVideo: true } : {}),
       },
       // A line that starts after the end is not on the timeline: its fit is
       // lost, and it has no start or end there. The last line heard may be
@@ -1729,7 +1756,10 @@ function cleanSummary(takes) {
   for (const t of takes) {
     let at = -1;
     for (const d of t.st.done) {
-      const s = d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/, heard (?:in the pauses|under the speech) from \d+(\.\d+)? s to \d+(\.\d+)? s/, "").replace(/\s*\([^)]*\)/g, "").trim();
+      // The compression's settings and the like go; why the noise reduction
+      // ran more than once, on ffmpeg 4.4, stays, as a clean of the take says
+      // it: a fit of one take said only that it ran three times.
+      const s = d.replace(/,? learned from the quiet stretch at \d+(\.\d+)? s/, "").replace(/, heard (?:in the pauses|under the speech) from \d+(\.\d+)? s to \d+(\.\d+)? s/, "").replace(/\s*\((?!ffmpeg 4\.4's denoiser)[^)]*\)/g, "").trim();
       const i = steps.indexOf(s);
       if (i >= 0) at = i;
       else steps.splice(++at, 0, s);
@@ -1832,4 +1862,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, standsApart, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

@@ -84,7 +84,7 @@ function fitMarkdown(fit) {
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
   const voiceName = Array.isArray(c.source.voice) ? (c.source.voice.length === 1 ? c.source.voice[0] : `${c.source.voice.length} line files`) : c.source.voice;
   lines.push(`# ${c.source.videoFile ? `Voice on ${c.source.videoFile}` : `${voiceName} on ${c.source.cues === "--cues" ? "its cues" : c.source.cues}`}`, "");
-  const intro = [`\`voice.wav\` is the voice on the ${c.source.videoFile ? "video's" : "cues'"} timeline: ${sec(c.length)} (${c.frames} frames at ${c.fps} fps), 48 kHz, the voice on both channels, at ${lufs(c.loudness.integrated)} with true peaks at ${dbtp(c.loudness.truePeak)}. ${c.source.pictureStarts ? `It starts where ${c.source.videoFile}'s own sound does, ${sec(c.source.pictureStarts)} before its first frame, so it goes under the video as that sound does.` : "It starts at frame 0 of the video, so it goes under it as it is."}`];
+  const intro = [`\`voice.wav\` is the voice on the ${c.source.videoFile ? "video's" : "cues'"} timeline: ${sec(c.length)} (${c.frames} frames at ${c.fps} fps), 48 kHz, the voice on both channels, at ${lufs(c.loudness.integrated)} with true peaks at ${dbtp(c.loudness.truePeak)}. ${c.source.pictureStarts ? `It starts where ${c.source.videoFile}'s own sound does, ${sec(c.source.pictureStarts)} before its first frame, so it goes under the video as that sound does.` : c.source.voiceIsVideo ? `It is on the cues' timeline alone, not on that of ${voiceName}, the video the voice comes from, as a note below says.` : "It starts at frame 0 of the video, so it goes under it as it is."}`];
   if (c.mix) {
     const beds = [];
     if (c.music) beds.push(`the music musicfit fitted to ${sec(c.length)} and ducked under the voice (in \`music/\`)`);
@@ -131,7 +131,11 @@ function fitMarkdown(fit) {
   const taken = byFile ? " Where the noise reduction took a loud room down, words said softer than that room went down with it, and a line's edges are where its words stand out from what it left, as a note says." : "";
   const edges = c.before && c.before.edgesNear ? (byFile ? `Starts and ends are where the first word starts and the last one ends, but for a line file whose words sit over a steady sound that stays under them: words within about 4 dB of that sound cannot be told from it, so that line starts at its first word that stands out from it${c.lines.some((l) => l.early) ? ", or where its row says before it," : ""} and runs on after its last such word to its file's last sound where it has the time, as a note says, and its captions end at that word.${down ? taken : ""}` : "Starts and ends are where the words stand out from the steady sound under the take: softer words, within about 4 dB of it, can be left out at a line's start or end, as a note says.") : down ? "Starts and ends are where the words stand out from what the noise reduction left of the loud room under them: words said softer than that room went down with it, as a note says." : "Starts and ends are where the first word starts and the last one ends.";
   const of = byFile ? "all of its file's sound" : "all of its stretch of the take";
-  lines.push("", `${edges}${whole ? ` A line laid whole is ${of}, as its note says, since where its words start and end is not known.` : ""}`, "");
+  // A line whose row says it starts or ends with a short sound apart from
+  // its words starts or ends there: a breath or a keystroke read as a word.
+  const apart = c.lines.some((l) => l.apart);
+  const edged = !apart ? edges : edges === "Starts and ends are where the first word starts and the last one ends." ? "Starts and ends are where the first word starts and the last one ends, or, where a row says so, at a short sound apart from them." : `${edges} Where a row says so, a line starts or ends at a short sound apart from its words, as a note says.`;
+  lines.push("", `${edged}${whole ? ` A line laid whole is ${of}, as its note says, since where its words start and end is not known.` : ""}`, "");
 
   const b = c.before;
   if (b && (b.loudness !== undefined || b.files)) {
@@ -200,7 +204,8 @@ function fitMarkdown(fit) {
     lines.push("");
   }
   lines.push("## Using it", "");
-  lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
+  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` is as long as the cues' timeline, not as ${voiceName}: fit again with ${voiceName} as \`--video\` before laying it under that video.`);
+  else lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
   // A take split by a words file has its phrases timed by its word times.
   if (c.captions && c.source.split === "words") lines.push("- The captions' phrases are timed from the word times in the words file, where each line landed, not from recognizing the words here; the word times inside a phrase in `phrases.json` are estimates. Read them once against the sound.");

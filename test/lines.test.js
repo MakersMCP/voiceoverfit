@@ -1274,9 +1274,27 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   const narr = path.join(dir, "narr.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x120:r=15:d=9", "-i", v, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", narr]);
   const f = fit([narr], "fit-narr-novideo", "--cues", "0,3,6");
-  assert.ok(f.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending with its last line, and no mix was made\. Give that video as --video too/.test(n)), f.notes.join("\n"));
+  assert.ok(f.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and no mix was made\. Give that video as --video too to have/.test(n)), f.notes.join("\n"));
+  // VOICE.md no longer says it goes under the video as it is (the tenth
+  // fix round).
+  assert.match(f.md, /It is on the cues' timeline alone, not on that of narr\.mp4, the video the voice comes from, as a note below says\./);
+  assert.match(f.md, /- `voice\.wav` is as long as the cues' timeline, not as narr\.mp4: fit again with narr\.mp4 as `--video` before laying it under that video\./);
+  assert.doesNotMatch(f.md, /goes under it as it is|exactly as long as the timeline/);
   const g = fit([narr], "fit-narr-video", "--cues", "0,3,6", "--video", narr);
   assert.ok(!g.notes.some((n) => /has moving pictures, and no video was given/.test(n)), g.notes.join("\n"));
+  // With --length the note gives that length and says to leave it out with
+  // the video, and a line that ends past the end of narr.mp4 is warned of;
+  // with --music the note says what mix.wav holds (the tenth fix round: it
+  // said voice.wav ends with its last line, and that no mix was made).
+  const h = fit([narr], "fit-narr-length", "--cues", "0,3,7.5", "--length", "12");
+  assert.ok(h.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, as long as --length asks, 12 s, and no mix was made\. Give that video as --video too, and leave out --length, to have/.test(n)), h.notes.join("\n"));
+  assert.ok(h.warnings.some((w) => /^Line 3 ends \d+\.\d\d s past the end of narr\.mp4, the video the voice comes from; give it as --video to fit the lines to it\.$/.test(w)), h.warnings.join("\n"));
+  assert.ok(!f.warnings.some((w) => /past the end of narr\.mp4/.test(w)), f.warnings.join("\n"));
+  const track = path.join(dir, "narr-music.wav");
+  synth.wav(track, [Float32Array.from({ length: 48000 * 20 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000))]);
+  const m = fit([narr], "fit-narr-music", "--cues", "0,3,6", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"));
+  assert.ok(m.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and mix\.wav has the voice over the music alone, with no mix\.mp4\./.test(n)), m.notes.join("\n"));
+  assert.match(m.md, /- `mix\.wav` is as long as the cues' timeline, not as narr\.mp4/);
 });
 
 test("line files with a second and a half of their pink room before and after their words, 23 dB under the voice, and 0.3 s of the near silence a recorder leaves at each end, over a twentieth of the file, are read as the same files without it: check fails that room, and a fit and a clean run their noise reduction and say the room is loud; a sentence with no pause over a drone after such near silence, at -85 or -77 dBFS, has its room not measured, and a clean of it, a fit of it on one cue and a fit of three such line files say why no noise reduction ran, VOICE.md naming the line files whose room was not measured (rule 5, rule 13, the eighth fix round)", () => {
@@ -1488,6 +1506,25 @@ test("a line that starts or ends with a sound half a second or more apart from t
   assert.ok(apart.length >= 1, JSON.stringify(f.lines.map((l) => [l.n, l.apart, l.source])));
   assert.ok(f.notes.some((n) => /^Lines? \d.* starts? with a sound [\d.]+ s before the rest of its words.*: a breath, a click or a keystroke reads as a word where it holds 40 ms over the sound around it, as a word on its own does, so listen there in wave\.png, and trim the file to its words where that sound is none\.$/.test(n)), f.notes.join("\n"));
   for (const l of apart) assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*starts with a sound ${l.apart.first.toFixed(2)} s before the rest of its words`));
+  // VOICE.md's sentence on where lines start and end says such a line
+  // starts at that sound (the tenth fix round).
+  assert.match(f.md, /(Starts and ends are where the first word starts and the last one ends, or, where a row says so, at a short sound apart from them\.|Where a row says so, a line starts or ends at a short sound apart from its words, as a note says\.)/);
+  // A breath after the last word alone: the note says the line ends with a
+  // sound, never "with one", which then refers to nothing (the tenth fix
+  // round).
+  const after = (k) => {
+    const x = synth.voice(10, [[1.0, 3.4], [3.75, 5.3], [5.7, 7.5]], { seed: 1510 + k });
+    synth.addPink(x, { level: 0.006, seed: 1520 + k });
+    const n = synth.addNoise(new Float32Array(Math.round(0.35 * 48000)), { level: 0.08, seed: 1530 + k });
+    const a = Math.round(8.3 * 48000);
+    for (let i = 0; i < n.length; i++) x[a + i] += n[i] * Math.sin((Math.PI * i) / n.length);
+    return x;
+  };
+  const t = fit([lineFiles("breath-after-lines", [0, 1, 2].map(after))], "fit-breath-after-lines", "--cues", "0,10,20", "--length", "30");
+  const ends = t.lines.filter((l) => l.apart && l.apart.last >= 0.5 && !l.apart.first);
+  assert.ok(ends.length >= 1, JSON.stringify(t.lines.map((l) => [l.n, l.apart, l.source])));
+  assert.ok(t.notes.some((n) => new RegExp(`^Lines? .*${ends[0].n} ends with a sound ${ends[0].apart.last.toFixed(2)} s after the rest of its words`).test(n)), t.notes.join("\n"));
+  assert.ok(!t.notes.some((n) => /ends with one [\d.]+ s after the rest/.test(n)), t.notes.join("\n"));
   // A phrase of two seconds before a pause of 0.8 s of its own is no such
   // sound: the line is not flagged.
   const phrase = (k) => {
@@ -1533,6 +1570,9 @@ test("a line file over a loud steady sound that stays, kept with --skip denoise,
     if (l.source.from + 0.08 < 1.5 - 0.5) assert.ok(l.early >= 0.5, JSON.stringify(l));
   }
   for (const l of early) {
+    // Its note on the early start accounts for that start: no start with a
+    // sound apart is said of it as well (the tenth fix round).
+    assert.ok(!(l.apart && l.apart.first), JSON.stringify(l));
     assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*starts ${l.early.toFixed(2)} s before its first word that stands out clearly`));
     assert.ok(f.notes.some((n) => new RegExp(`starts ${l.early.toFixed(2)} s before that word all the same`).test(n)), f.notes.join("\n"));
   }

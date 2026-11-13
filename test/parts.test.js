@@ -2088,6 +2088,13 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
   // One that took the room down by a few dB, and one that took it down by more.
   assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 3.4 }, older), /after `voiceoverfit clean` took it down by 3 dB: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
   assert.doesNotMatch(md({ by: "clean", skipped: [], denoised: true, roomDown: 17 }, older), newer);
+  // A room given as the After of a clean whose ffmpeg 4.4 ran its noise
+  // reduction several times (byClean), on any ffmpeg, though it took the
+  // room down by more than a few dB: one run of ffmpeg 8's takes such a
+  // room further down (the tenth fix round: near0's clean on 4.4.2, 13 dB
+  // in three runs against 22 in one on ffmpeg 8, was sent to a quieter room
+  // or a speech model alone).
+  for (const row of [{ byClean: true, readHere: -76 }, { ...older, byClean: true, readHere: -76 }]) assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 13, passes: 3 }, row), /after `voiceoverfit clean` took it down by 13 dB: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
 });
 
 test("VOICE.md says where the room was read, and each of clean's and a fit's reports says what it holds of it (rule 18)", () => {
@@ -2552,6 +2559,14 @@ test("a line that ends with a cluster of keystrokes read as several stretches, t
   assert.equal(standsApart({ ...m([[0.09, 6.17], [7.24, 7.6], [7.8, 8.2]]), to: 8.2 }, y), null);
 });
 
+test("a line file that starts well before its first word that stands out clearly, as its note on an early start says, is not said to start with a sound apart from its words too (rule 15, the tenth fix round: lead-br12's first file, kept with --skip denoise, had both)", () => {
+  const { besideEarly } = require(path.join(lib, "voice-fit"));
+  assert.equal(besideEarly({ first: 0.59, last: 0 }, 1.64), null);
+  assert.deepEqual(besideEarly({ first: 0.5, last: 0.83 }, 1.2), { first: 0, last: 0.83 });
+  assert.deepEqual(besideEarly({ first: 0.59, last: 0 }, undefined), { first: 0.59, last: 0 });
+  assert.deepEqual(besideEarly({ first: 0, last: 0.83 }, 1.2), { first: 0, last: 0.83 });
+});
+
 test("a stretch of a cleaned take that lies on a click or a keystroke the take as recorded held over its room for under 40 ms is no swing of the room, however far a noise reduction spread it past the frames the take holds it in (rule 15, the tenth fix round)", () => {
   const { speech } = require(path.join(lib, "scan"));
   const { random } = require("./synth");
@@ -2637,6 +2652,12 @@ test("over line files the steps keep each file's order, and those whose noise re
   assert.deepEqual(cleanSummary([none, ran(7, 6.7)]).steps, [rumble, "Took the room noise down by 7 dB.", pressed]);
   // Left out wherever it ran, the step says so as for one take.
   assert.deepEqual(cleanSummary([left, none, left]).steps, [rumble, "Left out the noise reduction, which left the room tone no quieter.", pressed]);
+  // One take whose noise reduction ran three times over its own output, as
+  // on ffmpeg 4.4: its step keeps why and what each run does to soft
+  // words, as clean's says it, the compression's settings left out (the
+  // tenth fix round: "running 3 times over its own output" alone).
+  const runs = "running 3 times over its own output (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)";
+  assert.deepEqual(cleanSummary([take([rumble, `Took the room noise down by 13 dB, learned from the quiet stretch at 0.05 s, ${runs}.`, press], { denoise: { nr: 12, passes: 3 } }, 13)]).steps, [rumble, `Took the room noise down by 13 dB, ${runs}.`, pressed]);
 });
 
 test("a line file's or one line's reading of its cleaned take is the take's own as recorded where the room the noise reduction left swings, as ffmpeg 4.4's runs over their own output leave it, and where it holds a lone swing of it before the first word is no word, while one after the last stays (rule 15, the seventh fix round)", () => {

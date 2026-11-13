@@ -989,7 +989,9 @@ test("a still picture given as the video is refused before any sound is read", (
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1", "-frames:v", "1", poster]);
   const r = run([voice, "--cues", "0,3", "--video", poster, "--out", path.join(dir, "fit-still")]);
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /poster\.png is a still picture, not a video; give the video with --video/);
+  // It says what to do, the still having been given as the video (the tenth
+  // fix round: it said to give the video with --video, as was done).
+  assert.match(r.stderr, /poster\.png is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice\.wav under the picture/);
   assert.doesNotMatch(r.stderr, /Reading/);
   assert.ok(!fs.existsSync(path.join(dir, "fit-still")));
   // Named by the cues file, too.
