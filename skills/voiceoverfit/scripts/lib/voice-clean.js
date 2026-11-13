@@ -54,11 +54,22 @@ const EDGE = 0.15;
 // pause where its report gave a second; read as recorded alone, a crest of
 // a room that swings in a long pause is a word, which the cleaned reading
 // sets apart.
+//
+// So too where the cleaned reading misses a pause the take as recorded
+// holds, as over a room that steps up part way (see voice-fit's lostPause),
+// the cleaned reading keeping its own within EDGE of the first and last word
+// as recorded: past them the louder part's room reads as speech.
 function asRecordedWords(sp, a, levels, st) {
-  const { swingsOf, heldAsRecorded } = require("./voice-fit");
+  const { swingsOf, heldAsRecorded, lostPause } = require("./voice-fit");
   const said = a.spoken && a.spoken.on;
-  if (!sp.spans.length || !said || !swingsOf(a, levels, st)) return sp;
-  const ends = heldAsRecorded(null, a, 0, a.duration, levels);
+  if (!sp.spans.length || !said) return sp;
+  const swings = swingsOf(a, levels, st);
+  const lost = lostPause(sp, a, levels);
+  if (!swings && !lost) return sp;
+  // Over a room that changed level, the louder part's room after the last
+  // word stands over what the runs left of the quieter part's: no run on
+  // through it (see heldAsRecorded).
+  const ends = swings && !lost ? heldAsRecorded(null, a, 0, a.duration, levels) : { from: a.spoken.spans.length ? a.spoken.spans[0].from : NaN, to: a.spoken.spans.length ? a.spoken.spans[a.spoken.spans.length - 1].to : NaN };
   if (!ends || !Number.isFinite(ends.from)) return sp;
   const n = sp.on.length;
   const reach = Math.round(EDGE / STEP);

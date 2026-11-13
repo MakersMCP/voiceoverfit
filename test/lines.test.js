@@ -1545,3 +1545,63 @@ test("a take split right by its pauses with no script, a long sentence, an \"Oka
   assert.equal(f.lines.length, 3);
   assert.ok(!f.notes.some((n) => /may not be where the lines end/.test(n)), f.notes.join("\n"));
 });
+
+test("over a room that steps up 6 dB part way, as when an air conditioner comes on, which the noise reduction leaves in its louder part, a fit by the script splits by the pauses as recorded, and clean cuts the louder part's pause as the others and says where it kept the words; where even so the pauses are too few, the refusal says the room changes level (rule 15, the tenth fix round)", () => {
+  // Three sentences 3 s apart over pink noise at -42 dBFS that rises 6 dB
+  // from 12 s on, in the second sentence, or from 9 s on, in the first
+  // pause.
+  const stepped = (name, at, spans = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]]) => {
+    const x = synth.voice(24.4, spans, { seed: 271 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 272 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= at * 48000 ? 2 : 1);
+    return write(`${name}.wav`, x);
+  };
+  const script = path.join(dir, "stepped.md");
+  fs.writeFileSync(script, "The board shows every card in one place and how the work moves along.\nThis week each team tells how much was done.\nSo the chart can grow again next week.\n");
+  // Refused on ffmpeg 8 before this round: "1 pause for 3 lines".
+  const mid = stepped("stepped-mid", 12);
+  const f = fit([mid], "fit-stepped-mid", "--cues", "0,8,16", "--length", "24", "--script", script);
+  const sentences = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]];
+  f.lines.forEach((l, i) => {
+    assert.ok(l.source.from <= sentences[i][0] && l.source.from >= sentences[i][0] - 0.3, `line ${l.n}: ${JSON.stringify(l.source)}`);
+    assert.ok(l.source.to >= sentences[i][1] - 0.05 && l.source.to <= sentences[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l.source)}`);
+  });
+  // Clean cuts the louder part's 3 s pause and the room after the last
+  // word as it cuts the others, where it kept the louder part's pause
+  // whole while VOICE.md gave a second, and clean.json says where it kept
+  // the words, which check of what it made reads.
+  const c = clean(mid, "clean-stepped-mid");
+  assert.ok(c.cuts.some((k) => k.kind === "pause" && k.from > 15.5 && k.to < 18.7 && k.to - k.from > 1.5), JSON.stringify(c.cuts));
+  assert.ok(c.cuts.some((k) => k.kind === "tail"), JSON.stringify(c.cuts));
+  assert.ok(c.length.after < 19, JSON.stringify(c.length));
+  assert.equal(c.speech.asRecorded, true, JSON.stringify(c.speech));
+  const k = check(c.voice, "check-stepped-mid-clean");
+  assert.ok(k.audio.longestPause.seconds <= 1.1, JSON.stringify(k.row("pause")));
+  // Where the room rises in a pause, the part of it after the rise reads
+  // as speech as recorded too, a limit README's Limits state: the lines
+  // still hold their sentences.
+  const early = stepped("stepped-early", 9);
+  const g = fit([early], "fit-stepped-early", "--cues", "0,8,16", "--length", "24", "--script", script);
+  g.lines.forEach((l, i) => assert.ok(l.source.from <= sentences[i][0] + 0.05 && l.source.to >= sentences[i][1] - 0.05, `line ${l.n}: ${JSON.stringify(l.source)}`));
+  // The room 12 dB louder from the first pause on, within 7 dB of the
+  // voice, which reads as speech as recorded too: too few pauses, said with
+  // the level change and the word times as the way out.
+  const loud = (() => {
+    const x = synth.voice(24.4, sentences, { seed: 271 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.01, seed: 272 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 9 * 48000 ? 4 : 1);
+    return write("stepped-loud.wav", x);
+  })();
+  const r = run([loud, "--cues", "0,8,16", "--length", "24", "--script", script, "--out", path.join(dir, "fit-stepped-loud")]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /The take has 1 pause for 3 lines, too few to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech\. Give word times with --words, or one file per line/);
+  // A take with too few pauses over a room that holds is refused as before.
+  const flat = (() => {
+    const x = synth.voice(16, [[1.0, 15.0]], { seed: 275 });
+    synth.addPink(x, { level: 0.01, seed: 276 });
+    return write("flat-one.wav", x);
+  })();
+  const q = run([flat, "--cues", "0,5,10", "--length", "16", "--script", script, "--out", path.join(dir, "fit-flat-one")]);
+  assert.equal(q.status, 1, q.stderr);
+  assert.doesNotMatch(q.stderr, /changes level/);
+});

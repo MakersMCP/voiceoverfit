@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, UNDER_ROOM, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, ownQuiet, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
@@ -300,6 +300,73 @@ const SWINGS = RISE / 2;
 // by 4 to 5 dB with one run or none, is read as it was: there the reading
 // held to the room around each frame keeps the lines a split of it made.
 const swingsOf = (a, levels, st) => Boolean(st && st.denoise && st.denoise.passes > 1) && nearRoom(a) && a.roomKnown && a.noise > -100 && floorSwing(levels, a) > SWINGS;
+
+// Whether a reading of a cleaned take (`sp`, see speech, on `levels`, its
+// 10 ms levels) misses a pause the take as recorded holds between its words
+// (`a.spoken`) where the room changed level: a pause of a second or more in
+// which its longest stretch of pause is under half of it, and in which the
+// cleaned take's 50 ms levels stand LEFT_OVER dB or more over its room for
+// four fifths of the time. A room that steps up part way, as when an air
+// conditioner comes on, is taken down where the noise reduction learned it
+// and left 15 to 18 dB over the rest in its louder part, which then reads
+// as speech: on ffmpeg 8 a fit by its script was refused with too few
+// pauses for a take with two of 3 s, and a clean kept the louder part's 3 s
+// pause while VOICE.md gave a second. Soft words at a sentence's end, which
+// the take as recorded can read as part of the pause after it, leave the
+// rest of that pause at the room's level. Such pauses are read as recorded
+// (see voice-clean's asRecordedWords, and the split).
+const LEFT_OVER = 10;
+function lostPause(sp, a, levels) {
+  const said = a.spoken;
+  if (!sp || !sp.on || !said || !said.pauses || !levels || a.bed || a.underWords || a.lines) return false;
+  const n = Math.min(sp.on.length, levels.length);
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  for (const p of said.pauses) {
+    if (p.to - p.from < 1) continue;
+    const a0 = Math.max(0, Math.round(p.from / STEP));
+    const b0 = Math.min(n, Math.round(p.to / STEP));
+    let run = 0;
+    let longest = 0;
+    const at = [];
+    for (let i = a0; i < b0; i++) {
+      run = sp.on[i] ? 0 : run + 1;
+      longest = Math.max(longest, run);
+      at.push(smooth(i));
+    }
+    if (at.length && longest * STEP < 0.5 * (p.to - p.from) && percentile(at, 0.2) >= sp.room + LEFT_OVER) return true;
+  }
+  return false;
+}
+
+// Whether a take's room changes level part way, as its own quiet as
+// recorded shows it (see scan's ownQuiet): a second or more of stretches
+// held near one level 6 dB or more over the room (`a.noise`) and more than
+// 6 dB under the voice, and a second or more within 4 dB of the room, those
+// over it all after those at it or all before them, as a room that steps up
+// or down leaves them, where a reader's held vowels lie anywhere (take-p20,
+// t-u12-s10, boy-drone-28, long 4min and the swinging rooms of the table
+// have none so). Over such a room the pauses of the louder part can read as
+// speech, as recorded too where it rises past the threshold, so a split by
+// pauses has too few.
+function roomChanges(a) {
+  if (!a.map || a.bed || a.underWords || a.lines || !a.roomKnown || !(a.noise > -100) || !a.speech) return false;
+  const quiet = ownQuiet(a.map.levels, a.speech.voice - 6, { absent: a.absent, silent: a.silence });
+  const low = quiet.filter((q) => Math.abs(q.level - a.noise) <= 4);
+  const high = quiet.filter((q) => q.level >= a.noise + 6);
+  const held = (xs) => xs.reduce((t, q) => t + q.to - q.from, 0);
+  if (held(low) < 1 || held(high) < 1) return false;
+  const lowFrom = Math.min(...low.map((q) => q.from));
+  const lowTo = Math.max(...low.map((q) => q.to));
+  return Math.min(...high.map((q) => q.from)) >= lowTo - 0.05 || Math.max(...high.map((q) => q.to)) <= lowFrom + 0.05;
+}
 
 // The take's own reading as recorded (`a.spoken`, held to the room around
 // each frame where the room sat within NEAR_VOICE dB of the voice, where a
@@ -932,10 +999,21 @@ async function fitVoice(inputs, options) {
       // A swing of the room the noise reduction left, which that reading of
       // the cleaned take takes for a word, is pause (see roomSwing).
       const drop = held && !music ? roomSwing(take.a, take.levels) : null;
-      const s = byPauses(take.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear, drop, cleaned: reduced, brief: take.a.brief });
+      // Where the cleaned take misses a pause the take as recorded holds, as
+      // over a room that steps up part way, the split goes by the pauses as
+      // recorded (see lostPause).
+      const heldRead = music ? null : speech(take.levels, { absent: take.a.absent, silent: take.a.silence, most: PAUSE_UNDER_VOICE, held: true, wasNear, cleaned: reduced, brief: take.a.brief });
+      const stepped = !music && lostPause(heldRead, take.a, take.levels);
+      const by = stepped ? { levels: take.a.map.levels, wasNear: false, drop: null, cleaned: false, brief: null } : { levels: take.levels, wasNear, drop, cleaned: reduced, brief: take.a.brief };
+      const s = byPauses(by.levels, lines.length, hasText ? texts : null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief });
       if (!s) {
-        const found = byPauses(take.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear, drop, cleaned: reduced, brief: take.a.brief });
+        const found = byPauses(by.levels, 1, null, { absent: take.a.absent, silent: take.a.silence, held, wasNear: by.wasNear, drop: by.drop, cleaned: by.cleaned, brief: by.brief });
         const heard = found ? found.pauses.length : 0;
+        // A room that changes level part way (see roomChanges): --skip
+        // denoise reads the pauses as recorded, as the split already does
+        // where the noise reduction lost one (see lostPause), and as
+        // recorded a room 9 dB or more louder still reads as speech.
+        if (!music && roomChanges(take.a)) throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it: its room changes level part way, as when an air conditioner comes on, and the pauses of its louder part can read as speech. Give ${byTheWords(hasText)}, or one file per line`);
         throw new Error(`The take has ${heard} ${heard === 1 ? "pause" : "pauses"} for ${lines.length} lines, too few${heard >= lines.length - 1 ? " with speech between them" : ""} to split it. Give one file per line, a take with a clear pause between lines, or ${byTheWords(hasText)}`);
       }
       parts = s.parts;
@@ -1738,4 +1816,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, lostPause, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
