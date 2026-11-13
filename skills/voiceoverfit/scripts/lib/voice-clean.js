@@ -225,12 +225,12 @@ async function measureRaw(raw) {
 // their own amounts.
 function pauseCutsTo(sp, duration, { max, level = Infinity, head = 0.3, tail = 0.5 }) {
   const cuts = [];
-  if (sp.spans.length && sp.head > head + 0.05) cuts.push({ from: 0, to: sp.head - head, kind: "head" });
+  if (sp.spans.length && sp.head > head + 0.05) cuts.push({ from: 0, to: sp.head - head, kind: "head", left: head });
   const keepAt = Math.min(max > 0 ? max : Infinity, level);
   for (const p of sp.pauses) {
     if (p.to - p.from > keepAt + 0.02) cuts.push({ from: p.from + keepAt / 2, to: p.to - keepAt / 2, kind: "pause" });
   }
-  if (sp.spans.length && sp.tail > tail + 0.05) cuts.push({ from: duration - sp.tail + tail, to: duration, kind: "tail" });
+  if (sp.spans.length && sp.tail > tail + 0.05) cuts.push({ from: duration - sp.tail + tail, to: duration, kind: "tail", left: tail });
   return cuts;
 }
 
@@ -718,7 +718,10 @@ async function cleanVoice(input, options) {
       denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : st.left ? { nr: st.left.nr, learnedFrom: [r3(st.left.sample.from), r3(st.left.sample.to)], bands: st.left.bands || null, passes: st.left.passes || 1, roomDown: r1(st.left.drop), left: true } : null,
       ...(st.uneven ? { uneven: true } : {}),
       deess: st.deess,
-      cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind })),
+      // The silence a cut of a take's ends leaves before the first word or
+      // after the last (`left`), for VOICE.md to say how much went where a
+      // --length took only part of it.
+      cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind, ...((c.kind === "head" || c.kind === "tail") && Number.isFinite(c.left) ? { left: r3(c.left) } : {}) })),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,

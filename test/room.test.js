@@ -1045,9 +1045,28 @@ test("clean with --max-pause 0 and a --length the pauses alone bring the take to
   assert.ok(!c.cuts.some((k) => k.kind === "tail"), JSON.stringify(c.cuts));
   const head = c.cuts.find((k) => k.kind === "head");
   assert.ok(head && head.to <= 0.5, JSON.stringify(c.cuts));
+  // VOICE.md says how much of that silence went and how much it left, not
+  // that it was cut down to a moment (the tenth fix round).
+  const said = fs.readFileSync(path.join(dir, "clean-len-mp0-near", "VOICE.md"), "utf8");
+  assert.match(said, new RegExp(`Cut ${head.seconds.toFixed(2)} s of the silence before the first word, leaving ${head.left.toFixed(2)} s, to fit 12\\.50 s\\.`), said);
+  assert.ok(head.left > 0.3, JSON.stringify(head));
+  assert.doesNotMatch(said, /down to a moment/);
   // So with the pauses at a second, as clean cuts them by default.
   const d = clean(file, "clean-len-near", "--length", "12.5");
   assert.ok(!(d.fit.padded > 0.05), JSON.stringify(d.fit));
+  // A --length that needs a little of the silence after the last word as
+  // well: the head goes down to 0.15 s first, then the tail gives up only
+  // what is left over, and nothing is added back (the tenth fix round:
+  // with the tail cut whole to 0.25 s, 0.12 and 0.07 s of silence were
+  // added back at the end).
+  for (const [name, flags] of [["clean-len-tail-mp0", ["--max-pause", "0", "--length", "12.05"]], ["clean-len-tail", ["--length", "12"]]]) {
+    const e = clean(file, name, ...flags);
+    const h = e.cuts.find((k) => k.kind === "head");
+    const t = e.cuts.find((k) => k.kind === "tail");
+    assert.ok(h && Math.abs(h.left - 0.15) < 0.005, `${name}: ${JSON.stringify(e.cuts)}`);
+    assert.ok(t && t.left > 0.28, `${name}: ${JSON.stringify(e.cuts)}`);
+    assert.ok(!(e.fit.padded > 0.05), `${name}: ${JSON.stringify(e.fit)}`);
+  }
 });
 
 test("a double click of a mouse before the first word of a take over a drone, which holds over the room for under 40 ms, and a breath of noise in a pause that the noise reduction leaves standing over the drone it takes down, set no swing of the room: clean cuts no soft word with a pause, and check of the clicked take reads its pauses as without the click (rule 15, the ninth fix round)", () => {

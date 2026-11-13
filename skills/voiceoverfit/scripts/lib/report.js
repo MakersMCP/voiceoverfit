@@ -136,7 +136,13 @@ function cleanMarkdown(given) {
   const ends = c.cuts.filter((x) => x.kind === "head" || x.kind === "tail");
   // To fit --length only when it brought them under --max-pause.
   if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.pauses !== null && c.fit.pauses !== undefined ? `${sec(c.fit.pauses)}, to fit ${sec(c.fit.asked)}` : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
-  if (ends.length) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
+  // Down to a moment where a cut of the ends leaves what clean keeps there
+  // by default or less; where a --length took only part of that silence,
+  // how much went: "down to a moment" said so of 0.2 s cut from 1.5 s.
+  const moment = (x) => !(Number.isFinite(x.left) && x.left > (x.kind === "head" ? 0.3 : 0.5) + 0.005);
+  const end = (x) => (x.kind === "head" ? "before the first word" : "after the last word");
+  if (ends.length && ends.every(moment)) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
+  else if (ends.length) steps.push(`Cut ${list(ends.map((x) => (moment(x) ? `the silence ${end(x)} down to a moment` : `${sec(x.seconds)} of the silence ${end(x)}, leaving ${sec(x.left)}`)))}${c.fit ? `, to fit ${sec(c.fit.asked)}` : ""}.`);
   // Each filler by the word it is (see fillerOf), not the words file's text.
   if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => fillerOf(f.text)))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
   if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);
