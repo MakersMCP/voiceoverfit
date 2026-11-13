@@ -2915,4 +2915,18 @@ test("the near silence a recorder leaves at a file's ends is found against the q
   });
   const m = nearEdges(fade);
   for (let i = 910; i < 1010; i++) if (m[i]) assert.ok(fade[i] <= -80.5, `${i}: ${fade[i]}`);
+  // So under a room at -30 dBFS, where the far bound, 40 dB under it, sits
+  // over -80 dBFS: a fade that does not hold steady is walked again at the
+  // close bound, and only what sits at -80 dBFS or under is near silence (the
+  // ninth fix round: no test had the steady bound decide anything).
+  const fadeLoud = make(-85, (v) => {
+    for (let i = 910; i < 1010; i++) v[i] = -30 - ((i - 910) / 100) * 65;
+  }, -30);
+  const ml = nearEdges(fadeLoud);
+  let markedLoud = 0;
+  for (let i = 910; i < 1010; i++) if (ml && ml[i]) {
+    markedLoud++;
+    assert.ok(fadeLoud[i] <= -79.99, `${i}: ${fadeLoud[i]}`);
+  }
+  assert.ok(markedLoud >= 10, String(markedLoud));
 });
