@@ -2082,11 +2082,14 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
 test("the note on a split that went by the wrong pauses names the script first where there is none, since word times go with one, and is told by the lines as measured, a line under a second or a fifth of an even share beside one over half the take (rule 13, rule 15, the limit on ffmpeg 4.4)", () => {
   const { splitOff } = require(path.join(lib, "voice-fit"));
   const lengths = [0.5, 90, 3];
-  assert.match(splitOff(lengths, 100), /^Line 2 took 90 % of the take, and line 1 is under a second: .*give the script with --script, and with it the word times with --words if the split is still off\.$/);
+  assert.match(splitOff(lengths, 100), /^Line 2 holds 96 % of the 93\.5 s the lines hold, and line 1 is under a second: .*give the script with --script, and with it the word times with --words if the split is still off\.$/);
+  // Cut at pauses that leave no room for doubt, a long sentence beside an
+  // "Okay.": no note (the ninth fix round).
+  assert.equal(splitOff(lengths, 100, { doubt: false }), null);
   assert.equal(splitOff([40, 39, 19], 100), null);
   assert.equal(splitOff([0.5, 98], 100), null);
   // H4 on 4.4.2: no line under a second, eight lines over 245 s, one of them most of it.
-  assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245), /^Line 7 took 84 % of the take, and line 3 holds only 1\.3 s of it/);
+  assert.match(splitOff([2.66, 3.05, 1.28, 3.04, 1.28, 10, 205.31, 5.42], 245), /^Line 7 holds 88 % of the 232 s the lines hold, and line 3 holds only 1\.3 s:/);
   assert.equal(splitOff([20, 25, 30, 130, 40], 245), null);
 });
 
@@ -2103,7 +2106,7 @@ test("the note on a split comes only over a room near the voice, the sound it na
   // The same script, and the split gave the short line most of the take.
   assert.match(splitOff([3.1, 0.3, 14.0], 18, { texts: right }), /^Line 3 holds 4\.5 times its share of the script's letters, and line 1 23 % of its own: .*give the word times with --words\.$/);
   // Without a script, an even share stands in.
-  assert.match(splitOff([0.5, 90, 3], 100, { near: true }), /^Line 2 took 90 %/);
+  assert.match(splitOff([0.5, 90, 3], 100, { near: true }), /^Line 2 holds 96 % of the 93\.5 s the lines hold/);
 });
 
 test("a line laid whole is placed whole, faster as a whole when it is too long for its room, and a reading after a change that finds a stray part of a line is no reading of it (rule 15)", async () => {
@@ -2669,7 +2672,7 @@ test("the note on a split by pauses with no script over a loud room comes where 
   const { splitShort } = require(path.join(lib, "voice-fit"));
   // fading-ends at 22 dB on ffmpeg 8: two sentences in line 1, half of one
   // in lines 2 and 3, every line fitting its cue.
-  assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), "Line 1 holds 9.2 s of the take, more than an even share of it, while line 2 holds only 1.7 s, under half of one: the pauses the split went by may not be where the lines end. Over a loud, steady sound under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.");
+  assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), "Line 1 holds 9.2 s, more than an even share of the 21.3 s the lines hold, while line 2 holds only 1.7 s, under half of one: the pauses the split went by may not be where the lines end. Over a loud, steady sound under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.");
   assert.match(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false, bed: true }), /Over music or another sound under the voice/);
   // Three sentences 3 s apart split right on cues 0, 9 and 10: the last is
   // short, and none holds more than an even share.
@@ -2698,7 +2701,7 @@ test("the note on a split by pauses with no script weighs each line against an e
   // 20.3 s: an even share of the take is 6.77 s, of the lines' speech 5.97.
   assert.equal(splitShort([7.05, 7.62, 3.23], 20.3), null);
   // fading-ends at 22 dB keeps its note.
-  assert.match(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), /^Line 1 holds 9\.2 s of the take/);
+  assert.match(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5), /^Line 1 holds 9\.2 s, more than an even share of the 21\.3 s the lines hold/);
   assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { doubt: false }), null);
   // Cut at pauses of 1.2 s, none inside a line over 0.39 s: no doubt; a
   // pause of 0.7 s left inside a line beside cuts of 0.85 s: doubt.

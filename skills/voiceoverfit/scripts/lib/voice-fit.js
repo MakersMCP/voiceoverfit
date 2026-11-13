@@ -81,11 +81,14 @@ const atGain = (level, gain) => (level <= -100 ? level : level + gain);
 // by the wrong pauses gives a line its neighbour's words wherever it is
 // (long 4min split by its script over its drone: line 6 at 2.6 times its
 // share and line 5 at 0.28 of its own, none of them half of the take).
-// Without one, a line that took half of the take or more beside one under a
-// second, or under a fifth of an even share (see splitShort for the rest).
+// Without one, a line that holds half of the speech the lines hold or more
+// beside one under a second, or under a fifth of an even share of it, where
+// the pauses leave room for doubt (`doubt`, see doubtful): a "Thanks." or an
+// "Okay." after a sentence of eight seconds, cut at pauses far longer than
+// any left inside them, is split right (see splitShort for the rest).
 // `lengths` are how long each line's words last as measured (a line laid
 // whole, all of it), in seconds. Null otherwise.
-function splitOff(lengths, duration, { texts = null, near = true, bed = false } = {}) {
+function splitOff(lengths, duration, { texts = null, near = true, bed = false, doubt = true } = {}) {
   if (lengths.length < 3 || !(near || bed)) return null;
   const over = bed ? "music or another sound" : "a loud, steady sound";
   if (texts) {
@@ -99,13 +102,15 @@ function splitOff(lengths, duration, { texts = null, near = true, bed = false } 
     if (brief < 0 || !(ratio(most) > 2 && ratio(brief) < 0.5)) return null;
     return `Line ${most + 1} holds ${r1(ratio(most))} times its share of the script's letters, and line ${brief + 1} ${Math.round(ratio(brief) * 100)} % of its own: the pauses the split went by may not be where the lines end, as over ${over} left under the voice. Listen to where the lines start in wave.png, and give the word times with --words.`;
   }
+  if (!doubt) return null;
+  const said = lengths.reduce((s, l) => s + l, 0);
   const most = lengths.reduce((m, l, i) => (l > lengths[m] ? i : m), 0);
-  if (lengths[most] < 0.5 * duration) return null;
-  const share = duration / lengths.length;
+  if (lengths[most] < 0.5 * said) return null;
+  const share = said / lengths.length;
   const brief = lengths.reduce((m, l, i) => (i !== most && (m < 0 || l < lengths[m]) ? i : m), -1);
   if (brief < 0 || !(lengths[brief] < 1 || lengths[brief] < share / 5)) return null;
-  const short = lengths[brief] < 1 ? "is under a second" : `holds only ${r1(lengths[brief])} s of it`;
-  return `Line ${most + 1} took ${Math.round((lengths[most] / duration) * 100)} % of the take, and line ${brief + 1} ${short}: the pauses the split went by may not be where the lines end, as over ${over} left under the voice. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.`;
+  const short = lengths[brief] < 1 ? "is under a second" : `holds only ${r1(lengths[brief])} s`;
+  return `Line ${most + 1} holds ${Math.round((lengths[most] / said) * 100)} % of the ${r1(said)} s the lines hold, and line ${brief + 1} ${short}: the pauses the split went by may not be where the lines end, as over ${over} left under the voice. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.`;
 }
 
 // The note on a split by pauses with no script, over a room within
@@ -130,7 +135,7 @@ function splitShort(lengths, duration, { near = true, bed = false, doubt = true 
   const small = lengths.reduce((m, l, i) => (l < 0.5 * share && (m < 0 || l < lengths[m]) ? i : m), -1);
   const big = lengths.reduce((m, l, i) => (l > share && (m < 0 || l > lengths[m]) ? i : m), -1);
   if (small < 0 || big < 0) return null;
-  return `Line ${big + 1} holds ${r1(lengths[big])} s of the take, more than an even share of it, while line ${small + 1} holds only ${r1(lengths[small])} s, under half of one: the pauses the split went by may not be where the lines end. Over ${bed ? "music or another sound" : "a loud, steady sound"} under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.`;
+  return `Line ${big + 1} holds ${r1(lengths[big])} s, more than an even share of the ${r1(share * lengths.length)} s the lines hold, while line ${small + 1} holds only ${r1(lengths[small])} s, under half of one: the pauses the split went by may not be where the lines end. Over ${bed ? "music or another sound" : "a loud, steady sound"} under the voice, the last sound of a sentence can make the pause after it read shorter than one inside a sentence. Listen to where the lines start in wave.png, and give the script with --script, and with it the word times with --words if the split is still off.`;
 }
 
 // Whether a split by pauses leaves room for doubt: a pause left inside a
@@ -944,7 +949,7 @@ async function fitVoice(inputs, options) {
       const offNote = splitOff(
         lines.map((l) => l.laid),
         take.a.duration,
-        { texts: hasText ? texts : null, near: nearRoom(take.a), bed: Boolean(take.a.bed) },
+        { texts: hasText ? texts : null, near: nearRoom(take.a), bed: Boolean(take.a.bed), doubt },
       );
       // With no script, one line over an even share of the take beside one
       // under half of one says so too (see splitShort).
@@ -1161,8 +1166,10 @@ async function fitVoice(inputs, options) {
       const which = lost.length === 1 ? `Line ${lost[0].n} starts` : `Lines ${lost[0].n} ${lost.length === 2 ? "and" : "to"} ${lost[lost.length - 1].n} start`;
       const heardIn = ["voice.wav", ...(videoInfo || options.music ? ["the mix"] : []), ...(lost.some((l) => l.text) ? ["the captions"] : [])];
       const cut = lastHeard && lastHeard.end > seconds + 0.005 ? ` Line ${lastHeard.n}, the last one heard, is cut there, ${r2(lastHeard.end - seconds)} s before its words end.` : "";
-      warnings.push(`${which} after the end of the ${timeline}, at ${r2(seconds)} s, and ${lost.length === 1 ? "is" : "are"} not heard: ${list(heardIn)} ${heardIn.length === 1 ? "ends" : "end"} before ${lost.length === 1 ? "it" : "them"}.${cut} ${splitShown ? `${mayHold(`the lines before ${lost.length === 1 ? "it" : "them"}`, true).replace(/\.$/, "")}, or hold the last scenes longer.` : `Hold the last scenes longer, or shorten the lines before ${lost.length === 1 ? "it" : "them"}.`}`);
-    } else if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${timeline} and were cut there. ${splitShown ? `${mayHold("it").replace(/\.$/, "")}, or hold the last scene longer.` : "Hold the last scene longer, or shorten the line."}`);
+      // The lines before them hold another line's words only where one of
+      // them holds more than its share (see blames).
+      warnings.push(`${which} after the end of the ${timeline}, at ${r2(seconds)} s, and ${lost.length === 1 ? "is" : "are"} not heard: ${list(heardIn)} ${heardIn.length === 1 ? "ends" : "end"} before ${lost.length === 1 ? "it" : "them"}.${cut} ${heard.some(blames) ? `${mayHold(`the lines before ${lost.length === 1 ? "it" : "them"}`, true).replace(/\.$/, "")}, or hold the last scenes longer.` : `Hold the last scenes longer, or shorten the lines before ${lost.length === 1 ? "it" : "them"}.`}`);
+    } else if (lastEnd > seconds + 0.005) warnings.push(`The last line's words run ${r2(lastEnd - seconds)} s past the end of the ${timeline} and were cut there. ${lastHeard && blames(lastHeard) ? `${mayHold("it").replace(/\.$/, "")}, or hold the last scene longer.` : "Hold the last scene longer, or shorten the line."}`);
     log(`Loudness to ${options.lufs} LUFS`);
     // A long timeline is leveled into the work folder, so the voice is not
     // held twice; the mix likewise.
@@ -1290,9 +1297,24 @@ async function fitVoice(inputs, options) {
       // line the one before pushed in turn does not hold another's words
       // for that (see blames). A line that shares its moment with the one
       // before plays after it there, which pushes it.
+      // A line of the chain that runs over from its own cue as well would
+      // push the lines after it once the lines before it were shortened:
+      // each such line is named, the nearest first.
+      const ownOver = (x) => (x.pushed > 0.005 ? x.end - x.start - (x.fromCue !== null ? x.fromCue : Math.max(0, x.room + (x.start - x.time))) : x.over);
       let first = prev;
-      if (prev && Math.abs(prev.time - l.time) >= 0.1) for (let k = placed.indexOf(l) - 1; k > 0 && placed[k].pushed > 0.005 && Math.abs(placed[k - 1].time - placed[k].time) >= 0.1; k--) first = placed[k - 1];
-      const after = !prev ? "" : first === prev ? `after line ${prev.n}, which runs over` : `after line ${first.n}, which runs over and pushes the lines after it`;
+      const overs = [];
+      if (prev && Math.abs(prev.time - l.time) >= 0.1) {
+        let k = placed.indexOf(l) - 1;
+        for (; ; k--) {
+          if (ownOver(placed[k]) > 0.005) overs.push(placed[k]);
+          if (!(k > 0 && placed[k].pushed > 0.005 && Math.abs(placed[k - 1].time - placed[k].time) >= 0.1)) break;
+        }
+        first = overs.length ? overs[0] : placed[k];
+      }
+      const also = overs.slice(1).sort((x, y) => x.n - y.n);
+      const ahead = first ? [first, ...also].sort((x, y) => x.n - y.n) : [];
+      const named = ahead.length === 1 ? `line ${first.n}` : `lines ${list(ahead.map((x) => String(x.n)))}`;
+      const after = !prev ? "" : `${first === prev ? `after line ${prev.n}, which runs over` : `after line ${first.n}, which runs over and pushes the lines after it`}${also.length ? `, as ${also.length === 1 ? `line ${also[0].n} does` : `lines ${list(also.map((x) => String(x.n)))} do`}` : ""}`;
       // One that shares its moment with the line before, pushed past where
       // its share of it starts: what it runs over in its share, apart from that.
       if (l.pushed > 0.005 && prev && l.share !== null && Math.abs(prev.time - l.time) < 0.1) {
@@ -1306,8 +1328,8 @@ async function fitVoice(inputs, options) {
       if (l.pushed > 0.005 && prev) {
         const room = l.fromCue !== null ? l.fromCue : Math.max(0, l.room + (l.start - l.time));
         const own = l.end - l.start - room;
-        const all = list([...new Set([first.n, l.n, ...shared])].sort((a, b) => a - b).map(String));
-        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, ${after}, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. ${blames(first) || blames(l) ? mayHold(`lines ${all}`, true) : `Shorten lines ${all}, or give their ${unitName}s more time.`}` : `Started on its ${unitName}, it would fit. ${blames(first) ? mayHold(`line ${first.n}`) : `Shorten line ${first.n}, or give its ${unitName} more time.`}`}`);
+        const all = list([...new Set([...ahead.map((x) => x.n), l.n, ...shared])].sort((a, b) => a - b).map(String));
+        warnings.push(`Line ${l.n} starts ${r2(l.pushed)} s late, ${after}, and runs ${r2(l.over)} s over. ${own > 0.005 ? `Started on its ${unitName}, it would need ${r2(l.end - l.start)} s and have ${r2(room)} s${share}${faster}: ${r2(own)} s too little. ${ahead.some(blames) || blames(l) ? mayHold(`lines ${all}`, true) : `Shorten lines ${all}, or give their ${unitName}s more time.`}` : `Started on its ${unitName}, it would fit. ${ahead.some(blames) ? mayHold(named, ahead.length > 1) : `Shorten ${named}, or give ${ahead.length > 1 ? `their ${unitName}s` : `its ${unitName}`} more time.`}`}`);
         continue;
       }
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. ${blames(l) ? mayHold("it") : `Shorten the line, or give its ${unitName} more time.`}`);

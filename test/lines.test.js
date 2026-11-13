@@ -350,15 +350,15 @@ test("line files have the noise reduction's drop given over all of them in one s
   assert.match(f.md, /Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so a room that changes level during a file comes down in that part of it and keeps its level in the other\./);
 });
 
-test("a fit of a take over a loud steady sound split by its pauses with one line of most of it and another under a second says the split may be off, and points to the word times; the same take in a quiet room says nothing, since a script can have such lines (the split under a loud bed, R4)", () => {
-  const spans = [[0.3, 0.9], [1.7, 22.0], [22.8, 23.5], [24.2, 24.9]];
+test("a fit of a take over a loud steady sound split by its pauses with one line of most of it and another under a second, a pause left inside the long line near those it was cut at, says the split may be off, and points to the word times; the same take in a quiet room says nothing, since a script can have such lines (the split under a loud bed, R4, the ninth fix round)", () => {
+  const spans = [[0.3, 0.9], [1.7, 8.0], [8.6, 15.0], [15.6, 22.0], [22.8, 23.5], [24.2, 24.9]];
   const x = synth.voice(25.2, spans, { seed: 51 });
   const quiet = Float32Array.from(x);
   synth.addNoise(quiet, { level: 0.002, seed: 52 });
   const d = synth.drone(25.2, { level: -32 });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
   const loud = fit([write("skewed-split.wav", x)], "fit-skewed", "--cues", "0,6,12,18", "--length", "26");
-  assert.ok(loud.notes.some((n) => /^Line \d+ took \d+ % of the take, and line \d+ is under a second: the pauses the split went by may not be where the lines end/.test(n) && /--script/.test(n) && /--words/.test(n)), loud.notes.join("\n"));
+  assert.ok(loud.notes.some((n) => /^Line \d+ holds \d+ % of the [\d.]+ s the lines hold, and line \d+ is under a second: the pauses the split went by may not be where the lines end/.test(n) && /--script/.test(n) && /--words/.test(n)), loud.notes.join("\n"));
   const plain = fit([write("skewed-split-quiet.wav", quiet)], "fit-skewed-quiet", "--cues", "0,6,12,18", "--length", "26");
   assert.ok(!plain.notes.some((n) => /may not be where the lines end/.test(n)), plain.notes.join("\n"));
 });
@@ -473,12 +473,12 @@ test("a take over a loud steady sound split by its script and word times lays ea
 });
 
 test("a split by pauses over a loud steady sound that gave one line most of the take and another far under an even share says so once the lines are measured, though every part is a second long or more (rule 15, H4 on ffmpeg 4.4)", () => {
-  const spans = [[0.3, 1.6], [2.3, 3.6], [4.3, 35.0], [35.7, 37.0], [37.7, 39.0], [39.7, 41.0]];
+  const spans = [[0.3, 1.6], [2.3, 3.6], [4.3, 14.0], [14.6, 24.5], [25.1, 35.0], [35.7, 37.0], [37.7, 39.0], [39.7, 41.0]];
   const x = synth.voice(41.5, spans, { seed: 63 });
   const d = synth.drone(41.5, { level: -32 });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
   const f = fit([write("one-long-line.wav", x)], "fit-one-long-line", "--cues", "0,5,10,15,20,25", "--length", "60");
-  assert.ok(f.notes.some((n) => /^Line 3 took \d+ % of the take, and line \d (holds only \d+(\.\d)? s of it|is under a second): the pauses the split went by may not be where the lines end/.test(n)), f.notes.join("\n"));
+  assert.ok(f.notes.some((n) => /^Line 3 holds \d+ % of the [\d.]+ s the lines hold, and line \d (holds only \d+(\.\d)? s|is under a second): the pauses the split went by may not be where the lines end/.test(n)), f.notes.join("\n"));
   // The line that runs over and the lines it pushes are not told to be
   // shortened first: the split may have given them other lines' words.
   assert.ok(f.lines.some((l) => l.fit === "over"), JSON.stringify(f.lines.map((l) => l.fit)));
@@ -665,7 +665,7 @@ test("a take over a steady sound the noise reduction leaves, split by its pauses
   leftOut(f, spans).forEach((lost, i) => assert.ok(lost < 0.25, `line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${spans[i]}`));
 });
 
-test("a take over a loud steady sound split right by its pauses and its script, a long line beside a one-word one, gets no note on the split, each line holding about its share of the script's letters; without the script the same split gets it (rule 15, H20)", () => {
+test("a take over a loud steady sound split right by its pauses and its script, a long line beside a one-word one, gets no note on the split, each line holding about its share of the script's letters; without the script the same split gets none either, cut at pauses far longer than any left inside its lines, and gets it where a pause left inside the long line is near those (rule 15, H20, the ninth fix round)", () => {
   const x = synth.voice(20, [[0.4, 12.9], [13.8, 14.3], [15.2, 19.4]], { seed: 441 });
   const d = synth.drone(20, { level: -36 });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
@@ -677,7 +677,13 @@ test("a take over a loud steady sound split right by its pauses and its script, 
   assert.ok(f.lines[0].source.to < 13.3 && f.lines[1].source.from > 13.4 && f.lines[1].source.to < 14.8 && f.lines[2].source.from > 14.8, JSON.stringify(f.lines.map((l) => l.source)));
   assert.ok(!f.notes.some((n) => note.test(n)), f.notes.join("\n"));
   const plain = fit([file], "fit-drone-long-short-plain", "--cues", "0,15,18", "--length", "26", "--skip", "denoise");
-  assert.ok(plain.notes.some((n) => note.test(n)), plain.notes.join("\n"));
+  assert.ok(!plain.notes.some((n) => note.test(n)), plain.notes.join("\n"));
+  // The long sentence with two pauses of its own near those between the
+  // sentences: the split may be off, and says so.
+  const y = synth.voice(20, [[0.4, 4.4], [5.1, 8.9], [9.6, 12.9], [13.8, 14.3], [15.2, 19.4]], { seed: 441 });
+  for (let i = 0; i < y.length; i++) y[i] += d[i];
+  const doubt = fit([write("drone-long-short-doubt.wav", y)], "fit-drone-long-short-doubt", "--cues", "0,15,18", "--length", "26", "--skip", "denoise");
+  assert.ok(doubt.notes.some((n) => note.test(n)), doubt.notes.join("\n"));
 });
 
 test("a take over a loud steady room kept with --skip denoise, split by its pauses with no script, goes by the pauses between its sentences, which each sentence's last sound fading into them lengthens, not by the longer quiet inside a sentence (rule 15, G7)", () => {
@@ -942,7 +948,7 @@ test("a take whose sentences each end in a sound a few dB over a room 22 dB unde
     const f = fit([file], `fit-fading-ends-nr-${cues.length}`, "--cues", cues, "--length", String(length));
     assert.ok(/^Took the room noise down by/.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
     if (right(f)) continue;
-    assert.ok(f.notes.some((n) => /^Line \d holds [\d.]+ s of the take, more than an even share of it, while line \d holds only [\d.]+ s, under half of one: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
+    assert.ok(f.notes.some((n) => /^Line \d holds [\d.]+ s, more than an even share of the [\d.]+ s the lines hold, while line \d holds only [\d.]+ s, under half of one: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
     assert.ok(!f.warnings.some((w) => /[Ss]horten (the line|line \d|lines)/.test(w)), f.warnings.join("\n"));
     if (f.lines.some((l) => l.fit === "over")) assert.ok(f.warnings.some((w) => /The split may have given (it|line \d|lines [\d, and]+) words of (another line|other lines), as a note says: give the script with --script before shortening (it|them)\./.test(w)), f.warnings.join("\n"));
     // On ffmpeg 4.4, whose runs over their own output leave the room
@@ -1343,6 +1349,15 @@ test("lines a line that runs over pushes in turn are told of the line that ran o
   const of = (n) => f.warnings.find((w) => w.startsWith(`Line ${n} `)) || "";
   assert.match(of(2), /^Line 2 starts [\d.]+ s late, after line 1, which runs over, and runs [\d.]+ s over\. Started on its cue, it would fit\. Shorten line 1, or give its cue more time\.$/);
   assert.match(of(3), /^Line 3 starts [\d.]+ s late, after line 1, which runs over and pushes the lines after it, and runs [\d.]+ s over\. Started on its cue, it would fit\. Shorten line 1, or give its cue more time\.$/, f.warnings.join("\n"));
+  // Line 2 of 3.2 s runs over from its own cue as well: the lines after it
+  // are told of both, since shortening line 1 would leave line 2 pushing
+  // them (the ninth fix round).
+  const longer = synth.voice(3.6, [[0.2, 3.4]], { seed: 1430 });
+  synth.addNoise(longer, { level: 0.0004, seed: 1420 });
+  const g = fit([lineFiles("chain2-lines", [long, longer, short(1), short(2)])], "fit-chain2-lines", "--cues", "0,2,4,6", "--length", "16");
+  const of2 = (n) => g.warnings.find((w) => w.startsWith(`Line ${n} `)) || "";
+  assert.match(of2(2), /^Line 2 starts [\d.]+ s late, after line 1, which runs over, and runs [\d.]+ s over\. Started on its cue, it would need [\d.]+ s and have [\d.]+ s before cue 3[^:]*: [\d.]+ s too little\. Shorten lines 1 and 2, or give their cues more time\.$/, g.warnings.join("\n"));
+  assert.match(of2(3), /^Line 3 starts [\d.]+ s late, after line 2, which runs over, as line 1 does, and runs [\d.]+ s over\. Started on its cue, it would fit\. Shorten lines 1 and 2, or give their cues more time\.$/, g.warnings.join("\n"));
 });
 
 test("a take over a pink room 20 dB under the voice that the noise reduction takes down has the note on the loud room say that words said softer than it went down with it, and VOICE.md say its lines start and end where the words stand out from what the noise reduction left; a clean of it says so of its sentences (rule 13, the eighth fix round)", () => {
@@ -1375,14 +1390,28 @@ test("line files over a steady sound that stays, too long for their cues, give u
   }
 });
 
-test("where a note says the split by pauses can go by the wrong pauses, the last line cut at the end of the timeline is told to give the script before shortening it (rule 15, the tests of the seventh fix round's changes)", () => {
+test("where a note says the split by pauses can go by the wrong pauses, the last line cut at the end of the timeline is told to give the script before shortening it where it holds more than its share of the lines' speech, and to hold the last scene longer or shorten it where it holds less (rule 15, the ninth fix round)", () => {
   // Over a drone 16 dB under the voice that --skip denoise keeps, split with
   // no script: the note on words within about 4 dB of that sound says the
-  // split can go by the wrong pauses.
+  // split can go by the wrong pauses. Its last line, 4.2 s beside 6 and 5 s,
+  // holds less than its share.
   const t = fallingTake("cut-last", {});
   const f = fit([t.file], "fit-cut-last", "--cues", "0,7,14", "--length", "16", "--skip", "denoise");
   assert.ok(f.notes.some((n) => /the split can go by the wrong pauses/.test(n)), f.notes.join("\n"));
-  assert.ok(f.warnings.some((w) => /^The last line's words run [\d.]+ s past the end of the timeline and were cut there\. The split may have given it words of another line, as a note says: give the script with --script before shortening it, or hold the last scene longer\.$/.test(w)), f.warnings.join("\n"));
+  assert.ok(f.warnings.some((w) => /^The last line's words run [\d.]+ s past the end of the timeline and were cut there\. Hold the last scene longer, or shorten the line\.$/.test(w)), f.warnings.join("\n"));
+  // The same sentences the other way round, the last of 6 s beside 5 and
+  // 4.2 s: more than its share.
+  const u = fallingTake("cut-last-turned", { spans: [[0.6, 4.8], [5.8, 10.8], [11.8, 17.8]] });
+  const g = fit([u.file], "fit-cut-last-turned", "--cues", "0,5,11", "--length", "16", "--skip", "denoise");
+  assert.ok(g.notes.some((n) => /the split can go by the wrong pauses/.test(n)), g.notes.join("\n"));
+  assert.ok(g.warnings.some((w) => /^The last line's words run [\d.]+ s past the end of the timeline and were cut there\. The split may have given it words of another line, as a note says: give the script with --script before shortening it, or hold the last scene longer\.$/.test(w)), g.warnings.join("\n"));
+  // Three short lines before a long one that starts after the end: they hold
+  // less than their share, and are told to be shortened or the scenes held
+  // longer.
+  const v = fallingTake("cut-last-lost", { spans: [[0.6, 2.6], [3.6, 5.6], [6.6, 8.6], [9.6, 17.8]] });
+  const h = fit([v.file], "fit-cut-last-lost", "--cues", "0,1.6,3.2,4.9", "--length", "5", "--skip", "denoise");
+  assert.ok(h.notes.some((n) => /the split can go by the wrong pauses/.test(n)), h.notes.join("\n"));
+  assert.ok(h.warnings.some((w) => /starts? after the end of the timeline, at 5 s, and (is|are) not heard: .* Hold the last scenes longer, or shorten the lines before (it|them)\.$/.test(w)), h.warnings.join("\n"));
 });
 
 test("a double click of a mouse before the first word of a take over a drone sets no swing of the room, which held a reader's soft words for the room through all of the take: split by its pauses and script, each line keeps its words, by default and with --skip denoise (rule 15, the ninth fix round)", () => {
@@ -1415,4 +1444,12 @@ test("a breath before the first word of a take over a steady pink room, a lone s
   const g = fit([u.file], "fit-falling-pink-unbreathed", "--cues", "0,8,16", "--length", "24", "--script", u.script, "--skip", "denoise");
   const plain = leftOut(g, u.spans);
   leftOut(f, t.spans).forEach((lost, i) => assert.ok(lost <= plain[i] + 0.05, `line ${i + 1}: ${JSON.stringify(f.lines[i].source)} for ${t.spans[i]}, ${lost} s lost against ${plain[i]} without the breath`));
+});
+
+test("a take split right by its pauses with no script, a long sentence, an \"Okay.\" and a short sentence cut at pauses far longer than any left inside them, gets no note that the split may be off, even with one line over half of the speech the lines hold beside one under a second (rule 15, the ninth fix round)", () => {
+  const x = synth.voice(15, [[0.5, 2.3], [2.5, 4.4], [4.6, 6.5], [6.7, 8.5], [9.7, 10.3], [11.5, 12.6], [12.8, 14.5]], { seed: 1491 });
+  synth.addPink(x, { level: 0.006, seed: 1492 });
+  const f = fit([write("okay-split.wav", x)], "fit-okay-split", "--cues", "0,9,11", "--length", "15");
+  assert.equal(f.lines.length, 3);
+  assert.ok(!f.notes.some((n) => /may not be where the lines end/.test(n)), f.notes.join("\n"));
 });
