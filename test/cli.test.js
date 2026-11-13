@@ -904,6 +904,34 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
   }
 });
 
+test("a second SIGTERM while the run stops, as a supervisor that passes on its group's signal sends one, is passed over: the run still stops as it does and leaves no work folder", async () => {
+  const { spawn } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("again-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
+  const parent = path.join(dir, "again");
+  const out = path.join(parent, "out");
+  // Two SIGTERMs 1 ms apart once the cleaning starts, and one more as the
+  // stop removes the work folder (fixtures/againrm.js), so one of them comes
+  // while the first is being handled whatever the timing.
+  const child = spawn(process.execPath, ["--require", path.join(__dirname, "fixtures", "againrm.js"), CLI, "clean", voice, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, AGAIN_SIGNAL: "SIGTERM" } });
+  let said = "";
+  const ended = await new Promise((resolve) => {
+    child.stderr.on("data", (d) => {
+      said += d;
+      if (/Cleaning:/.test(said) && !child.signalled) {
+        child.signalled = true;
+        child.kill("SIGTERM");
+        setTimeout(() => child.kill("SIGTERM"), 1);
+      }
+    });
+    child.on("exit", (code, signal) => resolve({ code, signal }));
+  });
+  assert.deepEqual(ended, { code: 143, signal: null }, said);
+  assert.ok(said.endsWith(`voiceoverfit: stopped, so ${out} is as it was\n`), said);
+  const left = fs.existsSync(parent) ? fs.readdirSync(parent) : [];
+  assert.deepEqual(left, [], "nothing left in the output folder's parent");
+});
+
 test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses is named as its own, not as a damaged file", () => {
   // Stand-ins that refuse what ffmpeg 4.4 and its ffprobe do not know.
   const old = path.join(__dirname, "fixtures", "ffmpeg44", "ffmpeg");

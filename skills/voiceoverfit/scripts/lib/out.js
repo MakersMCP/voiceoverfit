@@ -496,7 +496,18 @@ function hook({ json = false } = {}) {
   };
   const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
   if (process.platform === "win32") signals.push(["SIGBREAK", 149]);
-  for (const [signal, code] of signals) process.once(signal, () => stop(code));
+  // A listener stays on each signal for the whole run, and a signal that
+  // comes again while the stop is under way is passed over: with the first
+  // one's listener gone, a second SIGTERM, as a supervisor that passes on
+  // its group's signal sends one, found the default action and ended the
+  // run in the middle of its stop, its work folder left behind.
+  let stopping = false;
+  for (const [signal, code] of signals)
+    process.on(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      stop(code);
+    });
   // However else the process ends, no work folder is left behind.
   process.on("exit", () => {
     children.stopAll();
