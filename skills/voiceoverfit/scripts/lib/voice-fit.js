@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
+const { analyse, changeBetween, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -19,7 +19,7 @@ const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { Raw } = require("./raw");
-const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, louderNear, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
@@ -439,7 +439,12 @@ function roomMayChange(a) {
 // over a louder room far under the voice that holds too few pauses holds too
 // few for its words, not for the room.
 function roomNearVoice(a) {
-  return roomChanges(a) && louderNear(a.spoken);
+  if (!roomChanges(a)) return false;
+  // Louder between the first word and the last (see clean's changeBetween):
+  // music before the first word or after the last, which can read as such a
+  // room there, holds no pause to read.
+  const c = changeBetween(a);
+  return Boolean(c && c.near);
 }
 
 // The take's own reading as recorded (`a.spoken`, held to the room around
@@ -1239,7 +1244,7 @@ async function fitVoice(inputs, options) {
       // from the rise to the take's end, 2 s before its words, with no word
       // of it.
       const changed = (Boolean(odd) || splitNear) && !take.a.bed && roomNearVoice(take.a);
-      if (changed) splitNotes.push(`The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split can go by the wrong ones: give ${byTheWords(hasText)} to split it by the words.`);
+      if (changed) splitNotes.push(`The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split and a line's start or end can go by the wrong ones: give ${byTheWords(hasText)} to split it by the words.`);
       // The note on words near a steady sound that stays says the split can
       // go by the wrong pauses too: on ffmpeg 4.4, which leaves long 4min's
       // drone as it was, its split by the script was up to 15 s off its

@@ -885,3 +885,15 @@ test("a real hum under a room within 30 dB of the voice gets the note that notes
   assert.ok(c.hum && c.hum.notched.length, JSON.stringify(c.hum));
   assert.ok(c.notes.some((n) => /^Notes of music, or a machine's own lines, on whole multiples of 50 Hz read as a hum and are notched out with it/.test(n)), c.notes.join("\n"));
 });
+
+test("a hum that comes on part way over a room whose noise is taken down, which can read as the louder part of a room that changes level, is notched, and clean.json says nothing of the room changing level, so check of what clean made gives no fix for a room learned in one part (rule 15, the twelfth fix round)", () => {
+  // LONG's sentences over a room about 46 dB under the voice, a 50 Hz hum
+  // at about -44 dBFS from 25 s on, as the part-way fixture of G4 has it.
+  const x = synth.voice(40, LONG, { seed: 61 });
+  synth.addNoise(x, { level: 0.001, seed: 62 });
+  synth.humPart(x, { from: 25, base: 50, level: 0.006, lines: [1, 2, 3] });
+  const c = clean(write("hum-from25-room.wav", x), "clean-hum-from25-room");
+  assert.ok(c.hum && c.hum.part && c.hum.notched.length >= 2, JSON.stringify(c.hum));
+  assert.ok(c.denoise, JSON.stringify(c.steps));
+  assert.equal(c.room.changesAt, undefined, JSON.stringify(c.room));
+});

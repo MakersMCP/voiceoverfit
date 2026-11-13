@@ -1269,3 +1269,28 @@ test("a steady pad of music 20 dB under the voice's peak before the first word o
   }
 });
 
+test("a fit by the script of a take with a pad of music about 18 dB under the voice's peak before its first word lays each line from its words, and no note says the room changes level, where the pad, read as the louder part of a room near the voice, had one say the split and a line's ends could go by the wrong pauses (rule 15, the twelfth fix round)", () => {
+  const chords = [[523, 659, 784], [440, 523, 659], [349, 440, 523], [392, 494, 587]];
+  const pad = (x, from, to, g) => {
+    for (let i = Math.round(from * 48000); i < Math.min(x.length, Math.round(to * 48000)); i++) {
+      const t = i / 48000 - from;
+      const fade = Math.min(1, t / 0.05, (to - from - t) / 0.6);
+      x[i] += (g * fade * chords[Math.floor(t * 2) % 4].reduce((s, f, k) => s + Math.sin(2 * Math.PI * f * (i / 48000) + k), 0)) / 3;
+    }
+  };
+  const script = path.join(dir, "pad-four.md");
+  fs.writeFileSync(script, "The board shows every card in one place.\nThis week each team tells how much was done.\nThe chart grows with every card that moves along.\nSo the team can plan the next week.\n");
+  for (const g of [0.06, 0.065]) {
+    const x = synth.voice(33, [[7, 12], [14, 18.4], [20.4, 25], [27, 31.2]], { seed: 291 });
+    synth.addPink(x, { level: 0.001, seed: 292 });
+    pad(x, 0, 6, g);
+    const file = path.join(dir, `pad-intro-${g}.wav`);
+    synth.wav(file, [x]);
+    const out = path.join(dir, `fit-pad-intro-${g}`);
+    const r = run([file, "--cues", "0,8,16,24", "--length", "32", "--script", script, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const f = read(path.join(out, "cues.json"));
+    assert.ok(!f.notes.some((n) => /changes level|two levels/.test(n)), `${g}: ${f.notes.join("\n")}`);
+  }
+});
+

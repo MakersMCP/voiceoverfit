@@ -12,7 +12,7 @@ const { probe, loudness, decodeAll, MARK, markRead, toStereo } = require("./ffmp
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
-const { analyse, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
+const { analyse, changeBetween, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
@@ -229,7 +229,7 @@ function madeBy(file, info = null) {
     // that changes level part way, where they are in what it made (see
     // voice-clean's asRecordedWords and its wordsKept).
     const spans = c.speech && (c.speech.asRecorded === true || c.speech.roomChanges === true) && Array.isArray(c.speech.spans) && c.speech.spans.every((x) => Array.isArray(x) && x.length === 2 && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] >= x[0]) ? c.speech.spans : null;
-    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(spans && spans.length ? { spans } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+    return { by: "clean", source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(spans && spans.length ? { spans } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -348,6 +348,25 @@ async function planCheck(input, options = {}) {
   return { file, name, info, dir, plan: claim(dir, { kind: "check", inputs: [file] }) };
 }
 
+// A room that changes level part way and whose louder part sits within
+// about 12 dB of the voice, where its pauses read as speech, as the reading
+// of a track tells it: read at two levels, louder between the first word and
+// the last and near the voice there (see clean's changeBetween). Its louder
+// part's level there, as far over the louder level the room read holds as
+// the room the row gives (`room`) sits over the quietest 5 %. Null where the
+// reading holds one room, or its louder part sits further under the voice,
+// where its pauses read as pauses: a room that comes on and goes off more
+// than once is read as one room, and a hum that comes on part way can read
+// as such a room's louder part far under the voice.
+function roomChange(a, room) {
+  const sp = a.spoken;
+  if (!sp || !sp.rooms || a.bed || a.underWords || a.lines) return null;
+  const c = changeBetween(a);
+  if (!c || !c.near) return null;
+  const over = Number.isFinite(room) && room > -100 ? Math.max(0, room - sp.room) : 0;
+  return { louder: c.top + over };
+}
+
 async function checkVoice(input, options = {}) {
   const log = options.log || (() => {});
   const { file, name, info, dir, plan } = await planCheck(input, options);
@@ -458,6 +477,9 @@ async function checkVoice(input, options = {}) {
   // the first word, where the denoiser starts quieter than it goes on, the
   // clean's own reading of its pauses stands.
   const cleanAfter = made && made.by === "clean" && made.passes > 1 && Number.isFinite(made.after) && made.after > -100 && readHere !== null && readHere > -100 && readHere < made.after - AFTER_GAP ? made.after : null;
+  // A room that changes level part way, its louder part near the voice (see
+  // roomChange).
+  const change = !a.silent && !mix ? roomChange(a, readHere) : null;
   const room = cleanAfter !== null ? cleanAfter : readHere;
   if (!a.silent && !mix) {
     // Shown in whole dB, rounded down, so the figure never reads as reaching
@@ -507,7 +529,11 @@ async function checkVoice(input, options = {}) {
         if (t && t.drop !== null) trial = { nr: st.denoise.nr, drop: r1(t.drop), passes: t.passes };
       }
       const afterRuns = cleanAfter !== null ? `, as the clean that made it read it after its runs of ffmpeg 4.4's noise reduction, which leave it uneven: read here it is ${dbfs(readHere)}` : "";
-      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}) });
+      // A room that changes level part way is given at its quieter level,
+      // and its louder part near the voice said beside it (see roomChange).
+      const louder = !digital && takeRoom === null && cleanAfter === null ? change : null;
+      const changed = louder ? `; the room changes level part way, and its louder part sits at about ${dbfs(louder.louder)}, ${Math.floor(sp.voice - louder.louder)} dB under the voice` : "";
+      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -533,7 +559,7 @@ async function checkVoice(input, options = {}) {
     const lp = longest ? longest.to - longest.from : 0;
     // On a video's timeline a long pause is a gap the video has, not a fault.
     if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
-    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${change ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(change ? { louderLeftOut: true } : {}) });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
@@ -577,6 +603,10 @@ async function checkVoice(input, options = {}) {
       voice: a.silent ? null : r1(sp.voice),
       speechShare: a.silent ? 0 : r2(sp.share),
       longestPause: longestPause && longestPause.at !== null ? { at: longestPause.at, seconds: r2(sp.pauses.reduce((m, p) => Math.max(m, p.to - p.from), 0)) } : null,
+      // A room that changes level part way, its louder part within about
+      // 12 dB of the voice, where its pauses read as speech: that part's
+      // level (see roomChange).
+      ...(change ? { roomChanges: { louder: r1(change.louder) } } : {}),
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : takeHum ? { base: takeHum.base, level: Number.isFinite(takeHum.level) ? r1(takeHum.level) : null, ...(takeHum.by === "the fit" ? { byFit: true } : { byClean: true }) } : null,
       clipping: { ...clipping, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
@@ -790,7 +820,7 @@ function checkMarkdown(r) {
       // whatever ffmpeg the check runs: one run of ffmpeg 8's took near0's
       // room down 22 dB where 4.4's three took 13, and this fix sent every
       // such clean on the hosted worker to a quieter room.
-      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB` : "ran its noise reduction"}: what is left needs a quieter room, ${(made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser) || by.room.byClean ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
+      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB${made.roomChanges ? " where it learned it, in one part of a room that changes level part way, and the other part by another amount" : ""}` : "ran its noise reduction"}: what is left needs a quieter room, ${(made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser) || by.room.byClean ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
     }
     // A sound under the words the room does not hold: whatever the room's
     // status, it may be music, which a noise reduction would take down.

@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
-const { scan, highpass80, voiceBand, channelMap, speech, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, HOP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, louderNear, HOP, STEP, STEP_UP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -232,6 +232,69 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     // when they hold none.
     ...(lines ? { lines: { known: lines.known, hummed }, fit } : {}),
   };
+}
+
+// The stretches of a take's own quiet as recorded (see ownQuiet) that sit
+// STEP_UP dB or more over its room, each half a second or more and level,
+// the middle of its first third within 2 dB of its last third's, as the
+// louder part of a room that changes level leaves them (see scan's
+// roomSteps). It reads nothing: the reports below tell by it.
+function louderQuiet(a) {
+  const sp = a.spoken;
+  const levels = a.map.levels;
+  const n = levels.length;
+  const quiet = ownQuiet(levels, sp.voice - 6, { absent: a.absent, silent: a.silence });
+  const smooth = (i) => {
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    return 10 * Math.log10(p / c + 1e-30);
+  };
+  const middle = (from, to) => {
+    const at = [];
+    for (let i = Math.max(0, Math.round(from / STEP)); i < Math.min(n, Math.round(to / STEP)); i++) at.push(smooth(i));
+    return at.length ? percentile(at, 0.5) : -Infinity;
+  };
+  const level = (q) => {
+    const third = (q.to - q.from) / 3;
+    return Math.abs(middle(q.from, q.from + third) - middle(q.to - third, q.to)) <= 2;
+  };
+  return quiet.filter((q) => q.level >= sp.room + STEP_UP && q.to - q.from >= 0.5 && level(q));
+}
+
+// Whether a take read over a room at two levels (`a.spoken.rooms`, see scan's
+// roomSteps) has that room louder between its first word and its last, a
+// stretch of its own quiet at the louder level there (see louderQuiet) where
+// the room read is raised: a room that changes level part way does, as music
+// before the first word or after the last, which can read as such a room
+// there, does not. Reports say the room changes level only so.
+function raisedBetween(a) {
+  const sp = a && a.spoken;
+  if (!sp || !sp.rooms || !sp.spans || !sp.spans.length || a.bed || a.underWords || a.lines) return false;
+  const first = sp.spans[0].from;
+  const last = sp.spans[sp.spans.length - 1].to;
+  return louderQuiet(a).some((q) => q.from >= first && q.to <= last && sp.rooms[Math.min(sp.rooms.length - 1, Math.round((q.from + q.to) / 2 / STEP))] >= sp.room + 3);
+}
+
+// The room a take read over a room at two levels holds between its first
+// word and its last, where it is louder there (see raisedBetween): the
+// highest it reads there (`top`, dB), and whether that louder part sits
+// within PAUSE_UNDER_VOICE dB of the voice, its quietest moments within two
+// more (`near`, see scan's louderNear), where its pauses read as speech.
+// Music before the first word or after the last, which can read as such a
+// room there, is left out of both. Null where the room is not louder there.
+function changeBetween(a) {
+  if (!raisedBetween(a)) return null;
+  const sp = a.spoken;
+  const from = Math.max(0, Math.round(sp.spans[0].from / STEP));
+  const to = Math.min(sp.rooms.length, Math.round(sp.spans[sp.spans.length - 1].to / STEP));
+  const rooms = sp.rooms.subarray(from, to);
+  let top = -Infinity;
+  for (const v of rooms) top = Math.max(top, v);
+  return { top, near: louderNear({ rooms, voice: sp.voice }) };
 }
 
 // A hum that comes on part way (a fridge, a charger plugged in) sits in
@@ -1075,4 +1138,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, raisedBetween, changeBetween, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

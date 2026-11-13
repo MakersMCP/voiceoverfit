@@ -1642,16 +1642,23 @@ test("over a room that steps up 6 dB part way, as when an air conditioner comes 
   })();
   const h = fit([loud], "fit-stepped-loud-cleaned", "--cues", "0,8,16", "--length", "24", "--script", script);
   h.lines.forEach((l, i) => assert.ok(l.source.from >= sentences[i][0] - 0.3 && l.source.from <= sentences[i][0] + 0.1 && l.source.to >= sentences[i][1] - 0.2 && l.source.to <= sentences[i][1] + 0.5, `line ${l.n}: ${JSON.stringify(l.source)}`));
+  // Check of that take reads the louder part's pauses as speech, and says so
+  // on its longest pause row, its room row giving the louder part's level
+  // and check.json both (the twelfth fix round).
+  const kc = check(loud, "check-stepped-loud");
+  assert.match(kc.row("pause").found, /; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread$/);
+  assert.match(kc.row("room").found, /; the room changes level part way, and its louder part sits at about -\d+ dBFS, \d+ dB under the voice$/);
+  assert.ok(Number.isFinite(kc.audio.roomChanges.louder) && kc.audio.roomChanges.louder > kc.audio.room + 6, JSON.stringify(kc.audio));
   // Clean keeps that part's pauses, which its reading, a pause 12 dB under
   // the voice, cannot tell from the words there, and says so.
   const kl = clean(loud, "clean-stepped-loud");
-  assert.ok(kl.notes.includes("The room changes level part way, as when an air conditioner comes on, and in its louder part it sits within about 12 dB of the voice, where a pause cannot be told from the words, so the pauses there were kept: the longest pause after is that of the rest of the take."), kl.notes.join("\n"));
-  assert.ok(!c.notes.some((n) => /^The room changes level part way/.test(n)), c.notes.join("\n"));
+  assert.ok(kl.notes.includes("The room changes level part way, as when an air conditioner comes on, and in its louder part it sits within about 12 dB of the voice, where a pause cannot be told from the words, so the pauses there were kept, and the longest pause, before and after, is that of the rest of the take."), kl.notes.join("\n"));
+  assert.ok(!c.notes.some((n) => /so the pauses there were kept/.test(n)), c.notes.join("\n"));
   // Kept with --skip denoise, that room stays within 7 dB of the voice and
   // its pauses read as speech: the split by pauses can go inside a sentence,
   // and a note says the room changes level and gives the word times.
   const kept = fit([loud], "fit-stepped-loud-kept", "--cues", "0,8,16", "--length", "24", "--script", script, "--skip", "denoise");
-  assert.ok(kept.notes.some((n) => /^The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split can go by the wrong ones: give word times with --words to split it by the words\.$/.test(n)), kept.notes.join("\n"));
+  assert.ok(kept.notes.some((n) => /^The take's room changes level part way, as when an air conditioner comes on, and where it is loud near the voice its pauses can read as speech, so the split and a line's start or end can go by the wrong ones: give word times with --words to split it by the words\.$/.test(n)), kept.notes.join("\n"));
   // The room 12 dB louder from the middle of the second pause on, kept with
   // --skip denoise: the split by the script looks right, line 3 running from
   // the rise to the take's end, and the note says the room changes level all
@@ -1707,7 +1714,7 @@ test("over a room that steps up 6 dB part way, as when an air conditioner comes 
   assert.doesNotMatch(q.stderr, /changes level/);
 });
 
-test("clean of a take whose room steps up 10 dB in the first pause, near enough the voice once cleaned that its louder part could hold pauses it cannot tell, cuts each pause there to a second and says nothing of pauses kept (rule 13, the eleventh fix round)", () => {
+test("clean of a take whose room steps up 10 dB in the first pause, near enough the voice once cleaned that its louder part could hold pauses it cannot tell, cuts each pause there to a second and says nothing of pauses kept, and its clean.json says where the room changes level, so that check of what it made gives the drop VOICE.md gives as the learned part's (rule 13, the eleventh and twelfth fix rounds)", () => {
   // Six sentences 2 s apart over pink noise at -42 dBFS that rises 10 dB at
   // 7.6 s, in the first pause: on ffmpeg 8 clean cut every pause to a
   // second, yet a note said the louder part's pauses were kept.
@@ -1724,7 +1731,14 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   // takes it for sound, as a0b6d21 kept it (the twelfth fix round): 34.10 s
   // on ffmpeg 8, 35.52 on 4.4.
   assert.ok(c.length.after < 36, JSON.stringify(c.length));
-  assert.ok(!c.notes.some((n) => /^The room changes level part way/.test(n)), c.notes.join("\n"));
+  assert.ok(!c.notes.some((n) => /so the pauses there were kept/.test(n)), c.notes.join("\n"));
+  // Its clean.json says when the room changes level, and check of what it
+  // made, which reads the louder part that holds most of it, says the drop
+  // VOICE.md gives was the learned part's, where it said the room came down
+  // by it all through (the twelfth fix round).
+  assert.ok(Math.abs(c.room.changesAt - 7.6) < 0.3, JSON.stringify(c.room));
+  const k = check(c.voice, "check-kept-up10-clean");
+  assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down by \d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
 });
 
 test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them, the louder room before the first word and after the last no further than a reading with one room takes for silence, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh and twelfth fix rounds)", () => {
@@ -1784,9 +1798,16 @@ test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes o
     assert.ok(k.audio.longestPause.seconds >= 0.9 && k.audio.longestPause.seconds <= 1.1, `${name}: ${JSON.stringify(k.row("pause"))}`);
     assert.ok(Array.isArray(c.speech.spans) && (c.speech.roomChanges === true || c.speech.asRecorded === true), `${name}: ${JSON.stringify(c.speech).slice(0, 200)}`);
   }
-  // Check of the take as recorded reads the louder part's 3 s pauses.
+  // Check of the take as recorded reads the louder part's 3 s pauses, and
+  // that part sitting some 20 dB under the voice, says nothing of the room
+  // changing level, which it says only where that part sits within about
+  // 12 dB of the voice, where a pause there can go unread: said wherever the
+  // room read at two levels was louder, it named a hum that comes on part
+  // way as a room that changes level (the twelfth fix round).
   const t = check(shapes.up10, "check-changing-up10");
   assert.ok(t.audio.longestPause.seconds >= 2.5, JSON.stringify(t.row("pause")));
+  assert.doesNotMatch(t.row("room").found + t.row("pause").found, /changes level|louder part/);
+  assert.equal(t.audio.roomChanges, undefined, JSON.stringify(t.audio));
 });
 
 test("line files of a sentence over a loud room with a click of 15 ms a second before its first word and after its last, which the file as recorded holds over the room for under 40 ms, are laid from their words with no sound apart from them (rule 15, the tenth and eleventh fix rounds)", () => {
