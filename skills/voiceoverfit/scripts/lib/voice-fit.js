@@ -23,7 +23,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix, sameFitVoice, timelineOf, fitAbove } = require("./voice-check");
+const { madeBy, fitMix, fitOwnVoice, mixBeds, timelineOf, fitAbove } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -850,12 +850,17 @@ async function planFit(inputs, options) {
   // (see videoSoundHow below). A run that leaves that sound out, with
   // --video-sound drop or --music, takes its picture alone, as VOICE.md
   // says, and so does a copy of its picture with no sound. So does a run by
-  // default whose voice is that fit's own voice.wav (see voice-check's
-  // sameFitVoice), which it finds in the mix's sound and leaves out, as it
-  // does for a voice that is a video's own sound. A video the cues file
-  // names, as a fit laid on such a mix's picture does in its cues.json, is
-  // refused as one given with --video is, naming where the cues file has it.
-  const ownVoice = Boolean(mixOf) && files.length === 1 && !options.videoSound && !options.music && sameFitVoice(files[0], infos[0], videoFile, videoInfo);
+  // default whose voice is that fit's own, its voice.wav, the take it was
+  // made from or a clean of its voice.wav (see voice-check's fitOwnVoice):
+  // the mix's sound holds that voice, and is left out whole, as a voice
+  // that is a video's own sound leaves it, whatever a match of the two
+  // finds (the match left it out only where it found 95 % of that sound in
+  // the voice, else kept it whole, the earlier narration in it, or refused
+  // the take and the clean, the reason it gave false for them). A video the
+  // cues file names, as a fit laid on such a mix's picture does in its
+  // cues.json, is refused as one given with --video is, naming where the
+  // cues file has it.
+  const ownVoice = mixOf && files.length === 1 && !options.videoSound && !options.music ? fitOwnVoice(files[0], infos[0], videoFile, videoInfo) : null;
   const keepsSound = Boolean(videoInfo && videoInfo.audio) && (options.videoSound ? options.videoSound !== "drop" : !options.music && !voiceIsVideo && !ownVoice);
   if (mixOf && keepsSound) {
     const give = `give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video, or --video-sound drop to lay this take on its picture alone.`;
@@ -889,7 +894,7 @@ async function planFit(inputs, options) {
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, ownVoice, ...(ownVoice ? { beds: mixBeds(videoFile, videoInfo) } : {}), name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
 // A words file's words for a take `duration` seconds long, as the take is
@@ -963,9 +968,21 @@ async function fitVoice(inputs, options) {
   const { files, folder, videoFile, videoFound, videoInfo, fps, cueSet, picture, length, hit, script, plan, infos, folderPlan, warnings } = p;
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again; nor is one that holds the same
-  // sound, which is known once it is read.
-  let fromVideo = p.fromVideo;
-  let fromVideoBy = fromVideo ? "file" : null;
+  // sound, which is known once it is read; nor is an earlier fit's own voice
+  // over that fit's mix (see planFit), whose sound holds it.
+  let fromVideo = p.fromVideo || Boolean(p.ownVoice);
+  let fromVideoBy = p.fromVideo ? "file" : p.ownVoice ? "fit" : null;
+  // What that fit's mix held under its lines goes with its sound, and the
+  // warning says so, with what keeps it.
+  if (p.ownVoice && p.beds && p.beds.length) {
+    const name = path.basename(videoFile);
+    const of = p.mixOf && p.mixOf.video ? p.mixOf.video : null;
+    const beds = list(p.beds);
+    const video = p.beds.some((b) => / own sound$/.test(b));
+    const music = p.beds.includes("the music");
+    const keep = video ? `Give ${of ? `${of} itself` : "the video that fit laid its lines on"} as --video to keep ${of ? "its" : "that video's"} own sound under these lines${music ? ", or --music with a track to put music under them" : ""}.` : "Give --music with a track to put music under these lines.";
+    warnings.push(`${name}'s own sound is an earlier fit's mix of this voice over ${beds}: it is left out of the mix, so the voice is not heard twice, and ${beds} under that fit's lines ${p.beds.length === 1 ? "goes" : "go"} with it. ${keep}`);
+  }
   // Where the voice is found in the video's own sound, which holds more
   // than the voice: left out of the mix there alone.
   let narration = null;
@@ -1791,6 +1808,9 @@ async function fitVoice(inputs, options) {
         videoFound,
         fromVideo,
         ...(fromVideoBy ? { fromVideoBy } : {}),
+        // An earlier fit's own voice over that fit's mix: its voice.wav, the
+        // take it was made from, or a clean of its voice.wav (see planFit).
+        ...(p.ownVoice ? { ownVoice: p.ownVoice } : {}),
         // The voice is a video with moving pictures, given with no video:
         // voice.wav is on the cues' timeline alone, not that video's.
         ...(moving ? { voiceIsVideo: true } : {}),

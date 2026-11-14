@@ -40,8 +40,10 @@ music, mix.wav and music/.
                       file, is refused where the mix would keep its sound,
                       which holds that fit's voice: give the video that fit
                       was on, or --video-sound drop or --music to take its
-                      picture alone. By default, that fit's own voice.wav
-                      on it is found in that sound, which is left out
+                      picture alone. By default, that fit's own voice on
+                      it, its voice.wav, the take it was made from or a
+                      clean of its voice.wav, is fitted with all of that
+                      sound left out
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
@@ -544,7 +546,7 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`));
   if (c.video && c.mp4Over && Number.isFinite(c.mp4TruePeak)) lines.push(at("Mix", `mix.mp4's sound ${(c.mp4Lowered || 0).toFixed(1)} dB lower than mix.wav's, and its AAC's true peak still ${c.mp4TruePeak.toFixed(1)} dBTP, over -1 dBTP`));
   else if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
-  if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}${c.videoSound.why === "voice" ? ", since the voice comes from it" : ""}: its picture alone is used`));
+  if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}${c.videoSound.why === "voice" ? (c.source.fromVideoBy === "fit" ? " that holds this voice" : ", since the voice comes from it") : ""}: its picture alone is used`));
   else if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
   if (c.videoSound && c.videoSound.leftOut) lines.push(at("Mix", `${c.source.videoFile}'s own sound left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it`));
   if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));

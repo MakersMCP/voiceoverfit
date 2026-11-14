@@ -14,7 +14,7 @@ const { Raw } = require("./raw");
 const { ArgumentError } = require("./errors");
 const { analyse, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
-const { slug, claim, stage, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid } = require("./report");
 const version = require("./version");
@@ -154,6 +154,59 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const a = lines(voiceInfo);
   const b = lines(mixInfo);
   return Boolean(a && b && a.length && JSON.stringify(a) === JSON.stringify(b));
+}
+
+// Whether a voice file is that fit's own voice, where the video is a fit's
+// mix (`mixFile`, see fitMix): its voice.wav (`voice`, see sameFitVoice),
+// the take that fit was made from (`take`), by that fit's cues.json beside
+// the mix, whose source.job.voice says where that take is from the fit's
+// folder (see out's jobOf), or a clean of that fit's voice.wav (`clean`), by
+// the clean.json beside the voice, whose job.input says where the file it
+// cleaned is from the clean's folder. The mix's sound holds that voice: a
+// fit leaves it out, so the voice is not heard twice, where the take that
+// fit was made from and a clean of its voice.wav that cut its pauses were
+// refused, the reason given false for them, and where that sound was left
+// out only where the voice was found in it, the rest kept under the lines.
+// Null for any other voice.
+function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
+  if (sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo)) return "voice";
+  const read = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const dir = path.dirname(path.resolve(mixFile));
+  const fit = read(path.join(dir, "cues.json"));
+  if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || fit.video !== path.basename(mixFile)) return null;
+  const job = fit.source && typeof fit.source === "object" ? fit.source.job : null;
+  if (job && typeof job.voice === "string" && job.voice === jobOf([path.resolve(voiceFile)], dir)) return "take";
+  const at = path.dirname(path.resolve(voiceFile));
+  const c = read(path.join(at, "clean.json"));
+  if (c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && typeof fit.file === "string" && c.input === fit.file && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, fit.file)], at)) return "clean";
+  return null;
+}
+
+// What an earlier fit's mix put under its voice, by its cues.json beside it,
+// else the mark the fit wrote in it, which a copy keeps: the music, and the
+// video's own sound by that video's name where it is a plain one (see
+// sayable), else "the video's own sound". Empty where the voice was alone.
+function mixBeds(file, info) {
+  try {
+    const fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+    if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file)) {
+      const named = fit.source && typeof fit.source.videoFile === "string" ? path.basename(fit.source.videoFile) : null;
+      return [...(fit.music ? ["the music"] : []), ...(fit.videoSound && typeof fit.videoSound === "object" && !fit.videoSound.left ? [named && sayable(named) ? `${named}'s own sound` : "the video's own sound"] : [])];
+    }
+  } catch {
+    // No cues.json there: the mark says.
+  }
+  const head = info && typeof info.comment === "string" && /^voiceoverfit fit: /.test(info.comment) ? markRead(info.comment).head : "";
+  const m = /^voiceoverfit fit: the voice over (the music and )?(?:(.+)'s own sound|the music), on the timeline of /s.exec(head);
+  if (!m) return [];
+  const music = Boolean(m[1]) || / over the music, on the timeline of /.test(head);
+  return [...(music ? ["the music"] : []), ...(m[2] !== undefined ? [sayable(m[2]) ? `${m[2]}'s own sound` : "the video's own sound"] : [])];
 }
 
 // A room that changes level part way as a clean's clean.json or a fit's
@@ -1081,4 +1134,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, sameFitVoice, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, sameFitVoice, fitOwnVoice, mixBeds, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

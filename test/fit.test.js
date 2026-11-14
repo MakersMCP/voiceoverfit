@@ -2036,9 +2036,12 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   const music = take("mix-video-music.wav", { seconds: 9, spans: [[0, 9]] });
   const said = (name) => new RegExp(`${name.replace(/\./g, "\\.")} is a fit's mix of mix-video-cut\\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\\.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone\\.`);
   // By default without --music, and with --video-sound duck, with --music
-  // too, the mix keeps the video's own sound.
+  // too, the mix keeps the video's own sound. The take that fit was made
+  // from is that fit's own voice beside its cues.json, whose sound it leaves
+  // out by default (the sixteenth fix round), and a copy away from it tells
+  // no take apart.
   for (const [mix, name] of [[path.join(out, "mix.mp4"), "mix.mp4"], [copy, "final.mp4"]]) {
-    for (const extra of [[], ["--dry-run"], ["--video-sound", "duck", "--dry-run"], ["--video-sound", "keep", "--music", music, "--musicfit", FAKE_MUSICFIT, "--dry-run"]]) {
+    for (const extra of [...(mix === copy ? [[], ["--dry-run"]] : []), ["--video-sound", "duck", "--dry-run"], ["--video-sound", "keep", "--music", music, "--musicfit", FAKE_MUSICFIT, "--dry-run"]]) {
       const again = path.join(dir, "fit-mix-video-again");
       const k = run([voice, "--cues", path.join(out, "cues.json"), "--video", mix, "--out", again, ...extra]);
       assert.equal(k.status, 2, k.stdout + k.stderr);
@@ -2046,6 +2049,13 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
       assert.ok(!fs.existsSync(again));
     }
   }
+  // The take that fit was made from, on that fit's mix beside its cues.json:
+  // fitted, the mix's sound left out (the sixteenth fix round).
+  const ownTake = path.join(dir, "fit-mix-video-own-take");
+  const kt = run([voice, "--cues", path.join(out, "cues.json"), "--video", path.join(out, "mix.mp4"), "--out", ownTake]);
+  assert.equal(kt.status, 0, kt.stdout + kt.stderr);
+  assert.deepEqual(read(path.join(ownTake, "cues.json")).videoSound, { left: true, why: "voice", fitMix: { video: "mix-video-cut.mp4" } });
+  assert.equal(read(path.join(ownTake, "cues.json")).source.ownVoice, "take");
   // The video it was made on is taken as before.
   const ok = run([voice, "--cues", path.join(out, "cues.json"), "--video", cut, "--out", path.join(dir, "fit-mix-video-cut"), "--dry-run"]);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
@@ -2116,12 +2126,14 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   assert.deepEqual(read(path.join(cd, "cues.json")).videoSound, { left: true, why: "asked", fitMix: { video: "chain-cut.mp4" } });
   assert.match(kd.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of chain-cut\.mp4: its picture alone is used/);
   // That fit's own mix.mp4 given as the video names the video the mix it
-  // was laid on was of, by its cues.json and, for a copy, by its mark.
+  // was laid on was of, by its cues.json and, for a copy, by its mark. (A
+  // take other than the one that fit was made from, which is that fit's own
+  // voice, the sixteenth fix round.)
   const copy = path.join(chain, "copy", "final.mp4");
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(b, "mix.mp4"), copy);
   for (const [mix, name] of [[path.join(b, "mix.mp4"), "mix.mp4"], [copy, "final.mp4"]]) {
-    const k = run([other, "--cues", path.join(b, "cues.json"), "--video", mix, "--out", path.join(chain, "c-mix"), "--dry-run"]);
+    const k = run([voice, "--cues", path.join(b, "cues.json"), "--video", mix, "--out", path.join(chain, "c-mix"), "--dry-run"]);
     assert.equal(k.status, 2, k.stdout + k.stderr);
     assert.ok(k.stderr.includes(`${name} is a fit's mix of chain-cut.mp4, and its sound holds that fit's voice, which would go under this take's lines: give chain-cut.mp4 itself as --video, or --video-sound drop`), k.stderr);
   }
@@ -2160,8 +2172,8 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   assert.equal(co.videoSound.left, true);
   assert.equal(co.videoSound.why, "voice");
   assert.deepEqual(co.videoSound.fitMix, { video: "chain-cut.mp4" });
-  assert.match(fs.readFileSync(path.join(own, "VOICE.md"), "utf8"), /mix\.mp4 is an earlier fit's mix of chain-cut\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out, since that voice is the one given here \(the same recording is found in both\)\./);
-  assert.match(ko.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of chain-cut\.mp4, since the voice comes from it: its picture alone is used/);
+  assert.match(fs.readFileSync(path.join(own, "VOICE.md"), "utf8"), /mix\.mp4 is an earlier fit's mix of chain-cut\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out, since that voice is the one given here\./);
+  assert.match(ko.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of chain-cut\.mp4 that holds this voice: its picture alone is used/);
   assert.equal((ko.stdout.match(/^ +Mix +without /gm) || []).length, 1, ko.stdout);
   const duck = run([path.join(a, "voice.wav"), "--cues", path.join(a, "cues.json"), "--video", path.join(a, "mix.mp4"), "--video-sound", "duck", "--out", path.join(chain, "own-duck"), "--dry-run"]);
   assert.equal(duck.status, 2, duck.stdout + duck.stderr);
@@ -2209,3 +2221,70 @@ test("an earlier fit's mix with music or the video's own sound under the voice i
   const ok = run([path.join(out, "voice.wav"), "--cues", "0,3,6", "--script", SCRIPT, "--out", path.join(dir, "fit-mix-voice-ok"), "--dry-run"]);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
 });
+
+test("a fit's own voice on that fit's mix.mp4, its voice.wav, a copy of it known by its mark, the take that fit was made from or a clean of its voice.wav that cut its pauses, is fitted with all of the mix's sound left out, whatever a match of the two finds, as over a melody bed or a fit's music, the warning naming what that fit laid under its lines and what keeps it, and with --video-sound duck it is refused (the sixteenth fix round)", () => {
+  const mark = (f) => require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1:nk=1", f], { encoding: "utf8" }).stdout;
+  const voice = take("own-take.wav", { seconds: 8, spans: SPANS });
+  // A melody under all of the picture, as a match of the two finds little
+  // of: the mix's sound stayed whole, ducked under the new lines, the earlier
+  // narration in it at its own level where they were silent.
+  const melody = path.join(dir, "own-melody.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
+  const own = path.join(dir, "own");
+  const a = path.join(own, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const was = read(path.join(a, "cues.json")).lines;
+  // Where the earlier fit's voice spoke and the new lines, on cues of their
+  // own, do not: nothing of that fit's mix is heard there.
+  const silentWhereEarlier = (out) => {
+    const now = read(path.join(out, "cues.json")).lines;
+    const quiet = [];
+    for (let t = 0.1; t < 8.9; t += 0.05) if (was.some((l) => t > l.start + 0.1 && t < l.end - 0.1) && !now.some((l) => t > l.start - 0.3 && t < l.end + 0.3)) quiet.push(t);
+    assert.ok(quiet.length >= 4, JSON.stringify({ was, now }));
+    const x = decode(path.join(out, "mix.wav"));
+    for (const t of quiet) assert.ok(rms(x, t, t + 0.05) < -70, `${out}: the mix at ${t.toFixed(2)} s`);
+  };
+  // A clean of that fit's voice.wav that cut its pauses, and copies of its
+  // voice.wav and mix.mp4 in a folder of their own, known by their marks.
+  const k = path.join(own, "k");
+  assert.equal(run(["clean", path.join(a, "voice.wav"), "--out", k]).status, 0);
+  assert.ok(!/^voiceoverfit fit: /.test(mark(path.join(k, "voice.wav"))), "the clean cut its pauses and is off the fit's timeline");
+  const copies = path.join(own, "copies");
+  fs.mkdirSync(copies, { recursive: true });
+  fs.copyFileSync(path.join(a, "voice.wav"), path.join(copies, "vo.wav"));
+  fs.copyFileSync(path.join(a, "mix.mp4"), path.join(copies, "clip.mp4"));
+  for (const [given, video, kind, name] of [[path.join(a, "voice.wav"), path.join(a, "mix.mp4"), "voice", "mix.mp4"], [voice, path.join(a, "mix.mp4"), "take", "mix.mp4"], [path.join(k, "voice.wav"), path.join(a, "mix.mp4"), "clean", "mix.mp4"], [path.join(copies, "vo.wav"), path.join(copies, "clip.mp4"), "voice", "clip.mp4"]]) {
+    const out = path.join(own, `fit-${kind}-${name}`);
+    const r = run([given, "--cues", "0,1.5,6.5", "--video", video, "--out", out]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const c = read(path.join(out, "cues.json"));
+    assert.deepEqual(c.videoSound, { left: true, why: "voice", fitMix: { video: "own-melody.mp4" } }, kind);
+    assert.equal(c.source.ownVoice, kind);
+    assert.equal(c.source.fromVideoBy, "fit");
+    assert.match(r.stdout, new RegExp(`Mix +without ${name.replace(/\./g, "\\.")}'s own sound, an earlier fit's mix of own-melody\\.mp4 that holds this voice: its picture alone is used`));
+    assert.ok(r.stdout.includes(`Warning  ${name}'s own sound is an earlier fit's mix of this voice over own-melody.mp4's own sound: it is left out of the mix, so the voice is not heard twice, and own-melody.mp4's own sound under that fit's lines goes with it. Give own-melody.mp4 itself as --video to keep its own sound under these lines.`), r.stdout);
+    assert.doesNotMatch(r.stdout, /video-sound duck keeps/);
+    const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+    assert.match(md, new RegExp(`${name.replace(/\./g, "\\.")} is an earlier fit's mix of own-melody\\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out, since ${{ voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[kind]}\\.`));
+    silentWhereEarlier(out);
+    // With --video-sound duck, which keeps that sound, it is refused.
+    const duck = run([given, "--cues", "0,1.5,6.5", "--video", video, "--video-sound", "duck", "--out", path.join(own, "duck"), "--dry-run"]);
+    assert.equal(duck.status, 2, duck.stdout + duck.stderr);
+    assert.ok(duck.stderr.includes(`${name} is a fit's mix of own-melody.mp4, and its sound holds that fit's voice, which would go under this take's lines`), duck.stderr);
+  }
+  // A fit with music: its own voice.wav on its mix.mp4 leaves the music out
+  // with that sound, where a match of the two kept it before the first line
+  // and after the last, and the warning names it.
+  const music = take("own-music.wav", { seconds: 9, spans: [[0, 9]] });
+  const m = path.join(own, "m");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--music", music, "--musicfit", FAKE_MUSICFIT, "--out", m]).status, 0);
+  const mo = path.join(own, "fit-music");
+  const rm = run([path.join(m, "voice.wav"), "--cues", path.join(m, "cues.json"), "--video", path.join(m, "mix.mp4"), "--out", mo]);
+  assert.equal(rm.status, 0, rm.stdout + rm.stderr);
+  assert.deepEqual(read(path.join(mo, "cues.json")).videoSound, { left: true, why: "voice", fitMix: { video: "own-melody.mp4" } });
+  assert.ok(rm.stdout.includes("Warning  mix.mp4's own sound is an earlier fit's mix of this voice over the music: it is left out of the mix, so the voice is not heard twice, and the music under that fit's lines goes with it. Give --music with a track to put music under these lines."), rm.stdout);
+  const lastEnd = Math.max(...read(path.join(mo, "cues.json")).lines.map((l) => l.end));
+  const x = decode(path.join(mo, "mix.wav"));
+  assert.ok(rms(x, lastEnd + 0.6, 8.9) < -70, "no music after the last line");
+});
+

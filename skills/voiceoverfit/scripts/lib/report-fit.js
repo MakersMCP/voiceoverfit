@@ -99,11 +99,13 @@ function fitMarkdown(fit) {
     }
     // An earlier fit's mix given as the video, its sound left out: its
     // picture alone was used, and its sound, which holds that fit's voice,
-    // could not be kept (the fit refuses that), but where that voice is the
-    // one given here, found in that sound, which is left out for that.
+    // could not be kept (the fit refuses that), but where the voice given
+    // here is that fit's own, its voice.wav, the take it was made from or a
+    // clean of its voice.wav (`ownVoice`, see planFit), which is why.
     if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) {
       const of = c.videoSound.fitMix.video ? ` of ${prose(c.videoSound.fitMix.video)}` : "";
-      const why = { music: ", and the music takes its place", voice: `, since that voice is the one given here${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}` }[c.videoSound.why] || " (--video-sound drop)";
+      const own = { voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[c.source.ownVoice] || `that voice is the one given here${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}`;
+      const why = { music: ", and the music takes its place", voice: `, since ${own}` }[c.videoSound.why] || " (--video-sound drop)";
       intro.push(`${c.source.videoFile} is an earlier fit's mix${of}, so only its picture is used: its own sound, which holds that fit's voice, was left out${why}.`);
     } else if (c.videoSound && c.videoSound.left) {
       const why = {
