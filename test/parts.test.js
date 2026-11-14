@@ -3707,3 +3707,20 @@ test("a clean.json that says all of a louder part lay inside pauses the clean cu
   assert.equal(made("kept", clean({})).change.cut, undefined);
 });
 
+test("a clean.json from anyone gives a room's changes only as a run writes them, up to four, each up true or false, else the first time alone (the sixteenth fix round)", () => {
+  const { madeBy } = require(path.join(lib, "voice-check"));
+  const { changesSaid } = require(path.join(lib, "report"));
+  const made = (name, json) => {
+    const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
+    fs.writeFileSync(path.join(k, "voice.wav"), "");
+    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    return madeBy(path.join(k, "voice.wav"));
+  };
+  const clean = (room) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: { recorded: -40, before: -38, after: -60, where: "between", changesAt: 7.6, learnedIn: "quieter", ...room } });
+  const said = (c) => changesSaid({ changesAt: c.change.at, changes: c.change.changes });
+  const four = [{ up: true, at: 7.6 }, { up: false, at: 12 }, { up: true, at: 15 }, { up: false, at: 20 }];
+  assert.equal(said(made("four", clean({ changes: four }))), "it gets louder at 7.60 s, quieter at 12.00 s, louder at 15.00 s and quieter at 20.00 s of the take");
+  assert.equal(said(made("five", clean({ changes: [...four, { up: true, at: 24 }] }))), "it changes level at 7.60 s of the take");
+  assert.equal(said(made("up", clean({ changes: [{ up: "yes", at: 7.6 }] }))), "it changes level at 7.60 s of the take");
+  assert.equal(said(made("at", clean({ changes: [{ up: true, at: "7.6" }] }))), "it changes level at 7.60 s of the take");
+});

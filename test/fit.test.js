@@ -2288,3 +2288,33 @@ test("a fit's own voice on that fit's mix.mp4, its voice.wav, a copy of it known
   assert.ok(rms(x, lastEnd + 0.6, 8.9) < -70, "no music after the last line");
 });
 
+test("the parts of the fifteenth fix round that taking back passed every test: a cues.json whose video, an earlier fit's mix, is not where that fit had it while another file is there says so, and one whose mix names its video with a slash or a backtick names none (the sixteenth fix round)", () => {
+  const voice = take("parts-take.wav", { seconds: 8, spans: SPANS });
+  const other = take("parts-other.wav", { seconds: 8, spans: SPANS, seed: 43 });
+  const cut = path.join(dir, "parts-cut.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
+  const chain = path.join(dir, "parts-chain");
+  const a = path.join(chain, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", cut, "--out", a]).status, 0);
+  const b = path.join(chain, "b");
+  assert.equal(run([other, "--cues", path.join(a, "cues.json"), "--video", path.join(a, "mix.mp4"), "--video-sound", "drop", "--out", b]).status, 0);
+  // Another file where that fit had its mix: the run says it is not the
+  // one that fit was on.
+  fs.copyFileSync(cut, path.join(a, "mix.mp4"));
+  const r = run([voice, "--cues", path.join(b, "cues.json"), "--out", path.join(chain, "c"), "--dry-run"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes("cues.json names mix.mp4, an earlier fit's mix of parts-cut.mp4, as its video, and it is not at ../a/mix.mp4 from cues.json, where that fit had it (the file there is not the one that fit was on): without it there is no mix.wav or mix.mp4. Give parts-cut.mp4 with --video to have them."), r.stdout);
+  // A cues.json from anyone whose mix names its video with a slash or a
+  // backtick: no name is given.
+  for (const named of ["x/parts-evil.mp4", "parts`evil.mp4"]) {
+    const at = path.join(chain, "odd", "b");
+    fs.mkdirSync(at, { recursive: true });
+    const cues = read(path.join(b, "cues.json"));
+    cues.videoSound = { ...cues.videoSound, fitMix: { video: named } };
+    fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify(cues));
+    const k = run([voice, "--cues", path.join(at, "cues.json"), "--out", path.join(chain, "odd-fit"), "--dry-run"]);
+    assert.equal(k.status, 0, k.stdout + k.stderr);
+    assert.ok(k.stdout.includes("cues.json names mix.mp4, an earlier fit's mix, as its video, and it is not at ../a/mix.mp4 from cues.json, where that fit had it: without it there is no mix.wav or mix.mp4. Give the video that earlier fit laid its lines on with --video to have them."), k.stdout);
+    assert.doesNotMatch(k.stdout + k.stderr, /parts.evil/);
+  }
+});
