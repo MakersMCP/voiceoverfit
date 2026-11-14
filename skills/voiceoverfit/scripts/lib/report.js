@@ -97,17 +97,21 @@ const ROOM_CHANGES_FILES = "Each line file's room is read near its quietest mome
 
 // A cut of the stretch before the first word or after the last as the
 // Cuts table names it: where it is, and how far under the voice and over
-// the room tone its loudest moment sat as recorded (`under`, `overRoom`),
-// or that it was digital silence. Music that stands only a few dB over the
-// room, as a soft bed does, is cut with the room there: the 7.39 s of a bed
-// after a real voice's last word rose 3 dB over the room tone, and on
-// ffmpeg 4.4 the 6 s of one before its first word 7, where the second of
-// the room alone there rose 1.
+// or under the room tone its loudest moment sat as recorded (`under`,
+// `overRoom`), or that it was digital silence. Music that stands only a few
+// dB over the room, as a soft bed does, is cut with the room there: the
+// 7.39 s of a bed after a real voice's last word rose 3 dB over the room
+// tone, and on ffmpeg 4.4 the 6 s of one before its first word 7, where the
+// second of the room alone there rose 1. A fade, or the near silence a
+// recorder leaves at a take's ends, sits under the room tone, where this
+// said it was within a dB of it 6 to 22 dB under it. Over a hum it is held
+// to the room as read with the hum's lines (`withHum`), as that moment is.
 function endCut(x) {
   const where = x.kind === "head" ? "before the first word" : "after the last word";
   if (x.silent) return `${where}, digital silence`;
   if (!Number.isFinite(x.under)) return where;
-  const over = !Number.isFinite(x.overRoom) ? "" : x.overRoom >= 1 ? ` and ${Math.floor(x.overRoom)} dB over the room tone` : ", within a dB of the room tone";
+  const tone = x.withHum ? "the room tone with its hum" : "the room tone";
+  const over = !Number.isFinite(x.overRoom) ? "" : x.overRoom >= 1 ? ` and ${Math.floor(x.overRoom)} dB over ${tone}` : x.overRoom > -1 ? `, within a dB of ${tone}` : `, ${Math.floor(-x.overRoom)} dB under ${tone}`;
   return `${where}, its loudest moment ${x.under >= 1 ? `${Math.floor(x.under)} dB under the voice` : "as loud as the voice"}${over}`;
 }
 

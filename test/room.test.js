@@ -1297,7 +1297,7 @@ test("VOICE.md names a cut of the stretch before the first word or after the las
   assert.ok(head.under > 25 && tail.under > head.under, JSON.stringify(c.cuts));
   const said = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.ok(said.includes(`| before the first word, its loudest moment ${Math.floor(head.under)} dB under the voice and ${Math.floor(head.overRoom)} dB over the room tone |`), said);
-  assert.ok(said.includes(`| after the last word, its loudest moment ${Math.floor(tail.under)} dB under the voice and ${tail.overRoom >= 1 ? `${Math.floor(tail.overRoom)} dB over the room tone` : "within a dB of the room tone"}`), said);
+  assert.ok(said.includes(`| after the last word, its loudest moment ${Math.floor(tail.under)} dB under the voice${tail.overRoom >= 1 ? ` and ${Math.floor(tail.overRoom)} dB over the room tone` : tail.overRoom > -1 ? ", within a dB of the room tone" : `, ${Math.floor(-tail.overRoom)} dB under the room tone`} |`), said);
   assert.match(said, /Cut the stretch before the first word and the one after the last down to a moment\./);
   assert.doesNotMatch(said, /silence before the first word|silence after the last word/);
   // A take silent at its ends, as text to speech leaves it.
@@ -1310,6 +1310,65 @@ test("VOICE.md names a cut of the stretch before the first word or after the las
   const cs = read(path.join(outSilent, "clean.json"));
   assert.ok(cs.cuts.filter((k) => k.kind === "head" || k.kind === "tail").every((k) => k.silent === true && k.under === undefined), JSON.stringify(cs.cuts));
   assert.match(fs.readFileSync(path.join(outSilent, "VOICE.md"), "utf8"), /\| before the first word, digital silence \|/);
+});
+
+test("VOICE.md gives a cut of the stretch before the first word that sits under the room tone, as a quieter room there does, as that many dB under it, where it said within a dB of it at any distance, and holds the ends of a take over a hum to the room as read with the hum's lines, as their loudest moment is read, where it gave them 10 dB over the room tone read through the notches (the fifteenth fix round)", () => {
+  // A 60 s take over a pink room 12 dB quieter before 4.5 s, the first word
+  // at 2 s: the room tone is read between the words, at the louder level.
+  const words = [];
+  for (let t = 2; t < 57; t += 4.4) words.push([t, t + 3.2]);
+  const x = synth.voice(60, words, { seed: 471 });
+  const room = synth.addPink(new Float32Array(x.length), { level: 0.0008, seed: 472 });
+  for (let i = 0; i < x.length; i++) x[i] += room[i] * (i < 4.5 * 48000 ? 1 : 4);
+  const file = path.join(dir, "end-quiet-head.wav");
+  synth.wav(file, [x]);
+  const out = path.join(dir, "clean-end-quiet-head");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  const head = c.cuts.find((k) => k.kind === "head");
+  assert.ok(head && head.overRoom <= -6, JSON.stringify(c.cuts));
+  assert.equal(head.withHum, undefined);
+  const said = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.ok(said.includes(`| before the first word, its loudest moment ${Math.floor(head.under)} dB under the voice, ${Math.floor(-head.overRoom)} dB under the room tone |`), said);
+  assert.doesNotMatch(said, /within a dB of the room tone/);
+  // A second and a half of a pink room and a 50 Hz hum 15 dB over it at
+  // each end: the room and its hum alone.
+  const h = synth.voice(15.5, [[1.5, 5.0], [6.0, 9.5], [10.5, 14.0]], { seed: 411 });
+  synth.addPink(h, { level: 0.0007, seed: 412 });
+  synth.addHum(h, { base: 50, level: 0.006, lines: [1, 2, 3, 5] });
+  const humFile = path.join(dir, "end-hum.wav");
+  synth.wav(humFile, [h]);
+  const outHum = path.join(dir, "clean-end-hum");
+  const k = run(["clean", humFile, "--out", outHum]);
+  assert.equal(k.status, 0, k.stderr);
+  const ch = read(path.join(outHum, "clean.json"));
+  assert.ok(ch.hum && ch.hum.notched.length, JSON.stringify(ch.hum));
+  const ends = ch.cuts.filter((x) => x.kind === "head" || x.kind === "tail");
+  assert.equal(ends.length, 2, JSON.stringify(ch.cuts));
+  for (const e of ends) {
+    assert.equal(e.withHum, true, JSON.stringify(e));
+    assert.ok(e.overRoom < 3, JSON.stringify(e));
+  }
+  const hs = fs.readFileSync(path.join(outHum, "VOICE.md"), "utf8");
+  for (const e of ends) assert.ok(hs.includes(`its loudest moment ${Math.floor(e.under)} dB under the voice${e.overRoom >= 1 ? ` and ${Math.floor(e.overRoom)} dB over the room tone with its hum` : e.overRoom > -1 ? ", within a dB of the room tone with its hum" : `, ${Math.floor(-e.overRoom)} dB under the room tone with its hum`} |`), hs);
+  // A hum that comes on part way, from the first pause: the cut after the
+  // last word, inside its part, is held to the room with that hum, as the
+  // take's own quiet there reads it, and the one before the first word, where
+  // there is no hum, to the room tone.
+  const p = synth.voice(15.5, [[1.5, 5.0], [6.0, 9.5], [10.5, 14.0]], { seed: 411 });
+  synth.addPink(p, { level: 0.0007, seed: 412 });
+  synth.humPart(p, { base: 50, level: 0.006, lines: [1, 2, 3, 5], from: 5.4 });
+  const partFile = path.join(dir, "end-hum-part.wav");
+  synth.wav(partFile, [p]);
+  const outPart = path.join(dir, "clean-end-hum-part");
+  assert.equal(run(["clean", partFile, "--out", outPart]).status, 0);
+  const cp = read(path.join(outPart, "clean.json"));
+  assert.ok(cp.hum && cp.hum.part && cp.hum.part.from > 4, JSON.stringify(cp.hum));
+  const before = cp.cuts.find((x) => x.kind === "head");
+  const after = cp.cuts.find((x) => x.kind === "tail");
+  assert.ok(before && before.withHum === undefined && Math.abs(before.overRoom) < 3, JSON.stringify(cp.cuts));
+  assert.ok(after && after.withHum === true && after.overRoom < 3, JSON.stringify(cp.cuts));
 });
 
 test("a fit by the script of a take with a pad of music about 18 dB under the voice's peak before its first word lays each line from its words, and no note says the room changes level, where the pad, read as the louder part of a room near the voice, had one say the split and a line's ends could go by the wrong pauses (rule 15, the twelfth fix round)", () => {

@@ -219,6 +219,23 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     hum: h,
     sibilance: silent ? null : sibilance(s.high, sp),
     noise,
+    // Where a hum was found, the level of the room with it, before its
+    // notches gave the room under it (see floorWith): what a stretch that
+    // holds that room and its hum sits at, as the ends a clean cuts do (see
+    // voice-clean's end cuts). Over all of the take it is the level of the
+    // stretches the room was read in; for a hum that comes on part way, the
+    // middle by length of the take's own quiet stretches inside its part
+    // (`from`, `to`), as the stretches the room was read in lie outside it.
+    // It reads nothing.
+    ...(read.known && h.found && Number.isFinite(read.level) && read.level > -100 ? (() => {
+      if (!h.part) return { roomHeard: { level: read.level } };
+      const inside = ownQuiet(map.levels, sp.voice - PAUSE_UNDER_VOICE, { absent, silent: silence }).filter((r) => r.from >= h.part.from - 0.01 && r.to <= h.part.to + 0.01).sort((x, y) => x.level - y.level);
+      const total = inside.reduce((t, r) => t + r.to - r.from, 0);
+      if (total < 0.5) return {};
+      let held = 0;
+      const mid = inside.find((r) => (held += r.to - r.from) >= total / 2);
+      return { roomHeard: { level: mid.level, from: h.part.from, to: h.part.to } };
+    })() : {}),
     roomKnown,
     silent,
     ...(faint ? { faint: true } : {}),

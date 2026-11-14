@@ -879,12 +879,17 @@ async function cleanVoice(input, options) {
       // A cut of the stretch before the first word or after the last says
       // how far under the voice its loudest moment sat as recorded
       // (`under`, see loudestIn) and, where the room was measured in sound,
-      // how far over the room tone (`overRoom`), or that it was digital
-      // silence.
+      // how far over the room tone, or under it (`overRoom`), or that it was
+      // digital silence. Where a hum was found, that moment is read with
+      // the hum's lines in it, so it is held to the room as read with them
+      // (`withHum`): held to the room under the hum, read through its
+      // notches, the room and its hum alone at the ends sat 10 dB over it.
       cuts: cuts.map((c) => {
         const end = c.kind === "head" || c.kind === "tail";
         const top = end ? loudestIn(a, c.from, c.to) : null;
-        const level = !end ? {} : top === null ? { silent: true } : { under: r1(a.speech.voice - top), ...(measured && a.noise > -100 ? { overRoom: r1(top - a.noise) } : {}) };
+        const heard = a.roomHeard && (a.roomHeard.from === undefined || (c.from < a.roomHeard.to && c.to > a.roomHeard.from)) ? a.roomHeard.level : null;
+        const room = heard !== null ? heard : a.noise;
+        const level = !end ? {} : top === null ? { silent: true } : { under: r1(a.speech.voice - top), ...(measured && a.noise > -100 ? { overRoom: r1(top - room), ...(heard !== null ? { withHum: true } : {}) } : {}) };
         return { from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind, ...(end && Number.isFinite(c.left) ? { left: r3(c.left) } : {}), ...level };
       }),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
