@@ -178,7 +178,7 @@ test("word times of another dense take, which cover more than half of this one's
   fs.writeFileSync(words, JSON.stringify({ language: "en", words: list }));
   const other = run(["clean", b, "--out", path.join(dir, "clean-dense-other"), "--words", words]);
   assert.equal(other.status, 2, other.stdout + other.stderr);
-  assert.match(other.stderr, /dense-words-a\.json puts its words where dense-words-b\.wav does not speak them: \d+ % of the pauses between its words fall where dense-words-b\.wav speaks, as another take's would, so its fillers would be cut from other words\. Give the words file of that take\./);
+  assert.match(other.stderr, /dense-words-a\.json puts its words where dense-words-b\.wav does not speak them: \d+ % of the pauses between its words fall where dense-words-b\.wav speaks, as another take's would, so its fillers would be cut from other words\. A take's own words read so too where a filler they leave out, or a breath, sits in most of those pauses\. Give the words file of that take, or clean dense-words-b\.wav without --words, which cuts no filler\./);
   assert.ok(!fs.existsSync(path.join(dir, "clean-dense-other", "clean.json")));
   const own = run(["clean", a, "--out", path.join(dir, "clean-dense-own"), "--words", words]);
   assert.equal(own.status, 0, own.stderr);
@@ -191,7 +191,7 @@ test("word times of another dense take, which cover more than half of this one's
   assert.equal(own2.status, 0, own2.stderr);
 });
 
-test("a take's own word times are taken where a filler its speech-to-text model left out sits in each pause between its sentences, or a breath apart from the words, while the take pauses inside its sentences too: the take speaks in a pause between its words only where its speech runs into it from the words (the eleventh fix round); a breath that fills most of each pause, joined to the words, still has them refused, a limit README's Limits state (the twelfth)", () => {
+test("a take's own word times are taken where a breath apart from the words sits in each pause between its sentences, while the take pauses inside its sentences too, and refused where a filler its speech-to-text model left out sits in each pause, or a breath joined to the words fills most of each, the refusal saying a take's own words read so and to clean without them: every frame of speech in a pause between the words counts, as a0b6d21 counted it, a limit README's Limits state (the thirteenth fix round)", () => {
   const synth = require("./synth");
   const timed = (spans, extra = []) => {
     const list = [];
@@ -252,7 +252,10 @@ test("a take's own word times are taken where a filler its speech-to-text model 
   assert.equal(filled.status, 2, filled.stdout + filled.stderr);
   assert.match(filled.stderr, /own-words-breaths\.json puts its words where own-words-breaths\.wav does not speak them: \d+ % of the pauses between its words fall where own-words-breaths\.wav speaks/);
   // An "um" of 0.45 s in each pause of 0.8 s between the sentences, which a
-  // model that leaves fillers out gives no time: taken, and no filler cut.
+  // model that leaves fillers out gives no time: refused, as a0b6d21 refused
+  // it; counting only the speech that runs into a pause from the words, as
+  // the eleventh and twelfth fix rounds did, took it, and another take's
+  // words on real voices with it.
   const umSentences = [];
   const ums = [];
   let t = 1.0;
@@ -271,8 +274,12 @@ test("a take's own word times are taken where a filler its speech-to-text model 
   const left = path.join(dir, "own-words-um-left-out.json");
   fs.writeFileSync(left, JSON.stringify(timed(umSentences.flat())));
   const u = run(["clean", umTake, "--out", path.join(dir, "clean-own-words-um"), "--words", left]);
-  assert.equal(u.status, 0, u.stdout + u.stderr);
-  assert.match(fs.readFileSync(path.join(dir, "clean-own-words-um", "VOICE.md"), "utf8"), /has no um or uh in it, so no filler was cut/);
+  assert.equal(u.status, 2, u.stdout + u.stderr);
+  assert.match(u.stderr, /own-words-um-left-out\.json puts its words where own-words-um\.wav does not speak them: \d+ % of the pauses between its words fall where own-words-um\.wav speaks, as another take's would, so its fillers would be cut from other words\. A take's own words read so too where a filler they leave out, or a breath, sits in most of those pauses\. Give the words file of that take, or clean own-words-um\.wav without --words, which cuts no filler\./);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-own-words-um", "clean.json")));
+  // Cleaned without them, as the refusal says.
+  const w = run(["clean", umTake, "--out", path.join(dir, "clean-own-words-um-plain")]);
+  assert.equal(w.status, 0, w.stdout + w.stderr);
   // With the ums in the words file, they are cut.
   const kept = path.join(dir, "own-words-um-kept.json");
   fs.writeFileSync(kept, JSON.stringify(timed(umSentences.flat(), ums.map(([from, to]) => ({ word: "um", start: Number(from.toFixed(2)), end: Number(to.toFixed(2)) })))));
@@ -325,6 +332,38 @@ test("word times of another take whose pauses fall where this take lets its sent
   assert.ok(!fs.existsSync(path.join(dir, "clean-soft-ends-other", "clean.json")));
   const taken = run(["clean", file, "--out", path.join(dir, "clean-soft-ends-own"), "--words", own]);
   assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+});
+
+test("word times of another take whose pauses each hold one of this take's phrases, with this take quiet where those pauses start and end, are refused, and the take's own are taken: every frame of speech in such a pause counts, where counting only the speech that runs into it from the words took another narration's words over real6 and had an um cut out of what real6 says there (the thirteenth fix round)", () => {
+  const synth = require("./synth");
+  // Phrases of 0.45 s, 0.25 s apart, as a reader leaves short gaps between
+  // groups of words.
+  const phrases = [];
+  for (let k = 0; k < 28; k++) phrases.push([1.0 + 0.7 * k, 1.45 + 0.7 * k]);
+  const x = synth.voice(21.5, phrases, { seed: 31 });
+  synth.addNoise(x, { level: 0.0005, seed: 32 });
+  const file = path.join(dir, "gapped.wav");
+  synth.wav(file, [x]);
+  const r2 = (t) => Number(t.toFixed(2));
+  // Another take's words: three of 0.43 s, then a pause of 0.73 s whose ends
+  // fall in the middle of two of this take's gaps, so it holds a phrase of
+  // this take whole, 62 % of its time, and this take is quiet at its ends.
+  const list = [];
+  for (let at = 1.575; at + 2.1 <= 21; at += 2.1) {
+    for (let j = 0; j < 3; j++) list.push({ word: list.length % 9 === 1 ? "um" : "word", start: r2(at + j * 0.47), end: r2(at + j * 0.47 + 0.43) });
+  }
+  const other = path.join(dir, "gapped-other.json");
+  fs.writeFileSync(other, JSON.stringify({ language: "en", words: list }));
+  const refused = run(["clean", file, "--out", path.join(dir, "clean-gapped-other"), "--words", other]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /gapped-other\.json puts its words where gapped\.wav does not speak them: \d+ % of the pauses between its words fall where gapped\.wav speaks, as another take's would, so its fillers would be cut from other words\. A take's own words read so too where a filler they leave out, or a breath, sits in most of those pauses\. Give the words file of that take, or clean gapped\.wav without --words, which cuts no filler\./);
+  assert.ok(!fs.existsSync(path.join(dir, "clean-gapped-other", "clean.json")));
+  // The take's own: a word for each phrase, an um among them.
+  const own = path.join(dir, "gapped-own.json");
+  fs.writeFileSync(own, JSON.stringify({ language: "en", words: phrases.map(([a, b], k) => ({ word: k === 5 ? "um" : "word", start: r2(a), end: r2(b) })) }));
+  const taken = run(["clean", file, "--out", path.join(dir, "clean-gapped-own"), "--words", own]);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  assert.equal(read(path.join(dir, "clean-gapped-own", "clean.json")).fillers.cut.length, 1);
 });
 
 test("a voice on one channel of two is taken from that channel, and 44.1 kHz float input works", () => {

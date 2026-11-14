@@ -177,33 +177,26 @@ function firstChange(sp) {
 // another, or a take whose voice does not stand out from a loud room, tell
 // nothing so.
 //
-// The take speaks in such a pause where its speech runs into it from the
-// words on either side, as it runs on through another take's pause. A sound
-// inside the pause with quiet around it is none of that: a filler the
-// speech-to-text model left out of the words file, as many do, or a breath
-// apart from the words. Counted, an "um" in each pause had a take's own
-// words refused as another take's where it also pauses inside its
-// sentences. A breath that fills most of the pause, joined to the words on
-// either side, still counts, and so has a take's own words refused (4 of 27
+// Every frame the take reads as speech in such a pause counts, a sound with
+// quiet around it too: a filler the speech-to-text model left out of the
+// words file, as many do, and a breath, so a take's own words are refused
+// as another take's where such a sound sits in most of their pauses (um.wav,
+// an "um" in each pause and a comma pause inside each sentence: 54 %), and
+// where a breath joined to the words fills most of each pause (4 of 27
 // shapes, breaths of 0.4 to 0.5 s, 20 to 26 dB under the voice's peak, in
-// gaps of 0.55 to 0.65 s), the limit README's Limits state: telling such a
-// breath from speech by its level, a frame counting only within
-// PAUSE_UNDER_VOICE dB of the voice, as first built, let another take's
-// words through on real voices, where 41 to 45 % of the frames of speech sit
-// further under the voice: of four takes cut from one real narration, each
-// took most of the others' words, where this refuses every one of them.
+// gaps of 0.55 to 0.65 s), the limits README's Limits state, the refusal
+// saying to clean such a take without its words. Counting only the speech
+// that runs into a pause from the words on either side, as the eleventh and
+// twelfth fix rounds did, took those takes' words, and let another take's
+// words through on real voices, whose frames of speech in such a pause it
+// counts only in part: real6 took the words of a piece of another narration
+// whose pauses fall 64 % on its speech, and clean cut an "um" out of words
+// real6 speaks there.
 const GAP = 0.5;
 function pausesOn(words, on, upto) {
   const n = on.length;
   const sorted = words.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end)).sort((x, y) => x.start - y.start);
   const frame = (t) => Math.max(0, Math.min(n, Math.round(t / STEP)));
-  const into = (a0, b0) => {
-    let k = 0;
-    let i = a0;
-    for (; i < b0 && on[i]; i++) k++;
-    for (let j = b0 - 1; j >= i && on[j]; j--) k++;
-    return k;
-  };
   let gap = 0;
   let spoken = 0;
   for (let j = 1, end = sorted.length ? sorted[0].end : 0; j < sorted.length; j++) {
@@ -211,7 +204,7 @@ function pausesOn(words, on, upto) {
       const a0 = frame(end);
       const b0 = frame(sorted[j].start);
       gap += b0 - a0;
-      spoken += into(a0, b0);
+      spoken += upto[b0] - upto[a0];
     }
     end = Math.max(end, sorted[j].end);
   }
@@ -471,7 +464,9 @@ async function cleanVoice(input, options) {
     const other = otherTake(words.words, (a.spoken || a.speech).on);
     const named = path.basename(options.words);
     if (other && other.by === "words") throw new ArgumentError(`${named} puts its words where ${name} does not speak them: ${Math.round(other.share * 100)} % of their time falls on its speech, hardly more than anywhere in it would, so its fillers would be cut from other words. Give the words file of that take.`);
-    if (other) throw new ArgumentError(`${named} puts its words where ${name} does not speak them: ${Math.round(other.share * 100)} % of the pauses between its words fall where ${name} speaks, as another take's would, so its fillers would be cut from other words. Give the words file of that take.`);
+    // A take's own words read so too where a filler the words file leaves
+    // out, or a breath, sits in most of those pauses (see pausesOn).
+    if (other) throw new ArgumentError(`${named} puts its words where ${name} does not speak them: ${Math.round(other.share * 100)} % of the pauses between its words fall where ${name} speaks, as another take's would, so its fillers would be cut from other words. A take's own words read so too where a filler they leave out, or a breath, sits in most of those pauses. Give the words file of that take, or clean ${name} without --words, which cuts no filler.`);
   }
   const st = settings(a, { skip });
   const out = stage(plan);
