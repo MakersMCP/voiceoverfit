@@ -1321,3 +1321,36 @@ test("check of what clean made reads its speech and pauses where clean kept the 
   const lp = read(path.join(dir, "check-click-kept", "check.json")).audio.longestPause;
   assert.ok(lp && Math.abs(lp.seconds - c.pauses.longestAfter) <= 0.05, `${JSON.stringify(lp)} against ${JSON.stringify(c.pauses)}`);
 });
+
+test("the room between an intro pad and the first word, 3 s of it, and between the last word and an air conditioner that comes on 3 s after it, is a pause: clean cuts it to a second, VOICE.md's longest pause before and check of the take give it, and check of what clean made reads the second clean kept, as the kit read them before the room was read at two levels, where only the silence clean cut there was read with one room and that room stayed whole (rule 15, the thirteenth fix round)", () => {
+  // Four sentences over a quiet room, with 6 s of held chords 20 dB under
+  // the voice's peak before the first word and 3 s of the room after them.
+  const chords = [[523, 659, 784], [440, 523, 659], [349, 440, 523], [392, 494, 587]];
+  const pad = synth.voice(36, [[9, 14], [16, 20.4], [22.4, 27], [29, 33.2]], { seed: 291 });
+  synth.addPink(pad, { level: 0.001, seed: 292 });
+  for (let i = 0; i < 6 * 48000; i++) {
+    const t = i / 48000;
+    const fade = Math.min(1, t / 0.05, (6 - t) / 0.6);
+    pad[i] += (0.05 * fade * chords[Math.floor(t * 2) % 4].reduce((s, f, k) => s + Math.sin(2 * Math.PI * f * t + k), 0)) / 3;
+  }
+  // Four sentences over a pink room, 10 dB louder from 3 s after the last
+  // word to the end.
+  const ac = synth.voice(33.2, [[1, 6], [8, 12.4], [14.4, 19], [21, 25.2]], { seed: 291 });
+  const room = new Float32Array(ac.length);
+  synth.addPink(room, { level: 0.004, seed: 77 });
+  for (let i = 0; i < ac.length; i++) ac[i] += room[i] * (i >= 28.2 * 48000 ? 10 ** (10 / 20) : 1);
+  for (const [x, name, from, to] of [[pad, "gap-pad", 5.5, 9.2], [ac, "gap-ac", 25, 28.4]]) {
+    const file = write(`${name}.wav`, x);
+    const c = clean(file, `clean-${name}`);
+    // The pad stays, and the room after it is cut as a pause; the room
+    // before the first word of the other, as any take's.
+    if (name === "gap-pad") assert.ok(!c.cuts.some((k) => k.kind === "head" && k.to > 0.2), JSON.stringify(c.cuts));
+    assert.ok(c.cuts.some((k) => k.kind === "pause" && k.from > from && k.to < to && k.to - k.from > 1.5), `${name}: ${JSON.stringify(c.cuts)}`);
+    assert.ok(c.pauses.longestBefore > 2.8, `${name}: ${JSON.stringify(c.pauses)}`);
+    assert.ok(Math.abs(c.pauses.longestAfter - 1) <= 0.05, `${name}: ${JSON.stringify(c.pauses)}`);
+    const k = check(file, `check-${name}`);
+    assert.ok(k.audio.longestPause.seconds > 2.8 && k.audio.longestPause.at > from && k.audio.longestPause.at < to, `${name}: ${JSON.stringify(k.audio.longestPause)}`);
+    const after = check(c.voice, `check-clean-${name}`);
+    assert.ok(after.audio.longestPause.seconds <= 1.05, `${name}: ${JSON.stringify(after.audio.longestPause)}`);
+  }
+});

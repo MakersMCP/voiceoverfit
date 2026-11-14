@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
-const { scan, highpass80, voiceBand, channelMap, speech, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, louderNear, HOP, STEP, STEP_UP, PAUSE_UNDER_VOICE } = require("./scan");
+const { scan, highpass80, voiceBand, channelMap, speech, spansOf, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, louderNear, HOP, STEP, STEP_UP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
@@ -187,6 +187,10 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // of the cleaned take to take for none either, however the noise
   // reduction spread them (see briefMask).
   const brief = silent || lines ? null : briefMask(spoken, map.levels.length);
+  // The same reading with one room, where it read the room at two levels:
+  // check reads the take so before the first word and after the last (see
+  // oneRoomAtEnds), and it is made only when asked for.
+  const oneRoom = !silent && spoken.rooms ? () => speech(map.levels, { absent, silent: silence, room: lines && lines.known ? lines.room : null, most: PAUSE_UNDER_VOICE, held: !bed && !underWords, wasNear, ...(Number.isFinite(madeRise) ? { rise: madeRise } : {}) }) : null;
   // A room whose 10 ms levels swing more than 4 dB about it, as a room heavy
   // in low sound just above 80 Hz has them, holds no stretch of 0.3 s near
   // one level on those. Its pauses, held on their 50 ms levels (see
@@ -209,6 +213,7 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     map,
     speech: sp,
     spoken,
+    oneRoom,
     brief,
     runs,
     hum: h,
@@ -277,6 +282,41 @@ function raisedBetween(a) {
   const first = sp.spans[0].from;
   const last = sp.spans[sp.spans.length - 1].to;
   return louderQuiet(a).some((q) => q.from >= first && q.to <= last && sp.rooms[Math.min(sp.rooms.length - 1, Math.round((q.from + q.to) / 2 / STEP))] >= sp.room + 3);
+}
+
+// Whether a room read at two levels (`rooms`, see scan's roomSteps) in any
+// of `maps` is louder than its room before the first word of a reading
+// (`sp`, its words every 10 ms in `on`) or after its last: { head, tail }.
+function louderEnds(sp, maps) {
+  const read = maps.filter((r) => r && r.rooms);
+  if (!read.length || !sp.spans.length) return { head: false, tail: false };
+  const first = Math.round(sp.spans[0].from / STEP);
+  const last = Math.round(sp.spans[sp.spans.length - 1].to / STEP);
+  const louder = (from, to) => read.some((r) => {
+    for (let i = Math.max(0, from); i < Math.min(r.rooms.length, to); i++) if (r.rooms[i] >= r.room + 1) return true;
+    return false;
+  });
+  return { head: louder(0, first), tail: louder(last, Infinity) };
+}
+
+// A reading (`sp`) with its frames before its first word, or after its last,
+// where `ends` says (see louderEnds), taken from `one`, a reading of the same
+// sound with one room: a room read at two levels is read so between the
+// first word and the last alone. Before the first word and after the last it
+// took music 13 to 20 dB under the voice, an intro or an outro, for the
+// louder part of a room, and clean cut it whole as silence; at the reading
+// with one room an intro is sound, and the room between it and the first
+// word a pause like any other, which clean cuts to --max-pause and check
+// reads, as the kit read them before that room was read at two levels.
+function oneRoomAtEnds(sp, one, ends) {
+  if (!one || !sp.spans.length || !(ends.head || ends.tail)) return sp;
+  const on = Uint8Array.from(sp.on);
+  const first = Math.round(sp.spans[0].from / STEP);
+  const last = Math.round(sp.spans[sp.spans.length - 1].to / STEP);
+  const at = (i) => (i < one.on.length && one.on[i] ? 1 : 0);
+  if (ends.head) for (let i = 0; i < Math.min(first, on.length); i++) on[i] = at(i);
+  if (ends.tail) for (let i = Math.max(0, last); i < on.length; i++) on[i] = at(i);
+  return { ...sp, ...spansOf(on) };
 }
 
 // The room a take read over a room at two levels holds between its first
@@ -1138,4 +1178,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, raisedBetween, changeBetween, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, raisedBetween, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, raisedBetween, settings, cleanRun, denoised, stillSilent } = require("./clean");
+const { analyse, raisedBetween, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -114,41 +114,33 @@ function asRecordedWords(sp, a, levels, st) {
   return out.spans.length ? { ...sp, ...out, asRecorded: true } : sp;
 }
 
-// Where a take's words start and end as a reading with one room has them,
-// where a room read at two levels (see scan's roomSteps), as recorded
-// (`a.spoken.rooms`) or once cleaned (`heard.rooms`), is louder before the
-// first word of a clean's reading (`sp`) or after its last: { from, to } in
-// seconds, either of them where the room is louder there, or null. That room
-// is read so between the first word and the last alone, never for the cut of
-// the silence before the first word and after the last, which goes no
-// further than this: read at two levels, music 13 to 20 dB under the voice
-// for 6 s before the first word, or after the last, was taken for the louder
-// part of a room and cut as silence, where the kit before it kept it. The
-// reading is the one a clean made before that room was read at two levels:
-// of the cleaned take (`levels`, cleaned with `st`), its words where the
-// take as recorded, read with one room, has them where ffmpeg 4.4's runs
-// leave the room swinging or the cleaned reading lost a pause the take as
-// recorded holds (see asRecordedWords). Read on the cleaned take alone, the
-// louder room after the last word of a take whose room steps up part way
-// stayed, 1.1 s more than that kit kept.
+// A clean's reading (`sp`) with its frames before the first word, or after
+// the last, where a room read at two levels (see scan's roomSteps), as
+// recorded (`a.spoken.rooms`) or once cleaned (`heard.rooms`), is louder
+// there, as a reading with one room has them (see clean's oneRoomAtEnds), or
+// null where the room is louder at neither. That room is read so between the
+// first word and the last alone: read at two levels, music 13 to 20 dB under
+// the voice for 6 s before the first word, or after the last, was taken for
+// the louder part of a room and cut as silence, where the kit before it kept
+// it, and with only the cut of the silence there taken from the reading with
+// one room, as first built, the room between that music and the words was
+// in no pause and stayed whole, 2.5 to 4 s of it where that kit cut it to
+// --max-pause. The reading is the one a clean made before that room was
+// read at two levels: of the cleaned take (`levels`, cleaned with `st`), its
+// words where the take as recorded, read with one room, has them where
+// ffmpeg 4.4's runs leave the room swinging or the cleaned reading lost a
+// pause the take as recorded holds (see asRecordedWords). Read on the
+// cleaned take alone, the louder room after the last word of a take whose
+// room steps up part way stayed, 1.1 s more than that kit kept.
 function oneRoomEnds(a, heard, sp, levels, st) {
-  const maps = [a.spoken && a.spoken.rooms ? a.spoken : null, heard && heard.rooms ? heard : null].filter(Boolean);
-  if (!maps.length || !sp.spans.length) return null;
-  const first = Math.round(sp.spans[0].from / STEP);
-  const last = Math.round(sp.spans[sp.spans.length - 1].to / STEP);
-  const louder = (from, to) => maps.some((r) => {
-    for (let i = Math.max(0, from); i < Math.min(r.rooms.length, to); i++) if (r.rooms[i] >= r.room + 1) return true;
-    return false;
-  });
-  const head = louder(0, first);
-  const tail = louder(last, Infinity);
-  if (!head && !tail) return null;
+  const ends = louderEnds(sp, [a.spoken, heard]);
+  if (!ends.head && !ends.tail) return null;
   const held = !a.bed && !a.underWords;
   const spoken = speech(a.map.levels, { absent: a.absent, silent: a.silence, most: PAUSE_UNDER_VOICE, held });
   const plain = speech(levels, { absent: a.absent, silent: a.silence, most: PAUSE_UNDER_VOICE, held, wasNear: nearRoom(a), cleaned: Boolean(st.denoise), brief: a.brief });
   const one = asRecordedWords(plain, { ...a, spoken }, levels, st);
   if (!one.spans.length) return null;
-  return { ...(head ? { from: one.spans[0].from } : {}), ...(tail ? { to: one.spans[one.spans.length - 1].to } : {}) };
+  return oneRoomAtEnds(sp, one, ends);
 }
 
 // The first time a room read at two levels (`sp.rooms`, see scan's
@@ -514,9 +506,11 @@ async function cleanVoice(input, options) {
     // reading keeps its own (see asRecordedWords).
     const sp = a.bed || a.underWords || a.lines ? heard : asRecordedWords(heard, a, cleaned.levels, st);
     // Where a room read at two levels is louder before the first word or
-    // after the last, the cut there goes no further than a reading with one
-    // room takes for words, so an intro or an outro stays (see oneRoomEnds).
-    const oneRoom = a.bed || a.underWords || a.lines ? null : oneRoomEnds(a, heard, sp, cleaned.levels, st);
+    // after the last, the take is read there as a reading with one room
+    // reads it, so an intro or an outro stays and the room between it and
+    // the words is a pause, cut as any other and counted in the longest
+    // pause before and after (see oneRoomEnds).
+    const atEnds = (a.bed || a.underWords || a.lines ? null : oneRoomEnds(a, heard, sp, cleaned.levels, st)) || sp;
     // A voice that rises under 12 dB over the sound under it once cleaned, as
     // over a loud steady sound the noise reduction left: its soft words
     // cannot be told from that sound, so no pause is cut.
@@ -526,7 +520,7 @@ async function cleanVoice(input, options) {
     // check reads the take (see analyse's `spoken`), whose pauses it keeps.
     // Where it read the take's words as recorded, its pauses are where check
     // reads them in the take (see asRecordedWords).
-    const told = unclear ? a.spoken : sp;
+    const told = unclear ? a.spoken : atEnds;
     // A steady sound within NEAR_VOICE dB of the voice that stays under the
     // words once cleaned, as --skip denoise, a noise reduction left out (see
     // cleanRun) or ffmpeg 4.4's leave it: words within about 4 dB of it
@@ -560,7 +554,7 @@ async function cleanVoice(input, options) {
     let between = told.pauses;
     // Where it speaks once fillers are out, for where clean read its words
     // as recorded (see asRecordedWords).
-    let saying = sp.spans;
+    let saying = atEnds.spans;
     // Whether the tempo stopped at --max-speed short of the length asked.
     let held = false;
     let padded = 0;
@@ -612,8 +606,7 @@ async function cleanVoice(input, options) {
         for (const f of fillers) for (let i = Math.floor(f.from / STEP); i < Math.ceil(f.to / STEP) && i < on.length; i++) on[i] = 0;
         return { ...r, ...spansOf(on) };
       };
-      const cut = out(sp);
-      const joined = oneRoom ? { ...cut, head: Number.isFinite(oneRoom.from) ? Math.min(cut.head, oneRoom.from) : cut.head, tail: Number.isFinite(oneRoom.to) ? Math.min(cut.tail, a.duration - oneRoom.to) : cut.tail } : cut;
+      const joined = out(atEnds);
       saying = joined.spans;
       // Where no pause can be told, the pauses kept are those check reads.
       between = unclear ? out(told).pauses : joined.pauses;
