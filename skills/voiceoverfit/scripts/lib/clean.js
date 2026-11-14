@@ -284,6 +284,34 @@ function raisedBetween(a) {
   return louderQuiet(a).some((q) => q.from >= first && q.to <= last && sp.rooms[Math.min(sp.rooms.length - 1, Math.round((q.from + q.to) / 2 / STEP))] >= sp.room + 3);
 }
 
+// Where a take read at two levels changes level between its first word and
+// its last (see raisedBetween), and a noise reduction learned its room (`st`,
+// see settings): { at, the first time the room read moves 3 dB or more from
+// where it starts, in seconds; learnedIn, "quieter" where the stretch it was
+// learned from lies where the take's own quiet sits at its room, else
+// "louder" }. The room clean and a fit give before and after is read in
+// the quiet stretches near the room tone, among which the noise is learned,
+// so it is that part's; learned in the quieter part, the noise reduction
+// takes the louder one down less (q10, a pink room 10 dB louder from the
+// first pause: 22 dB where it was learned, about 5 in the louder part on
+// ffmpeg 8). Null where none ran, and for a hum that comes on part way,
+// which can read as such a room and whose notches take it out.
+function levelChange(a, st) {
+  if (!st || !st.denoise || !a.roomKnown || a.bed || a.underWords || a.lines || (a.hum.found && a.hum.part) || !raisedBetween(a)) return null;
+  const r = a.spoken.rooms;
+  let at = null;
+  for (let i = 1; i < r.length; i++) {
+    if (Math.abs(r[i] - r[0]) >= 3) {
+      at = i * STEP;
+      break;
+    }
+  }
+  if (at === null) return null;
+  const s = st.denoise.sample;
+  const mid = s ? Math.min(r.length - 1, Math.max(0, Math.round((s.from + s.to) / 2 / STEP))) : null;
+  return { at, learnedIn: mid === null || r[mid] < a.spoken.room + 3 ? "quieter" : "louder" };
+}
+
 // Whether a room read at two levels (`rooms`, see scan's roomSteps) in any
 // of `maps` is louder than its room before the first word of a reading
 // (`sp`, its words every 10 ms in `on`) or after its last: { head, tail }.
@@ -1194,4 +1222,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, raisedBetween, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

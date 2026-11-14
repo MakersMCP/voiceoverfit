@@ -1739,6 +1739,27 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   assert.ok(Math.abs(c.room.changesAt - 7.6) < 0.3, JSON.stringify(c.room));
   const k = check(c.voice, "check-kept-up10-clean");
   assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down by \d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
+  // VOICE.md's Room tone row and the summary give the part the noise was
+  // learned in, when the room changes level and that its louder part came
+  // down less, where they gave the quieter part's figures alone; and so do
+  // a fit's VOICE.md and cues.json, and check of the fit's voice.wav (the
+  // fourteenth fix round).
+  assert.equal(c.room.learnedIn, "quieter");
+  const at = c.room.changesAt.toFixed(2);
+  const said = `, where it is quieter; it changes level at ${at} s, and its louder part came down less`;
+  assert.ok(fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8").includes(`| Room tone at the new loudness | ${Math.round(c.room.before)} dBFS | ${Math.round(c.room.after)} dBFS${said} |`), fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8"));
+  assert.ok(c.stdout.includes(`Room    ${Math.round(c.room.before)} dBFS to ${Math.round(c.room.after)} dBFS at the new loudness${said}`), c.stdout);
+  const script = path.join(dir, "kept-up10.md");
+  fs.writeFileSync(script, "The board shows every card.\nEach card moves along.\nThe team sees the work.\nA chart shows the week.\nThe lead plans the next.\nAnd the loop goes on.\n");
+  const f = fit([path.join(dir, "kept-up10.wav")], "fit-kept-up10", "--cues", "0,7,14,21,28,35", "--length", "42", "--script", script);
+  assert.ok(Math.abs(f.before.changesAt - c.room.changesAt) < 0.05 && f.before.learnedIn === "quieter", JSON.stringify(f.before));
+  assert.ok(f.md.includes(`| Room tone at the new loudness | ${Math.round(f.before.room)} dBFS | ${Math.round(f.before.roomAfter)} dBFS, where it is quieter; it changes level at ${f.before.changesAt.toFixed(2)} s, and its louder part came down less |`), f.md);
+  const kf = check(f.voice, "check-kept-up10-fit");
+  assert.match(kf.row("room").found, new RegExp(`(; that is the take's quieter part, its room changing level at ${f.before.changesAt.toFixed(2).replace(".", "\\.")} s of the take, and the lines over its louder part hold a louder room, which came down less|; the fit read the take's room changing level at ${f.before.changesAt.toFixed(2).replace(".", "\\.")} s of the take, its louder part coming down less)`), kf.row("room").found);
+  // A take whose room holds says none of it.
+  const flat = clean(take("kept-flat", 0), "clean-kept-flat");
+  assert.equal(flat.room.changesAt, undefined, JSON.stringify(flat.room));
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-kept-flat", "VOICE.md"), "utf8"), /changes level at/);
 });
 
 test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them, the louder room before the first word and after the last no further than a reading with one room takes for silence, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh and twelfth fix rounds)", () => {

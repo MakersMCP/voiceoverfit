@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence, roomChange } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -154,7 +154,7 @@ function fitMarkdown(fit) {
     } else {
       lines.push(`| Loudness | ${lufs(b.loudness)} | ${lufs(c.loudness.integrated)} |`);
       lines.push(`| True peak | ${dbtp(b.truePeak)} | ${dbtp(c.loudness.truePeak)} |`);
-      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : dbfs(b.roomAfter)} |`);
+      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : `${dbfs(b.roomAfter)}${roomChange(b)}`} |`);
       if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${b.hum.notched ? "notched out" : "left in"} |`);
     }
     // Why there is no room tone, when there is none: music or another sound

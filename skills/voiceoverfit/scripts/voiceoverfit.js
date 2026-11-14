@@ -554,8 +554,8 @@ function cleanSummary({ dir, result: c, folder }) {
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  const { dbfs } = require("./lib/report");
-  if (c.room.before !== null) lines.push(c.room.before <= -100 && c.room.after <= -100 ? "  Room    digital silence, before and after" : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness`);
+  const { dbfs, roomChange } = require("./lib/report");
+  if (c.room.before !== null) lines.push(c.room.before <= -100 && c.room.after <= -100 ? "  Room    digital silence, before and after" : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness${roomChange(c.room)}`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {

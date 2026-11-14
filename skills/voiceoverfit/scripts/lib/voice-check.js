@@ -156,8 +156,11 @@ function fitOf(file, info = null) {
     // that stands out from the steady sound under it, which the fit laid
     // whole (its before.faint).
     const faint = Array.isArray(b.faint) ? fit.lines.filter((l) => l && l.source && b.faint.includes(l.source.file) && Number.isInteger(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) ? l.source.file : null })) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
-    // The take's own room as the fit read it, null where it was not measured.
-    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), by: "cues.json" };
+    // The take's own room as the fit read it, null where it was not measured,
+    // and where it changes level part way, when and in which part the fit's
+    // noise reduction learned it (see clean's levelChange).
+    const change = fit.clean && num(b.changesAt) ? { at: b.changesAt, learnedIn: b.learnedIn === "louder" ? "louder" : "quieter" } : null;
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), by: "cues.json" };
   }
   const comment = info && typeof info.comment === "string" ? info.comment : "";
   if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
@@ -573,7 +576,12 @@ async function checkVoice(input, options = {}) {
       // and its louder part near the voice said beside it (see roomChange).
       const louder = !digital && takeRoom === null && cleanAfter === null ? change : null;
       const changed = louder ? `; the room changes level part way, and its louder part sits at about ${dbfs(louder.louder)}, ${Math.floor(sp.voice - louder.louder)} dB under the voice` : "";
-      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}) });
+      // A fit's take whose room changes level part way, as its cues.json
+      // says: the room as the fit read it is the part its noise was learned
+      // in, and the lines over the other part hold that part's room, which
+      // its lines here may give no pause to read.
+      const fitChange = byFit && byFit.change && !digital ? (takeRoom !== null ? `; that is the take's ${byFit.change.learnedIn} part, its room changing level at ${sec(byFit.change.at)} of the take${byFit.change.learnedIn === "quieter" ? ", and the lines over its louder part hold a louder room, which came down less" : ""}` : `; the fit read the take's room changing level at ${sec(byFit.change.at)} of the take${byFit.change.learnedIn === "quieter" ? ", its louder part coming down less" : ""}`) : "";
+      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${fitChange}${afterRuns}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(fitChange ? { fitChange: byFit.change } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one

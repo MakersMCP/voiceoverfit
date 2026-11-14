@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, raisedBetween, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
+const { analyse, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -141,14 +141,6 @@ function oneRoomEnds(a, heard, sp, levels, st) {
   const one = asRecordedWords(plain, { ...a, spoken }, levels, st);
   if (!one.spans.length) return null;
   return oneRoomAtEnds(sp, one, ends);
-}
-
-// The first time a room read at two levels (`sp.rooms`, see scan's
-// roomSteps) moves 3 dB or more from where it starts, in seconds.
-function firstChange(sp) {
-  const r = sp.rooms;
-  for (let i = 1; i < r.length; i++) if (Math.abs(r[i] - r[0]) >= 3) return i * STEP;
-  return null;
 }
 
 // Where the pauses between a words file's words fall in a take (`on`, its
@@ -798,15 +790,15 @@ async function cleanVoice(input, options) {
     // The note on a loud room, as that says what became of it.
     if (st.loud) notes[st.loud.at] = st.notes[st.loud.at];
     // A room the take as recorded shows changing level part way between its
-    // first word and its last (see scan's roomSteps and clean's
-    // raisedBetween): the Room row gives its quieter part, and the noise
-    // reduction, learned in one part, leaves the other at another level,
-    // which check of voice.wav can read as the room, the louder part where
-    // it holds most of the take; check's fix then says the drop VOICE.md
-    // gives is the learned part's (`changesAt` in clean.json, the first time
-    // its level changes, in seconds of the take). A hum that comes on part
-    // way can read as such a room, and its notches take it out: none then.
-    const changesAt = measured && st.denoise && !a.bed && !a.underWords && !a.lines && !(a.hum.found && a.hum.part) && raisedBetween(a) ? firstChange(a.spoken) : null;
+    // first word and its last (see clean's levelChange): the Room row gives
+    // the part the noise was learned in, and the noise reduction leaves the
+    // other at another level, which check of voice.wav can read as the
+    // room, the louder part where it holds most of the take; check's fix
+    // then says the drop VOICE.md gives is the learned part's (`changesAt`
+    // in clean.json, the first time its level changes, in seconds of the
+    // take, and `learnedIn`), and the Room row and the summary say so.
+    const change = measured ? levelChange(a, st) : null;
+    const changesAt = change ? change.at : null;
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.
@@ -865,7 +857,7 @@ async function cleanVoice(input, options) {
       // A fit's track whose lines hold no steady pause has the room the fit
       // read where that is digital silence, as text to speech leaves it,
       // which no gain brings to a level, as check gives it.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(changesAt !== null ? { changesAt: r2(changesAt) } : {}), ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(changesAt !== null ? { changesAt: r2(changesAt), learnedIn: change.learnedIn } : {}), ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

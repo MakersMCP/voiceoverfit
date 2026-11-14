@@ -111,6 +111,16 @@ function endCut(x) {
   return `${where}, its loudest moment ${x.under >= 1 ? `${Math.floor(x.under)} dB under the voice` : "as loud as the voice"}${over}`;
 }
 
+// What the Room tone row of clean's VOICE.md and its summary, and a fit's,
+// add where the room changes level part way (`changesAt`, see clean's
+// levelChange): the part their figures are, the time it changes and how the
+// other part fared, where they gave the quieter part's -44 to -65 dBFS
+// alone and its louder part came down about 5 dB (q10 on ffmpeg 8).
+function roomChange(room) {
+  if (!room || !Number.isFinite(room.changesAt)) return "";
+  return room.learnedIn === "louder" ? `, where it is louder, the noise learned there; it changes level at ${sec(room.changesAt)}` : `, where it is quieter; it changes level at ${sec(room.changesAt)}, and its louder part came down less`;
+}
+
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
@@ -129,7 +139,7 @@ function cleanMarkdown(given) {
   const short = "too short to measure";
   lines.push(`| Loudness | ${est && c.loudness.before.integrated === null ? short : lufs(c.loudness.before.integrated)} | ${est ? `about ${Math.round(est.after)} LUFS by its power` : lufs(c.loudness.after.integrated)} |`);
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
-  if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)} |`);
+  if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)}${roomChange(c.room)} |`);
   if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
   // No pause between the words, as check says of such a take.
   const pause = (t) => (t > 0 ? sec(t) : "none");
@@ -203,4 +213,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, roomChange };

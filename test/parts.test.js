@@ -3449,3 +3449,32 @@ test("a louder part of a room read at two levels is told by its own quiet stretc
   assert.equal(raisedBetween(quiet((t) => -30 - 6 * t)), false);
   assert.equal(raisedBetween(quiet(() => -36)), true);
 });
+
+test("a room that changes level part way is named in clean's and a fit's Room tone row with the time it changes and the part the noise was learned in, and that its louder part came down less where that is the quieter part; none where no noise reduction ran or a hum comes on part way (the fourteenth fix round)", () => {
+  const { levelChange } = require(path.join(lib, "clean"));
+  const { roomChange } = require(path.join(lib, "report"));
+  const { STEP } = require(path.join(lib, "scan"));
+  // A take of 10 ms levels over a room at -49 dBFS that steps up 10 dB at
+  // 9.6 s, in the first pause, its voice at -16.
+  const words = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]];
+  const n = Math.round(24.4 / STEP);
+  const levels = new Float32Array(n);
+  const rooms = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i * STEP;
+    rooms[i] = t >= 9.6 ? -39 : -49;
+    levels[i] = rooms[i] + ((i * 7919) % 13) / 13 - 0.5;
+  }
+  for (const [a, b] of words) for (let i = Math.round(a / STEP); i < Math.round(b / STEP); i++) levels[i] = -18;
+  const a = { spoken: { spans: words.map(([from, to]) => ({ from, to })), rooms, room: -49, voice: -16 }, map: { levels }, absent: null, silence: null, bed: null, underWords: null, lines: null, roomKnown: true, hum: { found: false } };
+  const st = (from) => ({ denoise: { nr: 20, sample: { from, to: from + 0.6 } } });
+  const quieter = levelChange(a, st(8.1));
+  assert.ok(quieter && Math.abs(quieter.at - 9.6) < 0.02 && quieter.learnedIn === "quieter", JSON.stringify(quieter));
+  const louder = levelChange(a, st(16.4));
+  assert.ok(louder && louder.learnedIn === "louder", JSON.stringify(louder));
+  assert.equal(levelChange(a, { denoise: null }), null);
+  assert.equal(levelChange({ ...a, hum: { found: true, part: { from: 9.6, to: 24.4 } } }, st(8.1)), null);
+  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "quieter" }), ", where it is quieter; it changes level at 9.60 s, and its louder part came down less");
+  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "louder" }), ", where it is louder, the noise learned there; it changes level at 9.60 s");
+  assert.equal(roomChange({ before: -44, after: -65 }), "");
+});
