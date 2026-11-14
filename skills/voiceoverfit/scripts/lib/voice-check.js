@@ -88,8 +88,9 @@ function timelineOf(file, info = null) {
 // A fit's mix.mp4, a video with that fit's voice in its sound, known by the
 // fit's cues.json next to it or by the mark the fit writes in the file,
 // which a copy keeps: { video }, the name of the video that fit laid its
-// lines on where that cues.json says, else null; or null where the file is
-// no fit's video.
+// lines on where that cues.json says, or for a copy away from it where the
+// mark does (see markedVideo), else null; or null where the file is no
+// fit's video.
 function fitMix(file, info) {
   const t = timelineOf(file, info);
   if (!t || t.by !== "fit" || !info || !info.video) return null;
@@ -101,7 +102,20 @@ function fitMix(file, info) {
   } catch {
     // No cues.json there: the mark alone says it is a fit's.
   }
+  if (!video) video = markedVideo(info.comment);
   return { video };
+}
+
+// The video a fit's mark says that fit laid its lines on: "voiceoverfit
+// fit: the voice over cut.mp4's own sound, on the timeline of cut.mp4; ..."
+// (see the fit's mark), a plain name (see sayable), where the name the bed
+// gives, if any, is the same; null for a fit on its cues alone, or a mark
+// that says no more. A mark may come from anyone.
+function markedVideo(comment) {
+  if (typeof comment !== "string") return null;
+  const m = /^voiceoverfit fit: the voice (?:alone|over the music|over (?:the music and )?(.+)'s own sound), on the timeline of (.+)$/s.exec(markRead(comment).head);
+  if (!m || (m[1] !== undefined && m[1] !== m[2]) || m[2] === "its cues" || !sayable(m[2])) return null;
+  return m[2];
 }
 
 // The fit a track is the voice of, its lines laid on the timeline with the

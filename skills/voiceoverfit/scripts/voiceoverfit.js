@@ -528,6 +528,7 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`));
   if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
   if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
+  if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}: its picture alone is used`));
   if (c.videoSound && c.videoSound.leftOut) lines.push(at("Mix", `${c.source.videoFile}'s own sound left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it`));
   if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));
   else lines.push(at("Captions", "none, since no line has its words; give the script with --script for them"));

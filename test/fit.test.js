@@ -2000,7 +2000,7 @@ test("--words with a folder of line files is refused before any work, in the dry
   assert.ok(!fs.existsSync(path.join(dir, "fit-words-line-files")));
 });
 
-test("an earlier fit's mix.mp4 given as the video is refused before any work, in the dry run too, naming the video that fit laid its lines on, as its sound holds that fit's voice, which would go under the new lines: known by its cues.json and, for a copy, by its mark (the thirteenth fix round)", () => {
+test("an earlier fit's mix.mp4 given as the video is refused before any work, in the dry run too, where the mix would keep the video's own sound, naming the video that fit laid its lines on, as its sound holds that fit's voice, which would go under the new lines: known by its cues.json and, for a copy, by its mark, which names that video too (the thirteenth and fourteenth fix rounds)", () => {
   const voice = take("mix-video-take.wav", { seconds: 8, spans: SPANS });
   const cut = path.join(dir, "mix-video-cut.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
@@ -2010,16 +2010,50 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   const copy = path.join(dir, "mix-video-copy", "final.mp4");
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(out, "mix.mp4"), copy);
-  for (const [mix, said] of [[path.join(out, "mix.mp4"), /mix\.mp4 is a fit's mix of mix-video-cut\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\.mp4 itself as --video\./], [copy, /final\.mp4 is a fit's mix, and its sound holds that fit's voice, which would go under this take's lines: give the video that fit laid its lines on as --video\./]]) {
-    for (const dry of [[], ["--dry-run"]]) {
+  const music = take("mix-video-music.wav", { seconds: 9, spans: [[0, 9]] });
+  const said = (name) => new RegExp(`${name.replace(/\./g, "\\.")} is a fit's mix of mix-video-cut\\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\\.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone\\.`);
+  // By default without --music, and with --video-sound duck, with --music
+  // too, the mix keeps the video's own sound.
+  for (const [mix, name] of [[path.join(out, "mix.mp4"), "mix.mp4"], [copy, "final.mp4"]]) {
+    for (const extra of [[], ["--dry-run"], ["--video-sound", "duck", "--dry-run"], ["--video-sound", "keep", "--music", music, "--musicfit", FAKE_MUSICFIT, "--dry-run"]]) {
       const again = path.join(dir, "fit-mix-video-again");
-      const k = run([voice, "--cues", path.join(out, "cues.json"), "--video", mix, "--out", again, ...dry]);
+      const k = run([voice, "--cues", path.join(out, "cues.json"), "--video", mix, "--out", again, ...extra]);
       assert.equal(k.status, 2, k.stdout + k.stderr);
-      assert.match(k.stderr, said);
+      assert.match(k.stderr, said(name));
       assert.ok(!fs.existsSync(again));
     }
   }
   // The video it was made on is taken as before.
   const ok = run([voice, "--cues", path.join(out, "cues.json"), "--video", cut, "--out", path.join(dir, "fit-mix-video-cut"), "--dry-run"]);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  // A run that leaves the video's own sound out takes the mix's picture
+  // alone: with --video-sound drop, with --music, which leaves it out by
+  // default, and a copy of its picture with no sound, which keeps the mark.
+  const picture = path.join(dir, "mix-video-copy", "picture.mp4");
+  ffmpeg(["-i", path.join(out, "mix.mp4"), "-an", "-c", "copy", picture]);
+  assert.equal(probe(picture).audio, undefined);
+  assert.match(require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1:nk=1", picture], { encoding: "utf8" }).stdout, /^voiceoverfit fit: /);
+  for (const [video, extra] of [[copy, ["--music", music, "--musicfit", FAKE_MUSICFIT]], [picture, []]]) {
+    const k = run([voice, "--cues", path.join(out, "cues.json"), "--video", video, "--out", path.join(dir, "fit-mix-video-dry"), "--dry-run", ...extra]);
+    assert.equal(k.status, 0, k.stdout + k.stderr);
+  }
+  // A take whose lines are shorter, so that the earlier fit's voice speaks
+  // where the new lines do not.
+  const short = take("mix-video-short.wav", { seconds: 5, spans: [[0.3, 0.9], [1.2, 1.5], [2.0, 2.6], [3.0, 3.6]] });
+  const drop = path.join(dir, "fit-mix-video-drop");
+  const k = run([short, "--cues", path.join(out, "cues.json"), "--video", path.join(out, "mix.mp4"), "--video-sound", "drop", "--out", drop]);
+  assert.equal(k.status, 0, k.stdout + k.stderr);
+  const c = read(path.join(drop, "cues.json"));
+  assert.deepEqual(c.videoSound, { left: true, why: "asked", fitMix: { video: "mix-video-cut.mp4" } });
+  assert.match(fs.readFileSync(path.join(drop, "VOICE.md"), "utf8"), /`mix\.wav` is the voice alone, at -16\.0 LUFS\. .*mix\.mp4 is an earlier fit's mix of mix-video-cut\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out \(--video-sound drop\)\./);
+  assert.match(k.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of mix-video-cut\.mp4: its picture alone is used/);
+  // Nothing of the earlier voice is in the new mix: where the new lines
+  // are silent and the earlier fit's voice spoke, the mix is silent too.
+  const was = read(path.join(out, "cues.json")).lines;
+  const now = c.lines;
+  const quiet = [];
+  for (let t = 0.1; t < 8.9; t += 0.05) if (was.some((l) => t > l.start + 0.1 && t < l.end - 0.1) && !now.some((l) => t > l.start - 0.3 && t < l.end + 0.3)) quiet.push(t);
+  assert.ok(quiet.length >= 4, JSON.stringify({ was, now }));
+  const x = decode(path.join(drop, "mix.wav"));
+  for (const t of quiet) assert.ok(rms(x, t, t + 0.05) < -70, `the mix at ${t.toFixed(2)} s`);
 });

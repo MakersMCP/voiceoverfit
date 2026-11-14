@@ -788,12 +788,18 @@ async function planFit(inputs, options) {
     throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
   }
   if (videoInfo && !(picture > 0)) throw new ArgumentError(`${path.basename(videoFile)} has a picture, but ffprobe finds no length for it`);
-  // A fit's mix.mp4 given as the video: its sound holds that fit's voice,
-  // which would go under this take's lines, ducked 10 dB under them and at
-  // its own level where they end sooner, as the video's own sound (see
-  // voice-check's fitMix).
+  // A fit's mix.mp4 given as the video (see voice-check's fitMix): its sound
+  // holds that fit's voice, which would go under this take's lines, ducked
+  // 10 dB under them and at its own level where they end sooner, wherever
+  // the mix keeps the video's own sound, as it does with --video-sound duck
+  // and by default without --music (see videoSoundHow below). A run that
+  // leaves that sound out, with --video-sound drop or --music, takes its
+  // picture alone, as VOICE.md says, and so does a copy of its picture with
+  // no sound.
   const mixOf = options.video && videoInfo ? fitMix(videoFile, videoInfo) : null;
-  if (mixOf) throw new ArgumentError(`${path.basename(videoFile)} is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video.`);
+  const voiceIsVideo = files.length === 1 && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
+  const keepsSound = Boolean(videoInfo && videoInfo.audio) && (options.videoSound ? options.videoSound !== "drop" : !options.music && !voiceIsVideo);
+  if (mixOf && keepsSound) throw new ArgumentError(`${path.basename(videoFile)} is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video, or --video-sound drop to lay this take on its picture alone.`);
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
@@ -835,7 +841,7 @@ async function planFit(inputs, options) {
   const wordsRead = wordsAt ? wordsInside(readWords(path.resolve(options.words)), plan, wordsAt) : null;
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again.
-  const fromVideo = files.length === 1 && Boolean(videoInfo) && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
+  const fromVideo = Boolean(videoInfo) && voiceIsVideo;
   const name = defaultName(cueSet.file, cueSet.kind, folder || files[0]);
   const dir = options.out || defaultDir(`voiceoverfit-${name}`, "fit");
   dropsMix(cueSet, dir, missingVideo);
@@ -851,7 +857,7 @@ async function planFit(inputs, options) {
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
 // A words file's words for a take `duration` seconds long, as the take is
@@ -1586,8 +1592,10 @@ async function fitVoice(inputs, options) {
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
       } else if (videoInfo && videoInfo.audio) {
         const why = options.videoSound ? "asked" : options.music ? "music" : "voice";
-        // What lay under all of the voice in that sound, left out with it.
-        videoSoundUsed = { left: true, why, ...(why === "voice" && soundUnder ? { beneath: soundUnder } : {}) };
+        // What lay under all of the voice in that sound, left out with it;
+        // and an earlier fit's mix, whose picture alone was taken (`fitMix`,
+        // the video that fit laid its lines on where it is known).
+        videoSoundUsed = { left: true, why, ...(why === "voice" && soundUnder ? { beneath: soundUnder } : {}), ...(p.mixOf ? { fitMix: { video: p.mixOf.video } } : {}) };
       }
       // The voice is at the loudness asked for already. The video's own
       // sound under it can bring the mix a little over that, and the mix is
