@@ -90,32 +90,70 @@ function timelineOf(file, info = null) {
 // which a copy keeps: { video }, the name of the video that fit laid its
 // lines on where that cues.json says, or for a copy away from it where the
 // mark does (see markedVideo), else null; or null where the file is no
-// fit's video.
+// fit's video. A fit laid on the picture of an earlier fit's mix names the
+// video that mix was of (its cues.json's videoSound.fitMix), since the name
+// it laid its lines on is a fit's mix too, refused as the video by default
+// itself; and never the file itself, as a demo.mp4 a fit's mix of it was
+// put in the place of names it.
 function fitMix(file, info) {
   const t = timelineOf(file, info);
   if (!t || t.by !== "fit" || !info || !info.video) return null;
   let video = null;
+  let read = false;
   try {
     const fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
-    const was = fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file) && fit.source && typeof fit.source.videoFile === "string" ? path.basename(fit.source.videoFile) : null;
-    if (was && sayable(was)) video = was;
+    if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file)) {
+      read = true;
+      const mixed = fit.videoSound && typeof fit.videoSound === "object" && fit.videoSound.fitMix && typeof fit.videoSound.fitMix === "object" ? fit.videoSound.fitMix : null;
+      const named = mixed ? mixed.video : fit.source && fit.source.videoFile;
+      const was = typeof named === "string" ? path.basename(named) : null;
+      if (was && sayable(was) && !(mixed === null && isMixName(was))) video = was;
+    }
   } catch {
     // No cues.json there: the mark alone says it is a fit's.
   }
-  if (!video) video = markedVideo(info.comment);
+  if (!read) video = markedVideo(info.comment);
+  if (video === path.basename(file)) video = null;
   return { video };
 }
+
+// The name every fit gives its mix of a video, which a fit's mark naming it
+// as the video that fit was on most likely means: an earlier fit's mix.
+const isMixName = (name) => name.toLowerCase() === "mix.mp4";
 
 // The video a fit's mark says that fit laid its lines on: "voiceoverfit
 // fit: the voice over cut.mp4's own sound, on the timeline of cut.mp4; ..."
 // (see the fit's mark), a plain name (see sayable), where the name the bed
-// gives, if any, is the same; null for a fit on its cues alone, or a mark
-// that says no more. A mark may come from anyone.
+// gives, if any, is the same; null for a fit on its cues alone, a mark that
+// says no more, or one that names mix.mp4, an earlier fit's mix most
+// likely, which is refused as the video itself. A mark may come from anyone.
 function markedVideo(comment) {
   if (typeof comment !== "string") return null;
   const m = /^voiceoverfit fit: the voice (?:alone|over the music|over (?:the music and )?(.+)'s own sound), on the timeline of (.+)$/s.exec(markRead(comment).head);
-  if (!m || (m[1] !== undefined && m[1] !== m[2]) || m[2] === "its cues" || !sayable(m[2])) return null;
+  if (!m || (m[1] !== undefined && m[1] !== m[2]) || m[2] === "its cues" || !sayable(m[2]) || isMixName(m[2])) return null;
   return m[2];
+}
+
+// Whether a voice file is the voice.wav of the fit whose mix.mp4 is the
+// video (`mixFile`, see fitMix): that fit's cues.json is beside both, or
+// both carry that fit's mark with the same lines, as a copy of each does.
+// A fit finds such a voice in the mix's sound and leaves that sound out,
+// so the voice is not heard twice (see fitVoice), as a0b6d21 did, where a
+// refusal said the mix's sound would go under the new lines.
+function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
+  const dir = path.dirname(path.resolve(mixFile));
+  if (path.dirname(path.resolve(voiceFile)) === dir) {
+    try {
+      const fit = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
+      if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.file === path.basename(voiceFile) && fit.video === path.basename(mixFile)) return true;
+    } catch {
+      // No cues.json there: the marks say.
+    }
+  }
+  const lines = (info) => (info && typeof info.comment === "string" && /^voiceoverfit fit: /.test(info.comment) ? markRead(info.comment).lines : null);
+  const a = lines(voiceInfo);
+  const b = lines(mixInfo);
+  return Boolean(a && b && a.length && JSON.stringify(a) === JSON.stringify(b));
 }
 
 // The fit a track is the voice of, its lines laid on the timeline with the
@@ -986,4 +1024,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, sameFitVoice, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

@@ -23,7 +23,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix, timelineOf } = require("./voice-check");
+const { madeBy, fitMix, sameFitVoice, timelineOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -788,18 +788,12 @@ async function planFit(inputs, options) {
     throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
   }
   if (videoInfo && !(picture > 0)) throw new ArgumentError(`${path.basename(videoFile)} has a picture, but ffprobe finds no length for it`);
-  // A fit's mix.mp4 given as the video (see voice-check's fitMix): its sound
-  // holds that fit's voice, which would go under this take's lines, ducked
-  // 10 dB under them and at its own level where they end sooner, wherever
-  // the mix keeps the video's own sound, as it does with --video-sound duck
-  // and by default without --music (see videoSoundHow below). A run that
-  // leaves that sound out, with --video-sound drop or --music, takes its
-  // picture alone, as VOICE.md says, and so does a copy of its picture with
-  // no sound.
-  const mixOf = options.video && videoInfo ? fitMix(videoFile, videoInfo) : null;
+  // A fit's mix.mp4 as the video (see voice-check's fitMix), given as
+  // --video or named by the cues file, as a fit laid on that mix's picture
+  // names it in its cues.json: its sound holds that fit's voice. Refused
+  // below wherever the mix keeps the video's own sound.
+  const mixOf = videoInfo ? fitMix(videoFile, videoInfo) : null;
   const voiceIsVideo = files.length === 1 && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
-  const keepsSound = Boolean(videoInfo && videoInfo.audio) && (options.videoSound ? options.videoSound !== "drop" : !options.music && !voiceIsVideo);
-  if (mixOf && keepsSound) throw new ArgumentError(`${path.basename(videoFile)} is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video, or --video-sound drop to lay this take on its picture alone.`);
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
@@ -840,6 +834,26 @@ async function planFit(inputs, options) {
     const sat = timelineOf(files[i], info);
     if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${path.basename(files[i])} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`);
   });
+  // A fit's mix.mp4 as the video: its sound holds that fit's voice, which
+  // would go under this take's lines, ducked 10 dB under them and at its
+  // own level where they end sooner, wherever the mix keeps the video's own
+  // sound, as it does with --video-sound duck and by default without --music
+  // (see videoSoundHow below). A run that leaves that sound out, with
+  // --video-sound drop or --music, takes its picture alone, as VOICE.md
+  // says, and so does a copy of its picture with no sound. So does a run by
+  // default whose voice is that fit's own voice.wav (see voice-check's
+  // sameFitVoice), which it finds in the mix's sound and leaves out, as it
+  // does for a voice that is a video's own sound. A video the cues file
+  // names, as a fit laid on such a mix's picture does in its cues.json, is
+  // refused as one given with --video is, naming where the cues file has it.
+  const ownVoice = Boolean(mixOf) && files.length === 1 && !options.videoSound && !options.music && sameFitVoice(files[0], infos[0], videoFile, videoInfo);
+  const keepsSound = Boolean(videoInfo && videoInfo.audio) && (options.videoSound ? options.videoSound !== "drop" : !options.music && !voiceIsVideo && !ownVoice);
+  if (mixOf && keepsSound) {
+    const give = `give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video, or --video-sound drop to lay this take on its picture alone.`;
+    if (options.video) throw new ArgumentError(`${path.basename(videoFile)} is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: ${give}`);
+    const at = path.relative(path.dirname(path.resolve(cueSet.file)), videoFile).split(path.sep).join("/");
+    throw new ArgumentError(`${path.basename(cueSet.file)} names ${at} as its video, which is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: ${give}`);
+  }
   if (files.length === 1 && infos[0].duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(files[0])} is ${span(infos[0].duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
   if (files.length > 1 && held > MAX_SECONDS + 1) throw new ArgumentError(`The ${files.length} line files hold ${span(held)} of sound; voiceoverfit places up to ${BOUND} of voice`);
@@ -1540,8 +1554,12 @@ async function fitVoice(inputs, options) {
     // are where the lines were placed, where each line has its words, which
     // steps --skip left out of the cleaning, whether the take had music or
     // another sound under the voice, and whether the fit cleaned at all
-    // (see markTail).
-    const on = `on the timeline of ${videoInfo ? path.basename(videoFile) : "its cues"}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
+    // (see markTail). On the picture of an earlier fit's mix alone, its own
+    // sound left out, the timeline is that of the video the mix was of,
+    // where it is known (see voice-check's fitMix), so a copy of this fit's
+    // mix.mp4 refused as a video names that video, not the earlier mix.
+    const pictureOf = p.mixOf && p.mixOf.video && videoInfo && (!videoInfo.audio || (options.videoSound || (options.music || fromVideo ? "drop" : "duck")) === "drop") ? p.mixOf.video : null;
+    const on = `on the timeline of ${pictureOf || (videoInfo ? path.basename(videoFile) : "its cues")}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
 
     // Captions from the script. A take split by its words times each
@@ -1979,9 +1997,31 @@ function missingVideoNote(cueSet, video, music) {
   // Plain text, as every warning is: VOICE.md writes it as prose.
   const cues = path.basename(cueSet.file);
   const name = path.basename(video);
-  const at = namedAt(cueSet);
-  const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${name} as its video, and it is not next to ${cues}${at}`;
-  return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give the video with --video to have ${music ? "it" : "them"}.`;
+  const which = cueSet.kind === "timeline" ? `${cues} is the timeline of ${name}, which is not next to it` : `${cues} names ${namedVideo(cueSet, name)} as its video, and it is not ${whereNot(cueSet)}`;
+  return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give ${giveFor(cueSet)} with --video to have ${music ? "it" : "them"}.`;
+}
+
+// The video an earlier fit's cues.json names, in words: by its name, and
+// for an earlier fit's mix that fit laid its lines on the picture of, as
+// that (see cues' namedFitMix).
+function namedVideo(cueSet, name) {
+  if (!cueSet.namedFitMix) return name;
+  return `${name}, an earlier fit's mix${cueSet.namedFitMix.video ? ` of ${cueSet.namedFitMix.video}` : ""},`;
+}
+
+// Where that video is not: next to the cues file, and where that fit had
+// it; a video named mix.mp4 is never the one next to it, that fit's own.
+function whereNot(cueSet) {
+  const cues = path.basename(cueSet.file);
+  if (cueSet.namedMix) return cueSet.namedAt ? `at ${cueSet.namedAt} from ${cues}, where that fit had it${cueSet.namedOther ? " (the file there is not the one that fit was on)" : ""}` : "where that fit had it";
+  return `next to ${cues}${namedAt(cueSet)}`;
+}
+
+// The video to give in its place: for an earlier fit's mix, the video that
+// mix was of, where it is known, as its own sound holds that fit's voice.
+function giveFor(cueSet) {
+  if (!cueSet.namedFitMix) return "the video";
+  return cueSet.namedFitMix.video ? cueSet.namedFitMix.video : "the video that earlier fit laid its lines on";
 }
 
 // Where an earlier fit's cues.json says that fit had its video, which is
@@ -1999,8 +2039,7 @@ function dropsMix(cueSet, dir, video) {
   const here = identity(path.resolve(dir));
   if (!here || here !== identity(path.dirname(cueSet.file))) return;
   const cues = path.basename(cueSet.file);
-  const at = namedAt(cueSet);
-  throw new ArgumentError(`${cues} names ${path.basename(video)} as its video, which is not next to ${cues}${at}: this fit would replace the mix.mp4 in ${dir} with none. Give the video with --video, or the fit another folder with --out.`);
+  throw new ArgumentError(`${cues} names ${namedVideo(cueSet, path.basename(video))} as its video, which is not ${whereNot(cueSet)}: this fit would replace the mix.mp4 in ${dir} with none. Give ${giveFor(cueSet)} with --video, or the fit another folder with --out.`);
 }
 
 module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

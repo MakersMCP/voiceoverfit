@@ -235,16 +235,25 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // (see sumOf), so a cues.json leads a fit to no other file.
     const source = json.source && typeof json.source === "object" ? json.source : {};
     const was = typeof source.videoFile === "string" ? path.basename(source.videoFile) : null;
-    const named = was && was !== "mix.mp4" ? path.join(dir, was) : null;
+    // A video named mix.mp4 is never the one next to the cues.json, that
+    // fit's own mix: it is where that fit had it, as a fit laid on an
+    // earlier fit's mix has it, which a run with that mix found nowhere
+    // says, as it says of any video found nowhere.
+    const mixName = was !== null && was.toLowerCase() === "mix.mp4";
     const at = was && typeof source.videoAt === "string" && relative(source.videoAt) && source.videoAt.split("/").pop() === was ? path.resolve(dir, source.videoAt) : null;
+    const named = was ? (mixName ? at : path.join(dir, was)) : null;
     const own = (f) => path.dirname(f) === dir && path.basename(f).toLowerCase() === "mix.mp4";
     const there = (f) => f && isFile(f) && !own(f);
     const same = there(at) && typeof source.videoSum === "string" && sumOf(at) === source.videoSum;
-    const video = there(named) ? named : same ? at : null;
+    const video = !mixName && there(named) ? named : same ? at : null;
+    // That fit laid on the picture of an earlier fit's mix, and the video
+    // that mix was of, where it is known (see voice-check's fitMix).
+    const mixed = json.videoSound && typeof json.videoSound === "object" && json.videoSound.fitMix && typeof json.videoSound.fitMix === "object" ? json.videoSound.fitMix : null;
+    const mixVideo = mixed && typeof mixed.video === "string" && mixed.video.length <= 255 && /^[^/\\\p{Cc}\u2028\u2029`]+$/u.test(mixed.video) ? mixed.video : null;
     // Whether that fit wrote mix.mp4, which a fit in its folder replaces;
     // and, when the video is found nowhere, where that fit had it, and
     // whether another file is there now.
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, namedOther: Boolean(at && !video && there(at)), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, namedOther: Boolean(at && !video && there(at)), ...(mixName ? { namedMix: true } : {}), ...(mixed ? { namedFitMix: { video: mixVideo } } : {}), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;

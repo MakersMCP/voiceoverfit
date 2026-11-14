@@ -99,10 +99,12 @@ function fitMarkdown(fit) {
     }
     // An earlier fit's mix given as the video, its sound left out: its
     // picture alone was used, and its sound, which holds that fit's voice,
-    // could not be kept (the fit refuses that).
+    // could not be kept (the fit refuses that), but where that voice is the
+    // one given here, found in that sound, which is left out for that.
     if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) {
       const of = c.videoSound.fitMix.video ? ` of ${prose(c.videoSound.fitMix.video)}` : "";
-      intro.push(`${c.source.videoFile} is an earlier fit's mix${of}, so only its picture is used: its own sound, which holds that fit's voice, was left out${c.videoSound.why === "music" ? ", and the music takes its place" : " (--video-sound drop)"}.`);
+      const why = { music: ", and the music takes its place", voice: `, since that voice is the one given here${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}` }[c.videoSound.why] || " (--video-sound drop)";
+      intro.push(`${c.source.videoFile} is an earlier fit's mix${of}, so only its picture is used: its own sound, which holds that fit's voice, was left out${why}.`);
     } else if (c.videoSound && c.videoSound.left) {
       const why = {
         music: "The video's own sound was left out, since the music takes its place (--video-sound duck keeps it).",
