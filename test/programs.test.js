@@ -198,7 +198,9 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
     // and the shell runs the parts of the file's first line side by side, so
     // their messages come in either order and at times on one line, which a
     // line over 200 characters shows with its middle cut out: only its start,
-    // the program's path, is the same every time.
+    // the program's path, is the same every time, and of a path that runs
+    // past the cut, 120 characters in, as one in a long TMPDIR can, its first
+    // 100 characters.
     // A machine that runs the other processor's programs through an emulator,
     // as the virtual machine Docker Desktop runs containers in can, starts it
     // there, and the run quotes what the emulator printed.
@@ -207,7 +209,7 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
       "arm",
       (file, role) => {
         const said = printed(file, role);
-        if (!said.startsWith(`did not run as ${role}: it printed "${file}`)) return said;
+        if (!said.startsWith(`did not run as ${role}: it printed "${file.slice(0, 100)}`)) return said;
         return new RegExp(`did not run as ${role}: it printed "${file.slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*" and exited with \\d+`);
       },
       !other && "needs an x86-64 or ARM64 machine",
