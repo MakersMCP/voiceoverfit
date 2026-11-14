@@ -12,13 +12,16 @@ const USAGE = `Usage: voiceoverfit <voice> --cues <cues> [options]
 
 Fits a voice to a video. The voice is one take, split at its pauses into
 the script's lines, or one file per line (several files, or a folder of
-them in name order). Each line is cleaned, placed on its step or scene so
-it ends before the next one, tightened at its pauses or sped up a little
-when it is too long, and the voice is written on the video's timeline as
-voice.wav, with cues.json (where each line landed, in seconds and
-frames), wave.png and VOICE.md, and with a script or step notes
-captions.srt, captions.vtt and phrases.json. With a video it also writes
-mix.wav and mix.mp4; with music, mix.wav and music/.
+them in name order); a fit's mix.wav or mix.mp4 with music or the video's
+own sound under the voice is refused as the voice, as that sound would go
+into the lines: give the take that fit was made from. Each line is
+cleaned, placed on its step or scene so it ends before the next one,
+tightened at its pauses or sped up a little when it is too long, and the
+voice is written on the video's timeline as voice.wav, with cues.json
+(where each line landed, in seconds and frames), wave.png and VOICE.md,
+and with a script or step notes captions.srt, captions.vtt and
+phrases.json. With a video it also writes mix.wav and mix.mp4; with
+music, mix.wav and music/.
 
   --cues <cues>       where the lines go: easyscreenshotkit's steps.json,
                       launch-film's film.timeline.json, an earlier fit's
@@ -31,7 +34,11 @@ mix.wav and mix.mp4; with music, mix.wav and music/.
                       [n] goes with cue n (default: the notes in steps.json).
                       Text with a line break in it is read as the script
   --video <file>      the video the voice goes on (default: the video the
-                      cues file goes with); writes mix.wav and mix.mp4
+                      cues file goes with); writes mix.wav and mix.mp4. An
+                      earlier fit's mix.mp4 is refused where the mix would
+                      keep its sound, which holds that fit's voice: give
+                      the video that fit was on, or --video-sound drop or
+                      --music to take its picture alone
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
@@ -86,8 +93,11 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
 
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16)
   --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0
-                      keeps every pause and the silence at either end,
-                      unless --length needs them shorter (default: 1)
+                      keeps every pause and what comes before the first
+                      word and after the last, unless --length needs them
+                      shorter (default: 1). Music there that stands only a
+                      few dB over the room, as a soft bed does, reads as
+                      the room and is cut with it unless this is 0
   --length <time>     make it this long, 1 second to 4 hours, like 30,
                       1:05 or 1:30:00: shorter pauses first, then a faster
                       tempo (up to --max-speed), then silence added. A
@@ -102,10 +112,13 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
                       cut out at their edges, in an English take. An SRT or
                       VTT times only its captions, so no filler is cut.
                       Refused when its words run past the end of the take,
-                      or fall where it does not speak them, as another
-                      take's do, and as a take's own can where a filler
-                      they leave out, or a breath, sits in most of their
-                      pauses: clean such a take without --words
+                      or fall where it does not speak them, as most of
+                      another take's do, and as a take's own can where a
+                      filler they leave out, or a breath, sits in most of
+                      their pauses: clean such a take without --words.
+                      Another take's words whose pauses fall where this
+                      take pauses can get through, and their fillers are
+                      then cut out of this take's words: give its own
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
                       unless --length needs it)

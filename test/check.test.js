@@ -1254,3 +1254,17 @@ test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the
   assert.match(md, /`voiceoverfit clean \S*vo-marked\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out/);
   assert.doesNotMatch(md, /--skip highpass,denoise,deess,compress --lufs/);
 });
+
+test("CHECK.md's How it was measured says what a check cannot tell of the room: a louder part's level held syllables give where its pauses are short, a room that comes on only after the last word, that a sound at the ends counts as speech, and that a copy of a fit's voice.wav cannot tell a room that changes level (the fourteenth fix round)", () => {
+  const voice = take("measured-words.wav", { seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]] });
+  const r = run(["check", voice, "--out", path.join(dir, "check-measured-words")]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const md = fs.readFileSync(path.join(dir, "check-measured-words", "CHECK.md"), "utf8");
+  const how = md.slice(md.indexOf("## How it was measured")).replace(/\s+/g, " ");
+  for (const said of [
+    "Where that part's pauses are each under half a second, as after a clean that cut them to half a second, held syllables give that level: where what reads as no speech there sits 6 dB or more under it, the row gives that level beside it, and no pause there goes unread",
+    "A steady room within about 10 dB of the voice that comes on only after the last word reads as speech there",
+    "that sound counts as speech, in the voice row too, and the room between it and the words is a pause, as clean cuts it",
+    "Where that cues.json says the take's room changes level part way, the row says so: the room as the fit read it is the part it learned the noise in, and the lines over the other part hold another room, which a copy away from that cues.json cannot tell",
+  ]) assert.ok(how.includes(said), said);
+});
