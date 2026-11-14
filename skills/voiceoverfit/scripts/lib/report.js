@@ -87,10 +87,13 @@ function roomSentence(where, recorded) {
   return "The room tone is the level of the quiet stretches between the words.";
 }
 
-// What a noise reduction learned in one stretch leaves, said wherever one ran.
-const ROOM_CHANGES = "The room is read near the take's quietest moments, and the noise is learned in one stretch of it, so a room that changes level during the take comes down in that part of it and keeps its level in the other.";
+// What a noise reduction learned in one stretch leaves, said wherever one
+// ran. The other part comes down too, by another amount: over a room that
+// steps up 10 dB part way, the part it was learned in 22 dB and the louder
+// part about 5, where this said the other part kept its level.
+const ROOM_CHANGES = "The room is read near the take's quietest moments, and the noise is learned in one stretch of it, so where a room changes level during the take, the part it was learned in and the other come down by different amounts.";
 // The same for line files, each cleaned alone.
-const ROOM_CHANGES_FILES = "Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so a room that changes level during a file comes down in that part of it and keeps its level in the other.";
+const ROOM_CHANGES_FILES = "Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so where a room changes level during a file, the part it was learned in and the other come down by different amounts.";
 
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.

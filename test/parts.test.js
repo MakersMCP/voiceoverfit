@@ -2117,7 +2117,7 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.doesNotMatch(cleanMarkdown(clean(known)), /A sound sits under the words/);
   assert.match(cleanMarkdown(clean({ recorded: null, before: null, after: null, onlySilence: true })), /The take's only pauses are digital silence/);
   // Whenever noise reduction ran, what it does with a room that changes level.
-  assert.match(cleanMarkdown(clean(known, { nr: 12 })), /a room that changes level during the take comes down in that part of it and keeps its level in the other/);
+  assert.match(cleanMarkdown(clean(known, { nr: 12 })), /where a room changes level during the take, the part it was learned in and the other come down by different amounts/);
   assert.doesNotMatch(cleanMarkdown(clean(known)), /changes level/);
   const fit = (before, clean) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "one line", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -60, roomAfter: -60, hum: null };
