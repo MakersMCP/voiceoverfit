@@ -607,7 +607,9 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   const copy = path.join(dir, "copied-mix", "mix.wav");
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(raw, "mix.wav"), copy);
-  for (const mix of [path.join(raw, "mix.wav"), copy]) {
+  // musicfit's music/mix.wav of that fit, known by the fit's cues.json in
+  // the folder above, too (the thirteenth fix round).
+  for (const mix of [path.join(raw, "mix.wav"), copy, path.join(raw, "music", "mix.wav")]) {
     const n = run(["clean", mix, "--dry-run"]);
     assert.equal(n.status, 2, n.stdout + n.stderr);
     assert.match(n.stderr, /mix\.wav is a fit's mix, the voice over the music, which a clean would take down wherever it is soft, as it takes down a room\. Its voice is that fit's voice\.wav, the voice alone as it was recorded, since the fit cleaned nothing \(--no-clean\): clean voice\.wav\./);
