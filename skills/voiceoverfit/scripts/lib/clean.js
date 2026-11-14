@@ -361,6 +361,15 @@ function oneRoomAtEnds(sp, one, ends) {
 // and last syllables of a real voice's first sentence, 8 dB under it, held
 // that room raised to them over all of that sentence, and either gave the
 // louder part 7 dB under the voice, where its pauses sat 17 dB under it.
+// Where that part's pauses are each under half a second, as after clean
+// --max-pause 0.5, held syllables can still give the level: `pauses` is
+// then the middle of the levels of the frames the reading takes for no
+// speech in that part, where they add up to a quarter of a second and sit
+// 6 dB or more under that level, so a report can say the room there sits
+// lower (real6-acoff cleaned with --max-pause 0.5: its louder part read at
+// -22 dBFS, 7 dB under the voice, from two held syllables, and its pauses
+// at about -31). Where that part sits near the voice its pauses read as
+// speech, and none is given. It reads nothing.
 // Null where the room is not louder there.
 function changeBetween(a) {
   if (!raisedBetween(a)) return null;
@@ -378,7 +387,15 @@ function changeBetween(a) {
       break;
     }
   }
-  return { level, near: louderNear({ rooms: [level], voice: sp.voice }) };
+  const quiet = [];
+  if (sp.on) {
+    const levels = a.map.levels;
+    for (let i = Math.max(0, Math.round(first / STEP)); i < Math.min(sp.on.length, levels.length, sp.rooms.length, Math.round(last / STEP)); i++) {
+      if (!sp.on[i] && sp.rooms[i] >= sp.room + 3 && levels[i] > -90 && !(a.absent && a.absent[i]) && !(a.silence && a.silence[i])) quiet.push(levels[i]);
+    }
+  }
+  const pauses = quiet.length >= Math.round(0.25 / STEP) ? percentile(quiet, 0.5) : null;
+  return { level, near: louderNear({ rooms: [level], voice: sp.voice }), ...(pauses !== null && pauses <= level - 6 ? { pauses } : {}) };
 }
 
 // A hum that comes on part way (a fridge, a charger plugged in) sits in

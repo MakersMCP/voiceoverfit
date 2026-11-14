@@ -400,7 +400,7 @@ function roomChange(a) {
   if (!sp || !sp.rooms || a.bed || a.underWords || a.lines) return null;
   const c = changeBetween(a);
   if (!c || !c.near) return null;
-  return { louder: c.level };
+  return { louder: c.level, ...(c.pauses !== undefined ? { pauses: c.pauses } : {}) };
 }
 
 async function checkVoice(input, options = {}) {
@@ -575,7 +575,10 @@ async function checkVoice(input, options = {}) {
       // A room that changes level part way is given at its quieter level,
       // and its louder part near the voice said beside it (see roomChange).
       const louder = !digital && takeRoom === null && cleanAfter === null ? change : null;
-      const changed = louder ? `; the room changes level part way, and its louder part sits at about ${dbfs(louder.louder)}, ${Math.floor(sp.voice - louder.louder)} dB under the voice` : "";
+      // Where that part's pauses read 6 dB or more under its level, held
+      // syllables gave it, as where those pauses are short (see clean's
+      // changeBetween): both are said.
+      const changed = louder ? `; the room changes level part way, and its louder part sits at about ${dbfs(louder.louder)}, ${Math.floor(sp.voice - louder.louder)} dB under the voice${louder.pauses !== undefined ? `, as its quiet held half a second reads, while its pauses there read at about ${dbfs(louder.pauses)}, ${Math.floor(sp.voice - louder.pauses)} dB under it: held syllables can give the first where those pauses are short` : ""}` : "";
       // A fit's take whose room changes level part way, as its cues.json
       // says: the room as the fit read it is the part its noise was learned
       // in, and the lines over the other part hold that part's room, which
@@ -605,9 +608,13 @@ async function checkVoice(input, options = {}) {
     else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     const lp = longest ? longest.to - longest.from : 0;
+    // A louder part near the voice, where its pauses can read as speech; not
+    // where they read as pauses, well under the level held syllables gave
+    // that part (see roomChange).
+    const unread = Boolean(change) && change.pauses === undefined;
     // On a video's timeline a long pause is a gap the video has, not a fault.
     if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
-    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${change ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(change ? { louderLeftOut: true } : {}) });
+    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${unread ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(unread ? { louderLeftOut: true } : {}) });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
@@ -654,7 +661,7 @@ async function checkVoice(input, options = {}) {
       // A room that changes level part way, its louder part within about
       // 12 dB of the voice, where its pauses read as speech: that part's
       // level (see roomChange).
-      ...(change ? { roomChanges: { louder: r1(change.louder) } } : {}),
+      ...(change ? { roomChanges: { louder: r1(change.louder), ...(change.pauses !== undefined ? { pauses: r1(change.pauses) } : {}) } } : {}),
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : takeHum ? { base: takeHum.base, level: Number.isFinite(takeHum.level) ? r1(takeHum.level) : null, ...(takeHum.by === "the fit" ? { byFit: true } : { byClean: true }) } : null,
       clipping: { ...clipping, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },

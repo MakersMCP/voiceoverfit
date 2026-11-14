@@ -3448,6 +3448,45 @@ test("a louder part of a room read at two levels is told by its own quiet stretc
   });
   assert.equal(raisedBetween(quiet((t) => -30 - 6 * t)), false);
   assert.equal(raisedBetween(quiet(() => -36)), true);
+  // Held syllables 0.6 s long at -24 dBFS, inside the words the reading has
+  // (`on`), give the louder part its level where that part's pauses are each
+  // under half a second, at -39: the frames the reading takes for no speech
+  // there are given as that part's pauses, 6 dB or more under the level,
+  // where they were not (the fourteenth fix round). Where the louder part's
+  // pauses read as speech, as near the voice, none are.
+  const held = (pausesRead) => {
+    const words = [[1.6, 7.6], [10.6, 13.8], [14.25, 17.45], [17.9, 21.1], [21.55, 24.75]];
+    const m = made(26.5, words, (v, rooms, f) => {
+      for (let i = f(10.5); i < v.length; i++) rooms[i] = -39;
+      for (const [a] of words.slice(1, 4)) for (let i = f(a + 1); i < f(a + 1.6); i++) v[i] = -24;
+      for (const [a, b] of [[13.8, 14.25], [17.45, 17.9], [21.1, 21.55], [24.75, 26.5]]) for (let i = f(a); i < Math.min(v.length, f(b)); i++) v[i] = -39 + (r() - 0.5) * 2;
+    });
+    const on = new Uint8Array(m.map.levels.length);
+    for (const [a, b] of words) for (let i = Math.round(a / STEP); i < Math.round(b / STEP); i++) on[i] = 1;
+    if (!pausesRead) for (let i = Math.round(10.6 / STEP); i < Math.round(24.75 / STEP); i++) on[i] = 1;
+    m.spoken.on = on;
+    return changeBetween(m);
+  };
+  const h = held(true);
+  assert.ok(h && h.near && Math.abs(h.level + 24) < 1 && Math.abs(h.pauses + 39) < 1.5, JSON.stringify(h));
+  const n = held(false);
+  assert.ok(n && n.near && Math.abs(n.level + 24) < 1 && n.pauses === undefined, JSON.stringify(n));
+  // Pauses of 0.6 s in that part, which give it its level, at -39: what
+  // reads as no speech there sits at that level, so none is given beside it.
+  const own = (() => {
+    const words = [[1.6, 7.6], [10.6, 13.8], [14.4, 17.6], [18.2, 21.4], [22.0, 25.2]];
+    const m = made(26.5, words, (v, rooms, f) => {
+      for (let i = f(10.5); i < v.length; i++) rooms[i] = -39;
+      for (const [a, b] of [[13.8, 14.4], [17.6, 18.2], [21.4, 22.0], [25.2, 26.5]]) for (let i = f(a); i < Math.min(v.length, f(b)); i++) v[i] = -39 + (r() - 0.5) * 2;
+    });
+    const on = new Uint8Array(m.map.levels.length);
+    for (const [a, b] of words) for (let i = Math.round(a / STEP); i < Math.round(b / STEP); i++) on[i] = 1;
+    m.spoken.on = on;
+    return changeBetween(m);
+  })();
+  assert.ok(own && !own.near && Math.abs(own.level + 39) < 1.5 && own.pauses === undefined, JSON.stringify(own));
+  // A louder part whose own pauses gave its level gives no pauses beside it.
+  assert.equal(changeBetween(soft).pauses, undefined);
 });
 
 test("a room that changes level part way is named in clean's and a fit's Room tone row with the time it changes and the part the noise was learned in, and that its louder part came down less where that is the quieter part; none where no noise reduction ran or a hum comes on part way (the fourteenth fix round)", () => {

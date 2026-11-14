@@ -1762,6 +1762,24 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-kept-flat", "VOICE.md"), "utf8"), /changes level at/);
 });
 
+test("check of a take whose room steps up 10 dB, its louder part's pauses under half a second and held syllables 9 dB under the voice in it, gives that part's level as its held quiet reads it and its pauses' level beside it, and says no pause there goes unread, where it gave the syllables' level alone as the room's and said a longer pause there can go unread (the fourteenth fix round)", () => {
+  // A first sentence and a 3 s pause over pink noise 29 dB under the voice,
+  // the room 10 dB louder from just before the second sentence on, six
+  // sentences 0.45 s apart with a 0.6 s tone held 9 dB under the voice in
+  // three of them, and 2.5 s of the louder room after the last.
+  const words = [[1.6, 7.6]];
+  for (let t = 10.6, k = 0; k < 6; k++, t += 3.65) words.push([t, t + 3.2]);
+  const x = synth.voice(words[words.length - 1][1] + 2.5, words, { seed: 271 });
+  const room = synth.addPink(new Float32Array(x.length), { level: 0.003, seed: 272 });
+  for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 10.5 * 48000 ? 10 ** 0.5 : 1);
+  for (const [a] of words.slice(1, 4)) for (let i = Math.round((a + 1) * 48000); i < Math.round((a + 1.6) * 48000); i++) x[i] = 0.05 * Math.sin((2 * Math.PI * 180 * i) / 48000) + room[i] * 10 ** 0.5;
+  const k = check(write("short-pauses-held.wav", x), "check-short-pauses-held");
+  assert.match(k.row("room").found, /; the room changes level part way, and its louder part sits at about -\d+ dBFS, \d+ dB under the voice, as its quiet held half a second reads, while its pauses there read at about -\d+ dBFS, \d+ dB under it: held syllables can give the first where those pauses are short$/);
+  assert.ok(k.audio.roomChanges.pauses <= k.audio.roomChanges.louder - 6, JSON.stringify(k.audio.roomChanges));
+  assert.doesNotMatch(k.row("pause").found, /can go unread/);
+  assert.equal(k.row("pause").louderLeftOut, undefined);
+});
+
 test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them, the louder room before the first word and after the last no further than a reading with one room takes for silence, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh and twelfth fix rounds)", () => {
   // Three sentences 3 s apart over pink noise some 30 dB under the voice,
   // made louder from `from` to `to` seconds by `gain`.
