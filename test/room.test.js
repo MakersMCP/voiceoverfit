@@ -1380,6 +1380,22 @@ test("check of what clean made reads its speech and pauses where clean kept the 
     const got = read(path.join(at, "check.json")).audio.longestPause;
     assert.ok(got && Math.abs(got.seconds - v.pauses.longestAfter) <= 0.05, `${name}: ${JSON.stringify(got)} against ${JSON.stringify(v.pauses)}`);
   }
+  // A picture that ends before the sound's last word: clean.mp4 ends with
+  // it, and check of it reads the words clean kept up to its end, where it
+  // left all of them out and read both clicks as words (the fourteenth fix
+  // round).
+  const shortVideo = path.join(dir, "click-kept-short.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=23", "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", shortVideo]);
+  const sout = path.join(dir, "clean-click-kept-short");
+  assert.equal(run(["clean", shortVideo, "--out", sout]).status, 0);
+  const sv = read(path.join(sout, "clean.json"));
+  assert.ok(sv.video.ends < 23.1 && sv.speech.spans[sv.speech.spans.length - 1][1] > 24, JSON.stringify({ video: sv.video, spans: sv.speech.spans }));
+  const at = path.join(dir, "check-click-kept-short-mp4");
+  const ks = run(["check", path.join(sout, "clean.mp4"), "--out", at]);
+  assert.ok(ks.status === 0 || ks.status === 1, ks.stderr);
+  const got = read(path.join(at, "check.json")).audio;
+  assert.ok(got.longestPause && Math.abs(got.longestPause.seconds - sv.pauses.longestAfter) <= 0.05, `${JSON.stringify(got.longestPause)} against ${JSON.stringify(sv.pauses)}`);
+  assert.ok(Math.abs(got.speechShare - sv.speech.spans.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, got.seconds) - a), 0) / got.seconds) < 0.02, JSON.stringify(got));
 });
 
 test("the room between an intro pad and the first word, 3 s of it, and between the last word and an air conditioner that comes on 3 s after it, is a pause: clean cuts it to a second, VOICE.md's longest pause before and check of the take give it, and check of what clean made reads the second clean kept, as the kit read them before the room was read at two levels, where only the silence clean cut there was read with one room and that room stayed whole (rule 15, the thirteenth fix round)", () => {

@@ -452,8 +452,13 @@ async function checkVoice(input, options = {}) {
   // clean made where it read the take's words as recorded, as its clean.json
   // says, speaks where that clean kept them: the bursts ffmpeg 4.4's runs
   // over their own output leave of the room read as words on what it made.
-  // A video's sound, which that clean cut nowhere, has them in its own time.
-  const keptBy = made && made.by === "clean" && made.spans && (!timeline || timeline.by === "clean") && made.spans[made.spans.length - 1][1] <= a.duration + 0.1 ? made.spans.map(([from, to]) => ({ from, to })) : null;
+  // A video's sound, which that clean cut nowhere, has them in its own time,
+  // and its clean.mp4, whose picture can end before the sound does, those
+  // up to its end, where it read a click there as a word with all of them
+  // left out.
+  const words = made && made.by === "clean" && made.spans && (!timeline || timeline.by === "clean") ? made.spans.map(([from, to]) => ({ from, to })) : null;
+  const upTo = words && timeline && timeline.by === "clean" ? words.filter((x) => x.from < a.duration).map((x) => ({ from: x.from, to: Math.min(x.to, a.duration) })) : null;
+  const keptBy = !words ? null : upTo ? (upTo.length ? upTo : null) : words[words.length - 1].to <= a.duration + 0.1 ? words : null;
   // Where the room read at two levels is louder before the first word or
   // after the last, the track is read there with one room, as clean cuts it
   // (see clean's oneRoomAtEnds): the room between an intro and the words is
