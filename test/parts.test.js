@@ -3670,3 +3670,26 @@ test("an MP4's sound is measured after every encode, the last one too, and encod
   assert.doesNotMatch(fitSaid, /keeps the true peak under/);
 });
 
+test("a fit's cues.json gives check where the fit read the take's room and, read at its edges, how far over it the take's pauses between the words sat, as clean's clean.json does (the sixteenth fix round)", () => {
+  const { madeBy } = require(path.join(lib, "voice-check"));
+  const made = (name, json) => {
+    const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
+    fs.writeFileSync(path.join(k, "voice.wav"), "");
+    fs.writeFileSync(path.join(k, json.kind === "fit" ? "cues.json" : "clean.json"), JSON.stringify(json));
+    return madeBy(path.join(k, "voice.wav"));
+  };
+  const clean = (room) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: null, skipped: [], room: { recorded: -84, before: -80, after: -79, where: "edges", ...room } });
+  const edge = made("edge", clean({ pauses: -64 }));
+  assert.equal(edge.where, "edges");
+  assert.equal(edge.pausesOver, 20);
+  assert.equal(made("edge-none", clean({})).pausesOver, undefined);
+  const fit = (before) => ({ voiceoverfit: "0", kind: "fit", file: "voice.wav", mix: null, video: null, lines: [], clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }, before });
+  const f = made("fit-edge", fit({ room: -81, roomAfter: -79, where: "edges", pauses: -61 }));
+  assert.equal(f.by, "fit");
+  assert.equal(f.where, "edges");
+  assert.equal(f.pausesOver, 20);
+  assert.equal(made("fit-between", fit({ room: -60, roomAfter: -60, where: "between", pauses: -50 })).pausesOver, undefined);
+  assert.equal(made("fit-odd", fit({ room: -60, roomAfter: -60, where: "elsewhere" })).where, undefined);
+  assert.equal(made("fit-pauses-text", fit({ room: -81, where: "edges", pauses: "-61" })).pausesOver, undefined);
+});
+

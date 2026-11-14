@@ -1510,3 +1510,71 @@ test("the room between an intro pad and the first word, 3 s of it, and between t
     assert.ok(after.audio.longestPause.seconds <= 1.05, `${name}: ${JSON.stringify(after.audio.longestPause)}`);
   }
 });
+
+test("a room read at a take's edges in a recorder's near silence before the first word, while the take pauses between its words over a room 20 dB louder, is said so in VOICE.md, a note and check's room row, with no noise reduction run, where VOICE.md said the take had no quiet between its words; a fit says so too, and check of its voice.wav gives the trim as the way out; a take with no pause between its words keeps that wording (A67, the sixteenth fix round)", () => {
+  // 2.6 s of near silence at -84 dBFS, the room at -62 dBFS coming in 0.2 s
+  // before the first word, as nearsil-head has it (mkcuts.js's F1).
+  const db = (d) => 10 ** (d / 20);
+  const spans = [[2.8, 6.0], [7.0, 10.5], [11.6, 14.8], [15.8, 19.0]];
+  const x = synth.voice(20.5, spans, { seed: 13, peak: 0.5 });
+  const p = synth.addPink(new Float32Array(x.length), { level: 1, seed: 21 });
+  let s = 0;
+  for (let i = 0; i < p.length; i++) s += p[i] * p[i];
+  const rmsOf = Math.sqrt(s / p.length);
+  const rnd = synth.random(5);
+  for (let i = 0; i < x.length; i++) {
+    const t = i / 48000;
+    if (t >= 2.6) x[i] += (p[i] / rmsOf) * db(-62);
+    else x[i] += (rnd() * 2 - 1) * db(-84) * 1.7;
+  }
+  const file = write("nearsil-head.wav", x);
+  const c = clean(file, "clean-nearsil-head");
+  assert.equal(c.room.where, "edges");
+  assert.ok(c.room.pauses > c.room.recorded + 15 && c.room.pauses < -55, JSON.stringify(c.room));
+  assert.equal(c.denoise, null);
+  const over = Math.round(c.room.pauses - c.room.recorded);
+  const note = `The room tone was read in the quiet stretch before the first word or after the last, the take's quietest moments, and the pauses between the words, ${over} dB over it, were not read as the room, so no noise reduction ran, where their level would have called for one. Where the take starts or ends with a recorder's near silence, trim that off and clean again.`;
+  assert.ok(c.notes.includes(note), JSON.stringify(c.notes));
+  assert.ok(c.stdout.includes(`Note    ${note}`), c.stdout);
+  const md = fs.readFileSync(path.join(dir, "clean-nearsil-head", "VOICE.md"), "utf8");
+  assert.ok(md.includes(`The room tone is the level of the quiet stretch before the first word or after the last, the take's quietest moments; the pauses between the words sit ${over} dB over it, as a note below says.`), md);
+  assert.doesNotMatch(md, /as the take has none between its words/);
+  // check of the take, and of what clean made, say where they read it.
+  for (const [given, name] of [[file, "check-nearsil-head"], [c.voice, "check-nearsil-head-clean"]]) {
+    const k = check(given, name);
+    const row = k.row("room");
+    assert.match(row.found, /; read in the quiet stretch before the first word or after the last, the track's quietest moments: its pauses between the words sit \d+ dB over it and are not read as the room$/, name);
+    assert.ok(Number.isFinite(row.edgePauses), name);
+  }
+  // A fit says so too, and check of its voice.wav, which reads the room in
+  // the lines, gives the trim as the way out, not a second of the room.
+  const f = path.join(dir, "fit-nearsil-head");
+  const r = run([file, "--cues", "0,8,16", "--length", "26", "--out", f]);
+  assert.equal(r.status, 0, r.stderr);
+  const cues = read(path.join(f, "cues.json"));
+  assert.equal(cues.before.where, "edges");
+  assert.ok(Number.isFinite(cues.before.pauses), JSON.stringify(cues.before));
+  const fitOver = Math.round(cues.before.pauses - cues.before.room);
+  assert.ok(cues.notes.some((n) => n.startsWith(`The room tone was read in the quiet stretch before the first word or after the last, the take's quietest moments, and the pauses between the words, ${fitOver} dB over it, were not read as the room, so no noise reduction ran`) && n.endsWith("trim that off and fit again.")), JSON.stringify(cues.notes));
+  assert.ok(fs.readFileSync(path.join(f, "VOICE.md"), "utf8").includes(`the pauses between the words sit ${fitOver} dB over it, as a note below says.`));
+  const kf = check(path.join(f, "voice.wav"), "check-nearsil-head-fit");
+  assert.notEqual(kf.row("room").status, "pass", kf.row("room").found);
+  assert.match(kf.md, /the fit took none of it out: it read the take's room in the quiet stretch before the first word or after the last, \d+ dB under the take's pauses between the words, which it did not read as the room\. Where that stretch is a recorder's near silence, trim it off the take and fit again; a quieter room does more\./);
+  assert.doesNotMatch(kf.md, /a second of the room's own sound/);
+  // Trimmed of its near silence, the take has its room read between the
+  // words and taken down, and none of this is said.
+  const trimmed = write("nearsil-trimmed.wav", x.subarray(Math.round(2.6 * 48000)));
+  const t = clean(trimmed, "clean-nearsil-trimmed");
+  assert.equal(t.room.where, "between");
+  assert.equal(t.room.pauses, undefined);
+  assert.ok(t.denoise, JSON.stringify(t.steps));
+  assert.ok(!t.notes.some((n) => /quiet stretch before the first word or after the last, the take's quietest moments/.test(n)));
+  // No pause between the words, a second of the room before them: the room
+  // read there, as the take has none between its words.
+  const y = synth.voice(8, [[1.05, 7.95]], { seed: 31 });
+  synth.addNoise(y, { level: 0.002, seed: 32 });
+  const lead = clean(write("lead-nopause.wav", y), "clean-lead-nopause");
+  assert.equal(lead.room.where, "edges");
+  assert.equal(lead.room.pauses, undefined, JSON.stringify(lead.room));
+  assert.match(fs.readFileSync(path.join(dir, "clean-lead-nopause", "VOICE.md"), "utf8"), /before the first word or after the last, as the take has none between its words\./);
+});

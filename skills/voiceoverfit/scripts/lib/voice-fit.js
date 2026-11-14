@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
+const { analyse, edgePauses, calledFor, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -28,7 +28,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list, streamsLine } = require("./report");
+const { r1, r2, r3, list, streamsLine, edgeNote } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -1487,6 +1487,17 @@ async function fitVoice(inputs, options) {
   // Each take as cleaned, and the name of its file.
   const takes = take ? [take] : lines.map((l) => l.take);
   const takeNames = files.map((f) => path.basename(f));
+  // A room read at a take's edges while it pauses between its words at a
+  // level of its own (see clean's edgePauses): said as clean says it, where
+  // VOICE.md said the take had no quiet between its words.
+  if (clean) {
+    for (const t of takes) {
+      const edge = t.a.roomKnown && !t.a.bed ? edgePauses(t.a) : null;
+      if (edge === null) continue;
+      t.edge = edge;
+      t.notes = [...(t.notes || []), edgeNote(edge - t.a.noise, { reduced: Boolean(t.st.denoise), noisy: !t.st.denoise && !t.st.left && !skip.includes("denoise") && calledFor(t.a.speech.voice, edge, { compress: !skip.includes("compress") }), again: "fit" })];
+    }
+  }
   const under = bedWarning(takes, takeNames);
   if (under) warnings.push(under);
 
@@ -1856,7 +1867,7 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && Number.isFinite(take.edge) ? { pauses: r1(atGain(take.edge, level.after.integrated - take.a.original.integrated)) } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
         : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,

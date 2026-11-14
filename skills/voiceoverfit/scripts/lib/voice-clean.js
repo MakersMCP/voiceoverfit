@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
+const { analyse, edgePauses, calledFor, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
@@ -567,6 +567,13 @@ async function cleanVoice(input, options) {
     const notes = [...st.notes];
     const warnings = [];
     if (a.map.note) notes.push(a.map.note);
+    // A room read at the take's edges, the take's quietest moments there,
+    // while it pauses between its words at a level of its own (see clean's
+    // edgePauses): those pauses were not read as the room, and the note says
+    // what became of the noise reduction, where VOICE.md said the take had
+    // no quiet between its words.
+    const edge = measured ? edgePauses(a) : null;
+    if (edge !== null) notes.push(edgeNote(edge - a.noise, { reduced: Boolean(st.denoise), noisy: !st.denoise && !st.left && !skip.includes("denoise") && calledFor(a.speech.voice, edge, { compress: !skip.includes("compress") }) }));
 
     // Cuts in time, never in a video's sound.
     let cuts = [];
@@ -867,7 +874,10 @@ async function cleanVoice(input, options) {
       // A fit's track whose lines hold no steady pause has the room the fit
       // read where that is digital silence, as text to speech leaves it,
       // which no gain brings to a level, as check gives it.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      // Read at the take's edges while the take pauses between its words at
+      // a level of its own, `pauses` is that level as recorded (see clean's
+      // edgePauses).
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(edge !== null ? { pauses: r1(edge) } : {}), ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

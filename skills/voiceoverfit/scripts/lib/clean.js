@@ -256,6 +256,32 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   };
 }
 
+// Where a take's room was read at its edges (see takeRoom), in the quiet
+// stretch before its first word or after its last, while it pauses between
+// its words all the same, as check reads its pauses (`a.spoken`): those
+// pauses' level as recorded, the middle of the 10 ms levels of each of 0.25 s
+// or more, 30 ms off each end, where it sits EDGE_UNDER dB or more over the
+// room read, else null. The take's quietest moments there can be the near
+// silence a recorder leaves for a few seconds before the room comes in, too
+// little under the quiet between the words to be left out as such (see
+// scan's nearSilence): 2.6 s at -84 dBFS before a room at -62 was read as
+// the room, and VOICE.md said the take had no quiet between its words. It
+// reads nothing: the reports say so by it.
+const EDGE_UNDER = 6;
+function edgePauses(a) {
+  if (!a || a.roomWhere !== "edges" || a.lines || !a.spoken || !a.spoken.spans.length || !(a.noise > -100)) return null;
+  const pauses = a.spoken.pauses.filter((p) => p.to - p.from >= 0.25).map((p) => ({ from: p.from + 0.03, to: p.to - 0.03 }));
+  if (!pauses.length) return null;
+  const level = levelIn(a.map.levels, pauses);
+  return level !== null && level >= a.noise + EDGE_UNDER ? level : null;
+}
+
+// Whether a room at `level` (dBFS) under a voice at `voice` calls for noise
+// reduction (see settings): one 50 dB or less under the voice, 45 where the
+// compression is left out, since it and the loudness gain lift what is
+// under the words by a few dB against them, and over -78 dBFS.
+const calledFor = (voice, level, { compress = true } = {}) => voice - level < 45 + (compress ? 5 : 0) && level > -78;
+
 // The stretches of a take's own quiet as recorded (see ownQuiet) that sit
 // STEP_UP dB or more over its room, each half a second or more and level,
 // the middle of its first third within 2 dB of its last third's, as the
@@ -664,8 +690,7 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
   // The compression evens the words and the loudness gain then lifts what
   // is under them, the room included, by a few dB against the voice: the
   // noise is taken down when the room would end up under 45 dB from it.
-  const lift = off.has("compress") ? 0 : 5;
-  const noisy = snr < 45 + lift && a.noise > -78;
+  const noisy = calledFor(sp.voice, a.noise, { compress: !off.has("compress") });
   // Music or another sound under the voice is no room to learn: noise
   // reduction learned from one of its soft moments takes it down wherever
   // it is that soft, and leaves it where it is loud. A hum is looked for
@@ -1288,4 +1313,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, edgePauses, calledFor, EDGE_UNDER, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
