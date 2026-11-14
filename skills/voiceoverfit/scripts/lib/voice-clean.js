@@ -808,7 +808,9 @@ async function cleanVoice(input, options) {
     // what it made, where the noise reduction spread it, would take for one
     // in a pause clean kept, where VOICE.md gives that pause whole.
     const clicks = !sp.asRecorded && !changes && !a.bed && !a.underWords && !a.lines && Boolean(a.brief);
-    const wordsKept = (sp.asRecorded || changes || clicks) && !isVideo ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
+    // A video's sound is cut nowhere, so its words are where the reading
+    // has them, in its own time (the time of voice.wav and clean.mp4).
+    const wordsKept = sp.asRecorded || changes || clicks ? saying.map((x) => ({ from: shifted(x.from) / tempoFactor, to: shifted(x.to) / tempoFactor })).filter((x) => x.to - x.from > 0.005 && x.from < end).map((x) => [r3(x.from), r3(Math.min(end, x.to))]) : null;
     const result = {
       voiceoverfit: version,
       kind: "clean",
