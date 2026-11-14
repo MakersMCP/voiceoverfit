@@ -2057,3 +2057,28 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   const x = decode(path.join(drop, "mix.wav"));
   for (const t of quiet) assert.ok(rms(x, t, t + 0.05) < -70, `the mix at ${t.toFixed(2)} s`);
 });
+
+test("an earlier fit's mix with music or the video's own sound under the voice is refused as a fit's voice before any work, in the dry run too, as clean refuses it, known by its cues.json and, for a copy, by its mark: the fit would take that sound for the take's own (the fourteenth fix round)", () => {
+  const voice = take("mix-voice-take.wav", { seconds: 8, spans: SPANS });
+  const cut = path.join(dir, "mix-voice-cut.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
+  const out = path.join(dir, "fit-mix-voice");
+  const r = run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", cut, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const copy = path.join(dir, "mix-voice-copy", "take.wav");
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(path.join(out, "mix.wav"), copy);
+  const said = (name) => `${name} is a fit's mix, the voice over mix-voice-cut.mp4's own sound, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`;
+  for (const [given, name, extra] of [[path.join(out, "mix.wav"), "mix.wav", []], [path.join(out, "mix.mp4"), "mix.mp4", ["--video", cut]], [path.join(out, "mix.mp4"), "mix.mp4", ["--video", path.join(out, "mix.mp4")]], [copy, "take.wav", []]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const again = path.join(dir, "fit-mix-voice-again");
+      const k = run([given, "--cues", "0,3,6", "--script", SCRIPT, "--out", again, ...extra, ...dry]);
+      assert.equal(k.status, 2, k.stdout + k.stderr);
+      assert.ok(k.stderr.includes(said(name)), k.stderr);
+      assert.ok(!fs.existsSync(again));
+    }
+  }
+  // Its voice.wav, the voice alone, is a voice like any other.
+  const ok = run([path.join(out, "voice.wav"), "--cues", "0,3,6", "--script", SCRIPT, "--out", path.join(dir, "fit-mix-voice-ok"), "--dry-run"]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+});

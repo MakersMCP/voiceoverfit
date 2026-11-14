@@ -23,7 +23,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix } = require("./voice-check");
+const { madeBy, fitMix, timelineOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -830,6 +830,15 @@ async function planFit(inputs, options) {
   for (const f of files) infos.push(await probe(f));
   infos.forEach((info, i) => {
     if (!info.audio) throw new ArgumentError(`${path.basename(files[i])} has no sound`);
+  });
+  // A fit's mix with music or the video's own sound under the voice, as its
+  // cues.json or its mark says (see voice-check's timelineOf), given as the
+  // voice: a fit takes that sound for the take's own, cleans it as a room,
+  // splits by the pauses it leaves and keeps it in each line, under which a
+  // mix puts the video's sound again. Clean refuses the same file.
+  infos.forEach((info, i) => {
+    const sat = timelineOf(files[i], info);
+    if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${path.basename(files[i])} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`);
   });
   if (files.length === 1 && infos[0].duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(files[0])} is ${span(infos[0].duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const held = infos.reduce((sum, i) => sum + (i.duration || 0), 0);
