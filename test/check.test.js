@@ -1265,10 +1265,12 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "Where that part's pauses are each under half a second, as after a clean that cut them to half a second, held syllables give that level: where what reads as no speech there sits 6 dB or more under it, the row gives that level beside it, and no pause there goes unread",
     "A steady room within about 10 dB of the voice that comes on only after the last word reads as speech there",
     "that sound counts as speech, in the voice row too, and the room between it and the words is a pause, as clean cuts it",
-    "Where that cues.json says the take's room changes level part way, the row says so, and when, in seconds of the take: where the room it gives is the part the fit learned the noise in, the quieter one, the lines over the louder part hold a louder room, which came down less and is not read here, so the row names those lines, gives that part's room as it was before the cleaning and warns; a copy away from that cues.json cannot tell",
+    "Where that cues.json says the take's room changes level part way, the row says so, and when, in seconds of the take: where the room it gives is the part the fit learned the noise in, the quieter one, the lines over the louder part hold a louder room, which came down less and is not read here, so the row names those lines, gives that part's room as it was before the cleaning, at the new loudness, and warns, and where no line lies over that part, it says so and does not warn; a copy away from that cues.json cannot tell",
     // Near silence read as the room at a take's edges (the sixteenth fix
     // round).
     "Near silence less than 20 dB under them, where it holds the track's quietest moments, is read as the room, at its own level, and where the track pauses between its words at a level of its own, the row says how far over the stretch it read them those pauses sit, which it does not read as the room",
+    // A louder part inside pauses a clean cut (the sixteenth fix round).
+    "where all of the louder part lay inside pauses that clean cut, the row says the track holds none of it and does not warn",
     // What clean made of such a take, by its clean.json, and a room that
     // comes on after the last word, in check of what clean made (the
     // fifteenth fix round).

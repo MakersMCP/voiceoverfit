@@ -148,12 +148,17 @@ function endCut(x) {
 // lines lie over the louder part (`louderLines`), where they gave the
 // quieter part's -44 to -65 dBFS alone and its louder part came down
 // about 5 dB (q10 on ffmpeg 8).
+// A louder part that lay inside pauses a clean cut (`louderCut`), or that no
+// line of a fit lies over (`louderLines` empty), is not in what the run
+// made, and the row says so, where it said that part came down less.
 function roomChange(room) {
   if (!room || !Number.isFinite(room.changesAt)) return "";
   const when = changesSaid(room);
+  const none = Array.isArray(room.louderLines) && !room.louderLines.length;
   const lines = Array.isArray(room.louderLines) && room.louderLines.length ? linesSaid(room.louderLines) : null;
-  if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}`;
-  return `, where it is quieter; ${when}, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}`;
+  const gone = room.louderCut === true ? ", all of its louder part inside a pause that was cut" : none ? ", and no line lies over its louder part" : null;
+  if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}${gone || ""}`;
+  return `, where it is quieter; ${when}${gone || `, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}`}`;
 }
 
 // When a room that changes level part way does so, in seconds of the take

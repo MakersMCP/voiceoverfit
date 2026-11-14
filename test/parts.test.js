@@ -3693,3 +3693,17 @@ test("a fit's cues.json gives check where the fit read the take's room and, read
   assert.equal(made("fit-pauses-text", fit({ room: -81, where: "edges", pauses: "-61" })).pausesOver, undefined);
 });
 
+test("a clean.json that says all of a louder part lay inside pauses the clean cut, and a fit's cues.json that lays no line over it, are read as a louder part the track does not hold, and nothing else is (the sixteenth fix round)", () => {
+  const { madeBy } = require(path.join(lib, "voice-check"));
+  const made = (name, json) => {
+    const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
+    fs.writeFileSync(path.join(k, "voice.wav"), "");
+    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    return madeBy(path.join(k, "voice.wav"));
+  };
+  const clean = (room) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: { recorded: -40, before: -38, after: -60, where: "between", changesAt: 7.6, learnedIn: "quieter", changes: [{ up: true, at: 7.6 }], ...room } });
+  assert.equal(made("cut", clean({ louderCut: true })).change.cut, true);
+  assert.equal(made("cut-text", clean({ louderCut: "yes" })).change.cut, undefined);
+  assert.equal(made("kept", clean({})).change.cut, undefined);
+});
+

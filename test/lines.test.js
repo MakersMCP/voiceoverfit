@@ -1774,7 +1774,7 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
     // five of the six lines over the louder part: the row names them, gives
     // that part's room before the cleaning, and warns, so the summary shows
     // it, with a fix that says so (the fifteenth fix round).
-    assert.ok(row.found.includes(`; that is the take's quieter part: its room gets louder at ${f.before.changesAt.toFixed(2)} s of the take, and lines 2 to 6, over its louder part, hold a louder room, at about ${Math.round(f.before.louder)} dBFS before the cleaning, which came down less and is not read here`), row.found);
+    assert.ok(row.found.includes(`; that is the take's quieter part: its room gets louder at ${f.before.changesAt.toFixed(2)} s of the take, and lines 2 to 6, over its louder part, hold a louder room, at about ${Math.round(f.before.louder)} dBFS before the cleaning, at the new loudness, which came down less and is not read here`), row.found);
     assert.notEqual(row.status, "pass");
     assert.match(kf.md, /^- The room changes level part way \(it gets louder at [\d.]+ s of the take\), and the fit learned its noise in the quieter part, so lines 2 to 6, over the louder part, hold a louder room, which came down less and this check does not read it: listen there\./m);
   } else assert.ok(row.found.includes(`; the fit read the take's room changing level: it gets louder at ${f.before.changesAt.toFixed(2)} s of the take, its louder part coming down less`), row.found);
@@ -1801,7 +1801,7 @@ test("check of what clean made of a take whose room is 10 dB louder until its fi
   assert.ok(c.stdout.includes(`, where it is quieter; it gets quieter at ${at} s of the take, and its louder part came down less`), c.stdout);
   const k = check(c.voice, "check-down10-clean");
   const row = k.row("room");
-  assert.ok(row.found.includes(`; that is the take's quieter part: its room gets quieter at ${at} s of the take, and its louder part, at about ${Math.round(c.room.louder)} dBFS before the cleaning, came down less and is not read here`), row.found);
+  assert.ok(row.found.includes(`; that is the take's quieter part: its room gets quieter at ${at} s of the take, and its louder part, at about ${Math.round(c.room.louder)} dBFS before the cleaning, at the new loudness, came down less and is not read here`), row.found);
   assert.equal(row.status, "warn", row.found);
   assert.equal(row.louderUnread, true);
   assert.equal(row.levelPasses, true);
@@ -1857,7 +1857,7 @@ test("check of what clean made of a take whose room comes on 16 dB louder 3 s af
   } else {
     // Read as speech once compressed, it is named by the clean.json beside
     // the track, as that clean read it.
-    assert.match(row.found, /; that is the take's quieter part: its room gets louder at [\d.]+ s of the take, and its louder part, at about -\d+ dBFS before the cleaning, came down less and is not read here/);
+    assert.match(row.found, /; that is the take's quieter part: its room gets louder at [\d.]+ s of the take, and its louder part, at about -\d+ dBFS before the cleaning, at the new loudness, came down less and is not read here/);
     assert.notEqual(row.status, "pass", row.found);
   }
 });
@@ -2013,5 +2013,52 @@ test("line files over a loud pink room kept with --skip denoise, a breath 0.55 s
   for (const l of f.lines) {
     assert.ok(l.early >= 0.5, JSON.stringify(l));
     assert.ok(!(l.apart && l.apart.first), JSON.stringify(l));
+  }
+});
+
+test("a room louder only inside one long pause, which clean cuts to a second and no line of a fit lies over, is said to be all inside that pause or under no line, in clean.json, cues.json, VOICE.md and the summary, and check of what each made says the track holds none of it and does not warn, where they said its louder part came down less and check warned of a part the track does not hold (the sixteenth fix round)", () => {
+  // Six sentences over a pink room about 30 dB under the voice, a pause of
+  // 6 s between the third and the fourth, the room 12 dB louder from 21.0 to
+  // 24.6 s, inside that pause alone, as an air conditioner that ran only
+  // while the reader waited.
+  const six = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [25.6, 30.0], [32.0, 36.6], [38.6, 42.8]];
+  const take = (name, gain) => {
+    const x = synth.voice(44.4, six, { seed: 281 });
+    const room = synth.addPink(new Float32Array(x.length), { level: 0.0032, seed: 282 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * 10 ** (gain(i / 48000) / 20);
+    return write(`${name}.wav`, x);
+  };
+  const file = take("gap12", (t) => (t >= 21.0 && t < 24.6 ? 12 : 0));
+  const c = clean(file, "clean-gap12");
+  assert.equal(c.room.louderCut, true, JSON.stringify(c.room));
+  assert.deepEqual(c.room.changes.map((x) => x.up), [true, false], JSON.stringify(c.room));
+  assert.ok(c.cuts.some((x) => x.kind === "pause" && x.from < 21.0 && x.to > 24.6), JSON.stringify(c.cuts));
+  assert.ok(c.stdout.includes(`, where it is quieter; it gets louder at ${c.room.changes[0].at.toFixed(2)} s and quieter at ${c.room.changes[1].at.toFixed(2)} s of the take, all of its louder part inside a pause that was cut`), c.stdout);
+  assert.doesNotMatch(c.stdout, /came down less/);
+  const md = fs.readFileSync(path.join(dir, "clean-gap12", "VOICE.md"), "utf8");
+  assert.match(md, /\| Room tone at the new loudness \| -\d+ dBFS \| -\d+ dBFS, where it is quieter; it gets louder at [\d.]+ s and quieter at [\d.]+ s of the take, all of its louder part inside a pause that was cut \|/);
+  const k = check(c.voice, "check-gap12-clean");
+  const row = k.row("room");
+  assert.ok(row.found.includes("; that is the take's quieter part: its room gets louder at"), row.found);
+  assert.ok(row.found.endsWith("and all of its louder part lay inside a pause the clean cut, so this track holds none of it"), row.found);
+  assert.equal(row.louderUnread, undefined);
+  assert.equal(row.status, "pass", row.found);
+  assert.doesNotMatch(k.md, /listen there/);
+  // A fit on six cues lays no line over the louder part.
+  const f = fit([file], "fit-gap12", "--cues", "0,8,16,24,32,40", "--length", "48");
+  assert.deepEqual(f.before.louderLines, []);
+  assert.match(f.md, /, where it is quieter; it gets louder at [\d.]+ s and quieter at [\d.]+ s of the take, and no line lies over its louder part \|/);
+  assert.doesNotMatch(f.md, /came down less/);
+  const kf = check(f.voice, "check-gap12-fit");
+  const rf = kf.row("room");
+  assert.ok(rf.found.endsWith("and no line lies over its louder part, so this track holds none of it"), rf.found);
+  assert.equal(rf.louderUnread, undefined);
+  assert.notEqual(rf.status, "warn", rf.found);
+  // The room 12 dB louder from 18.0 s, under the third sentence's end too:
+  // that part stays in voice.wav, and the reports say it came down less.
+  const kept = clean(take("gap12-kept", (t) => (t >= 18.0 && t < 24.6 ? 12 : 0)), "clean-gap12-kept");
+  if (kept.room.changesAt !== undefined) {
+    assert.equal(kept.room.louderCut, undefined, JSON.stringify(kept.room));
+    assert.match(kept.stdout, /and its louder part came down less/);
   }
 });

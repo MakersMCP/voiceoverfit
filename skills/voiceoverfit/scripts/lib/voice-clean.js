@@ -815,7 +815,15 @@ async function cleanVoice(input, options) {
     // in.
     const change = measured ? levelChange(a, st) : null;
     const changesAt = change ? change.at : null;
-    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}) } : {};
+    // A louder part that lay inside pauses the cuts took out, a quarter of a
+    // second of it or less left in voice.wav (`louderCut`), as where an air
+    // conditioner ran only while the reader waited and that pause was cut to
+    // a second: voice.wav holds none of it, and the reports say so, where they
+    // said the louder part came down less and check of voice.wav warned of a
+    // part it does not hold.
+    const keptLouder = change ? change.louder.reduce((t, [from, to]) => t + Math.max(0, to - from - cuts.reduce((s, c) => s + Math.max(0, Math.min(c.to, to) - Math.max(c.from, from)), 0)), 0) : null;
+    const louderCut = change !== null && keptLouder < 0.25;
+    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.

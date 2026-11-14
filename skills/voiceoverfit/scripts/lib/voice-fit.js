@@ -1766,9 +1766,12 @@ async function fitVoice(inputs, options) {
     // The lines laid from where the room read louder (see clean's
     // levelChange), by their words in the take, which VOICE.md's Room row
     // and check of voice.wav name, and that part's room as recorded, at the
-    // new loudness, which check gives beside the room it reads.
+    // new loudness, which check gives beside the room it reads. None of them
+    // is said so (`louderLines` empty), as where an air conditioner ran only
+    // while the reader waited between two lines: voice.wav holds none of that
+    // part, where the row said it came down less and check warned of it.
     const louderLines = change ? placed.filter((l) => !lost.includes(l) && l.source && Number.isFinite(l.source.from) && Number.isFinite(l.source.to) && change.louder.some(([f, t]) => l.source.from < t && l.source.to > f)).map((l) => l.n) : [];
-    const changed = change ? { changesAt: r2(change.at), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, level.after.integrated - take.a.original.integrated)) } : {}), ...(louderLines.length ? { louderLines } : {}) } : {};
+    const changed = change ? { changesAt: r2(change.at), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, level.after.integrated - take.a.original.integrated)) } : {}), louderLines } : {};
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     // Where the noise reduction took a room within NEAR_VOICE dB of the
     // voice down, and words said softer than it with it (see clean's
