@@ -85,6 +85,25 @@ function timelineOf(file, info = null) {
   return null;
 }
 
+// A fit's mix.mp4, a video with that fit's voice in its sound, known by the
+// fit's cues.json next to it or by the mark the fit writes in the file,
+// which a copy keeps: { video }, the name of the video that fit laid its
+// lines on where that cues.json says, else null; or null where the file is
+// no fit's video.
+function fitMix(file, info) {
+  const t = timelineOf(file, info);
+  if (!t || t.by !== "fit" || !info || !info.video) return null;
+  let video = null;
+  try {
+    const fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+    const was = fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file) && fit.source && typeof fit.source.videoFile === "string" ? path.basename(fit.source.videoFile) : null;
+    if (was && sayable(was)) video = was;
+  } catch {
+    // No cues.json there: the mark alone says it is a fit's.
+  }
+  return { video };
+}
+
 // The fit a track is the voice of, its lines laid on the timeline with the
 // fit's silence between them, which is no room (see fitRoom): that fit's
 // voice.wav, or its mix with nothing under the voice. From the fit's
@@ -933,4 +952,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, madeBy, fitAbove, fitOf, checkDir, cleanedFrom, shellArg, RULES, NAMES };

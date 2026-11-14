@@ -23,7 +23,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy } = require("./voice-check");
+const { madeBy, fitMix } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -788,6 +788,12 @@ async function planFit(inputs, options) {
     throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
   }
   if (videoInfo && !(picture > 0)) throw new ArgumentError(`${path.basename(videoFile)} has a picture, but ffprobe finds no length for it`);
+  // A fit's mix.mp4 given as the video: its sound holds that fit's voice,
+  // which would go under this take's lines, ducked 10 dB under them and at
+  // its own level where they end sooner, as the video's own sound (see
+  // voice-check's fitMix).
+  const mixOf = options.video && videoInfo ? fitMix(videoFile, videoInfo) : null;
+  if (mixOf) throw new ArgumentError(`${path.basename(videoFile)} is a fit's mix${mixOf.video ? ` of ${mixOf.video}` : ""}, and its sound holds that fit's voice, which would go under this take's lines: give ${mixOf.video ? `${mixOf.video} itself` : "the video that fit laid its lines on"} as --video.`);
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);

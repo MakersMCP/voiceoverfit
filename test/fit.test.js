@@ -1997,3 +1997,27 @@ test("--words with a folder of line files is refused before any work, in the dry
   }
   assert.ok(!fs.existsSync(path.join(dir, "fit-words-line-files")));
 });
+
+test("an earlier fit's mix.mp4 given as the video is refused before any work, in the dry run too, naming the video that fit laid its lines on, as its sound holds that fit's voice, which would go under the new lines: known by its cues.json and, for a copy, by its mark (the thirteenth fix round)", () => {
+  const voice = take("mix-video-take.wav", { seconds: 8, spans: SPANS });
+  const cut = path.join(dir, "mix-video-cut.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
+  const out = path.join(dir, "fit-mix-video");
+  const r = run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", cut, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const copy = path.join(dir, "mix-video-copy", "final.mp4");
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(path.join(out, "mix.mp4"), copy);
+  for (const [mix, said] of [[path.join(out, "mix.mp4"), /mix\.mp4 is a fit's mix of mix-video-cut\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\.mp4 itself as --video\./], [copy, /final\.mp4 is a fit's mix, and its sound holds that fit's voice, which would go under this take's lines: give the video that fit laid its lines on as --video\./]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const again = path.join(dir, "fit-mix-video-again");
+      const k = run([voice, "--cues", path.join(out, "cues.json"), "--video", mix, "--out", again, ...dry]);
+      assert.equal(k.status, 2, k.stdout + k.stderr);
+      assert.match(k.stderr, said);
+      assert.ok(!fs.existsSync(again));
+    }
+  }
+  // The video it was made on is taken as before.
+  const ok = run([voice, "--cues", path.join(out, "cues.json"), "--video", cut, "--out", path.join(dir, "fit-mix-video-cut"), "--dry-run"]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+});
