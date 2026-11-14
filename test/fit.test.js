@@ -598,6 +598,25 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   // Its voice.wav is cleaned as before.
   const v = run(["clean", path.join(out, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "clean-fit-music-voice")]);
   assert.equal(v.status, 0, v.stderr);
+  // musicfit's music/fitted.wav, the music alone, which check refuses, is
+  // refused as clean's take and as a fit's voice too, in the dry run too,
+  // where a clean cut its rests as pauses and a fit split it into lines (the
+  // fifteenth fix round).
+  const fitted = path.join(out, "music", "fitted.wav");
+  for (const dry of [[], ["--dry-run"]]) {
+    const k = run(["clean", fitted, "--out", path.join(dir, "clean-fit-music-fitted"), ...dry]);
+    assert.equal(k.status, 2, k.stdout + k.stderr);
+    assert.ok(k.stderr.includes("fitted.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice in it. Clean that fit's voice.wav, or the take it was made from."), k.stderr);
+    const g = run([fitted, "--cues", "0,4,8", "--out", path.join(dir, "fit-fit-music-fitted"), ...dry]);
+    assert.equal(g.status, 2, g.stdout + g.stderr);
+    assert.ok(g.stderr.includes("fitted.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice in it. Give the take that fit was made from, or that fit's voice.wav."), g.stderr);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "clean-fit-music-fitted")) && !fs.existsSync(path.join(dir, "fit-fit-music-fitted")));
+  // A file of that name anywhere else is a take like any other.
+  const loose = path.join(dir, "loose", "fitted.wav");
+  fs.mkdirSync(path.dirname(loose), { recursive: true });
+  fs.copyFileSync(voice, loose);
+  assert.equal(run(["clean", loose, "--out", path.join(dir, "clean-loose-fitted"), "--dry-run"]).status, 0);
   // The mix of a fit given --no-clean is refused all the same, and the
   // refusal says its voice.wav is the voice as it was recorded, where it
   // said the fit cleaned it (the twelfth fix round); so is a copy of it,

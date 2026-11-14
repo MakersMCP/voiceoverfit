@@ -23,7 +23,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix, sameFitVoice, timelineOf } = require("./voice-check");
+const { madeBy, fitMix, sameFitVoice, timelineOf, fitAbove } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -834,6 +834,10 @@ async function planFit(inputs, options) {
     const sat = timelineOf(files[i], info);
     if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${path.basename(files[i])} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`);
   });
+  // musicfit's fit of the music in a fit's music/, the music alone, as
+  // check refuses it (see voice-check's fitAbove): a fit would split it at
+  // its rests as a take.
+  if (files.some((f) => path.basename(f) === "fitted.wav" && fitAbove(f))) throw new ArgumentError("fitted.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice in it. Give the take that fit was made from, or that fit's voice.wav.");
   // A fit's mix.mp4 as the video: its sound holds that fit's voice, which
   // would go under this take's lines, ducked 10 dB under them and at its
   // own level where they end sooner, wherever the mix keeps the video's own
