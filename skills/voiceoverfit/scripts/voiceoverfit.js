@@ -103,7 +103,9 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
                       VTT times only its captions, so no filler is cut.
                       Refused when its words run past the end of the take,
                       or fall where it does not speak them, as another
-                      take's do
+                      take's do, and as a take's own can where a filler
+                      they leave out, or a breath, sits in most of their
+                      pauses: clean such a take without --words
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
                       unless --length needs it)

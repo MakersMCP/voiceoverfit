@@ -1195,12 +1195,15 @@ async function fitVoice(inputs, options) {
       // Where the split went by the pauses as recorded, the cleaned take
       // reading the louder part of a room that changes level as speech, the
       // line's edges and pauses are where the take reads them as recorded
-      // too (see heldAsRecorded). The line's own reading against the room of
-      // all of the cleaned take (`rooms`, above) is what starts a line over a
-      // room that rose in the pause before it at its words, where it started
-      // where the room rose, 1.4 s before them; on the takes tried this moves
-      // a line's end by a few hundredths of a second at most (on ffmpeg 4.4,
-      // ac8's line 2 by 0.03 s).
+      // too (see heldAsRecorded). That, and the line's own reading against
+      // the room of all of the cleaned take (`rooms`, above), move a line's
+      // edges by a few hundredths of a second at most on the takes tried
+      // (ac8's line 2 by 0.03 s on ffmpeg 4.4, r6-ramp's line 3 by 0.02 s):
+      // with `rooms` left out, ac8's and ac12's lines start at their words
+      // as with it, by default and with --skip denoise, though line 2 of
+      // each started where the room rose, 1.4 s before its words, before
+      // the room was read at two levels. No take tried needs either,
+      // r6-ramp's ramping room among them.
       const read = stepped ? heldAsRecorded(cleanRead, take.a, from, to) : swings ? pausesAsRecorded(cleanRead, take.a, from, to) : cleanRead;
       // Its pauses as recorded, which a tightening cuts (see below).
       if (swings && read && read !== cleanRead) lines[i].recordedPauses = true;
