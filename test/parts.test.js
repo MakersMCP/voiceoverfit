@@ -3396,3 +3396,56 @@ test("the parts of the reading of a room at two levels that taking back passed e
   levels.fill(-56, 0, 160);
   assert.equal(lostPause({ ...spansOf(heard), room: -70, voice: -22 }, a, levels), true);
 });
+
+test("a louder part of a room read at two levels is told by its own quiet stretches between the first word and the last, by the middle of their levels: never by music or a louder room before the first word, never by soft words held half a second within 6 dB, which can raise the room read at two levels, and never by a stretch that fades (the thirteenth fix round)", () => {
+  const { raisedBetween, changeBetween } = require(path.join(lib, "clean"));
+  const { STEP } = require(path.join(lib, "scan"));
+  const r = (() => {
+    let s = 7;
+    return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  })();
+  // A take of 10 ms levels over a room at -49 dBFS, its voice at -16: the
+  // words where `spans` says, the room read at two levels (`rooms`) and the
+  // levels it was read from set by `set`.
+  const made = (seconds, spans, set) => {
+    const n = Math.round(seconds / STEP);
+    const levels = new Float32Array(n);
+    const rooms = new Float32Array(n).fill(-49);
+    for (let i = 0; i < n; i++) levels[i] = -49 + (r() - 0.5) * 2;
+    for (const [a, b] of spans) for (let i = Math.round(a / STEP); i < Math.round(b / STEP); i++) levels[i] = -18 + (r() - 0.5) * 6;
+    set(levels, rooms, (t) => Math.round(t / STEP));
+    return { spoken: { spans: spans.map(([from, to]) => ({ from, to })), rooms, room: -49, voice: -16 }, map: { levels }, absent: null, silence: null, bed: null, underWords: null, lines: null };
+  };
+  // A pad of music 6.6 s long, 11 dB under the voice, before the first word,
+  // and the room 10 dB louder, 23 dB under the voice, in the two pauses
+  // between the words: that part is far from the voice, as the pad alone
+  // would have it near.
+  const pad = made(27, [[7.6, 12], [14.6, 19], [21.6, 25.8]], (v, rooms, f) => {
+    for (let i = 0; i < f(6.6); i++) v[i] = rooms[i] = -27;
+    for (const [a, b] of [[12, 14.6], [19, 21.6]]) for (let i = f(a); i < f(b); i++) v[i] = -39 + (r() - 0.5) * 2;
+    for (let i = f(12); i < v.length; i++) rooms[i] = -39;
+  });
+  const p = changeBetween(pad);
+  assert.ok(p && !p.near && Math.abs(p.level + 39) < 1, JSON.stringify(p));
+  // Soft words held 0.6 s at -24 dBFS, 8 dB under the voice, at either end of
+  // the first sentence, which raised the room read at two levels over all of
+  // it, and the room 10 dB louder in the pauses after it: that part sits 23 dB
+  // under the voice, as the middle of its quiet stretches has it.
+  const soft = made(24.4, [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]], (v, rooms, f) => {
+    for (const [a, b] of [[2.0, 2.6], [7.0, 7.6]]) for (let i = f(a); i < f(b); i++) v[i] = -24;
+    for (let i = f(2.0); i < f(7.6); i++) rooms[i] = -24;
+    for (const [a, b] of [[7.6, 10.6], [15.6, 18.6]]) for (let i = f(a); i < f(b); i++) v[i] = -39 + (r() - 0.5) * 2;
+    for (let i = f(7.6); i < v.length; i++) rooms[i] = Math.max(rooms[i], -39);
+  });
+  const s = changeBetween(soft);
+  assert.ok(s && !s.near && Math.abs(s.level + 39) < 1, JSON.stringify(s));
+  // A sound fading from -30 to -42 dBFS over 2 s in the first pause, where
+  // the room read at two levels is raised, is no louder part of the room;
+  // the same stretch held at -36 dBFS is.
+  const quiet = (level) => made(24.4, [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]], (v, rooms, f) => {
+    for (let i = f(8); i < f(10); i++) v[i] = level(i * STEP - 8);
+    for (let i = f(7.6); i < f(10.6); i++) rooms[i] = -36;
+  });
+  assert.equal(raisedBetween(quiet((t) => -30 - 6 * t)), false);
+  assert.equal(raisedBetween(quiet(() => -36)), true);
+});

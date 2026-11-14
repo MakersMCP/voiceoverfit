@@ -319,22 +319,38 @@ function oneRoomAtEnds(sp, one, ends) {
   return { ...sp, ...spansOf(on) };
 }
 
-// The room a take read over a room at two levels holds between its first
-// word and its last, where it is louder there (see raisedBetween): the
-// highest it reads there (`top`, dB), and whether that louder part sits
-// within PAUSE_UNDER_VOICE dB of the voice, its quietest moments within two
-// more (`near`, see scan's louderNear), where its pauses read as speech.
-// Music before the first word or after the last, which can read as such a
-// room there, is left out of both. Null where the room is not louder there.
+// The louder part of a room a take read at two levels, between its first
+// word and its last, where it is louder there (see raisedBetween), as its
+// own quiet stretches there read (see louderQuiet): their level (`level`,
+// dB), the middle of their levels by their length, as the room tone is the
+// middle of its quiet stretches' levels, and whether it sits within
+// PAUSE_UNDER_VOICE dB of the voice, or two more (`near`, see scan's
+// louderNear), where that part's pauses read as speech. Music before the
+// first word or after the last, which can read as such a room there, is
+// left out of both. Soft words held within 6 dB for half a second can pass
+// for such a stretch, so neither the room read at two levels, which they can
+// raise, nor the loudest stretch gives the level: once cleaned, the first
+// and last syllables of a real voice's first sentence, 8 dB under it, held
+// that room raised to them over all of that sentence, and either gave the
+// louder part 7 dB under the voice, where its pauses sat 17 dB under it.
+// Null where the room is not louder there.
 function changeBetween(a) {
   if (!raisedBetween(a)) return null;
   const sp = a.spoken;
-  const from = Math.max(0, Math.round(sp.spans[0].from / STEP));
-  const to = Math.min(sp.rooms.length, Math.round(sp.spans[sp.spans.length - 1].to / STEP));
-  const rooms = sp.rooms.subarray(from, to);
-  let top = -Infinity;
-  for (const v of rooms) top = Math.max(top, v);
-  return { top, near: louderNear({ rooms, voice: sp.voice }) };
+  const first = sp.spans[0].from;
+  const last = sp.spans[sp.spans.length - 1].to;
+  const at = (t) => sp.rooms[Math.min(sp.rooms.length - 1, Math.max(0, Math.round(t / STEP)))];
+  const louder = louderQuiet(a).filter((q) => q.from >= first && q.to <= last && at((q.from + q.to) / 2) >= sp.room + 3).sort((x, y) => x.level - y.level);
+  const total = louder.reduce((t, q) => t + q.to - q.from, 0);
+  let level = louder.length ? louder[louder.length - 1].level : -Infinity;
+  for (let k = 0, held = 0; k < louder.length; k++) {
+    held += louder[k].to - louder[k].from;
+    if (held >= total / 2) {
+      level = louder[k].level;
+      break;
+    }
+  }
+  return { level, near: louderNear({ rooms: [level], voice: sp.voice }) };
 }
 
 // A hum that comes on part way (a fridge, a charger plugged in) sits in
