@@ -14,7 +14,8 @@ Fits a voice to a video. The voice is one take, split at its pauses into
 the script's lines, or one file per line (several files, or a folder of
 them in name order); a fit's mix.wav or mix.mp4 with music or the video's
 own sound under the voice is refused as the voice, as that sound would go
-into the lines: give the take that fit was made from. Each line is
+into the lines: give the take that fit was made from. So is musicfit's
+music/fitted.wav in a fit's folder, the music alone. Each line is
 cleaned, placed on its step or scene so it ends before the next one,
 tightened at its pauses or sped up a little when it is too long, and the
 voice is written on the video's timeline as voice.wav, with cues.json
@@ -35,10 +36,12 @@ music, mix.wav and music/.
                       Text with a line break in it is read as the script
   --video <file>      the video the voice goes on (default: the video the
                       cues file goes with); writes mix.wav and mix.mp4. An
-                      earlier fit's mix.mp4 is refused where the mix would
-                      keep its sound, which holds that fit's voice: give
-                      the video that fit was on, or --video-sound drop or
-                      --music to take its picture alone
+                      earlier fit's mix.mp4, given or named by the cues
+                      file, is refused where the mix would keep its sound,
+                      which holds that fit's voice: give the video that fit
+                      was on, or --video-sound drop or --music to take its
+                      picture alone. By default, that fit's own voice.wav
+                      on it is found in that sound, which is left out
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)

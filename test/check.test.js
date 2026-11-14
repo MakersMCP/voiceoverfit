@@ -1271,5 +1271,6 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // fifteenth fix round).
     "What clean made of a take whose room changes level is read so too, by the clean.json beside it",
     "and is named so as a louder part in check of the take, and in what clean made where it stays more than a few dB under the voice, or else by the clean.json beside it",
+    "Near silence less than 20 dB under them, where it holds the track's quietest moments, is read as the room, at its own level",
   ]) assert.ok(how.includes(said), said);
 });
