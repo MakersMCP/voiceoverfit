@@ -3489,6 +3489,48 @@ test("a louder part of a room read at two levels is told by its own quiet stretc
   assert.equal(changeBetween(soft).pauses, undefined);
 });
 
+test("a fit's note and refusal that a louder part of a room near the voice can read as speech go by that part's pauses where held syllables gave its level and its pauses read 6 dB or more under it, as check does, and say nothing of it there (the fifteenth fix round)", () => {
+  const { changeBetween } = require(path.join(lib, "clean"));
+  const { roomNearVoice } = require(path.join(lib, "voice-fit"));
+  const { STEP } = require(path.join(lib, "scan"));
+  const r = (() => {
+    let s = 11;
+    return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  })();
+  // The louder part's pauses each under half a second, at `pause` dBFS, and
+  // held syllables at -24 dBFS, 8 dB under the voice, inside the words the
+  // reading has; `read` whether the reading takes those pauses for pauses.
+  const held = (read, pause) => {
+    const words = [[1.6, 7.6], [10.6, 13.8], [14.25, 17.45], [17.9, 21.1], [21.55, 24.75]];
+    const n = Math.round(26.5 / STEP);
+    const f = (t) => Math.round(t / STEP);
+    const levels = new Float32Array(n);
+    const rooms = new Float32Array(n).fill(-49);
+    for (let i = 0; i < n; i++) levels[i] = -49 + (r() - 0.5) * 2;
+    for (const [a, b] of words) for (let i = f(a); i < f(b); i++) levels[i] = -18 + (r() - 0.5) * 6;
+    for (let i = f(10.5); i < n; i++) rooms[i] = -39;
+    for (const [a] of words.slice(1, 4)) for (let i = f(a + 1); i < f(a + 1.6); i++) levels[i] = -24;
+    for (const [a, b] of [[13.8, 14.25], [17.45, 17.9], [21.1, 21.55], [24.75, 26.5]]) for (let i = f(a); i < Math.min(n, f(b)); i++) levels[i] = pause + (r() - 0.5) * 2;
+    const on = new Uint8Array(n);
+    for (const [a, b] of words) for (let i = f(a); i < f(b); i++) on[i] = 1;
+    if (!read) for (let i = f(10.6); i < f(24.75); i++) on[i] = 1;
+    return { spoken: { spans: words.map(([from, to]) => ({ from, to })), rooms, room: -49, voice: -16, on }, map: { levels }, absent: null, silence: null, bed: null, underWords: null, lines: null, roomKnown: true, noise: -49 };
+  };
+  // Read as pauses, at -39 dBFS, 15 dB under the level held syllables give:
+  // no note.
+  const far = held(true, -39);
+  assert.ok(changeBetween(far).pauses !== undefined, JSON.stringify(changeBetween(far)));
+  assert.equal(roomNearVoice(far), false);
+  // Read as speech, as near the voice: the note.
+  assert.equal(roomNearVoice(held(false, -39)), true);
+  // Pauses 4 dB under the held level, short of the 6 dB bound, give none
+  // beside it, so the note stays, as check's longest pause row keeps its
+  // clause that a pause there can go unread.
+  const close = held(true, -28);
+  assert.equal(changeBetween(close).pauses, undefined, JSON.stringify(changeBetween(close)));
+  assert.equal(roomNearVoice(close), true);
+});
+
 test("a room that changes level part way is named in clean's and a fit's Room tone row with the time it changes and the part the noise was learned in, and that its louder part came down less where that is the quieter part; none where no noise reduction ran or a hum comes on part way (the fourteenth fix round)", () => {
   const { levelChange } = require(path.join(lib, "clean"));
   const { roomChange } = require(path.join(lib, "report"));

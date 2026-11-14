@@ -437,14 +437,19 @@ function roomMayChange(a) {
 // voice as recorded, its quietest moments within two more, where its pauses
 // read as speech as over any room that near (see scan's roomSteps). A take
 // over a louder room far under the voice that holds too few pauses holds too
-// few for its words, not for the room.
+// few for its words, not for the room. Where held syllables gave that part
+// its level, its pauses reading 6 dB or more under it (`pauses`, see
+// changeBetween), as where they are each under half a second, those pauses
+// read as pauses, as check says: the note and the refusal that name the
+// room for them said so of a take whose louder part's pauses sat 15 dB
+// under the voice.
 function roomNearVoice(a) {
   if (!roomChanges(a)) return false;
   // Louder between the first word and the last (see clean's changeBetween):
   // music before the first word or after the last, which can read as such a
   // room there, holds no pause to read.
   const c = changeBetween(a);
-  return Boolean(c && c.near);
+  return Boolean(c && c.near && c.pauses === undefined);
 }
 
 // The take's own reading as recorded (`a.spoken`, held to the room around
