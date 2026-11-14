@@ -1455,6 +1455,27 @@ test("check of what clean made reads its speech and pauses where clean kept the 
   const got = read(path.join(at, "check.json")).audio;
   assert.ok(got.longestPause && Math.abs(got.longestPause.seconds - sv.pauses.longestAfter) <= 0.05, `${JSON.stringify(got.longestPause)} against ${JSON.stringify(sv.pauses)}`);
   assert.ok(Math.abs(got.speechShare - sv.speech.spans.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, got.seconds) - a), 0) / got.seconds) < 0.02, JSON.stringify(got));
+  // A picture that ends in a pause, before a word that starts after it:
+  // that word is no word of clean.mp4, where a stretch from its start back
+  // to the picture's end took the speech and the pause rows with it (the
+  // fifteenth fix round).
+  const pauseVideo = path.join(dir, "click-kept-pause.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", pauseVideo]);
+  const pout = path.join(dir, "clean-click-kept-pause");
+  assert.equal(run(["clean", pauseVideo, "--out", pout]).status, 0);
+  const pv = read(path.join(pout, "clean.json"));
+  assert.ok(pv.video.ends < 20.1 && pv.speech.spans.some(([a]) => a > 20.5), JSON.stringify({ video: pv.video, spans: pv.speech.spans }));
+  const pat = path.join(dir, "check-click-kept-pause-mp4");
+  const kp = run(["check", path.join(pout, "clean.mp4"), "--out", pat]);
+  assert.ok(kp.status === 0 || kp.status === 1, kp.stderr);
+  const pg = read(path.join(pat, "check.json"));
+  const before = pv.speech.spans.filter(([a]) => a < pg.audio.seconds);
+  // Read in clean.mp4's AAC, that pause can come out a frame of the
+  // reading shorter than clean's own count, 3.00 s against 3.06 on ffmpeg
+  // 4.4: it is the pause before the picture's end all the same.
+  assert.ok(pg.audio.longestPause && Math.abs(pg.audio.longestPause.seconds - pv.pauses.longestAfter) <= 0.1 && pg.audio.longestPause.at < 12, `${JSON.stringify(pg.audio.longestPause)} against ${JSON.stringify(pv.pauses)}`);
+  assert.ok(Math.abs(pg.audio.speechShare - before.reduce((t, [a, b]) => t + Math.min(b, pg.audio.seconds) - a, 0) / pg.audio.seconds) < 0.02, JSON.stringify(pg.audio));
+  assert.match(pg.checks.find((c) => c.key === "speech").found, new RegExp(`in ${before.length} stretch(es)?$`));
 });
 
 test("the room between an intro pad and the first word, 3 s of it, and between the last word and an air conditioner that comes on 3 s after it, is a pause: clean cuts it to a second, VOICE.md's longest pause before and check of the take give it, and check of what clean made reads the second clean kept, as the kit read them before the room was read at two levels, where only the silence clean cut there was read with one room and that room stayed whole (rule 15, the thirteenth fix round)", () => {
