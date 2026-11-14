@@ -41,9 +41,9 @@ music, mix.wav and music/.
                       which holds that fit's voice: give the video that fit
                       was on, or --video-sound drop or --music to take its
                       picture alone. By default, that fit's own voice on
-                      it, its voice.wav, the take it was made from or a
-                      clean of its voice.wav, is fitted with all of that
-                      sound left out
+                      it, its voice.wav or, not moved since, the take it
+                      was made from or a clean of its voice.wav, is
+                      fitted with all of that sound left out
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
