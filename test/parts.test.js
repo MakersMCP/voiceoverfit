@@ -3604,3 +3604,69 @@ test("a room that changes level part way is said to get louder or quieter where 
   // Louder only before the first word: no change between the words.
   assert.equal(levelChange(make(words, 24.4, (t) => (t < 1.0 ? -39 : -49)), st), null);
 });
+
+test("an MP4's sound is measured after every encode, the last one too, and encoded again lower by as much as its true peak passed -1 dBTP and half a decibel more, up to four times; VOICE.md and the summary give the true peak measured where it still passes (the sixteenth fix round)", async () => {
+  const { lowerUnder, LOWER_TRIES } = require(path.join(lib, "mux"));
+  const { mp4Peak, cleanMarkdown } = require(path.join(lib, "report"));
+  const { fitMarkdown } = require(path.join(lib, "report-fit"));
+  // An AAC whose true peak does not fall with the gain at first, as a
+  // clean's sound read -0.9, -0.9 and -0.7 dBTP encoded 0, 0.2 and 0.4 dB
+  // lower: two tries aimed 0.1 dB under the ceiling, the last one never
+  // measured, kept that -0.7.
+  const encoder = (peakAt) => {
+    const made = { gains: [0], measured: 0 };
+    return {
+      made,
+      measure: async () => {
+        made.measured++;
+        return peakAt(made.gains[made.gains.length - 1]);
+      },
+      encode: async (gain) => {
+        made.gains.push(gain);
+      },
+    };
+  };
+  const stubborn = (g) => (g > -0.15 ? -0.9 : g > -0.3 ? -0.9 : g > -0.45 ? -0.7 : -1.6 + (g + 0.45));
+  const e = encoder(stubborn);
+  const r = await lowerUnder(-1, e.measure, e.encode);
+  assert.equal(e.made.measured, e.made.gains.length, "every encode measured, the last one too");
+  assert.ok(r.peak <= -1, JSON.stringify({ r, made: e.made }));
+  assert.ok(Math.abs(r.lowered - 0.6) < 1e-9, `lowered by the 0.1 dB it passed and 0.5 more: ${r.lowered}`);
+  assert.equal(r.peak, stubborn(e.made.gains[e.made.gains.length - 1]));
+  // One that never comes under: four tries, each measured, the last peak
+  // given as it is.
+  const never = encoder(() => -0.6);
+  const n = await lowerUnder(-1, never.measure, never.encode);
+  assert.equal(never.made.gains.length, 1 + LOWER_TRIES);
+  assert.equal(LOWER_TRIES, 4);
+  assert.equal(never.made.measured, never.made.gains.length);
+  assert.equal(n.peak, -0.6);
+  // Under at once: measured once, nothing encoded again.
+  const ok = encoder(() => -1.4);
+  const o = await lowerUnder(-1, ok.measure, ok.encode);
+  assert.deepEqual([o.lowered, o.peak, ok.made.gains.length, ok.made.measured], [0, -1.4, 1, 1]);
+  // The reports: the measured true peak where it still passes the ceiling,
+  // and never that the lowering keeps it under.
+  assert.equal(mp4Peak(0.4, null, "voice.wav"), " Its sound is 0.4 dB lower than voice.wav's, so the AAC in it keeps its true peak under -1 dBTP.");
+  assert.equal(mp4Peak(0, null, "mix.wav"), "");
+  assert.equal(mp4Peak(2.6, -0.7, "mix.wav"), " Its sound is 2.6 dB lower than mix.wav's, and the AAC in it still has true peaks at -0.7 dBTP, over -1 dBTP.");
+  const clean = (video) => ({ input: "a.mp4", length: { before: 10, after: 10 }, video, loudness: { target: -16, before: { integrated: -20, truePeak: -3 }, after: { integrated: -16, truePeak: -1 }, limited: false }, room: { recorded: -60, before: -56, after: -60, where: "between" }, hum: null, sibilance: null, clipping: { places: 0, first: [] }, steps: [], skipped: [], denoise: null, cuts: [], pauses: { max: null, longestBefore: 1, longestAfter: 1, removed: 0 }, fillers: null, fit: null, channels: { used: "mono" }, warnings: [], notes: [] });
+  const over = cleanMarkdown(clean({ file: "clean.mp4", picture: "copied", lowered: 2.6, truePeak: -0.7, over: true }));
+  assert.match(over, /Its sound is 2\.6 dB lower than voice\.wav's, and the AAC in it still has true peaks at -0\.7 dBTP, over -1 dBTP\./);
+  assert.doesNotMatch(over, /keeps its true peak under/);
+  assert.match(cleanMarkdown(clean({ file: "clean.mp4", picture: "copied", lowered: 0.6, truePeak: -1.3 })), /Its sound is 0\.6 dB lower than voice\.wav's, so the AAC in it keeps its true peak under -1 dBTP\./);
+  const fit = (c) => ({ source: { videoFile: "cut.mp4", voice: "a.wav", cues: "--cues", cueKind: "cues", split: "one line", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: { integrated: -16, truePeak: -1 } }, mix: "mix.wav", video: "mix.mp4", picture: "copied", ...c, captions: null, lines: [], before: null, clean: null, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: { loudness: -30, turnedDown: 0, duck: 10 } });
+  const mixOver = fitMarkdown(fit({ mp4Lowered: 2.6, mp4TruePeak: -0.8, mp4Over: true }));
+  assert.match(mixOver, /Its sound is 2\.6 dB lower than mix\.wav's, and the AAC in it still has true peaks at -0\.8 dBTP, over -1 dBTP\./);
+  assert.doesNotMatch(mixOver, /keeps its true peak under/);
+  assert.match(fitMarkdown(fit({ mp4Lowered: 0.6, mp4TruePeak: -1.3 })), /Its sound is 0\.6 dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP\./);
+  const { fitSummary, cleanSummary } = require(path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit"));
+  const said = cleanSummary({ dir: "k", result: { ...clean({ file: "clean.mp4", picture: "copied", lowered: 2.6, truePeak: -0.7, over: true }), length: { before: 10, after: 10 }, room: { recorded: -60, before: -56, after: -60, where: "between" }, cuts: [] }, folder: null });
+  assert.match(said, /Video   clean\.mp4, its picture copied as it was, its sound 2\.6 dB lower than voice\.wav's and its AAC's true peak still -0\.7 dBTP, over -1 dBTP\n/);
+  assert.doesNotMatch(said, /keeps the true peak under/);
+  assert.match(cleanSummary({ dir: "k", result: clean({ file: "clean.mp4", picture: "copied", lowered: 0.6, truePeak: -1.3 }), folder: null }), /its sound 0\.6 dB lower than voice\.wav's so its AAC keeps the true peak under -1 dBTP\n/);
+  const fitSaid = fitSummary({ dir: "f", result: { ...fit({ mp4Lowered: 2.6, mp4TruePeak: -0.8, mp4Over: true }), lines: [], captions: null }, folder: null });
+  assert.match(fitSaid, /Mix +mix\.mp4's sound 2\.6 dB lower than mix\.wav's, and its AAC's true peak still -0\.8 dBTP, over -1 dBTP\n/);
+  assert.doesNotMatch(fitSaid, /keeps the true peak under/);
+});
+

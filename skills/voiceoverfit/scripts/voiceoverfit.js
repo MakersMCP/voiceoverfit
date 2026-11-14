@@ -542,7 +542,8 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   // The hum the cleaning found, as clean's summary gives it.
   if (hum) lines.push(at("Hum", hum));
   if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`));
-  if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
+  if (c.video && c.mp4Over && Number.isFinite(c.mp4TruePeak)) lines.push(at("Mix", `mix.mp4's sound ${(c.mp4Lowered || 0).toFixed(1)} dB lower than mix.wav's, and its AAC's true peak still ${c.mp4TruePeak.toFixed(1)} dBTP, over -1 dBTP`));
+  else if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
   if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}${c.videoSound.why === "voice" ? ", since the voice comes from it" : ""}: its picture alone is used`));
   else if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
   if (c.videoSound && c.videoSound.leftOut) lines.push(at("Mix", `${c.source.videoFile}'s own sound left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it`));
@@ -577,7 +578,8 @@ function cleanSummary({ dir, result: c, folder }) {
   if (c.video) {
     const how = c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`;
     const what = c.video.still ? `the still picture of ${c.input} over the clean sound, ${how}` : `its picture ${how}${c.video.ends !== undefined ? `, ending with the picture at ${sec(c.video.ends)}` : ""}`;
-    lines.push(`  Video   clean.mp4, ${what}${c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : ""}`);
+    const peak = c.video.over && Number.isFinite(c.video.truePeak) ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's and its AAC's true peak still ${c.video.truePeak.toFixed(1)} dBTP, over -1 dBTP` : c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : "";
+    lines.push(`  Video   clean.mp4, ${what}${peak}`);
   }
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
@@ -676,4 +678,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { parse, parseTime, parseFps, dryRun, USAGE };
+module.exports = { parse, parseTime, parseFps, dryRun, USAGE, fitSummary, cleanSummary };

@@ -848,7 +848,7 @@ async function cleanVoice(input, options) {
       job,
       file: "voice.wav",
       files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])],
-      video: info.video ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered, ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
+      video: info.video ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered, ...(Number.isFinite(picture.truePeak) ? { truePeak: picture.truePeak } : {}), ...(picture.over ? { over: true } : {}), ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
       length: { before: r3(a.duration), after: r3(raw.frames / RATE) },
       channels: { input: a.info.audio.channels, sampleRate: a.info.audio.sampleRate, used: a.map.kind },
       loudness: {

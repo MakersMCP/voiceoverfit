@@ -1865,6 +1865,10 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   assert.ok(lc.mp4Lowered > 0, "the AAC passed -1 dBTP and was encoded again lower");
   const m = loud(path.join(loudOut, "mix.mp4"));
   assert.ok(m.truePeak <= -0.95, `mix.mp4 true peak ${m.truePeak}`);
+  // The true peak cues.json gives is that of the last encode, as measured
+  // (the sixteenth fix round: the last of two encodes went unmeasured).
+  assert.ok(Math.abs(lc.mp4TruePeak - m.truePeak) <= 0.15, `cues.json ${lc.mp4TruePeak}, mix.mp4 ${m.truePeak}`);
+  assert.equal(lc.mp4Over, undefined);
   // Lowered that much, and a little more as AAC leaves out the hiss's top.
   assert.ok(Math.abs(m.integrated - (-10 - lc.mp4Lowered)) <= 1.2, `mix.mp4 at ${m.integrated} LUFS, lowered ${lc.mp4Lowered} dB`);
   assert.match(fs.readFileSync(path.join(loudOut, "VOICE.md"), "utf8"), /Its sound is \d\.\d dB lower than mix\.wav's, so the AAC in it keeps its true peak under -1 dBTP/);

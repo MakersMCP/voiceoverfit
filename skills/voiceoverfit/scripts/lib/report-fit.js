@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence, roomChange } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence, roomChange, mp4Peak } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -95,7 +95,7 @@ function fitMarkdown(fit) {
       const picture = !c.picture || c.picture === "copied" ? "its picture copied as it was" : `its picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`;
       // A launch-film timeline names no video: it sits next to the film.
       const found = !c.source.videoFound ? "" : c.source.cueKind === "timeline" ? ` (next to ${c.source.cues}, its timeline)` : ` (the video ${c.source.cues} names)`;
-      intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${found}, ${picture}.${c.mp4Lowered > 0 ? ` Its sound is ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}`);
+      intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${found}, ${picture}.${mp4Peak(c.mp4Lowered || 0, c.mp4Over ? c.mp4TruePeak : null, "mix.wav")}`);
     }
     // An earlier fit's mix given as the video, its sound left out: its
     // picture alone was used, and its sound, which holds that fit's voice,

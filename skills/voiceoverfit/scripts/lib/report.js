@@ -77,6 +77,17 @@ function clippingOf(clips, count) {
 // Which channels clipped places are in, in words: "channel 1 of 3".
 const channelsIn = (clipping) => `${clipping.channels.length === 1 ? "channel" : "channels"} ${list(clipping.channels.map(String))} of ${clipping.of}`;
 
+// How the sound of an MP4 a run wrote stands against -1 dBTP, in VOICE.md:
+// how much lower than `of` (voice.wav, mix.wav) it is where it was lowered,
+// and that the AAC in it keeps its true peak under -1 dBTP, as measured
+// after the last encode, or where the tries to bring it under ran out
+// (`over`, its true peak as measured), that it does not. Empty where it
+// needed no lowering, its true peak under -1 dBTP as encoded.
+function mp4Peak(lowered, over, of) {
+  if (Number.isFinite(over)) return ` Its sound is ${lowered.toFixed(1)} dB lower than ${of}'s, and the AAC in it still has true peaks at ${dbtp(over)}, over -1 dBTP.`;
+  return lowered > 0 ? ` Its sound is ${lowered.toFixed(1)} dB lower than ${of}'s, so the AAC in it keeps its true peak under -1 dBTP.` : "";
+}
+
 // Where the room tone was read, in a sentence: between the words, in a
 // stretch at the edge of a take with none there, in a fit's lines, or for
 // digital silence, where it lies.
@@ -163,7 +174,7 @@ function cleanMarkdown(given) {
   const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : est ? `, at about ${Math.round(est.after)} LUFS by its power (it is too short for an integrated loudness) with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
   const how = c.video ? (c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`) : "";
   const mp4 = !c.video ? "" : c.video.still ? ` \`clean.mp4\` is the still picture of ${c.input} with this sound under it, as long as voice.wav; the picture was ${how}.` : ` \`clean.mp4\` is the video with this sound under it${c.video.ends !== undefined ? `, and ends with its picture at ${sec(c.video.ends)}, while voice.wav has all of the sound` : ""}; its picture was ${how}.`;
-  lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${mp4}${c.video && c.video.lowered > 0 ? ` Its sound is ${c.video.lowered.toFixed(1)} dB lower than voice.wav's, so the AAC in it keeps its true peak under -1 dBTP.` : ""}`, "");
+  lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${mp4}${c.video ? mp4Peak(c.video.lowered, c.video.over ? c.video.truePeak : null, "voice.wav") : ""}`, "");
   if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
 
   lines.push("## Before and after", "", "| | Before | After |", "| --- | --- | --- |");
@@ -244,4 +255,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, roomChange, changesSaid, linesSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, roomChange, changesSaid, linesSaid, mp4Peak };

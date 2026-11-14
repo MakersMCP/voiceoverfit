@@ -162,16 +162,43 @@ function mixDown(voice, beds) {
   return out;
 }
 
+// How many times an MP4's sound is encoded again lower while its true peak
+// passes the ceiling, and how much further under it each try aims, dB. AAC
+// does not lift a peak by the same amount at every gain: a clean's sound
+// read -0.9, -0.9 and -0.7 dBTP encoded 0, 0.2 and 0.4 dB lower, so two
+// tries that each aimed 0.1 dB under the ceiling, the second one never
+// measured, kept the third at -0.7 while the reports said it was under -1.
+const LOWER_TRIES = 4;
+const LOWER_MARGIN = 0.5;
+
+// Measures an encode (`measure`, its true peak in dBTP), and while that
+// passes `ceiling` encodes it again lower (`encode(gain)`, gain in dB) by as
+// much as it passed and LOWER_MARGIN more, measuring each, up to `tries`
+// times. Returns how many dB it was lowered and the true peak of the last
+// encode, which still passes the ceiling where the tries ran out.
+async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
+  let lowered = 0;
+  let peak = await measure();
+  for (let k = 0; k < tries && peak > ceiling; k++) {
+    lowered += peak - ceiling + LOWER_MARGIN;
+    await encode(-lowered);
+    peak = await measure();
+  }
+  return { lowered, peak };
+}
+
 // Puts `wav` under the picture of `video` as AAC in an MP4, exactly
 // `seconds` long, the sound padded with silence when it is shorter. The
 // sound starts where the video's timeline does. `comment` replaces the
 // video's own comment tag, so a mark of an earlier run is not carried over.
 // AAC can lift a true peak by a decibel or so over the sound it is given:
-// with `ceiling` (dBTP) the MP4's sound is measured, and encoded again that
-// much lower (the picture copied from the first MP4) while it passes it.
-// Returns how the picture went in ("copied" or the encoder) and how many dB
-// the sound was lowered. ffmpeg copies the video's chapters, which hold on
-// its timeline; with `chapters` off they are left out.
+// with `ceiling` (dBTP) the MP4's sound is measured, and encoded again lower
+// (the picture copied from the first MP4) while it passes it (see
+// lowerUnder). Returns how the picture went in ("copied" or the encoder),
+// how many dB the sound was lowered and, with a ceiling, the true peak of
+// the MP4's sound as measured (`truePeak`), with `over` where it still
+// passes the ceiling. ffmpeg copies the video's chapters, which hold on its
+// timeline; with `chapters` off they are left out.
 //
 // The sound's 0 is the start of the video's timeline, its earliest stream
 // (see probe), and a picture that starts later (`pictureAt` seconds into
@@ -206,20 +233,21 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     }
     if (!picture) throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
   }
-  let lowered = 0;
-  for (let round = 0; ceiling !== null && round < 2; round++) {
-    const peak = (await loudness(out)).truePeak;
-    if (!(peak > ceiling)) break;
-    lowered += peak - ceiling + 0.1;
-    const first = `${out}.first.mp4`;
-    rename(out, first);
-    try {
-      await ffmpeg([...head(first), "-c:v", "copy", ...sound(-lowered)]);
-    } finally {
-      fs.rmSync(first, { force: true });
-    }
-  }
-  return { picture, lowered: Math.round(lowered * 10) / 10 };
+  if (ceiling === null) return { picture, lowered: 0 };
+  const { lowered, peak } = await lowerUnder(
+    ceiling,
+    async () => (await loudness(out)).truePeak,
+    async (gain) => {
+      const first = `${out}.first.mp4`;
+      rename(out, first);
+      try {
+        await ffmpeg([...head(first), "-c:v", "copy", ...sound(gain)]);
+      } finally {
+        fs.rmSync(first, { force: true });
+      }
+    },
+  );
+  return { picture, lowered: Math.round(lowered * 10) / 10, ...(Number.isFinite(peak) ? { truePeak: Math.round(peak * 10) / 10, ...(peak > ceiling ? { over: true } : {}) } : {}) };
 }
 
-module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux };
+module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux, lowerUnder, LOWER_TRIES, LOWER_MARGIN };
