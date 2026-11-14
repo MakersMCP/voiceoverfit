@@ -101,7 +101,7 @@ test("a take that fits once it is faster, but comes out of the tempo step a mome
   assert.ok(c.fit.trimmed >= 0.015, JSON.stringify(c.fit));
   assert.deepEqual(c.warnings, []);
   assert.doesNotMatch(r.stdout, /was cut at/);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Cut 0\.0\d s of the silence after the last word, so it is exactly 8\.50 s\./);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Cut 0\.0\d s of the stretch after the last word, so it is exactly 8\.50 s\./);
   assert.ok(Math.abs(probe(path.join(out, "voice.wav")).duration - 8.5) < 0.005);
 });
 

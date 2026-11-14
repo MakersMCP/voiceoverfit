@@ -95,6 +95,22 @@ const ROOM_CHANGES = "The room is read near the take's quietest moments, and the
 // The same for line files, each cleaned alone.
 const ROOM_CHANGES_FILES = "Each line file's room is read near its quietest moments, and its noise is learned in one stretch of it, so where a room changes level during a file, the part it was learned in and the other come down by different amounts.";
 
+// A cut of the stretch before the first word or after the last as the
+// Cuts table names it: where it is, and how far under the voice and over
+// the room tone its loudest moment sat as recorded (`under`, `overRoom`),
+// or that it was digital silence. Music that stands only a few dB over the
+// room, as a soft bed does, is cut with the room there: the 7.39 s of a bed
+// after a real voice's last word rose 3 dB over the room tone, and on
+// ffmpeg 4.4 the 6 s of one before its first word 7, where the second of
+// the room alone there rose 1.
+function endCut(x) {
+  const where = x.kind === "head" ? "before the first word" : "after the last word";
+  if (x.silent) return `${where}, digital silence`;
+  if (!Number.isFinite(x.under)) return where;
+  const over = !Number.isFinite(x.overRoom) ? "" : x.overRoom >= 1 ? ` and ${Math.floor(x.overRoom)} dB over the room tone` : ", within a dB of the room tone";
+  return `${where}, its loudest moment ${x.under >= 1 ? `${Math.floor(x.under)} dB under the voice` : "as loud as the voice"}${over}`;
+}
+
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
@@ -142,17 +158,20 @@ function cleanMarkdown(given) {
   // Down to a moment where a cut of the ends leaves what clean keeps there
   // by default or less; where a --length took only part of that silence,
   // how much went: "down to a moment" said so of 0.2 s cut from 1.5 s.
+  // What came before the first word or after the last is cut as the room
+  // is, whatever it holds: the Cuts table says how far under the voice it
+  // sat (see endCut), where this said silence of 6 s of a soft music bed.
   const moment = (x) => !(Number.isFinite(x.left) && x.left > (x.kind === "head" ? 0.3 : 0.5) + 0.005);
   const end = (x) => (x.kind === "head" ? "before the first word" : "after the last word");
-  if (ends.length && ends.every(moment)) steps.push(`Cut the silence ${ends.length === 2 ? "before the first word and after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
-  else if (ends.length) steps.push(`Cut ${list(ends.map((x) => (moment(x) ? `the silence ${end(x)} down to a moment` : `${sec(x.seconds)} of the silence ${end(x)}, leaving ${sec(x.left)}`)))}${c.fit ? `, to fit ${sec(c.fit.asked)}` : ""}.`);
+  if (ends.length && ends.every(moment)) steps.push(`Cut the stretch ${ends.length === 2 ? "before the first word and the one after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
+  else if (ends.length) steps.push(`Cut ${list(ends.map((x) => (moment(x) ? `the stretch ${end(x)} down to a moment` : `${sec(x.seconds)} of the stretch ${end(x)}, leaving ${sec(x.left)}`)))}${c.fit ? `, to fit ${sec(c.fit.asked)}` : ""}.`);
   // Each filler by the word it is (see fillerOf), not the words file's text.
   if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => fillerOf(f.text)))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
   if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);
   if (c.fit) {
     if (c.fit.tempo > 1.0005) steps.push(`Raised the tempo by ${((c.fit.tempo - 1) * 100).toFixed(1)} % (the pitch stays) to fit ${sec(c.fit.asked)}.`);
     if (c.fit.padded > 0.005) steps.push(`Added ${sec(c.fit.padded)} of silence at the end, so it is exactly ${sec(c.fit.asked)}.`);
-    if (c.fit.trimmed > 0.005 && !c.fit.lost) steps.push(`Cut ${sec(c.fit.trimmed)} of the silence after the last word, so it is exactly ${sec(c.fit.asked)}.`);
+    if (c.fit.trimmed > 0.005 && !c.fit.lost) steps.push(`Cut ${sec(c.fit.trimmed)} of the stretch after the last word, so it is exactly ${sec(c.fit.asked)}.`);
   }
   const shortOf = Number.isFinite(c.loudness.after.integrated) && c.loudness.after.integrated < c.loudness.target - 0.5;
   steps.push(`${shortOf ? `Brought the loudness to ${lufs(c.loudness.after.integrated)}, short of the ${c.loudness.target} LUFS asked for` : `Set the loudness to ${c.loudness.target} LUFS`}${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
@@ -176,7 +195,7 @@ function cleanMarkdown(given) {
   }
   if (c.cuts.length) {
     lines.push("## Cuts", "", "Times in the take as it was given.", "", "| From | To | Length | What |", "| --- | --- | --- | --- |");
-    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${{ pause: "pause", head: "silence before the first word", tail: "silence after the last word", filler: "filler" }[x.kind] || x.kind} |`);
+    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${x.kind === "head" || x.kind === "tail" ? endCut(x) : { pause: "pause", filler: "filler" }[x.kind] || x.kind} |`);
     lines.push("");
   }
   lines.push("## What classic filters cannot remove", "", LIMITS, "");

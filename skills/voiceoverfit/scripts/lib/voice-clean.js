@@ -286,6 +286,32 @@ async function measureRaw(raw) {
   return { peaks: Float32Array.from(peaks), levels: Float32Array.from(levels) };
 }
 
+// The loudest 50 ms of a stretch of the take as recorded (`a`, see
+// analyse), from `from` to `to` seconds, as a level above 80 Hz in dBFS;
+// null where all of it is digital silence. VOICE.md's Cuts table gives it,
+// against the voice and the room, for a cut of the stretch before the first
+// word or after the last, which is cut as the room is: music that stands
+// only a few dB over the room, as a soft bed does, reads as the room and
+// goes with it, and this shows that more than the room was there.
+function loudestIn(a, from, to) {
+  const levels = a.map.levels;
+  const lo = Math.max(0, Math.round(from / STEP));
+  const hi = Math.min(levels.length, Math.round(to / STEP));
+  let top = -Infinity;
+  let sound = false;
+  for (let i = lo; i < hi; i++) {
+    if (levels[i] > -90) sound = true;
+    let p = 0;
+    let c = 0;
+    for (let k = Math.max(lo, i - 2); k <= Math.min(hi - 1, i + 2); k++) {
+      p += 10 ** (levels[k] / 10);
+      c++;
+    }
+    top = Math.max(top, 10 * Math.log10(p / c + 1e-30));
+  }
+  return sound && Number.isFinite(top) ? top : null;
+}
+
 // The cuts that shorten every pause (and the silence at either end) to at
 // most `keep` seconds, keeping half of it at each side. Head and tail keep
 // their own amounts.
@@ -854,7 +880,17 @@ async function cleanVoice(input, options) {
       // The silence a cut of a take's ends leaves before the first word or
       // after the last (`left`), for VOICE.md to say how much went where a
       // --length took only part of it.
-      cuts: cuts.map((c) => ({ from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind, ...((c.kind === "head" || c.kind === "tail") && Number.isFinite(c.left) ? { left: r3(c.left) } : {}) })),
+      // A cut of the stretch before the first word or after the last says
+      // how far under the voice its loudest moment sat as recorded
+      // (`under`, see loudestIn) and, where the room was measured in sound,
+      // how far over the room tone (`overRoom`), or that it was digital
+      // silence.
+      cuts: cuts.map((c) => {
+        const end = c.kind === "head" || c.kind === "tail";
+        const top = end ? loudestIn(a, c.from, c.to) : null;
+        const level = !end ? {} : top === null ? { silent: true } : { under: r1(a.speech.voice - top), ...(measured && a.noise > -100 ? { overRoom: r1(top - a.noise) } : {}) };
+        return { from: r3(c.from), to: r3(c.to), seconds: r3(c.to - c.from), kind: c.kind, ...(end && Number.isFinite(c.left) ? { left: r3(c.left) } : {}), ...level };
+      }),
       pauses: { max: cutPauses ? maxPause : null, longestBefore: r2(longestOf(told.pauses)), longestAfter: r2(longestOf(left)), removed: r2(removed), ...(unclear ? { asChecked: true } : {}) },
       fillers: words ? { file: path.basename(options.words), language: words.language, english, timed: words.words.some((w) => w.estimated) ? "per caption" : "per word", found: english ? words.words.filter(isFiller).length : 0, cut: fillers.map((f) => ({ text: f.text, from: r3(f.from), to: r3(f.to) })) } : null,
       fit: options.length !== undefined ? { asked: options.length, pauses: fitPauses === null ? null : r2(fitPauses), tempo: Math.round(tempoFactor * 1000) / 1000, padded: r2(padded), trimmed: r2(trimmed), ...(warnings.some((w) => /^voice\.wav was cut at/.test(w)) ? { lost: true } : {}) } : null,

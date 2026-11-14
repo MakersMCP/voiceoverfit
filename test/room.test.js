@@ -1048,7 +1048,7 @@ test("clean with --max-pause 0 and a --length the pauses alone bring the take to
   // VOICE.md says how much of that silence went and how much it left, not
   // that it was cut down to a moment (the tenth fix round).
   const said = fs.readFileSync(path.join(dir, "clean-len-mp0-near", "VOICE.md"), "utf8");
-  assert.match(said, new RegExp(`Cut ${head.seconds.toFixed(2)} s of the silence before the first word, leaving ${head.left.toFixed(2)} s, to fit 12\\.50 s\\.`), said);
+  assert.match(said, new RegExp(`Cut ${head.seconds.toFixed(2)} s of the stretch before the first word, leaving ${head.left.toFixed(2)} s, to fit 12\\.50 s\\.`), said);
   assert.ok(head.left > 0.3, JSON.stringify(head));
   assert.doesNotMatch(said, /down to a moment/);
   // So with the pauses at a second, as clean cuts them by default.
@@ -1267,6 +1267,49 @@ test("a steady pad of music 20 dB under the voice's peak before the first word o
     assert.doesNotMatch(fs.readFileSync(path.join(dir, `check-pad-${name}`, "CHECK.md"), "utf8").split("## How it was measured")[0], /changes level|two levels/);
     assert.equal(read(path.join(dir, `check-pad-${name}`, "check.json")).audio.roomChanges, undefined);
   }
+});
+
+test("VOICE.md names a cut of the stretch before the first word or after the last by where it is, with how far under the voice and over the room tone its loudest moment sat as recorded, or as digital silence, where it called a soft pad of music cut with the room there silence (the fourteenth fix round)", () => {
+  // A pad of held chords about 5 dB over a quiet pink room for 6 s before
+  // the first word, which reads as the room and is cut with it.
+  const chords = [[523, 659, 784], [440, 523, 659], [349, 440, 523], [392, 494, 587]];
+  const x = synth.voice(33, [[7, 12], [14, 18.4], [20.4, 25], [27, 31.2]], { seed: 291 });
+  synth.addPink(x, { level: 0.001, seed: 292 });
+  for (let i = 0; i < 6 * 48000; i++) {
+    const t = i / 48000;
+    const fade = Math.min(1, t / 0.05, (6 - t) / 0.6);
+    x[i] += (0.004 * fade * chords[Math.floor(t * 2) % 4].reduce((s, f, k) => s + Math.sin(2 * Math.PI * f * t + k), 0)) / 3;
+  }
+  const file = path.join(dir, "end-soft-pad.wav");
+  synth.wav(file, [x]);
+  const out = path.join(dir, "clean-end-soft-pad");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  const head = c.cuts.find((k) => k.kind === "head");
+  const tail = c.cuts.find((k) => k.kind === "tail");
+  assert.ok(head && head.from === 0 && head.to > 6.2, JSON.stringify(c.cuts));
+  assert.ok(tail, JSON.stringify(c.cuts));
+  // The pad stands a few dB over the room tone, the room alone after the
+  // last word about a dB.
+  assert.ok(head.overRoom >= 3 && head.overRoom < 8, JSON.stringify(head));
+  assert.ok(tail.overRoom < 2, JSON.stringify(tail));
+  assert.ok(head.under > 25 && tail.under > head.under, JSON.stringify(c.cuts));
+  const said = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.ok(said.includes(`| before the first word, its loudest moment ${Math.floor(head.under)} dB under the voice and ${Math.floor(head.overRoom)} dB over the room tone |`), said);
+  assert.ok(said.includes(`| after the last word, its loudest moment ${Math.floor(tail.under)} dB under the voice and ${tail.overRoom >= 1 ? `${Math.floor(tail.overRoom)} dB over the room tone` : "within a dB of the room tone"}`), said);
+  assert.match(said, /Cut the stretch before the first word and the one after the last down to a moment\./);
+  assert.doesNotMatch(said, /silence before the first word|silence after the last word/);
+  // A take silent at its ends, as text to speech leaves it.
+  const tts = synth.voice(12, [[2, 5], [6, 9.5]], { seed: 293 });
+  const silentFile = path.join(dir, "end-silent.wav");
+  synth.wav(silentFile, [tts]);
+  const outSilent = path.join(dir, "clean-end-silent");
+  const s = run(["clean", silentFile, "--out", outSilent]);
+  assert.equal(s.status, 0, s.stderr);
+  const cs = read(path.join(outSilent, "clean.json"));
+  assert.ok(cs.cuts.filter((k) => k.kind === "head" || k.kind === "tail").every((k) => k.silent === true && k.under === undefined), JSON.stringify(cs.cuts));
+  assert.match(fs.readFileSync(path.join(outSilent, "VOICE.md"), "utf8"), /\| before the first word, digital silence \|/);
 });
 
 test("a fit by the script of a take with a pad of music about 18 dB under the voice's peak before its first word lays each line from its words, and no note says the room changes level, where the pad, read as the louder part of a room near the voice, had one say the split and a line's ends could go by the wrong pauses (rule 15, the twelfth fix round)", () => {
