@@ -1265,6 +1265,11 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "Where that part's pauses are each under half a second, as after a clean that cut them to half a second, held syllables give that level: where what reads as no speech there sits 6 dB or more under it, the row gives that level beside it, and no pause there goes unread",
     "A steady room within about 10 dB of the voice that comes on only after the last word reads as speech there",
     "that sound counts as speech, in the voice row too, and the room between it and the words is a pause, as clean cuts it",
-    "Where that cues.json says the take's room changes level part way, the row says so: the room as the fit read it is the part it learned the noise in, and the lines over the other part hold another room, which a copy away from that cues.json cannot tell",
+    "Where that cues.json says the take's room changes level part way, the row says so, and when, in seconds of the take: where the room it gives is the part the fit learned the noise in, the quieter one, the lines over the louder part hold a louder room, which came down less and is not read here, so the row names those lines, gives that part's room as it was before the cleaning and warns; a copy away from that cues.json cannot tell",
+    // What clean made of such a take, by its clean.json, and a room that
+    // comes on after the last word, in check of what clean made (the
+    // fifteenth fix round).
+    "What clean made of a take whose room changes level is read so too, by the clean.json beside it",
+    "and is named so as a louder part in check of the take, and in what clean made where it stays more than a few dB under the voice, or else by the clean.json beside it",
   ]) assert.ok(how.includes(said), said);
 });

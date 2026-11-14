@@ -116,13 +116,40 @@ function endCut(x) {
 }
 
 // What the Room tone row of clean's VOICE.md and its summary, and a fit's,
-// add where the room changes level part way (`changesAt`, see clean's
-// levelChange): the part their figures are, the time it changes and how the
-// other part fared, where they gave the quieter part's -44 to -65 dBFS
-// alone and its louder part came down about 5 dB (q10 on ffmpeg 8).
+// add where the room changes level part way (`changesAt`, `changes`, see
+// clean's levelChange): the part their figures are, when it changes, in
+// seconds of the take, and how the other part fared, and in a fit, which
+// lines lie over the louder part (`louderLines`), where they gave the
+// quieter part's -44 to -65 dBFS alone and its louder part came down
+// about 5 dB (q10 on ffmpeg 8).
 function roomChange(room) {
   if (!room || !Number.isFinite(room.changesAt)) return "";
-  return room.learnedIn === "louder" ? `, where it is louder, the noise learned there; it changes level at ${sec(room.changesAt)}` : `, where it is quieter; it changes level at ${sec(room.changesAt)}, and its louder part came down less`;
+  const when = changesSaid(room);
+  const lines = Array.isArray(room.louderLines) && room.louderLines.length ? linesSaid(room.louderLines) : null;
+  if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}`;
+  return `, where it is quieter; ${when}, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}`;
+}
+
+// When a room that changes level part way does so, in seconds of the take
+// (see clean's levelChange): "it gets louder at 7.57 s of the take", or
+// "louder at 8.98 s and quieter at 17.02 s", and where the reading took
+// more than half a second to go from one level to the other, "between"
+// the ends of that stretch, as over a sentence the room changed under.
+// A report of a run before these were written gives the first time alone.
+function changesSaid(room, subject = "it") {
+  const ok = (c) => c && typeof c === "object" && Number.isFinite(c.at) && (c.till === undefined || Number.isFinite(c.till));
+  const changes = Array.isArray(room.changes) && room.changes.length && room.changes.every(ok) ? room.changes : null;
+  if (!changes) return `${subject} changes level at ${sec(room.changesAt)} of the take`;
+  return `${subject} gets ${list(changes.map((c) => `${c.up ? "louder" : "quieter"} ${c.till !== undefined ? `between ${sec(c.at)} and ${sec(c.till)}` : `at ${sec(c.at)}`}`))} of the take`;
+}
+
+// Lines by their numbers: "line 2", "lines 2 and 3", "lines 2 to 6" where
+// they run on, else "lines 1, 3 and 5".
+function linesSaid(ns) {
+  const n = [...new Set(ns)].sort((x, y) => x - y);
+  if (n.length === 1) return `line ${n[0]}`;
+  if (n.length > 2 && n[n.length - 1] - n[0] === n.length - 1) return `lines ${n[0]} to ${n[n.length - 1]}`;
+  return `lines ${list(n.map(String))}`;
 }
 
 function cleanMarkdown(given) {
@@ -217,4 +244,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, roomChange };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, roomChange, changesSaid, linesSaid };

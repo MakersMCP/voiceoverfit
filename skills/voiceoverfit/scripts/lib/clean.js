@@ -303,30 +303,62 @@ function raisedBetween(a) {
 
 // Where a take read at two levels changes level between its first word and
 // its last (see raisedBetween), and a noise reduction learned its room (`st`,
-// see settings): { at, the first time the room read moves 3 dB or more from
-// where it starts, in seconds; learnedIn, "quieter" where the stretch it was
-// learned from lies where the take's own quiet sits at its room, else
-// "louder" }. The room clean and a fit give before and after is read in
-// the quiet stretches near the room tone, among which the noise is learned,
-// so it is that part's; learned in the quieter part, the noise reduction
-// takes the louder one down less (q10, a pink room 10 dB louder from the
-// first pause: 22 dB where it was learned, about 5 in the louder part on
-// ffmpeg 8). Null where none ran, and for a hum that comes on part way,
+// see settings): { changes, each time the room read goes from one level to
+// the other between the first word and the last, { up, at, till }, in
+// seconds of the take, `up` where it gets louder, and `till` where the
+// reading takes more than half a second to go from one level to the other,
+// as over a sentence the room changed under, where it cannot say when, `at`
+// and `till` the ends of that stretch; at, the first change's time;
+// louder, the stretches between the first word and the last where the room
+// read stands 3 dB or more over the quieter room, [[from, to]] in seconds;
+// level, the louder part's level as recorded (see changeBetween); learnedIn,
+// "quieter" where the stretch the noise was learned from lies where the
+// take's own quiet sits at its room, else "louder" }. The room clean and a
+// fit give before and after is read in the quiet stretches near the room
+// tone, among which the noise is learned, so it is that part's; learned in
+// the quieter part, the noise reduction takes the louder one down less
+// (q10, a pink room 10 dB louder from the first pause: 22 dB where it was
+// learned, about 5 in the louder part on ffmpeg 8). Read from where the room
+// first moves 3 dB from where it starts, the time was where music before
+// the first word ended, or where the reading's straight line over a
+// sentence the room stepped down at the end of was 3 dB down, and a room
+// that came on and went off again had its first change alone. It reads
+// nothing. Null where none ran, and for a hum that comes on part way,
 // which can read as such a room and whose notches take it out.
 function levelChange(a, st) {
   if (!st || !st.denoise || !a.roomKnown || a.bed || a.underWords || a.lines || (a.hum.found && a.hum.part) || !raisedBetween(a)) return null;
-  const r = a.spoken.rooms;
-  let at = null;
-  for (let i = 1; i < r.length; i++) {
-    if (Math.abs(r[i] - r[0]) >= 3) {
-      at = i * STEP;
-      break;
-    }
+  const sp = a.spoken;
+  const r = sp.rooms;
+  const room = sp.room;
+  const first = Math.max(0, Math.round(sp.spans[0].from / STEP));
+  const last = Math.min(r.length - 1, Math.round(sp.spans[sp.spans.length - 1].to / STEP));
+  // At the quieter room: the reading holds it there to the hundredth of a
+  // dB, and rises or falls from it only toward the other level.
+  const low = (i) => r[i] <= room + 0.01;
+  const changes = [];
+  for (let i = first + 1; i <= last; i++) {
+    if (low(i - 1) === low(i)) continue;
+    // From the last frame at one level to the first at the other: the
+    // reading goes on rising, or falling, all the way between them.
+    let from = i - 1;
+    let to = i;
+    if (low(i - 1)) while (to + 1 < r.length && r[to + 1] > r[to] + 1e-4) to++;
+    else while (from > 0 && r[from - 1] > r[from] + 1e-4) from--;
+    const up = low(i - 1);
+    changes.push((to - from) * STEP > 0.5 ? { up, at: from * STEP, till: to * STEP } : { up, at: i * STEP });
   }
-  if (at === null) return null;
+  if (!changes.length) return null;
+  const louder = [];
+  for (let i = first; i <= last; i++) {
+    if (r[i] < room + 3) continue;
+    const prev = louder[louder.length - 1];
+    if (prev && prev[1] >= i * STEP - STEP / 2) prev[1] = (i + 1) * STEP;
+    else louder.push([i * STEP, (i + 1) * STEP]);
+  }
   const s = st.denoise.sample;
   const mid = s ? Math.min(r.length - 1, Math.max(0, Math.round((s.from + s.to) / 2 / STEP))) : null;
-  return { at, learnedIn: mid === null || r[mid] < a.spoken.room + 3 ? "quieter" : "louder" };
+  const between = changeBetween(a);
+  return { at: changes[0].at, changes, louder, level: between ? between.level : null, learnedIn: mid === null || r[mid] < room + 3 ? "quieter" : "louder" };
 }
 
 // Whether a room read at two levels (`rooms`, see scan's roomSteps) in any

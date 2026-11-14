@@ -1739,6 +1739,13 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   assert.ok(Math.abs(c.room.changesAt - 7.6) < 0.3, JSON.stringify(c.room));
   const k = check(c.voice, "check-kept-up10-clean");
   assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down by \d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
+  // Read over the louder part, more than 3 dB over the room clean read
+  // after its cleaning, the row says the clean read the room changing
+  // level, and never that it gives the quieter part's (the fifteenth fix
+  // round).
+  const rk = k.row("room");
+  if (k.audio.room > c.room.after + 3) assert.ok(rk.found.includes(`; the clean read the take's room changing level: it gets louder at ${c.room.changesAt.toFixed(2)} s of the take, its louder part coming down less`) && !rk.found.includes("quieter part:") && rk.louderUnread === undefined, rk.found);
+  else assert.ok(rk.found.includes("; that is the take's quieter part:") && rk.louderUnread === true, rk.found);
   // VOICE.md's Room tone row and the summary give the part the noise was
   // learned in, when the room changes level and that its louder part came
   // down less, where they gave the quieter part's figures alone; and so do
@@ -1746,20 +1753,113 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   // fourteenth fix round).
   assert.equal(c.room.learnedIn, "quieter");
   const at = c.room.changesAt.toFixed(2);
-  const said = `, where it is quieter; it changes level at ${at} s, and its louder part came down less`;
+  assert.deepEqual(c.room.changes, [{ up: true, at: c.room.changesAt }]);
+  const said = `, where it is quieter; it gets louder at ${at} s of the take, and its louder part came down less`;
   assert.ok(fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8").includes(`| Room tone at the new loudness | ${Math.round(c.room.before)} dBFS | ${Math.round(c.room.after)} dBFS${said} |`), fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8"));
   assert.ok(c.stdout.includes(`Room    ${Math.round(c.room.before)} dBFS to ${Math.round(c.room.after)} dBFS at the new loudness${said}`), c.stdout);
   const script = path.join(dir, "kept-up10.md");
   fs.writeFileSync(script, "The board shows every card.\nEach card moves along.\nThe team sees the work.\nA chart shows the week.\nThe lead plans the next.\nAnd the loop goes on.\n");
   const f = fit([path.join(dir, "kept-up10.wav")], "fit-kept-up10", "--cues", "0,7,14,21,28,35", "--length", "42", "--script", script);
   assert.ok(Math.abs(f.before.changesAt - c.room.changesAt) < 0.05 && f.before.learnedIn === "quieter", JSON.stringify(f.before));
-  assert.ok(f.md.includes(`| Room tone at the new loudness | ${Math.round(f.before.room)} dBFS | ${Math.round(f.before.roomAfter)} dBFS, where it is quieter; it changes level at ${f.before.changesAt.toFixed(2)} s, and its louder part came down less |`), f.md);
+  // The fit names the lines laid from the louder part, by their words in
+  // the take, and that part's room as recorded at the new loudness (the
+  // fifteenth fix round).
+  assert.deepEqual(f.before.louderLines, [2, 3, 4, 5, 6]);
+  assert.ok(f.before.louder > f.before.room + 6 && f.before.louder < f.before.room + 14, JSON.stringify(f.before));
+  assert.ok(f.md.includes(`| Room tone at the new loudness | ${Math.round(f.before.room)} dBFS | ${Math.round(f.before.roomAfter)} dBFS, where it is quieter; it gets louder at ${f.before.changesAt.toFixed(2)} s of the take, so lines 2 to 6 lie over its louder part, which came down less |`), f.md);
   const kf = check(f.voice, "check-kept-up10-fit");
-  assert.match(kf.row("room").found, new RegExp(`(; that is the take's quieter part, its room changing level at ${f.before.changesAt.toFixed(2).replace(".", "\\.")} s of the take, and the lines over its louder part hold a louder room, which came down less|; the fit read the take's room changing level at ${f.before.changesAt.toFixed(2).replace(".", "\\.")} s of the take, its louder part coming down less)`), kf.row("room").found);
+  const row = kf.row("room");
+  if (row.byFit) {
+    // The room as the fit read it is the quieter part's, which passed with
+    // five of the six lines over the louder part: the row names them, gives
+    // that part's room before the cleaning, and warns, so the summary shows
+    // it, with a fix that says so (the fifteenth fix round).
+    assert.ok(row.found.includes(`; that is the take's quieter part: its room gets louder at ${f.before.changesAt.toFixed(2)} s of the take, and lines 2 to 6, over its louder part, hold a louder room, at about ${Math.round(f.before.louder)} dBFS before the cleaning, which came down less and is not read here`), row.found);
+    assert.notEqual(row.status, "pass");
+    assert.match(kf.md, /^- The room changes level part way \(it gets louder at [\d.]+ s of the take\), and the fit learned its noise in the quieter part, so lines 2 to 6, over the louder part, hold a louder room, which came down less and this check does not read it: listen there\./m);
+  } else assert.ok(row.found.includes(`; the fit read the take's room changing level: it gets louder at ${f.before.changesAt.toFixed(2)} s of the take, its louder part coming down less`), row.found);
   // A take whose room holds says none of it.
   const flat = clean(take("kept-flat", 0), "clean-kept-flat");
   assert.equal(flat.room.changesAt, undefined, JSON.stringify(flat.room));
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-kept-flat", "VOICE.md"), "utf8"), /changes level at/);
+});
+
+test("check of what clean made of a take whose room is 10 dB louder until its first pause, by the clean.json beside it, says the room it reads is the quieter part's, when the room changes level, in seconds of the take, and that the louder part, at its level before the cleaning, came down less and is not read, and warns, where it passed the quieter part's room and named no change, the fix for its own room first where that room warns by its own level; and a room that comes on after the first pause and goes off after the third is said to get louder and quieter again (the fifteenth fix round)", () => {
+  const six = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [21.6, 26.0], [28.0, 32.6], [34.6, 38.8]];
+  const take = (name, gain, level = 0.0032) => {
+    const x = synth.voice(40.4, six, { seed: 281 });
+    const room = synth.addPink(new Float32Array(x.length), { level, seed: 282 });
+    for (let i = 0; i < x.length; i++) x[i] += room[i] * 10 ** (gain(i / 48000) / 20);
+    return write(`${name}.wav`, x);
+  };
+  const c = clean(take("down10", (t) => (t < 7.6 ? 10 : 0)), "clean-down10");
+  assert.equal(c.room.learnedIn, "quieter");
+  assert.equal(c.room.changes.length, 1, JSON.stringify(c.room));
+  assert.ok(!c.room.changes[0].up && Math.abs(c.room.changes[0].at - 7.6) < 0.3, JSON.stringify(c.room));
+  assert.ok(c.room.louder > c.room.before + 6, JSON.stringify(c.room));
+  const at = c.room.changes[0].at.toFixed(2);
+  assert.ok(c.stdout.includes(`, where it is quieter; it gets quieter at ${at} s of the take, and its louder part came down less`), c.stdout);
+  const k = check(c.voice, "check-down10-clean");
+  const row = k.row("room");
+  assert.ok(row.found.includes(`; that is the take's quieter part: its room gets quieter at ${at} s of the take, and its louder part, at about ${Math.round(c.room.louder)} dBFS before the cleaning, came down less and is not read here`), row.found);
+  assert.equal(row.status, "warn", row.found);
+  assert.equal(row.louderUnread, true);
+  assert.equal(row.levelPasses, true);
+  assert.deepEqual(row.cleanChange.changes, c.room.changes);
+  assert.match(k.md, /^- The room changes level part way \(it gets quieter at [\d.]+ s of the take\), and `voiceoverfit clean` learned its noise in the quieter part, so the louder part came down less and this check does not read it: listen there\. A room that holds one level does more, or a speech model made for it\.$/m);
+  // A copy away from that clean.json cannot tell.
+  const bare = check(copyOf(c.voice, "copy-down10"), "check-down10-copy");
+  assert.doesNotMatch(bare.row("room").found, /quieter part|changing level/);
+  // Where the room check reads sits far under the After of a clean that ran
+  // ffmpeg 4.4's noise reduction more than once, that After is given, the
+  // quieter part's, and the row says so too, after what it read there.
+  const runs = path.join(dir, "clean-down10-runs");
+  fs.mkdirSync(runs, { recursive: true });
+  fs.copyFileSync(c.voice, path.join(runs, "voice.wav"));
+  const after = Math.round(k.audio.room) + 9;
+  fs.writeFileSync(path.join(runs, "clean.json"), JSON.stringify({ ...c, denoise: { ...c.denoise, passes: 2 }, room: { ...c.room, after } }));
+  const kr = check(path.join(runs, "voice.wav"), "check-down10-runs");
+  assert.equal(kr.row("room").byClean, true, kr.row("room").found);
+  assert.match(kr.row("room").found, new RegExp(`^${after} dBFS, \\d+ dB under the voice, as the clean that made it read it after its runs of ffmpeg 4\\.4's noise reduction, which leave it uneven: read here it is -\\d+ dBFS; that is the take's quieter part: its room gets quieter at ${at.replace(".", "\\.")} s of the take`));
+  // Louder from the first pause to the third: on and off again.
+  const on = clean(take("on10", (t) => (t >= 7.6 && t < 20.6 ? 10 : 0)), "clean-on10");
+  assert.deepEqual(on.room.changes.map((x) => x.up), [true, false], JSON.stringify(on.room));
+  assert.ok(Math.abs(on.room.changes[0].at - 7.6) < 0.3 && Math.abs(on.room.changes[1].at - 20.6) < 0.3, JSON.stringify(on.room));
+  assert.ok(on.stdout.includes(`it gets louder at ${on.room.changes[0].at.toFixed(2)} s and quieter at ${on.room.changes[1].at.toFixed(2)} s of the take`), on.stdout);
+  // Over a room 10 dB louder, the quieter part's own room is audible once
+  // cleaned: the row warns by its level, and the fix for that room comes
+  // first, as for any room, the part not read said after it, where that
+  // note took the fix's place.
+  const loud = clean(take("down10-loud", (t) => (t < 7.6 ? 10 : 0), 0.01), "clean-down10-loud");
+  assert.ok(loud.room.learnedIn === "quieter" && loud.room.changes && loud.room.changes.length === 1, JSON.stringify(loud.room));
+  const kl = check(loud.voice, "check-down10-loud-clean");
+  const rl = kl.row("room");
+  assert.ok(rl.found.includes(`; that is the take's quieter part: its room gets quieter at ${loud.room.changes[0].at.toFixed(2)} s of the take`), rl.found);
+  assert.ok(Math.floor(kl.audio.voice - kl.audio.room) < 45 && rl.status !== "pass" && rl.louderUnread === true && rl.levelPasses === undefined, rl.found);
+  assert.match(kl.md, /^- The room tone is (audible|loud) under the voice after `voiceoverfit clean` took it down by \d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: [^\n]+\n- The room changes level part way \(it gets quieter at [\d.]+ s of the take\), and `voiceoverfit clean` learned its noise in the quieter part, so the louder part came down less and this check does not read it: listen there\.$/m);
+});
+
+test("check of what clean made of a take whose room comes on 16 dB louder 3 s after its last word, within about 10 dB of the voice, warns of the louder part it names there, where a pass on the quieter room kept it out of the summary (the fifteenth fix round)", () => {
+  // Four sentences over a pink room, 3 s of it after the last word, then 5 s
+  // of it 16 dB louder.
+  const spans = [[1, 6], [8, 12.4], [14.4, 19], [21, 25.2]];
+  const x = synth.voice(33.2, spans, { seed: 291 });
+  const room = synth.addPink(new Float32Array(x.length), { level: 0.004, seed: 77 });
+  for (let i = 0; i < x.length; i++) x[i] += room[i] * (i >= 28.2 * 48000 ? 10 ** (16 / 20) : 1);
+  const c = clean(write("tail-on16.wav", x), "clean-tail-on16");
+  const k = check(c.voice, "check-tail-on16-clean");
+  const row = k.row("room");
+  if (row.louder !== undefined) {
+    assert.match(row.found, /; the room changes level part way, and its louder part sits at about -\d+ dBFS, \d+ dB under the voice/);
+    assert.notEqual(row.status, "pass", row.found);
+    assert.equal(k.audio.roomChanges.louder, row.louder);
+    if (row.louderNamed) assert.match(k.md, /^- The room changes level part way, and its louder part sits at about -\d+ dBFS, \d+ dB under the voice, as `voiceoverfit clean` left it: listen there; a room that holds one level does more, or a speech model made for it\./m);
+  } else {
+    // Read as speech once compressed, it is named by the clean.json beside
+    // the track, as that clean read it.
+    assert.match(row.found, /; that is the take's quieter part: its room gets louder at [\d.]+ s of the take, and its louder part, at about -\d+ dBFS before the cleaning, came down less and is not read here/);
+    assert.notEqual(row.status, "pass", row.found);
+  }
 });
 
 test("check of a take whose room steps up 10 dB, its louder part's pauses under half a second and held syllables 9 dB under the voice in it, gives that part's level as its held quiet reads it and its pauses' level beside it, and says no pause there goes unread, where it gave the syllables' level alone as the room's and said a longer pause there can go unread (the fourteenth fix round)", () => {
@@ -1778,6 +1878,39 @@ test("check of a take whose room steps up 10 dB, its louder part's pauses under 
   assert.ok(k.audio.roomChanges.pauses <= k.audio.roomChanges.louder - 6, JSON.stringify(k.audio.roomChanges));
   assert.doesNotMatch(k.row("pause").found, /can go unread/);
   assert.equal(k.row("pause").louderLeftOut, undefined);
+});
+
+test("check of what clean made with --max-pause 0.5 of a take whose room is 10 dB louder over its first three sentences, 0.45 s apart with tones held 9 dB under the voice in them, warns of the louder part it names near the voice by that part's pauses' level, which its fix gives, where a pass on the quieter room kept it out of the summary, and passes where those pauses sit 45 dB or more under the voice (the fifteenth fix round)", () => {
+  // That louder part first, then six sentences over the quieter room 2 s
+  // apart: the quieter room is the one check reads, far under the voice.
+  const first = [];
+  for (let t = 1.0, n = 0; n < 3; n++, t += 3.65) first.push([t, t + 3.2]);
+  const until = first[2][1] + 0.3;
+  for (let t = until + 2.0, n = 0; n < 6; n++, t += 6.4) first.push([t, t + 4.4]);
+  const take = (name, level) => {
+    const y = synth.voice(first[first.length - 1][1] + 1.5, first, { seed: 271 });
+    const under = synth.addPink(new Float32Array(y.length), { level, seed: 272 });
+    for (let i = 0; i < y.length; i++) y[i] += under[i] * (i < until * 48000 ? 10 ** 0.5 : 1);
+    for (const [a] of first.slice(0, 3)) for (let i = Math.round((a + 1) * 48000); i < Math.round((a + 1.6) * 48000); i++) y[i] = 0.05 * Math.sin((2 * Math.PI * 180 * i) / 48000) + under[i] * 10 ** 0.5;
+    return write(name, y);
+  };
+  const c = clean(take("short-pauses-held-first.wav", 0.003), "clean-short-pauses-held-first", "--max-pause", "0.5");
+  const kc = check(c.voice, "check-short-pauses-held-first-clean");
+  const row = kc.row("room");
+  assert.ok(kc.audio.roomChanges && kc.audio.roomChanges.pauses !== undefined, row.found);
+  const gap = Math.floor(kc.audio.voice - kc.audio.roomChanges.pauses);
+  assert.ok(gap < 45 && row.status === "warn" && row.louderNamed === true, row.found);
+  assert.ok(kc.md.includes(`The room changes level part way, and its louder part has its pauses at about ${Math.round(kc.audio.roomChanges.pauses)} dBFS, ${gap} dB under the voice, as \`voiceoverfit clean\` left it: listen there;`), kc.md);
+  // Over a room about 30 dB quieter, the louder part's pauses sit 45 dB or
+  // more under the voice, where the held syllables do not: check of the
+  // take gives both and passes, as those pauses read.
+  const kq = check(take("short-pauses-held-first-quiet.wav", 0.0001), "check-short-pauses-held-first-quiet");
+  const quiet = kq.row("room");
+  assert.ok(kq.audio.roomChanges && kq.audio.roomChanges.pauses !== undefined && Math.floor(kq.audio.voice - kq.audio.roomChanges.pauses) >= 45, quiet.found);
+  assert.ok(kq.audio.voice - kq.audio.roomChanges.louder < 45, quiet.found);
+  assert.match(quiet.found, /; the room changes level part way, and its louder part sits at about -\d+ dBFS, \d+ dB under the voice, as its quiet held half a second reads, while its pauses there read at about -\d+ dBFS, \d+ dB under it/);
+  assert.equal(quiet.status, "pass", quiet.found);
+  assert.equal(quiet.louderNamed, undefined);
 });
 
 test("over a room that steps up 10 or 4 dB, steps down 8 dB, comes on and goes off again, rises in the last pause or ramps up, part way through a take, each part's pauses are read against the room there, as recorded and once cleaned: check reads the louder part's pauses, clean cuts them, the louder room before the first word and after the last no further than a reading with one room takes for silence, and a fit by the script lays each line from its words with no word to shorten it (rule 15, the eleventh and twelfth fix rounds)", () => {

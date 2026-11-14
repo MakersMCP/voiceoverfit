@@ -3513,7 +3513,52 @@ test("a room that changes level part way is named in clean's and a fit's Room to
   assert.ok(louder && louder.learnedIn === "louder", JSON.stringify(louder));
   assert.equal(levelChange(a, { denoise: null }), null);
   assert.equal(levelChange({ ...a, hum: { found: true, part: { from: 9.6, to: 24.4 } } }, st(8.1)), null);
-  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "quieter" }), ", where it is quieter; it changes level at 9.60 s, and its louder part came down less");
-  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "louder" }), ", where it is louder, the noise learned there; it changes level at 9.60 s");
+  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "quieter" }), ", where it is quieter; it changes level at 9.60 s of the take, and its louder part came down less");
+  assert.equal(roomChange({ changesAt: 9.6, learnedIn: "louder" }), ", where it is louder, the noise learned there; it changes level at 9.60 s of the take");
   assert.equal(roomChange({ before: -44, after: -65 }), "");
+});
+
+test("a room that changes level part way is said to get louder or quieter where its reading goes from one level to the other between the first word and the last, in seconds of the take, between the ends of that stretch where the reading takes more than half a second, as over a sentence, each change where it comes on and goes off again, with the louder part's stretches and level, and a fit names the lines laid from it, where the time was the first frame of the whole take 3 dB off its first, so music before the first word gave its end, a step under a sentence a point on the reading's line over it and a room that went off again its first change alone (the fifteenth fix round)", () => {
+  const { levelChange } = require(path.join(lib, "clean"));
+  const { roomChange, changesSaid } = require(path.join(lib, "report"));
+  const { STEP } = require(path.join(lib, "scan"));
+  // 10 ms levels over a room at -49 dBFS whose reading (`rooms`) is given:
+  // `at(t)` its level at t, the voice at -16.
+  const make = (words, seconds, at) => {
+    const n = Math.round(seconds / STEP);
+    const levels = new Float32Array(n);
+    const rooms = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      rooms[i] = at(i * STEP);
+      levels[i] = rooms[i] + ((i * 7919) % 13) / 13 - 0.5;
+    }
+    for (const [a, b] of words) for (let i = Math.round(a / STEP); i < Math.round(b / STEP); i++) levels[i] = -18;
+    return { spoken: { spans: words.map(([from, to]) => ({ from, to })), rooms, room: -49, voice: -16 }, map: { levels }, absent: null, silence: null, bed: null, underWords: null, lines: null, roomKnown: true, hum: { found: false } };
+  };
+  const st = { denoise: { nr: 20, sample: { from: 8.1, to: 8.7 } } };
+  const words = [[1.6, 7.6], [10.6, 15.6], [18.6, 22.8]];
+  // Louder before the first word, as an intro of music the reading takes
+  // for the louder room there, and again from 16.6 s, in the second pause.
+  const intro = levelChange(make(words, 24.4, (t) => (t < 1.0 || t >= 16.6 ? -39 : -49)), st);
+  assert.deepEqual(intro.changes, [{ up: true, at: 16.6 }]);
+  assert.equal(intro.at, 16.6);
+  assert.ok(intro.louder.length === 1 && Math.abs(intro.louder[0][0] - 16.6) < 0.02 && Math.abs(intro.louder[0][1] - 22.8) < 0.02, JSON.stringify(intro.louder));
+  assert.ok(Math.abs(intro.level + 39) < 1.5, JSON.stringify(intro));
+  // Louder until a sentence the room stepped down under, the reading's line
+  // running over it from the last louder pause to the next quieter one.
+  const ramp = levelChange(make(words, 24.4, (t) => (t < 10.6 ? -39 : t < 15.6 ? -39 - (10 * (t - 10.6)) / 5 : -49)), { denoise: { nr: 20, sample: { from: 16.4, to: 17.0 } } });
+  assert.equal(ramp.changes.length, 1);
+  assert.ok(!ramp.changes[0].up && Math.abs(ramp.changes[0].at - 10.6) < 0.03 && Math.abs(ramp.changes[0].till - 15.6) < 0.03, JSON.stringify(ramp.changes));
+  assert.equal(ramp.learnedIn, "quieter");
+  // Louder from the first pause to the second, as a room that comes on and
+  // goes off again.
+  const cycle = levelChange(make(words, 24.4, (t) => (t >= 9.0 && t < 17.0 ? -39 : -49)), st);
+  assert.deepEqual(cycle.changes.map((c) => [c.up, Math.round(c.at * 100) / 100, c.till]), [[true, 9, undefined], [false, 17, undefined]]);
+  assert.equal(changesSaid({ changesAt: cycle.at, changes: cycle.changes }), "it gets louder at 9.00 s and quieter at 17.00 s of the take");
+  assert.equal(changesSaid({ changesAt: ramp.at, changes: ramp.changes }, "its room"), `its room gets quieter between ${ramp.changes[0].at.toFixed(2)} s and ${ramp.changes[0].till.toFixed(2)} s of the take`);
+  assert.equal(roomChange({ changesAt: 9, changes: [{ up: true, at: 9 }, { up: false, at: 17 }], learnedIn: "quieter", louderLines: [2, 3] }), ", where it is quieter; it gets louder at 9.00 s and quieter at 17.00 s of the take, so lines 2 and 3 lie over its louder part, which came down less");
+  assert.equal(roomChange({ changesAt: 7.57, changes: [{ up: true, at: 7.57 }], learnedIn: "quieter", louderLines: [2, 3, 4, 5, 6] }), ", where it is quieter; it gets louder at 7.57 s of the take, so lines 2 to 6 lie over its louder part, which came down less");
+  assert.equal(roomChange({ changesAt: 7.57, changes: [{ up: true, at: 7.57 }], learnedIn: "quieter", louderLines: [6] }), ", where it is quieter; it gets louder at 7.57 s of the take, so line 6 lies over its louder part, which came down less");
+  // Louder only before the first word: no change between the words.
+  assert.equal(levelChange(make(words, 24.4, (t) => (t < 1.0 ? -39 : -49)), st), null);
 });

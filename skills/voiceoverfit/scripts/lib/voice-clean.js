@@ -788,7 +788,8 @@ async function cleanVoice(input, options) {
     const roomAfter = roomFloor === null ? null : stillSilent(a, atGain(roomFloor, level.gain));
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured.
-    const roomBefore = measured ? atGain(a.noise, Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain) : null;
+    const gainOf = Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain;
+    const roomBefore = measured ? atGain(a.noise, gainOf) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
     st.done = denoised(st, roomDown);
     // The note on a loud room, as that says what became of it.
@@ -799,10 +800,15 @@ async function cleanVoice(input, options) {
     // other at another level, which check of voice.wav can read as the
     // room, the louder part where it holds most of the take; check's fix
     // then says the drop VOICE.md gives is the learned part's (`changesAt`
-    // in clean.json, the first time its level changes, in seconds of the
-    // take, and `learnedIn`), and the Room row and the summary say so.
+    // in clean.json, the first time its level changes, and `changes`, each
+    // change, in seconds of the take, and `learnedIn`), the Room row and the
+    // summary say so, and check of voice.wav says so beside its room tone,
+    // with the louder part's room as recorded, at the new loudness
+    // (`louder`), where the room it reads is the part the noise was learned
+    // in.
     const change = measured ? levelChange(a, st) : null;
     const changesAt = change ? change.at : null;
+    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.
@@ -861,7 +867,7 @@ async function cleanVoice(input, options) {
       // A fit's track whose lines hold no steady pause has the room the fit
       // read where that is digital silence, as text to speech leaves it,
       // which no gain brings to a level, as check gives it.
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(changesAt !== null ? { changesAt: r2(changesAt), learnedIn: change.learnedIn } : {}), ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
