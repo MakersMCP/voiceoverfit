@@ -25,6 +25,10 @@ const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
 
+// How much longer than the take --length can make voice.wav, in seconds,
+// all of it silence added at the end (see planClean).
+const PAD_MOST = 60;
+
 // The cleaning steps as the progress line names them.
 function stepNames(st) {
   const names = [];
@@ -373,6 +377,12 @@ async function planClean(input, options) {
   // rests as pauses and call its quiet moments a room.
   if (name === "fitted.wav" && fitAbove(file)) throw new ArgumentError("fitted.wav is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice in it. Clean that fit's voice.wav, or the take it was made from.");
   if (isVideo && options.length !== undefined) throw new ArgumentError(`${name} is a video: cutting its sound to --length would leave the picture out of step. Give the sound alone as an audio file.`);
+  // --length makes up with silence at the end what the take, its pauses
+  // shortened and its tempo raised, falls short of, up to a minute more
+  // than the take is long (PAD_MOST): a 15 s take given four hours wrote a
+  // voice.wav of 4 GB in two minutes, more than a service that runs clean
+  // for others keeps free. A fit lays a take on a longer timeline.
+  if (options.length !== undefined && Number.isFinite(info.duration) && options.length > info.duration + PAD_MOST) throw new ArgumentError(`--length ${sec(options.length)} is more than a minute longer than ${name} (${sec(info.duration)}), and clean makes up the difference with silence at the end: give a --length of ${sec(Math.floor((info.duration + PAD_MOST) * 100) / 100)} or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes.`);
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
@@ -1040,4 +1050,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, louderLeftOf, NAMES };
+module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, louderLeftOf, NAMES, PAD_MOST };

@@ -55,6 +55,20 @@ test("long pauses are cut to --max-pause, and the silence at the ends to a momen
   assert.ok(length < 12 - 4, `length ${length}`);
 });
 
+test("--length more than a minute longer than the take is refused before any work, in the dry run too, where clean made up the difference with silence and a 15 s take given four hours wrote 4 GB, more than a service that runs it for others keeps free; a minute longer is taken (the nineteenth fix round)", () => {
+  const file = take("pad-most.wav", { seconds: 8, spans: [[0.5, 3.0], [3.8, 7.4]] });
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = run(["clean", file, "--length", "4:00:00", ...extra, "--out", path.join(dir, "clean-pad-most")]);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s\), and clean makes up the difference with silence at the end: give a --length of 68\.00 s or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
+    assert.ok(!fs.existsSync(path.join(dir, "clean-pad-most", "voice.wav")));
+  }
+  assert.equal(run(["clean", file, "--length", "68.5", "--dry-run", "--out", path.join(dir, "clean-pad-most")]).status, 2);
+  const most = run(["clean", file, "--length", "68", "--out", path.join(dir, "clean-pad-most")]);
+  assert.equal(most.status, 0, most.stderr);
+  assert.ok(Math.abs(probe(path.join(dir, "clean-pad-most", "voice.wav")).duration - 68) < 0.01);
+});
+
 test("--length fits the take: shorter pauses, then a faster tempo, then silence to the exact length", () => {
   const file = take("long.wav", { seconds: 12 });
   const shorter = path.join(dir, "clean-length");

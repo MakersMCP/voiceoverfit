@@ -105,7 +105,8 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
                       few dB over the room, as a soft bed does, reads as
                       the room and is cut with it unless this is 0
   --length <time>     make it this long, 1 second to 4 hours, like 30,
-                      1:05 or 1:30:00: shorter pauses first, then a faster
+                      1:05 or 1:30:00, and no more than a minute longer
+                      than the take: shorter pauses first, then a faster
                       tempo (up to --max-speed), then silence added. A
                       take that still does not fit is cut at the length,
                       and the summary and VOICE.md warn how much is lost.
