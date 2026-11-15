@@ -18,7 +18,7 @@ const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, q
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
-const { keptOf } = require("./edit");
+const { keptOf, unionOf } = require("./edit");
 const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
@@ -931,6 +931,21 @@ function louderLinesOf(lines, louder) {
   return lines.filter((l) => l.source && Number.isFinite(l.source.from) && Number.isFinite(l.source.to) && Number.isFinite(l.source.at) && held(l) >= UNHEARD).map((l) => l.n);
 }
 
+// The lines of a fit over the louder part of a room that changes level
+// (`change`, see clean's levelChange), as louderLinesOf gives them, or null:
+// a change the reading gives as a range, as under a sentence, says only
+// that the room changed in it, so the louder part can reach across it, as
+// clean counts what stays of it (see voice-clean's louderLeft), and where no
+// line lies over the louder part as read but one lies over such a range, no
+// line is named and the reports do not say that none lies over it: the row
+// then says only that the louder part came down less.
+function louderLinesFor(lines, change) {
+  const named = louderLinesOf(lines, change.louder);
+  if (named.length) return named;
+  const ranges = change.changes.filter((c) => c.till !== undefined).map((c) => [c.at, c.till]);
+  return ranges.length && louderLinesOf(lines, unionOf([...change.louder, ...ranges])).length ? null : named;
+}
+
 // A hum found over line files together given to a file too short to find
 // it in alone (see humAcross): the file's room was read with the hum in it,
 // so it is read again through notches on its lines before the noise
@@ -1795,8 +1810,10 @@ async function fitVoice(inputs, options) {
     // while the reader waited between two lines: voice.wav holds none of that
     // part, where the row said it came down less and check warned of it. A
     // line holds what its tightening left of that part (see louderLinesOf).
-    const louderLines = change ? louderLinesOf(placed.filter((l) => !lost.includes(l)), change.louder) : [];
-    const changed = change ? { changesAt: r2(change.at), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, level.after.integrated - take.a.original.integrated)) } : {}), louderLines } : {};
+    // A change the reading gives as a range leaves them unsaid where only
+    // that range holds a line (see louderLinesFor).
+    const louderLines = change ? louderLinesFor(placed.filter((l) => !lost.includes(l)), change) : [];
+    const changed = change ? { changesAt: r2(change.at), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, level.after.integrated - take.a.original.integrated)) } : {}), ...(louderLines === null ? {} : { louderLines }) } : {};
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     // Where the noise reduction took a room within NEAR_VOICE dB of the
     // voice down, and words said softer than it with it (see clean's
@@ -2140,4 +2157,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${namedVideo(cueSet, path.basename(video))} as its video, which is not ${whereNot(cueSet)}: this fit would replace the mix.mp4 in ${dir} with none. Give ${giveFor(cueSet)} with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, humGiven, edgeFilesNote, louderLinesOf, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, humGiven, edgeFilesNote, louderLinesOf, louderLinesFor, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

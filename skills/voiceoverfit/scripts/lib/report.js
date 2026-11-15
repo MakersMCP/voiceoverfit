@@ -181,23 +181,25 @@ function roomChange(room) {
   const when = changesSaid(room);
   const none = Array.isArray(room.louderLines) && !room.louderLines.length;
   const lines = Array.isArray(room.louderLines) && room.louderLines.length ? linesSaid(room.louderLines) : null;
-  const gone = room.louderCut === true ? ", all of its louder part inside a pause that was cut" : none ? ", and no line lies over its louder part" : null;
+  const gone = room.louderCut === true ? (room.louderEnd === true ? ", all of its louder part in what was cut, the end of the take included" : ", all of its louder part inside a pause that was cut") : none ? ", and no line lies over its louder part" : null;
   const left = !gone && leftOf(room.louderLeft) ? `; ${leftSaid(room.louderLeft, "voice.wav")}` : "";
   if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}${gone || left}`;
   return `, where it is quieter; ${when}${gone || `, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}${left}`}`;
 }
 
 // What a clean's cuts left of a louder part, as its clean.json gives it
-// ({ seconds, at }, see voice-clean's louderLeft), or null: a file from
-// anyone says nothing it does not hold. Up to three places, of any length.
+// ({ seconds, at, more, upTo }, see voice-clean's louderLeft), or null: a
+// file from anyone says nothing it does not hold. Up to three places, of
+// any length.
 function leftOf(left) {
   const num = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e5;
-  return left && typeof left === "object" && num(left.seconds) && left.seconds > 0 && Array.isArray(left.at) && left.at.length && left.at.length <= 3 && left.at.every(num) ? { seconds: left.seconds, at: left.at, ...(left.more === true ? { more: true } : {}) } : null;
+  return left && typeof left === "object" && num(left.seconds) && left.seconds > 0 && Array.isArray(left.at) && left.at.length && left.at.length <= 3 && left.at.every(num) ? { seconds: left.seconds, at: left.at, ...(left.more === true ? { more: true } : {}), ...(left.upTo === true ? { upTo: true } : {}) } : null;
 }
 
-// What stays in words: "0.22 s of it stays, at 16.82 s of voice.wav", and
-// where it stays in more than three places, that it does.
-const leftSaid = (left, of) => `${left.seconds.toFixed(2)} s of it stays, at ${list(times(left.at))} of ${of}${left.more ? ", and in more places after those" : ""}`;
+// What stays in words: "0.22 s of it stays, at 16.82 s of voice.wav", where
+// it stays in more than three places, that it does, and where the room
+// changed in a range the reading gives, at most that much ("up to").
+const leftSaid = (left, of) => `${left.upTo ? "up to " : ""}${left.seconds.toFixed(2)} s of it stays, at ${list(times(left.at))} of ${of}${left.more ? ", and in more places after those" : ""}`;
 
 // When a room that changes level part way does so, in seconds of the take
 // (see clean's levelChange): "it gets louder at 7.57 s of the take", or

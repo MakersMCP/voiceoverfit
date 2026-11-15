@@ -2124,3 +2124,63 @@ test("a room louder inside one long pause from a quarter of a second after the s
   const kf = check(f.voice, "check-gap12-early-fit");
   assert.ok(kf.row("room").found.endsWith("and no line lies over its louder part, so this track holds none of it"), kf.row("room").found);
 });
+
+test("what stays of the louder part of a room that changes level is placed in voice.wav up to where --length cut its end, all of it there or in cut pauses said so with check of what clean made not warning, where the reports gave a place past the end of voice.wav and check said to listen there; and where the room changed in a range the reading gives, under a sentence, what stays is said as at most that much, counted with that range (the nineteenth fix round)", () => {
+  // qlate10's shape: six sentences, the room 10 dB louder from 33.6 s,
+  // inside the last pause, to the end.
+  const six = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [21.6, 26.0], [28.0, 32.6], [34.6, 38.8]];
+  const x = synth.voice(40.4, six, { seed: 281 });
+  const room = synth.addPink(new Float32Array(x.length), { level: 0.0032, seed: 282 });
+  for (let i = 0; i < x.length; i++) x[i] += room[i] * 10 ** ((i / 48000 >= 33.6 ? 10 : 0) / 20);
+  const file = write("late-louder.wav", x);
+  // Cut to 20 s, its end and all of the louder part with it.
+  const short = clean(file, "clean-late-20", "--length", "20");
+  assert.ok(short.fit && short.fit.trimmed > 1, JSON.stringify(short.fit));
+  assert.equal(short.room.louderCut, true, JSON.stringify(short.room));
+  assert.equal(short.room.louderEnd, true, JSON.stringify(short.room));
+  assert.equal(short.room.louderLeft, undefined, JSON.stringify(short.room));
+  assert.ok(short.stdout.includes(", all of its louder part in what was cut, the end of the take included"), short.stdout);
+  // Check of what it made, where it reads the quieter part's room, as on
+  // ffmpeg 8, says the track holds none of it; on ffmpeg 4.4, whose runs
+  // leave this track's few short pauses over that room, it reads the room
+  // there and says the clean read it changing level. Neither warns of a
+  // louder part or points to a place in the track.
+  const ks = check(short.voice, "check-late-20");
+  const row = ks.row("room");
+  if (row.found.includes("that is the take's quieter part")) assert.ok(row.found.endsWith("and all of its louder part lay in what the clean cut, the end of the take included, so this track holds none of it"), row.found);
+  else assert.match(row.found, /; the clean read the take's room changing level: it gets louder at [\d.]+ s of the take, its louder part coming down less$/, row.found);
+  assert.equal(row.louderUnread, undefined, JSON.stringify(row));
+  assert.doesNotMatch(ks.md, /listen at|listen there/);
+  // Cut to 24 s, part of it stays: placed before the end, and no more of it
+  // counted than lies there.
+  const mid = clean(file, "clean-late-24", "--length", "24");
+  assert.ok(mid.fit.trimmed > 1, JSON.stringify(mid.fit));
+  const left = mid.room.louderLeft;
+  assert.ok(left && left.at.every((t) => t < 24) && left.at[0] + left.seconds <= 24.01 && left.seconds > 0.5, JSON.stringify(mid.room));
+  assert.equal(mid.room.louderEnd, undefined, JSON.stringify(mid.room));
+  // Uncut, as before.
+  const whole = clean(file, "clean-late");
+  assert.ok(whole.room.louderLeft.seconds > left.seconds + 2, JSON.stringify(whole.room));
+  // The room 12 dB louder inside a long pause that starts as a sentence
+  // ends, which the reading gives as a range over that sentence: what stays
+  // is at most that much, counted with the range, and said so.
+  const spans = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [21.6, 26.0], [28.0, 32.6], [38.6, 42.8]];
+  const y = synth.voice(44.4, spans, { seed: 281 });
+  const rm = synth.addPink(new Float32Array(y.length), { level: 0.0032, seed: 282 });
+  for (let i = 0; i < y.length; i++) y[i] += rm[i] * 10 ** ((i / 48000 >= 32.62 && i / 48000 < 38.58 ? 12 : 0) / 20);
+  const ranged = clean(write("ranged-louder.wav", y), "clean-ranged");
+  const change = ranged.room.changes[0];
+  assert.ok(change && change.till !== undefined && change.at < 32.6 && change.till > 32 && change.till <= 32.7, JSON.stringify(ranged.room));
+  const up = ranged.room.louderLeft;
+  assert.equal(up.upTo, true, JSON.stringify(up));
+  const said = `up to ${up.seconds.toFixed(2)} s of it stays, at ${up.at[0].toFixed(2)} s of`;
+  assert.ok(ranged.stdout.includes(`and its louder part came down less; ${said} voice.wav`), ranged.stdout);
+  assert.ok(fs.readFileSync(path.join(dir, "clean-ranged", "VOICE.md"), "utf8").includes(`${said} voice.wav |`));
+  const kr = check(ranged.voice, "check-ranged");
+  assert.ok(kr.row("room").found.endsWith(`; ${said} this track`), kr.row("room").found);
+  assert.ok(kr.md.includes(`listen at ${up.at[0].toFixed(2)} s of this track, where ${said.replace(/, at .*$/, "")}.`), kr.md);
+  // Counted from where the range starts: its first place in voice.wav is
+  // no later than where that start lands.
+  const removed = ranged.cuts.filter((c) => c.to <= change.at).reduce((t, c) => t + c.seconds, 0);
+  assert.ok(up.at[0] <= change.at - removed + 0.01, JSON.stringify({ up, change, removed }));
+});

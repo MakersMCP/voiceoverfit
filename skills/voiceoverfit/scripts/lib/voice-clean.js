@@ -10,7 +10,7 @@ const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
 const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
-const { applyCuts, collect, mapper, keptOf, tempo, tighten } = require("./edit");
+const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
@@ -400,25 +400,35 @@ async function planClean(input, options) {
 // What stays in voice.wav of the louder part of a room that changes level,
 // its stretches `louder` ([[from, to]] in seconds of the take), where the
 // cuts (`cuts`, in the take's time) cut into it or moved it, at the tempo
-// it was brought to (`tempo`): { seconds, what stays in all; at, where in
-// voice.wav, the pieces a cut joins as one place, up to three; more, where
-// there are others }, or null where they did neither, its times in
-// voice.wav the take's (see cleanVoice's louderLeft).
-function louderLeftOf(louder, cuts, tempo = 1) {
+// it was brought to (`tempo`), up to where voice.wav ends (`end`, seconds of
+// voice.wav), what --length cut from its end past that holding none of it:
+// { seconds, what stays in all; at, where in voice.wav, the pieces a cut
+// joins as one place, up to three; more, where there are others; upTo,
+// where those stretches take in a change the reading gives as a range, so
+// that what stays is at most that much (see cleanVoice's louderLeft) }, or
+// null where they did neither, its times in voice.wav the take's. Past the
+// end it gave a place after the end of voice.wav, and check of that track
+// said to listen there.
+function louderLeftOf(louder, cuts, tempo = 1, { end = Infinity, upTo = false } = {}) {
   const kept = louder.flatMap(([from, to]) => keptOf(from, to, cuts));
   const seconds = kept.reduce((t, [from, to]) => t + to - from, 0);
   const shift = mapper(cuts);
   const placed = [];
+  // What lies past the end, in seconds of voice.wav.
+  let past = 0;
   for (const [from, to] of kept) {
     const at = [shift(from) / tempo, shift(to) / tempo];
+    past += Math.max(0, at[1] - Math.max(at[0], end));
+    if (at[0] >= end) continue;
+    at[1] = Math.min(at[1], end);
     const prev = placed[placed.length - 1];
     if (prev && at[0] - prev[1] < 0.01) prev[1] = at[1];
     else placed.push(at);
   }
   const all = louder.reduce((t, [from, to]) => t + to - from, 0);
   const moved = kept.some(([from]) => Math.abs(shift(from) / tempo - from) > 0.005);
-  if (!placed.length || !(all - seconds > 0.005 || moved)) return null;
-  return { seconds: r2(seconds / tempo), at: placed.slice(0, 3).map(([from]) => r2(from)), ...(placed.length > 3 ? { more: true } : {}) };
+  if (!placed.length || !(all - seconds > 0.005 || moved || past > 0.005)) return null;
+  return { seconds: r2(seconds / tempo - past), at: placed.slice(0, 3).map(([from]) => r2(from)), ...(placed.length > 3 ? { more: true } : {}), ...(upTo ? { upTo: true } : {}) };
 }
 
 // Names the kits give every file of one kind: a fit's voice.wav, mix.wav and
@@ -862,10 +872,27 @@ async function cleanVoice(input, options) {
     // 54.02 s of voice.wav while the reports gave 59.02 s of the take, which
     // falls on other words there, and gave voice.wav's place only where
     // under a quarter of a second stayed.
-    const keptFor = change ? change.louder.flatMap(([from, to]) => keptOf(from, to, cuts)).reduce((t, [from, to]) => t + to - from, 0) : 0;
-    const louderCut = change !== null && keptFor < UNHEARD;
-    const louderLeft = change !== null && !louderCut ? louderLeftOf(change.louder, cuts, tempoFactor) : null;
-    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
+    // A change the reading gives as a range, as where the room changed
+    // under a sentence, says no more than that it changed in it: the louder
+    // part can reach across all of it, so what stays is counted with the
+    // range and said as at most that much (`upTo`), where 7.64 s was given
+    // as what stayed, counted from a point the reading's line crossed inside
+    // the sentence the room stepped up at the end of. What --length cut from
+    // the end of voice.wav holds none of it, and what lay there is not
+    // counted, where the reports gave a place past the end of voice.wav and
+    // check said to listen there; all of it there or in pauses the cuts took
+    // out is said so (`louderEnd`).
+    const ranges = change ? change.changes.filter((c) => c.till !== undefined).map((c) => [c.at, c.till]) : [];
+    const louderAll = change ? unionOf([...change.louder, ...ranges]) : [];
+    const written = trimmed > 0 ? options.length : Infinity;
+    const keptParts = louderAll.flatMap(([from, to]) => keptOf(from, to, cuts));
+    const keptFor = keptParts.reduce((t, [from, to]) => t + to - from, 0);
+    const inVoice = mapper(cuts);
+    const keptBefore = keptParts.reduce((t, [from, to]) => t + Math.max(0, Math.min(to - from, (written - inVoice(from) / tempoFactor) * tempoFactor)), 0);
+    const louderCut = change !== null && keptBefore < UNHEARD;
+    const louderEnd = louderCut && keptFor >= UNHEARD;
+    const louderLeft = change !== null && !louderCut ? louderLeftOf(louderAll, cuts, tempoFactor, { end: written, upTo: ranges.length > 0 }) : null;
+    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true, ...(louderEnd ? { louderEnd: true } : {}) } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.

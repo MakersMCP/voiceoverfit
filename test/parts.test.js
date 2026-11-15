@@ -3982,3 +3982,32 @@ test("a hum found over line files together given to a file too short to find it 
   assert.equal(given.noise, -31.4);
   assert.equal(given.roomFirst, undefined);
 });
+
+test("what stays of a louder part counts a change the reading gives as a range with that range, and says it as at most that much, places it no further than where voice.wav ends, and a fit names no line over it, nor says none lies over it, where only such a range holds a line (the nineteenth fix round)", () => {
+  const { louderLeftOf } = require(path.join(lib, "voice-clean"));
+  const { louderLinesFor } = require(path.join(lib, "voice-fit"));
+  const { unionOf } = require(path.join(lib, "edit"));
+  assert.deepEqual(unionOf([[5, 6], [1, 2], [1.5, 3], [3, 4]]), [[1, 4], [5, 6]]);
+  // A louder part from 30 s to the end of a 40 s take, a pause from 32 to
+  // 34 s cut to a second: 9 s of it stays, at 29 s of voice.wav.
+  const cuts = [{ from: 32.5, to: 33.5 }];
+  assert.deepEqual(louderLeftOf([[30, 40]], cuts), { seconds: 9, at: [30] });
+  // voice.wav cut at 35 s by --length: what lies past it is not counted.
+  assert.deepEqual(louderLeftOf([[30, 40]], cuts, 1, { end: 35 }), { seconds: 5, at: [30] });
+  // At a tempo of 1.25, voice.wav's 20 s end at 25 s of the take: the
+  // louder part from 30 s lies past it, and none of it is placed.
+  assert.equal(louderLeftOf([[30, 40]], cuts, 1.25, { end: 20 }), null);
+  // Counted with a range the reading gives, and said as at most that much.
+  assert.deepEqual(louderLeftOf(unionOf([[31, 40], [28, 31.5]]), cuts, 1, { upTo: true }), { seconds: 11, at: [28], upTo: true });
+  // A fit's lines: one over 10 to 20 s, one over 25 to 30 s; the louder part
+  // from 31 s lies under neither.
+  const line = (n, from, to) => ({ n, source: { from, to, at: from }, cuts: [] });
+  const lines = [line(1, 10, 20), line(2, 25, 30)];
+  const step = (changes, louder) => ({ changes, louder });
+  assert.deepEqual(louderLinesFor(lines, step([{ up: true, at: 31 }], [[31, 40]])), []);
+  // Changed under line 2 as the reading gives it, between 26 and 31 s: line
+  // 2 may lie over it, so neither "no line" nor any line is said.
+  assert.equal(louderLinesFor(lines, step([{ up: true, at: 26, till: 31 }], [[31, 40]])), null);
+  // A louder part under a line as read is named as before.
+  assert.deepEqual(louderLinesFor(lines, step([{ up: true, at: 26, till: 31 }], [[28, 40]])), [2]);
+});

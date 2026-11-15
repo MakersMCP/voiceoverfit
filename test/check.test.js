@@ -1280,7 +1280,7 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as its room, digital silence between the words, and the row gives the room that clean read beside it.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
     // what stays of one the cuts cut into or moved (the eighteenth).
-    "where all of the louder part lay inside pauses that clean cut, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts cut into it or moved it, it says how long what stays of it is and where in the track, and warns",
+    "where all of the louder part lay inside pauses that clean cut, or in what it cut from the end to fit `--length`, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts cut into it or moved it, it says how long what stays of it is, at most how long where the room changed in a range the reading gives, and where in the track, and warns",
     // What clean made of such a take, by its clean.json, and a room that
     // comes on after the last word, in check of what clean made (the
     // fifteenth fix round).

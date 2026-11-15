@@ -73,6 +73,19 @@ function keptOf(from, to, cuts) {
   return pieces.filter(([a, b]) => b - a > 1e-6).sort((x, y) => x[0] - y[0]);
 }
 
+// The stretches `parts` ([[from, to]] in seconds) as one set, those that
+// touch or overlap joined, in order.
+function unionOf(parts) {
+  const sorted = parts.filter(([from, to]) => to > from).map(([from, to]) => [from, to]).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const [from, to] of sorted) {
+    const prev = out[out.length - 1];
+    if (prev && from <= prev[1]) prev[1] = Math.max(prev[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
 // Shortens pauses by `need` seconds in all, the longest first and never
 // under `floor`: every pause above some level is brought down to it. Each
 // keeps half of what is left at either end.
@@ -111,4 +124,4 @@ async function tempo(raw, factor, { file = null } = {}) {
   return sink.close();
 }
 
-module.exports = { applyCuts, collect, mapper, keptOf, tighten, tempo };
+module.exports = { applyCuts, collect, mapper, keptOf, unionOf, tighten, tempo };
