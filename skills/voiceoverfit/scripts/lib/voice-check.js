@@ -184,7 +184,8 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
 // wholeSumOf), or a clean of that fit's voice.wav (`clean`), by the clean.json
 // beside the voice, whose job.input says where the file it cleaned is from
 // the clean's folder and job.inputSum what it held, the same as that
-// voice.wav holds now. A new recording saved where that take was, or a
+// voice.wav holds now, and job.outputSum what the clean wrote, the same as
+// the voice given holds now. A new recording saved where that take was, or a
 // clean of a voice.wav a later fit there has replaced, is another take, as
 // the mix holds another recording: known by the path alone it was fitted
 // with the reports saying the mix held this voice. The mix's sound holds
@@ -206,10 +207,16 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const fit = read(path.join(dir, "cues.json"));
   if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || fit.video !== path.basename(mixFile)) return null;
   const job = fit.source && typeof fit.source === "object" ? fit.source.job : null;
-  if (job && typeof job.voice === "string" && job.voice === jobOf([path.resolve(voiceFile)], dir) && typeof job.voiceSum === "string" && job.voiceSum === wholeSumOf(voiceFile)) return "take";
+  if (job && typeof job.voice === "string" && job.voice === jobOf([path.resolve(voiceFile)], dir) && typeof job.voiceSum === "string" && job.voiceSum === wholeSumOf(voiceFile, job.voiceSum)) return "take";
   const at = path.dirname(path.resolve(voiceFile));
   const c = read(path.join(at, "clean.json"));
-  if (c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && typeof fit.file === "string" && c.input === fit.file && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, fit.file)], at) && typeof c.job.inputSum === "string" && c.job.inputSum === wholeSumOf(path.join(dir, fit.file))) return "clean";
+  // That fit's voice.wav is a plain name beside the mix, as a fit writes it,
+  // and the clean's own voice.wav holds what that clean wrote (`outputSum`):
+  // one edited in place at the same size, or another recording saved over
+  // it, was taken as a clean of that voice.wav, the reports saying the mix
+  // held it.
+  const own = typeof fit.file === "string" && plainOf(fit.file) !== null && fit.file !== "." && fit.file !== ".." ? fit.file : null;
+  if (own && c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && c.input === own && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, own)], at) && typeof c.job.inputSum === "string" && typeof c.job.outputSum === "string" && c.job.outputSum === wholeSumOf(voiceFile, c.job.outputSum) && c.job.inputSum === wholeSumOf(path.join(dir, own), c.job.inputSum)) return "clean";
   return null;
 }
 

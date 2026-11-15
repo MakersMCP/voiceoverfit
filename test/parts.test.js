@@ -3983,6 +3983,76 @@ test("a hum found over line files together given to a file too short to find it 
   assert.equal(given.roomFirst, undefined);
 });
 
+test("the hash a fit and a clean keep of a take, of the file a clean cleaned and of the voice.wav it wrote is of all of the file, a regular one alone and no further than its size, a file of another size than the sum a report keeps read not at all, and that fit's voice.wav a cues.json names taken as a plain name beside the mix alone, where a device or a pipe a report from anyone named was read until killed, with no signal heard (the nineteenth fix round)", () => {
+  const crypto = require("node:crypto");
+  const { spawnSync } = require("node:child_process");
+  const { wholeSumOf, SUM_MOST } = require(path.join(lib, "cues"));
+  const { fitOwnVoice } = require(path.join(lib, "voice-check"));
+  const { jobOf } = require(path.join(lib, "out"));
+  const at = path.join(dir, "wholesum");
+  fs.mkdirSync(at, { recursive: true });
+  // All of a 3 MB file, past its first megabyte: a byte at 2.5 MB counts.
+  const file = path.join(at, "three.bin");
+  const b = Buffer.alloc(3 * 2 ** 20);
+  for (let i = 0; i < b.length; i++) b[i] = (i * 2654435761) >>> 24;
+  fs.writeFileSync(file, b);
+  const sum = wholeSumOf(file);
+  assert.equal(sum, `${b.length}:${crypto.createHash("sha256").update(b).digest("hex").slice(0, 32)}`);
+  b[Math.round(2.5 * 2 ** 20)] ^= 1;
+  fs.writeFileSync(file, b);
+  assert.notEqual(wholeSumOf(file), sum);
+  // Given a sum of the same size, it is read, and the sum it gives is the
+  // file's as it is now.
+  assert.equal(wholeSumOf(file, sum), wholeSumOf(file));
+  // Given a sum of another size, nothing is read and no sum comes back.
+  assert.equal(wholeSumOf(file, `${b.length + 1}:${"0".repeat(32)}`), null);
+  // A folder, a pipe with nothing writing to it, and a file past SUM_MOST,
+  // which a sparse file of that size is without filling the disk.
+  assert.equal(wholeSumOf(at), null);
+  const pipe = path.join(at, "pipe");
+  if (process.platform !== "win32" && spawnSync("mkfifo", [pipe]).status === 0) {
+    const started = Date.now();
+    assert.equal(wholeSumOf(pipe), null);
+    assert.ok(Date.now() - started < 5000);
+  }
+  // No further than its size: a file that says it holds nothing while
+  // reads of it go on, as /proc's do, is read as empty.
+  if (process.platform === "linux") assert.equal(wholeSumOf("/proc/self/status"), `0:${crypto.createHash("sha256").update("").digest("hex").slice(0, 32)}`);
+  const big = path.join(at, "big.bin");
+  fs.writeFileSync(big, "");
+  fs.truncateSync(big, SUM_MOST + 1);
+  const started = Date.now();
+  assert.equal(wholeSumOf(big), null);
+  assert.ok(Date.now() - started < 5000);
+  fs.rmSync(big);
+  // A cues.json beside a mix that names that fit's voice.wav with a folder
+  // in it, and a clean.json that names the same as the file it cleaned: no
+  // clean of that fit's voice.wav, though every hash holds.
+  const fitDir = path.join(at, "fit");
+  const elsewhere = path.join(at, "elsewhere");
+  const cleanDir = path.join(at, "clean");
+  for (const d of [fitDir, elsewhere, cleanDir]) fs.mkdirSync(d, { recursive: true });
+  const mix = path.join(fitDir, "mix.mp4");
+  fs.writeFileSync(mix, "no picture");
+  const other = path.join(elsewhere, "voice.wav");
+  fs.writeFileSync(other, "another fit's voice");
+  const voice = path.join(cleanDir, "voice.wav");
+  fs.writeFileSync(voice, "a clean of it");
+  const pair = (named) => {
+    fs.writeFileSync(path.join(fitDir, "cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", video: "mix.mp4", file: named, source: {} }));
+    fs.writeFileSync(path.join(cleanDir, "clean.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: named, job: { input: jobOf([path.join(fitDir, named)], cleanDir), inputSum: wholeSumOf(path.join(fitDir, named)), outputSum: wholeSumOf(voice) } }));
+  };
+  pair("../elsewhere/voice.wav");
+  assert.equal(fitOwnVoice(voice, null, mix, null), null);
+  // Beside the mix, as a fit writes it, the same files are a clean of it,
+  // while what the clean wrote holds the same.
+  fs.copyFileSync(other, path.join(fitDir, "voice.wav"));
+  pair("voice.wav");
+  assert.equal(fitOwnVoice(voice, null, mix, null), "clean");
+  fs.writeFileSync(voice, "a clean of it, edited");
+  assert.equal(fitOwnVoice(voice, null, mix, null), null);
+});
+
 test("what stays of a louder part counts a change the reading gives as a range with that range, and says it as at most that much, places it no further than where voice.wav ends, and a fit names no line over it, nor says none lies over it, where only such a range holds a line (the nineteenth fix round)", () => {
   const { louderLeftOf } = require(path.join(lib, "voice-clean"));
   const { louderLinesFor } = require(path.join(lib, "voice-fit"));

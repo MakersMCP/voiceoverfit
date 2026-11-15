@@ -105,21 +105,32 @@ function sumOf(file) {
 
 // A file's size and a hash of all of it, read a megabyte at a time. A fit
 // keeps it in cues.json for the take it was made from (`voiceSum`), and a
-// clean in clean.json for the file it cleaned (`inputSum`): a later fit on
-// that fit's mix.mp4 takes either as that fit's own voice only while it
-// holds the same (see voice-check's fitOwnVoice), so "not moved or changed
-// since" holds as the texts say it, where with its ends alone (see sumOf) a
-// take with a phrase replaced in its middle at the same size was taken for
-// the recording that mix holds. Null when it cannot be read.
-function wholeSumOf(file) {
+// clean in clean.json for the file it cleaned (`inputSum`) and for the
+// voice.wav it wrote (`outputSum`): a later fit on that fit's mix.mp4 takes
+// either as that fit's own voice only while each holds the same (see
+// voice-check's fitOwnVoice), so "not moved or changed since" holds as the
+// texts say it, where with its ends alone (see sumOf) a take with a phrase
+// replaced in its middle at the same size was taken for the recording that
+// mix holds. Given the sum a report keeps (`expect`), a file of another
+// size is not read at all. Only a regular file of SUM_MOST bytes or less is
+// read, and no further than its size: a device or a pipe that a report
+// from anyone names, through a link beside the mix, was read for minutes,
+// with no signal heard while the read held the process. It is opened
+// without waiting, as a pipe with nothing writing to it would have it wait,
+// and then known for what it is. Null when it cannot be read so.
+const SUM_MOST = 8 * 2 ** 30;
+function wholeSumOf(file, expect = null) {
   let fd;
   try {
-    fd = fs.openSync(file, "r");
-    const size = fs.fstatSync(fd).size;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > SUM_MOST) return null;
+    const size = stat.size;
+    if (typeof expect === "string" && expect.slice(0, expect.indexOf(":")) !== String(size)) return null;
     const hash = crypto.createHash("sha256");
     const buf = Buffer.alloc(1 << 20);
-    for (let at = 0; ; ) {
-      const n = fs.readSync(fd, buf, 0, buf.length, at);
+    for (let at = 0; at < size; ) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, size - at), at);
       if (!n) break;
       hash.update(buf.subarray(0, n));
       at += n;
@@ -514,4 +525,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, relative, TIMES, FPS_LOW, FPS_HIGH };
+module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST };

@@ -2319,25 +2319,29 @@ test("the parts of the fifteenth fix round that taking back passed every test: a
   }
 });
 
-test("a take changed in its middle at the same size, as an editor replaces a phrase in place, is another take on the mix.mp4 of the fit made from it, and refused as one with the refusal's way out, and so is a clean of that fit's voice.wav once that voice.wav was changed so, where the size and a hash of the ends alone took either for the recording that mix holds (the eighteenth fix round)", () => {
+test("a take changed in its middle at the same size, as an editor replaces a phrase in place, past its first megabyte, is another take on the mix.mp4 of the fit made from it, and refused as one with the refusal's way out, and so is a clean of that fit's voice.wav once that voice.wav was changed so, where the size and a hash of the ends alone took either for the recording that mix holds (the eighteenth fix round), and a hash of its first megabyte alone would (the nineteenth)", () => {
   const own = path.join(dir, "midedit");
   fs.mkdirSync(own, { recursive: true });
   const melody = path.join(own, "melody.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
-  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own });
+  // Stereo, so the take is over a megabyte, and the edit lies past its
+  // first megabyte, which a hash of that alone would miss.
+  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own, stereo: "both" });
+  assert.ok(fs.statSync(voice).size > 1.4 * 2 ** 20);
   const a = path.join(own, "a");
   assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
   const k = path.join(own, "k");
   assert.equal(run(["clean", path.join(a, "voice.wav"), "--out", k]).status, 0);
-  // Bytes in the middle replaced in place by others of the file: the same
-  // size, the same first and last 64 KB.
+  // Bytes past the first megabyte replaced in place by others of the file:
+  // the same size, the same first and last 64 KB, the same first megabyte.
   const midEdit = (file) => {
     const b = fs.readFileSync(file);
-    const was = { size: b.length, head: b.subarray(0, 65536).toString("hex"), tail: b.subarray(b.length - 65536).toString("hex") };
-    b.copy(b, 200000, 420000, 520000);
+    const was = { size: b.length, head: b.subarray(0, 2 ** 20).toString("hex"), tail: b.subarray(b.length - 65536).toString("hex") };
+    assert.ok(b.length > 1236000 + 65536, String(b.length));
+    b.copy(b, 1136000, 336000, 436000);
     fs.writeFileSync(file, b);
     const now = fs.readFileSync(file);
-    assert.deepEqual({ size: now.length, head: now.subarray(0, 65536).toString("hex"), tail: now.subarray(now.length - 65536).toString("hex") }, was);
+    assert.deepEqual({ size: now.length, head: now.subarray(0, 2 ** 20).toString("hex"), tail: now.subarray(now.length - 65536).toString("hex") }, was);
   };
   const { sumOf, wholeSumOf } = require(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/cues"));
   const before = { ends: sumOf(voice), whole: wholeSumOf(voice) };
@@ -2352,6 +2356,46 @@ test("a take changed in its middle at the same size, as an editor replaces a phr
   midEdit(path.join(a, "voice.wav"));
   const stale = run([path.join(k, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-stale")]);
   assert.equal(stale.status, 2, stale.stdout + stale.stderr);
+});
+
+test("a clean of an earlier fit's voice.wav is that fit's own voice on its mix.mp4 only while it holds what that clean wrote: edited in place at the same size after the clean, or with another recording saved over it, it is another take, refused as one with the refusal's way out, where it was fitted with all of the mix's sound left out and the reports saying the mix held this voice (the nineteenth fix round)", () => {
+  const own = path.join(dir, "cleanedit");
+  fs.mkdirSync(own, { recursive: true });
+  const melody = path.join(own, "melody.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
+  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own });
+  const a = path.join(own, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const k = path.join(own, "k");
+  assert.equal(run(["clean", path.join(a, "voice.wav"), "--out", k]).status, 0);
+  const cleaned = path.join(k, "voice.wav");
+  const kept = read(path.join(k, "clean.json"));
+  const { wholeSumOf } = require(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/cues"));
+  assert.equal(kept.job.outputSum, wholeSumOf(cleaned));
+  // As that clean wrote it: that fit's own voice.
+  const asMade = run([cleaned, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-made")]);
+  assert.equal(asMade.status, 0, asMade.stderr);
+  assert.equal(read(path.join(own, "fit-made", "cues.json")).source.ownVoice, "clean");
+  const refusal = "mix.mp4 is a fit's mix of melody.mp4, and its sound holds that fit's voice, which would go under this take's lines: give melody.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone.";
+  // Edited in place past its first megabyte, at the same size.
+  const was = fs.readFileSync(cleaned);
+  const b = Buffer.from(was);
+  b.copy(b, 1500000, 600000, 700000);
+  fs.writeFileSync(cleaned, b);
+  assert.equal(fs.statSync(cleaned).size, was.length);
+  const edited = run([cleaned, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-edited")]);
+  assert.equal(edited.status, 2, edited.stdout + edited.stderr);
+  assert.ok(edited.stderr.includes(refusal), edited.stderr);
+  // Another recording saved over it.
+  fs.copyFileSync(voice, cleaned);
+  const other = run([cleaned, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-other")]);
+  assert.equal(other.status, 2, other.stdout + other.stderr);
+  assert.ok(other.stderr.includes(refusal), other.stderr);
+  // Put back as it was, it is that fit's own voice again.
+  fs.writeFileSync(cleaned, was);
+  const back = run([cleaned, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-back")]);
+  assert.equal(back.status, 0, back.stderr);
+  assert.equal(read(path.join(own, "fit-back", "cues.json")).source.ownVoice, "clean");
 });
 
 test("a new recording saved where an earlier fit's take was, or a clean of that fit's voice.wav once a later fit has replaced it, is another take on that fit's mix.mp4 and refused as one, where it was fitted as that fit's own voice with the reports saying the mix held it; the take and the clean as they were are still that fit's own; the dry run of its own voice gives no --duck and says the mix's sound is left out; and with --music no such warning comes (the seventeenth fix round)", () => {

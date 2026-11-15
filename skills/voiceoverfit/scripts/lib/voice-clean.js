@@ -813,6 +813,11 @@ async function cleanVoice(input, options) {
     if (sat && !timed) warnings.push(`${name} sat on ${on} (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
+    // What it wrote, its size and a hash of all of it (`outputSum`, see
+    // cues' wholeSumOf): a fit on the mix.mp4 of the fit whose voice.wav
+    // this cleans takes this voice.wav as that fit's own voice only while it
+    // holds the same (see voice-check's fitOwnVoice).
+    const outputSum = wholeSumOf(out.file("voice.wav"));
     let picture = null;
     // Where clean.mp4 ends: with the picture, whatever the length of its
     // sound, or for a still, with the clean sound. A sound that runs on past
@@ -929,7 +934,7 @@ async function cleanVoice(input, options) {
       input: name,
       // Where the recording is, as a hash (see jobOf): a later clean in this
       // folder tells by it whether it is of the same recording.
-      job,
+      job: { ...job, ...(outputSum ? { outputSum } : {}) },
       file: "voice.wav",
       files: ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])],
       video: info.video ? { file: "clean.mp4", picture: picture.picture, lowered: picture.lowered, ...(Number.isFinite(picture.truePeak) ? { truePeak: picture.truePeak } : {}), ...(picture.over ? { over: true } : {}), ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
