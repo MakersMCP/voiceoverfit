@@ -296,26 +296,24 @@ const calledFor = (voice, level, { compress = true } = {}) => voice - level < 45
 // takeRoom), in the quiet stretch before its first word or after its last,
 // or with its level taken from such a stretch (`edgeFloor`, see analyse),
 // for a take as clean or a fit read and cleaned it (`a`, `st`; `clean`
-// false where a fit cleaned nothing), or null for any other: { none, the
-// take shows no pause of 0.25 s or more between its first word and its
-// last, as check reads its pauses (`a.spoken`), but one that holds a
-// stretch the room was read in, so "as the take has none between its
-// words" holds of it by construction, where said of every such take it was
-// false of one that paused between its words over a room 20 dB louder than
-// the near silence read before its first word; reduced, a noise reduction
-// learned its noise in a stretch before the first word or after the last }.
-// It reads nothing: the level of the pauses between the words held against
-// that stretch, which an edit's mutes, the frames of a word at a pause's
-// edge, a hum's notches and line files each bent, is no longer read.
+// false where a fit cleaned nothing), or null for any other: { reduced, a
+// noise reduction learned its noise in a stretch before the first word or
+// after the last }. Where the room was read, and one way out, is all they
+// say of it: a reason why it was read there, that the take had none between
+// its words, was false where the room reading's words end before the words
+// check counts, as over a drone 11 dB under a real voice, whose room was
+// read in eighteen stretches among those words, and where the clean's own
+// reading of its pauses gave a pause of a second the take as check read it
+// did not show. It reads nothing: the level of the pauses between the
+// words held against that stretch, which an edit's mutes, the frames of a
+// word at a pause's edge, a hum's notches and line files each bent, is no
+// longer read.
 function edgeRead(a, st, { clean = true } = {}) {
   if (!a || !a.roomKnown || a.bed || a.lines || !(a.roomWhere === "edges" || a.edgeFloor) || !(a.noise > -100)) return null;
-  const spoken = a.spoken && a.spoken.spans.length ? a.spoken : a.speech;
-  const read = a.roomWhere === "edges" ? (a.runs || []).filter((r) => r.between) : [];
-  const none = a.roomWhere === "edges" && !spoken.pauses.some((p) => p.to - p.from >= 0.25 && !read.some((r) => r.from < p.to && r.to > p.from));
-  const spans = spoken.spans;
+  const spans = (a.spoken && a.spoken.spans.length ? a.spoken : a.speech).spans;
   const sample = clean && st && st.denoise ? st.denoise.sample : null;
   const reduced = Boolean(sample) && spans.length > 0 && (sample.to <= spans[0].from + 0.01 || sample.from >= spans[spans.length - 1].to - 0.01);
-  return { none, reduced };
+  return { reduced };
 }
 
 // The stretches of a take's own quiet as recorded (see ownQuiet) that sit

@@ -3806,22 +3806,22 @@ test("what cuts leave of a stretch of the take, in order (the seventeenth fix ro
   assert.deepEqual(keptOf(10, 20, []), [[10, 20]]);
 });
 
-test("a room read at a take's edges, or with its level taken from a stretch there, is said so by every report with the reason only where the take shows no pause between its words to read, the drop of a noise reduction as made there and one way out, and nothing of the level of the pauses between the words held against that stretch (the eighteenth fix round)", () => {
+test("a room read at a take's edges, or with its level taken from a stretch there, is said so by every report with no reason why, the drop of a noise reduction as made there and one way out, and nothing of the level of the pauses between the words held against that stretch, where the reason that the take had none between its words was false of a take whose room reading's words end before those check counts (the eighteenth and nineteenth fix rounds)", () => {
   const { edgeRead } = require(path.join(lib, "clean"));
   const { roomSentence, edgeNote, edgeWay, isEdgeNote } = require(path.join(lib, "report"));
   // 5 s, the room read in the stretch before the first word, from 0 to
   // 0.2 s, a pause from 1.3 to 1.6 s between the words.
   const take = (extra = {}) => ({ roomKnown: true, roomWhere: "edges", noise: -50, hum: { found: false }, speech: { voice: -20, spans: [{ from: 0.2, to: 4.9 }], pauses: [] }, spoken: { spans: [{ from: 0.2, to: 1.3 }, { from: 1.6, to: 4.9 }], pauses: [{ from: 1.3, to: 1.6 }] }, runs: [{ from: 0, to: 0.2, between: true }], ...extra });
-  assert.deepEqual(edgeRead(take(), null), { none: false, reduced: false });
-  // No pause of a quarter of a second between the words: none, as the
-  // reports then say.
-  const tight = { spans: [{ from: 0.2, to: 1.3 }, { from: 1.5, to: 4.9 }], pauses: [{ from: 1.3, to: 1.5 }] };
-  assert.equal(edgeRead(take({ spoken: tight })).none, true);
-  // A pause that holds a stretch the room was read in is the room's.
-  assert.equal(edgeRead(take({ runs: [{ from: 1.35, to: 1.55, between: true }] })).none, true);
-  // Its level taken from a stretch at the edges, the room was read between
-  // the words in the stretches of a pause: never none.
-  assert.equal(edgeRead(take({ roomWhere: "between", edgeFloor: true, spoken: tight })).none, false);
+  assert.deepEqual(edgeRead(take(), null), { reduced: false });
+  // No pause between the words at all, or the room reading's words ending
+  // long before those check counts, as over a drone 11 dB under a real
+  // voice, whose room was read in stretches among the words check reads:
+  // where it was read, and nothing of why.
+  const tight = { spans: [{ from: 0.2, to: 4.9 }], pauses: [] };
+  assert.deepEqual(edgeRead(take({ spoken: tight })), { reduced: false });
+  const early = take({ speech: { voice: -12, spans: [{ from: 0.1, to: 0.21 }, { from: 0.99, to: 1.25 }], pauses: [{ from: 0.21, to: 0.99 }] }, spoken: { spans: [{ from: 0.04, to: 3.9 }, { from: 4.15, to: 15.95 }, { from: 16.43, to: 17.24 }], pauses: [{ from: 3.9, to: 4.15 }, { from: 15.95, to: 16.43 }] }, runs: [{ from: 15.93, to: 16.44, between: true }, { from: 16.57, to: 18.3, between: true }] });
+  assert.deepEqual(edgeRead(early), { reduced: false });
+  assert.deepEqual(edgeRead(take({ roomWhere: "between", edgeFloor: true, spoken: tight })), { reduced: false });
   // A noise reduction learned before the first word or after the last, and
   // one learned between the words, or none where a fit cleaned nothing.
   assert.equal(edgeRead(take(), { denoise: { sample: { from: 0.05, to: 0.15 } } }).reduced, true);
@@ -3835,22 +3835,26 @@ test("a room read at a take's edges, or with its level taken from a stretch ther
   // same way for a clean, a fit, a video's sound, line files and a check.
   const cond = "Where that stretch is a recorder's near silence and not the room";
   assert.equal(edgeNote(), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`);
-  assert.equal(edgeNote({ none: true, again: "fit" }), `The room tone was read in the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and fit again.`);
+  assert.equal(edgeNote({ none: true, again: "fit" }), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and fit again.`);
   assert.equal(edgeNote({ video: true }), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and clean again, or clean the video's sound alone with that stretch trimmed off.`);
   assert.equal(edgeWay({ again: "fit", files: 2 }), `${cond}, trim it off those files and fit again.`);
   assert.equal(edgeWay({ again: "fit", files: 1 }), `${cond}, trim it off that file and fit again.`);
   assert.equal(edgeWay({ again: "clean", take: true }), `${cond}, trim it off the take and clean again.`);
   assert.equal(edgeWay({ again: "check" }), `${cond}, trim it off and check again.`);
   assert.equal(roomSentence("edges", -84, [edgeNote()]), `The room tone is the level of the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`);
-  assert.equal(roomSentence("edges", -84, ["A note of another kind.", edgeNote({ none: true, again: "fit" })]), `The room tone is the level of the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and fit again.`);
+  assert.equal(roomSentence("edges", -84, ["A note of another kind.", edgeNote({ again: "fit" })]), `The room tone is the level of the quiet stretch before the first word or after the last. ${cond}, trim it off and fit again.`);
+  // A note with a reason in it, from a report of before, gives its room
+  // sentence no reason and no way out.
+  assert.equal(roomSentence("edges", -84, [`The room tone was read in the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and fit again.`]), "The room tone is the level of the quiet stretch before the first word or after the last.");
   assert.equal(roomSentence("edges", -84, []), "The room tone is the level of the quiet stretch before the first word or after the last.");
   assert.equal(roomSentence("between", -60, [edgeNote()]), "The room tone is the level of the quiet stretches between the words.");
   assert.ok(isEdgeNote(edgeNote()));
   assert.ok(isEdgeNote(`Line files 01.wav and 02.wav: the room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`));
   assert.ok(!isEdgeNote("The room is loud, 28 dB under the voice."));
-  // Retired: how far over that stretch the pauses sit, the take's quietest
-  // moments, and what became of a noise reduction they called for.
-  for (const said of [edgeNote(), edgeNote({ none: true }), roomSentence("edges", -84, [edgeNote()])]) assert.doesNotMatch(said, /dB over it|quietest moments|No noise reduction ran|learned its noise in that stretch|pauses between the words/);
+  // Retired: why it was read there, how far over that stretch the pauses
+  // sit, the take's quietest moments, and what became of a noise reduction
+  // they called for.
+  for (const said of [edgeNote(), edgeNote({ none: true }), roomSentence("edges", -84, [edgeNote({ none: true })])]) assert.doesNotMatch(said, /none between its words|dB over it|quietest moments|No noise reduction ran|learned its noise in that stretch|pauses between the words/);
 });
 
 test("check's fixes give the one way out of a room read in the quiet stretch before the first word or after the last, by whoever read it there, whatever the room's status: ahead of a take's own clean, inside a fix that says where the room was read, naming line files, for a video's sound trimmed with its picture, and the drop as made there; and the room is read at the edges only where a stretch there sits at the floor that gave its level (the eighteenth fix round)", () => {

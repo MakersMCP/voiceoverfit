@@ -1270,7 +1270,14 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // round).
     // A room read at the edges, in one sentence, and nothing of the pauses'
     // level held against that stretch (the eighteenth fix round).
-    "Near silence less than 20 dB under them, or a quieter room, that holds the track's quietest moments before the first word or after the last is read as the room at its own level, and the row says it was read there, as it says where the clean or the fit that made the track read it, by its clean.json or cues.json; what clean made of such a take is read in what that clean kept of that stretch, and where it reads no room there, the row says why.",
+    "Near silence less than 20 dB under them, or a quieter room, that holds the track's quietest moments before the first word or after the last is read as the room at its own level, and the row says it was read there; where the clean or the fit that made the track read it there, as its clean.json or cues.json says, the row or its fix says so; what clean made of such a take is read in what that clean kept of that stretch, and where it reads no room there, the row says why",
+    // Stretches at the edges in the pauses' own sound, near silence a little
+    // past its bound at the ends of a track with no pause, and the louder
+    // part what --length cut from the end took, or one whose change is a
+    // range (the nineteenth fix round).
+    "Stretches before the first word or after the last count only when there are none between and they are not fading, or when the clean.json next to the track says the clean that made it read the room there; the pauses' own sound is read in those of them that are not fading too, so the level can be theirs.",
+    "is no room either, nor speech, and the track is read as it would be without it, but for near silence only a little more than 20 dB under the room at the start or end of a track with no pause between its words, which can keep the room there from being read.",
+    "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as its room, digital silence between the words, and the row gives the room that clean read beside it.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
     // what stays of one the cuts cut into or moved (the eighteenth).
     "where all of the louder part lay inside pauses that clean cut, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts cut into it or moved it, it says how long what stays of it is and where in the track, and warns",
@@ -1280,5 +1287,5 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "What clean made of a take whose room changes level is read so too, by the clean.json beside it",
     "and is named so as a louder part in check of the take, and in what clean made where it stays more than a few dB under the voice, or else by the clean.json beside it",
   ]) assert.ok(how.includes(said), said);
-  assert.doesNotMatch(how, /how far those pauses sit over it|reading them through a hum's notches/);
+  assert.doesNotMatch(how, /how far those pauses sit over it|reading them through a hum's notches|as it says where the clean or the fit that made the track read it|nor speech: the track is read as it would be without it/);
 });

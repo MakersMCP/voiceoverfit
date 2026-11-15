@@ -333,11 +333,13 @@ test("a quiet text-to-speech take keeps digital silence as its room at any loudn
   assert.ok(c.room.before <= -100, JSON.stringify(c.room));
 });
 
-test("a take's VOICE.md says where the room was read: between the words, or in the stretch before the first word when there is none between (A10, A5)", () => {
+test("a take's VOICE.md says where the room was read: between the words, or in the stretch before the first word when there is none between, with no reason why (A10, A5; the nineteenth fix round)", () => {
   const x = synth.voice(9, [[1.0, 8.95]], { seed: 133 });
   synth.addNoise(x, { level: 0.004, seed: 134 });
   const c = clean(write("where-lead.wav", x), "clean-where-lead");
-  assert.match(fs.readFileSync(path.join(dir, "clean-where-lead", "VOICE.md"), "utf8"), /The room tone is the level of the quiet stretch before the first word or after the last, as the take has none between its words\./);
+  const lead = fs.readFileSync(path.join(dir, "clean-where-lead", "VOICE.md"), "utf8");
+  assert.match(lead, /The room tone is the level of the quiet stretch before the first word or after the last\. Where that stretch is a recorder's near silence and not the room, trim it off and clean again\./);
+  assert.doesNotMatch(lead, /none between its words/);
   assert.equal(c.room.where, "edges");
   const spans = [[0.5, 3.0], [3.8, 6.1], [6.9, 9.4]];
   const y = synth.voice(10, spans, { seed: 135 });
@@ -644,10 +646,9 @@ test("a dense loud narration in a live room, its echoes filling the gaps between
   synth.addNoise(x, { level: 0.0002, seed: 136 });
   const file = write("live-dense.wav", x);
   const k = check(file, "check-live-dense");
-  // Its room read in the half second before its first word, which it has
-  // no pause to read the room in beside, as the row says (the eighteenth
-  // fix round).
-  assert.match(k.row("room").found, /^-\d+ dBFS, \d+ dB under the voice; read in the quiet stretch before the first word or after the last, as the track has none between its words$/, k.row("room").found);
+  // Its room read in the half second before its first word, as the row
+  // says, with no reason why (the eighteenth and nineteenth fix rounds).
+  assert.match(k.row("room").found, /^-\d+ dBFS, \d+ dB under the voice; read in the quiet stretch before the first word or after the last$/, k.row("room").found);
   const c = clean(file, "clean-live-dense");
   assert.equal(c.room.underWords, undefined, JSON.stringify(c.room));
   assert.ok(!c.notes.some((n) => /sits under the words/.test(n)), c.notes.join(" "));
@@ -1595,17 +1596,21 @@ test("a room read at a take's edges in a recorder's near silence before the firs
   assert.ok(t.denoise, JSON.stringify(t.steps));
   assert.ok(!t.notes.some((n) => n.includes("quiet stretch before the first word or after the last")), JSON.stringify(t.notes));
   // No pause between the words, a second of the room before them: the room
-  // read there, as the take has none between its words, the note and
-  // VOICE.md saying so beside the way out.
+  // read there, the note and VOICE.md saying so beside the way out, with no
+  // reason why, which was false where the room reading's words end before
+  // those check counts (the nineteenth fix round).
   const y = synth.voice(8, [[1.05, 7.95]], { seed: 31 });
   synth.addNoise(y, { level: 0.002, seed: 32 });
   const leadFile = write("lead-nopause.wav", y);
   const lead = clean(leadFile, "clean-lead-nopause");
   assert.equal(lead.room.where, "edges");
-  assert.ok(lead.notes.includes(`The room tone was read in the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and clean again.`), JSON.stringify(lead.notes));
+  assert.ok(lead.notes.includes(`The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`), JSON.stringify(lead.notes));
   assert.ok(lead.steps.some((x) => /^Took the room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.\d\d s\.$/.test(x)), JSON.stringify(lead.steps));
-  assert.match(fs.readFileSync(path.join(dir, "clean-lead-nopause", "VOICE.md"), "utf8"), /before the first word or after the last, as the take has none between its words\. Where that stretch is a recorder's near silence and not the room, trim it off and clean again\./);
-  assert.match(check(leadFile, "check-lead-nopause").row("room").found, /; read in the quiet stretch before the first word or after the last, as the track has none between its words$/);
+  const leadMd = fs.readFileSync(path.join(dir, "clean-lead-nopause", "VOICE.md"), "utf8");
+  assert.match(leadMd, /The room tone is the level of the quiet stretch before the first word or after the last\. Where that stretch is a recorder's near silence and not the room, trim it off and clean again\./);
+  assert.doesNotMatch(leadMd, /none between its words/);
+  const leadRow = check(leadFile, "check-lead-nopause").row("room").found;
+  assert.match(leadRow, /; read in the quiet stretch before the first word or after the last$/, leadRow);
 });
 
 test("a room read at a take's edges in a quieter room 4 dB under the room between its words is said to be read there by VOICE.md, the note and check, with the way out and nothing of how far over it those pauses sit, where VOICE.md said the take had none between its words; over a room loud enough for the noise reduction, the step gives its drop as made there; and a fit with --no-clean says so too (A67, the eighteenth fix round)", () => {

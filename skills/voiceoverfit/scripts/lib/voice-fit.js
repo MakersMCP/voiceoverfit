@@ -1520,7 +1520,7 @@ async function fitVoice(inputs, options) {
     const edge = t.a.roomKnown && !t.a.bed ? edgeRead(t.a, t.st, { clean }) : null;
     if (!edge) continue;
     t.edge = edge;
-    if (take) t.notes = [...(t.notes || []), edgeNote({ none: edge.none, again: "fit" })];
+    if (take) t.notes = [...(t.notes || []), edgeNote({ again: "fit" })];
   }
   const under = bedWarning(takes, takeNames);
   if (under) warnings.push(under);

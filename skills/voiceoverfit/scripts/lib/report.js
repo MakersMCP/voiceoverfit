@@ -92,14 +92,14 @@ function mp4Peak(lowered, over, of) {
 // stretch at the edge of a take, in a fit's lines, or for digital silence,
 // where it lies. Read at the edges, or with its level taken from a stretch
 // there (see clean's edgeFloor), it says so as the run's note on it does
-// (`notes`, see edgeNote), with that note's reason where the note gives one
-// and its way out, a condition the run does not claim.
+// (`notes`, see edgeNote), with that note's way out, a condition the run
+// does not claim.
 function roomSentence(where, recorded, notes = []) {
   if (recorded <= -100) return where === "ends" ? "The room tone is the digital silence at both ends, which the voice fades into." : where === "between" ? "The room tone is the digital silence between the words." : "The room tone is digital silence.";
   if (where === "edges") {
-    const note = Array.isArray(notes) ? notes.find((n) => typeof n === "string" && n.startsWith(EDGE_READ)) : undefined;
-    const way = note ? note.slice(note.indexOf(". ") + 2) : "";
-    return `The room tone is the level of the quiet stretch before the first word or after the last${note && note.startsWith(`${EDGE_READ}${NO_PAUSE_THERE}.`) ? NO_PAUSE_THERE : ""}.${way ? ` ${way}` : ""}`;
+    const note = Array.isArray(notes) ? notes.find((n) => typeof n === "string" && n.startsWith(`${EDGE_READ}. `)) : undefined;
+    const way = note ? note.slice(EDGE_READ.length + 2) : "";
+    return `The room tone is the level of the quiet stretch before the first word or after the last.${way ? ` ${way}` : ""}`;
   }
   if (where === "lines") return "The room tone is the level of the steady pauses inside the lines.";
   return "The room tone is the level of the quiet stretches between the words.";
@@ -108,18 +108,17 @@ function roomSentence(where, recorded, notes = []) {
 // The note on a room read at a take's edges, in the quiet stretch before its
 // first word or after its last, or with its level taken from such a stretch
 // (see clean's edgeRead), on every clean and fit that read it there: where
-// it was read, the reason only where the code makes it true (`none`, no
-// pause of 0.25 s or more between the words), and one way out, a condition
-// the run does not claim, as that stretch can be a recorder's near silence
-// before the room comes in, or a quieter room. The level of the pauses
-// between the words held against that stretch, which said how far over it
-// they sat, is not read: an edit's mutes, the frames of a word at a pause's
-// edge, a hum's notches and line files each bent it, and it read nothing
-// the run goes by.
+// it was read, and one way out, a condition the run does not claim, as that
+// stretch can be a recorder's near silence before the room comes in, or a
+// quieter room. No reason why it was read there: "as the take has none
+// between its words" was false where the room reading's words end before
+// those check counts. The level of the pauses between the words held
+// against that stretch, which said how far over it they sat, is not read:
+// an edit's mutes, the frames of a word at a pause's edge, a hum's notches
+// and line files each bent it, and it read nothing the run goes by.
 const EDGE_READ = "The room tone was read in the quiet stretch before the first word or after the last";
-const NO_PAUSE_THERE = ", as the take has none between its words";
-function edgeNote({ none = false, again = "clean", video = false } = {}) {
-  return `${EDGE_READ}${none ? NO_PAUSE_THERE : ""}. ${edgeWay({ again, video })}`;
+function edgeNote({ again = "clean", video = false } = {}) {
+  return `${EDGE_READ}. ${edgeWay({ again, video })}`;
 }
 
 // That way out: trim the stretch off and run again (`again`, "clean", "fit"

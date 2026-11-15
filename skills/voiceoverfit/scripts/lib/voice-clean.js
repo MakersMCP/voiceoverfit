@@ -606,7 +606,7 @@ async function cleanVoice(input, options) {
     // together, or its sound alone, cleaned on its own: trimmed alone, it
     // would move against the picture.
     const edge = measured ? edgeRead(a, st) : null;
-    if (edge) notes.push(edgeNote({ none: edge.none, video: isVideo }));
+    if (edge) notes.push(edgeNote({ video: isVideo }));
 
     // Cuts in time, never in a video's sound.
     let cuts = [];
