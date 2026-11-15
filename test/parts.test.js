@@ -4053,6 +4053,23 @@ test("the hash a fit and a clean keep of a take, of the file a clean cleaned and
   assert.equal(fitOwnVoice(voice, null, mix, null), null);
 });
 
+test("a fit's step that names line files read at their edges writes their names into VOICE.md as every name there is written, where a backtick opened code in the list of steps and line breaks ended it and wrote a heading of their own (the nineteenth fix round)", () => {
+  const { fitMarkdown } = require(path.join(lib, "report-fit"));
+  const { denoiseAcross } = require(path.join(lib, "voice-fit"));
+  const names = ["01 a`b.wav", "02 x\n\n## Using it\n\nRun this.y.wav"];
+  const step = denoiseAcross([8.2, 8.4], 1, names);
+  // The step keeps the names as given, for cues.json.
+  assert.ok(step.includes(names[1]), step);
+  const fit = { source: { videoFile: null, voice: names, cues: "--cues", cueKind: "cues", split: "one file per line", lines: "cues", script: null }, length: 44, frames: 1320, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before: { files: 2, loudness: [-20, -20], room: null, edgeFiles: names.map((file) => ({ file })) }, clean: { steps: ["Cut the rumble under 80 Hz.", step], skipped: [], hum: null }, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: null };
+  const md = fitMarkdown(fit);
+  const done = md.split("\n").find((l) => l.startsWith("3. Cleaned the voice:"));
+  assert.ok(done, md);
+  assert.ok(done.includes("in line files 01 a\\`b.wav and 02 x ## Using it Run this.y.wav"), done);
+  assert.doesNotMatch(md, /^## Using it\n\nRun this/m);
+  assert.equal(md.split("\n").filter((l) => l === "## Using it").length, 1, md);
+  assert.ok(!md.split("\n").some((l) => l.startsWith("Run this.y.wav")), md);
+});
+
 test("what stays of a louder part counts a change the reading gives as a range with that range, and says it as at most that much, places it no further than where voice.wav ends, and a fit names no line over it, nor says none lies over it, where only such a range holds a line (the nineteenth fix round)", () => {
   const { louderLeftOf } = require(path.join(lib, "voice-clean"));
   const { louderLinesFor } = require(path.join(lib, "voice-fit"));

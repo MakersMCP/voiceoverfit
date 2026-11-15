@@ -195,7 +195,11 @@ function fitMarkdown(fit) {
   // The steps --skip left out are named, as clean names them, so a reader
   // tells them from what the take did not need.
   const skipped = c.clean && Array.isArray(c.clean.skipped) ? c.clean.skipped : [];
-  if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => s.replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}${skipped.length ? `; left out on request: ${list(skipped)}` : ""}.`);
+  // A step can name line files (see voice-fit's denoiseAcross), whose names
+  // go through prose as every name here does: one with a backtick opened
+  // code in this list, and one with line breaks ended it and wrote
+  // headings of its own.
+  if (c.clean) steps.push(`Cleaned the voice: ${c.clean.steps.length ? c.clean.steps.map((s) => prose(s).replace(/\.$/, "").replace(/^./, (x) => x.toLowerCase())).join("; ") : "it needed nothing"}${skipped.length ? `; left out on request: ${list(skipped)}` : ""}.`);
   else steps.push("Left the voice as it was recorded (--no-clean).");
   // --max-speed 1 plays no line faster, and --skip pauses tightens none.
   const kept = c.settings.pauses === "kept";
