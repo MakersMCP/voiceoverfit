@@ -15,8 +15,15 @@ const { scan, highpass80, voiceBand, channelMap, speech, spansOf, briefMask, own
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
+const { EDGE_NOTED } = require("./report");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
+
+// How far under the stretches between the words a room was read in the hum
+// search's floor gives its level, dB, for the reports to say it was taken
+// from a stretch before the first word or after the last (see analyse's
+// `edgeFloor`).
+const EDGE_FLOOR = 6;
 
 // Everything the cleaning decides from: the file, which channel holds the
 // voice, where it speaks, the room tone, hum, esses and clipping. `fit` is
@@ -165,6 +172,16 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // quiet stretch the quietest moments are soft words, not the room, and
   // the room is not known.
   const noise = Math.max(-120, read.known ? floorWith(h, read.level) : sp.room);
+  // That floor, read over the stretches before the first word or after the
+  // last too where they are steady (see takeRoom's `runs`), can sit at one
+  // of those, far under the stretches between the words the room was read
+  // in: a real narration with 2.6 s of a recorder's near silence before it,
+  // 12 dB under its quietest moments, had its room read in one stretch
+  // between the words at -76.5 dBFS and given at -88, the near silence's
+  // level, while VOICE.md said it was the level of the stretches between the
+  // words. The reports then say it was read at the edges (`edgeFloor`), as
+  // they say of a room read there. It reads nothing.
+  const edgeFloor = read.known && read.where === "between" && !digitalRoom && Number.isFinite(read.level) && h.fromPauses && !h.spans && noise <= read.level - EDGE_FLOOR && runs.some((r) => !r.between && levelIn(map.levels, [r]) <= noise + 3);
   const roomKnown = read.known && !hummed;
   // A room read far under the take's quietest 5 %, in a rest or a pause its
   // words do not share: what sits at that 5 % is a sound under the words,
@@ -247,6 +264,10 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
     // take, in a fit's lines, or where digital silence was kept as the
     // room, between the words or at both ends (see silenceIn).
     roomWhere: read.known ? read.where : null,
+    ...(edgeFloor ? { edgeFloor: true } : {}),
+    // What a track a clean read the room at the edges of keeps there, read
+    // and not taken for that room (see takeRoom), for check to say why.
+    ...(!read.known && Array.isArray(read.edgeTried) ? { edgeTried: read.edgeTried } : {}),
     // Digital silence is all it has for pauses, and that tells nothing.
     onlySilence: Boolean(!silent && !read.known && kept && kept.only),
     // A fit's track: whether its lines hold the room, and whether a hum
@@ -257,23 +278,60 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
 }
 
 // Where a take's room was read at its edges (see takeRoom), in the quiet
-// stretch before its first word or after its last, while it pauses between
-// its words all the same, as check reads its pauses (`a.spoken`): those
-// pauses' level as recorded, the middle of the 10 ms levels of each of 0.25 s
-// or more, 30 ms off each end, where it sits EDGE_UNDER dB or more over the
-// room read, else null. The take's quietest moments there can be the near
-// silence a recorder leaves for a few seconds before the room comes in, too
-// little under the quiet between the words to be left out as such (see
-// scan's nearSilence): 2.6 s at -84 dBFS before a room at -62 was read as
-// the room, and VOICE.md said the take had no quiet between its words. It
-// reads nothing: the reports say so by it.
-const EDGE_UNDER = 6;
-function edgePauses(a) {
-  if (!a || a.roomWhere !== "edges" || a.lines || !a.spoken || !a.spoken.spans.length || !(a.noise > -100)) return null;
-  const pauses = a.spoken.pauses.filter((p) => p.to - p.from >= 0.25).map((p) => ({ from: p.from + 0.03, to: p.to - 0.03 }));
+// stretch before its first word or after its last, or took its level from
+// such a stretch (`edgeFloor`, see analyse), while it pauses between its
+// words all the same, as check reads its pauses (`a.spoken`): those pauses'
+// level as recorded, the middle of the 10 ms levels of each of 0.25 s or
+// more, 30 ms off each end, their digital silence left out, where it sits
+// EDGE_SAID dB or more over the room it is held against (see edgeBase),
+// else null. Where a hum was found they are read through notches on its
+// lines, as the room it is held against was read (see roomUnderHum), or
+// read with the hum and held against a room read without it they sat 22 dB
+// over it, 9 dB through the notches; a line file whose room was read again
+// under a hum found over the line files together is held as first read,
+// both with the hum, where its pauses read through the notches sat at the
+// level of a stretch its room was read in, 10 dB over the room of both. The
+// take's quietest moments there can be the near silence a recorder leaves
+// for a few seconds before the room comes in, too little under the quiet
+// between the words to be left out as such (see scan's nearSilence), or a
+// quieter room there: 2.6 s at -84 dBFS before a room at -62 was read as
+// the room, and VOICE.md said the take had no quiet between its words. A
+// pause that holds a stretch the room was read in is the room's, not among
+// them: a line file under a loud hum, its first word read sooner here than
+// where the room was read, had a pause and a room stretch at one place;
+// where the room was read between the words and its level taken from a
+// stretch at the edges, those pauses are the ones to say, and are kept.
+// Pauses at the room's level or under it, as an edit's digital silence is,
+// have no level of their own to say: with no bound the reports said an
+// edit's mutes sat 68 dB under the room. It reads nothing the run goes by:
+// the reports say so by it.
+const EDGE_SAID = 1;
+async function edgePauses(a) {
+  if (!a || !(a.roomWhere === "edges" || a.edgeFloor) || a.lines || !a.spoken || !a.spoken.spans.length || !(a.noise > -100)) return null;
+  const read = a.roomWhere === "edges" ? (a.runs || []).filter((r) => r.between) : [];
+  const pauses = a.spoken.pauses.filter((p) => p.to - p.from >= 0.25 && !read.some((r) => r.from < p.to && r.to > p.from)).map((p) => ({ from: p.from + 0.03, to: p.to - 0.03 }));
   if (!pauses.length) return null;
-  const level = levelIn(a.map.levels, pauses);
-  return level !== null && level >= a.noise + EDGE_UNDER ? level : null;
+  const first = Number.isFinite(a.roomFirst);
+  const notched = !first && a.hum && a.hum.found && Array.isArray(a.hum.harmonics) && a.hum.harmonics.length && Number.isFinite(a.hum.hz);
+  const none = (i) => Boolean((a.silence && a.silence[i]) || (a.absent && a.absent[i]));
+  const level = notched ? await roomUnderHum(a.file, pauses, a.hum, { map: a.map, timeline: a.timeline }) : soundIn(a.map.levels, pauses, none);
+  return level !== null && level >= edgeBase(a) + EDGE_SAID ? level : null;
+}
+
+// The room a take's pauses are held against there (see edgePauses): the
+// room tone, or for a line file whose room was read again under a hum found
+// over the line files together, the room as first read (`roomFirst`).
+const edgeBase = (a) => (Number.isFinite(a.roomFirst) ? a.roomFirst : a.noise);
+
+// The middle of the 10 ms levels in `runs` but for the frames `none` names,
+// an edit's digital silence or missing sound (see silenceIn), or null where
+// all of them are that. A quiet room's own frames under -90 dBFS count, as
+// its room does: left out by their level, the pauses of a take whose room
+// sits at -88 dBFS read 6 dB louder than they are.
+function soundIn(levels, runs, none = () => false) {
+  const at = [];
+  for (const r of runs) for (let i = Math.max(0, Math.round(r.from / STEP)); i < Math.min(levels.length, Math.round(r.to / STEP)); i++) if (!none(i)) at.push(levels[i]);
+  return at.length ? percentile(at, 0.5) : null;
 }
 
 // Whether a room at `level` (dBFS) under a voice at `voice` calls for noise
@@ -281,6 +339,30 @@ function edgePauses(a) {
 // compression is left out, since it and the loudness gain lift what is
 // under the words by a few dB against them, and over -78 dBFS.
 const calledFor = (voice, level, { compress = true } = {}) => voice - level < 45 + (compress ? 5 : 0) && level > -78;
+
+// What the reports of a run say of a room read at a take's edges while it
+// pauses between its words (see edgePauses), for a take as clean or a fit
+// read and cleaned it (`a`, `st`; `clean` false where a fit cleaned
+// nothing): { level, the pauses' level as recorded; over, dB over the room;
+// noted, whether a note says so (see report's edgeNote), as where they sit
+// EDGE_NOTED dB or more over it or no noise reduction ran where their level
+// would call for one while that stretch's called for none; noisy, that
+// second; reduced, a noise reduction that learned its noise in a stretch
+// before the first word or after the last }.
+// Null where no such pause is read.
+async function edgeSaid(a, st, { skip = [], clean = true } = {}) {
+  const level = await edgePauses(a);
+  if (level === null) return null;
+  const over = level - edgeBase(a);
+  // Said only where that stretch called for none (see edgeNote), so the
+  // note never gives it as the reason where none ran for another.
+  const compress = !skip.includes("compress");
+  const noisy = clean && !st.denoise && !st.left && !skip.includes("denoise") && calledFor(a.speech.voice, level, { compress }) && !calledFor(a.speech.voice, a.noise, { compress });
+  const spans = a.spoken.spans;
+  const sample = clean && st.denoise ? st.denoise.sample : null;
+  const reduced = Boolean(sample) && (sample.to <= spans[0].from + 0.01 || sample.from >= spans[spans.length - 1].to - 0.01);
+  return { level, over, noted: over >= EDGE_NOTED || noisy, noisy, reduced };
+}
 
 // The stretches of a take's own quiet as recorded (see ownQuiet) that sit
 // STEP_UP dB or more over its room, each half a second or more and level,
@@ -1085,7 +1167,12 @@ const floorWith = (h, level) => (!Number.isFinite(h.noise) ? level : h.spans ? M
 
 // What the denoise step says once the room after it is measured: how far
 // the room tone came down against the voice, both at the new loudness.
-function denoised(st, drop) {
+// Where the room was read in a quiet stretch before the first word or after
+// the last while the take pauses between its words (`atEdge`, see edgeSaid),
+// the drop is that stretch's, as measured there, and the step says so: the
+// pauses between the words, read apart from it, came down about 1.5 dB where
+// the step said the room noise came down 8.
+function denoised(st, drop, { atEdge = false } = {}) {
   // One left out for leaving a loud room as it was (see cleanRun) says so.
   if (st.left && st.left.step !== undefined) {
     if (st.loud) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was, so it was left out.`;
@@ -1100,7 +1187,7 @@ function denoised(st, drop) {
   else if (st.loud) st.loud.down = true;
   const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
   const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
-  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
+  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB${atEdge ? " where the room tone was read, in the quiet stretch before the first word or after the last" : ""}, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
 
@@ -1320,4 +1407,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, edgePauses, calledFor, EDGE_UNDER, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, edgePauses, edgeSaid, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

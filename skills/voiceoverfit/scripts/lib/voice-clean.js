@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgePauses, calledFor, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD } = require("./clean");
+const { analyse, edgeSaid, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -568,12 +568,14 @@ async function cleanVoice(input, options) {
     const warnings = [];
     if (a.map.note) notes.push(a.map.note);
     // A room read at the take's edges, the take's quietest moments there,
-    // while it pauses between its words at a level of its own (see clean's
-    // edgePauses): those pauses were not read as the room, and the note says
-    // what became of the noise reduction, where VOICE.md said the take had
-    // no quiet between its words.
-    const edge = measured ? edgePauses(a) : null;
-    if (edge !== null) notes.push(edgeNote(edge - a.noise, { reduced: Boolean(st.denoise), noisy: !st.denoise && !st.left && !skip.includes("denoise") && calledFor(a.speech.voice, edge, { compress: !skip.includes("compress") }) }));
+    // while it pauses between its words (see clean's edgePauses and
+    // edgeSaid): VOICE.md says how far over it those pauses sit, where it
+    // said the take had no quiet between its words, and where they sit at a
+    // level of their own, or no noise reduction ran where their level would
+    // call for one, a note says they were not read as the room and what
+    // became of the noise reduction.
+    const edge = measured ? await edgeSaid(a, st, { skip }) : null;
+    if (edge && edge.noted) notes.push(edgeNote(edge.over, { reduced: edge.reduced, noisy: edge.noisy }));
 
     // Cuts in time, never in a video's sound.
     let cuts = [];
@@ -798,7 +800,7 @@ async function cleanVoice(input, options) {
     const gainOf = Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain;
     const roomBefore = measured ? atGain(a.noise, gainOf) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
-    st.done = denoised(st, roomDown);
+    st.done = denoised(st, roomDown, { atEdge: Boolean(edge && edge.reduced) });
     // The note on a loud room, as that says what became of it.
     if (st.loud) notes[st.loud.at] = st.notes[st.loud.at];
     // A room the take as recorded shows changing level part way between its
@@ -895,7 +897,7 @@ async function cleanVoice(input, options) {
       // Read at the take's edges while the take pauses between its words at
       // a level of its own, `pauses` is that level as recorded (see clean's
       // edgePauses).
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(edge !== null ? { pauses: r1(edge) } : {}), ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...(edge ? { pauses: r1(edge.level) } : {}), ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
@@ -904,7 +906,10 @@ async function cleanVoice(input, options) {
       skipped: st.skipped,
       // A noise reduction left out for leaving a loud room as it was (see
       // cleanRun) keeps what it was and how far it took the room down.
-      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown) } : st.left ? { nr: st.left.nr, learnedFrom: [r3(st.left.sample.from), r3(st.left.sample.to)], bands: st.left.bands || null, passes: st.left.passes || 1, roomDown: r1(st.left.drop), left: true } : null,
+      // Learned in a stretch before the first word or after the last, where
+      // the room was read while the take paused between its words (see
+      // clean's edgeSaid), `atEdge`, for check's fix of what it made.
+      denoise: st.denoise ? { nr: st.denoise.nr, learnedFrom: st.denoise.sample ? [r3(st.denoise.sample.from), r3(st.denoise.sample.to)] : null, bands: st.denoise.bands || null, passes: st.denoise.passes || 1, roomDown: r1(roomDown), ...(edge && edge.reduced ? { atEdge: true } : {}) } : st.left ? { nr: st.left.nr, learnedFrom: [r3(st.left.sample.from), r3(st.left.sample.to)], bands: st.left.bands || null, passes: st.left.passes || 1, roomDown: r1(st.left.drop), left: true } : null,
       ...(st.uneven ? { uneven: true } : {}),
       deess: st.deess,
       // The silence a cut of a take's ends leaves before the first word or

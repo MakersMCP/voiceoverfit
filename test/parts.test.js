@@ -3765,3 +3765,85 @@ test("what cuts leave of a stretch of the take, in order (the seventeenth fix ro
   assert.deepEqual(keptOf(10, 20, []), [[10, 20]]);
 });
 
+test("the pauses held against a room read at a take's edges leave out a pause that holds a stretch the room was read in, and the room sentence and the note say how far over or under that room the rest sit, pointing to the note only where one was given (the seventeenth fix round)", async () => {
+  const { edgePauses } = require(path.join(lib, "clean"));
+  const { roomSentence, edgeNote, sitOver } = require(path.join(lib, "report"));
+  // 5 s of 10 ms levels at -30 dBFS, a room stretch at -50 from 0.7 to 1.0 s
+  // that the room was read in, and a pause at -40 from 1.3 to 1.6 s.
+  const levels = new Float32Array(500).fill(-30);
+  for (let i = 70; i < 100; i++) levels[i] = -50;
+  for (let i = 130; i < 160; i++) levels[i] = -40;
+  const a = { roomWhere: "edges", noise: -50, map: { levels }, hum: { found: false }, spoken: { spans: [{ from: 0, to: 0.7 }, { from: 1.0, to: 1.3 }, { from: 1.6, to: 4.9 }], pauses: [{ from: 0.7, to: 1.0 }, { from: 1.3, to: 1.6 }] }, runs: [{ from: 0.7, to: 1.0, between: true }] };
+  assert.equal(Math.round(await edgePauses(a)), -40);
+  // Read elsewhere, both pauses count, held against a room 5 dB under the
+  // first.
+  assert.ok((await edgePauses({ ...a, noise: -55, runs: [{ from: 4.9, to: 5.0, between: true }] })) < -41);
+  // Read between the words with no level from an edge, none is said.
+  assert.equal(await edgePauses({ ...a, roomWhere: "between" }), null);
+  // Read between the words with its level from an edge, the pauses that
+  // hold the stretches it was read in count too.
+  assert.ok((await edgePauses({ ...a, roomWhere: "between", edgeFloor: true, noise: -55 })) < -41);
+  assert.equal(sitOver(4.4), "4 dB over it");
+  assert.equal(sitOver(0.3), "at about its level");
+  assert.equal(sitOver(-2), "2 dB under it");
+  const note = edgeNote(4, { noisy: true });
+  assert.equal(roomSentence("edges", -68, 4, [note]), "The room tone is the level of the quiet stretch before the first word or after the last, the take's quietest moments; the pauses between the words sit 4 dB over it, as a note below says.");
+  assert.equal(roomSentence("edges", -68, 4, []), "The room tone is the level of the quiet stretch before the first word or after the last, the take's quietest moments; the pauses between the words sit 4 dB over it.");
+  assert.equal(roomSentence("edges", -68, null, []), "The room tone is the level of the quiet stretch before the first word or after the last, as the take has none between its words.");
+  assert.equal(note, "The room tone was read in the quiet stretch before the first word or after the last, the take's quietest moments, and the pauses between the words, 4 dB over it, were not read as the room. No noise reduction ran, as that stretch called for none. Where the take starts or ends with a recorder's near silence, trim that off and clean again.");
+  assert.equal(edgeNote(13, { reduced: true, again: "fit" }), "The room tone was read in the quiet stretch before the first word or after the last, the take's quietest moments, and the pauses between the words, 13 dB over it, were not read as the room, so the noise reduction learned its noise in that stretch. Where the take starts or ends with a recorder's near silence, trim that off and fit again.");
+});
+
+test("the pauses held against a room read at a take's edges are said only where they sit a dB or more over it, an edit's digital silence among them left out; a line file whose room was read again under a hum found over the line files together is held as first read, with that hum in both; and the note gives no noise reduction as one that stretch called for none of only where that stretch called for none (the seventeenth fix round)", async () => {
+  const { edgePauses, edgeSaid } = require(path.join(lib, "clean"));
+  // 5 s of 10 ms levels at -30 dBFS, the room read in the stretch before
+  // the first word at -50, and a pause from 1.3 to 1.6 s.
+  const take = (pause, extra = {}) => {
+    const levels = new Float32Array(500).fill(-30);
+    for (let i = 0; i < 20; i++) levels[i] = -50;
+    for (let i = 130; i < 160; i++) levels[i] = pause;
+    return { roomWhere: "edges", noise: -50, map: { levels }, hum: { found: false }, speech: { voice: -20 }, spoken: { spans: [{ from: 0.2, to: 1.3 }, { from: 1.6, to: 4.9 }], pauses: [{ from: 1.3, to: 1.6 }] }, runs: [{ from: 0, to: 0.2, between: true }], ...extra };
+  };
+  // An edit's mute, the room's own level and under a dB over it say nothing;
+  // a dB over it and more is said.
+  assert.equal(await edgePauses(take(-120)), null);
+  assert.equal(await edgePauses(take(-50)), null);
+  assert.equal(await edgePauses(take(-49.5)), null);
+  assert.equal(Math.round(await edgePauses(take(-46))), -46);
+  // A pause half of it an edit's mute and half at -46 dBFS reads at -46,
+  // the mute left out as the take's digital silence (see silenceIn), and a
+  // quiet room's own frames under -90 dBFS count, as its room does.
+  const half = take(-46, { silence: new Uint8Array(500) });
+  for (let i = 130; i < 145; i++) {
+    half.map.levels[i] = -120;
+    half.silence[i] = 1;
+  }
+  assert.equal(Math.round(await edgePauses(half)), -46);
+  const faint = take(-84, { noise: -88 });
+  for (let i = 130; i < 160; i += 3) faint.map.levels[i] = -92;
+  assert.equal(Math.round(await edgePauses(faint)), -84);
+  for (let i = 130; i < 160; i += 2) faint.map.levels[i] = -92;
+  assert.equal(await edgePauses(faint), null);
+  // Held against the room as first read, -31.4 dBFS with the hum in it, a
+  // pause read with it at -30.5 says nothing, where held against the room
+  // read again through the hum's notches, at -50, it sat 19 dB over it.
+  const hummed = { hum: { found: true, base: 50, hz: 50, harmonics: [{ k: 1 }, { k: 2 }] }, roomFirst: -31.4 };
+  // A fit keeps that room as first read where it gives a line file the hum
+  // found over the line files together.
+  const { humGiven } = require(path.join(lib, "voice-fit"));
+  const given = { noise: -31.4, runs: [] };
+  await humGiven(given, { base: 50, hz: 50, harmonics: [{ k: 1 }, { k: 2 }], level: -40, seconds: 8 });
+  assert.equal(given.roomFirst, -31.4);
+  assert.equal(given.hum.found, true);
+  assert.equal(await edgePauses(take(-30.5, hummed)), null);
+  assert.equal(Math.round(await edgePauses(take(-27, hummed))), -27);
+  assert.equal(Math.round((await edgeSaid(take(-27, hummed), { denoise: { sample: { from: 0, to: 0.2 } } })).over), 4);
+  // No noise reduction ran, the pauses' level calls for one and the
+  // stretch's does not: said. The stretch's calls for one too, as where
+  // none ran for another reason: not said.
+  const quiet = await edgeSaid(take(-60, { noise: -75, speech: { voice: -20 } }), { denoise: null, left: null });
+  assert.equal(quiet.noisy, true, JSON.stringify(quiet));
+  const loud = await edgeSaid(take(-46, { noise: -60, speech: { voice: -20 } }), { denoise: null, left: null });
+  assert.equal(loud.noisy, false, JSON.stringify(loud));
+  assert.equal(loud.noted, true, JSON.stringify(loud));
+});

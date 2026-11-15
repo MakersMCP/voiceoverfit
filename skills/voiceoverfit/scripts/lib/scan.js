@@ -1213,7 +1213,7 @@ function dipsBetween(peaks, first, last, absent = null) {
 // a clean that read it in the second of room before the first word leaves
 // 0.3 s of that, and a pause between the words of what it made may hold a
 // soft sound, so the track keeps being read where its clean read it, in
-// what that clean kept there (see keptEdge), near the level it read there
+// what that clean kept there (see keptEdges), near the level it read there
 // (`roomNear`, dB, from its clean.json).
 // The near silence a recorder or a codec leaves before the room starts or
 // after it stops, a little over digital silence, is no stretch of the room
@@ -1230,11 +1230,21 @@ function takeRoom(levels, sp, { absent = null, silent = null, roomAt = null, roo
   const all = quietRuns(levels, sp.room, { absent, silent });
   const digital = sp.room <= -100;
   const unknown = { known: digital, level: digital ? sp.room : null, runs: all, all, where: digital ? silenceWhere(levels, sp) : null };
-  // Where a clean read the room at the edges, what it kept of them, whole.
+  // Where a clean read the room at the edges, what it kept of them, whole:
+  // before the first word, else after the last, where the room it read
+  // lay there, as a recorder's near silence after the last word: read
+  // before the first word alone, that stretch was refused and the room not
+  // measured, the reason given that no pause was long enough. Where neither
+  // is read so, the levels of those it kept say why for the reports
+  // (`edgeTried`, none where it kept too little of them).
+  const tried = [];
   if (roomAt === "edges" && sp.spans.length && !digital) {
-    const edge = keptEdge(levels, sp, { absent, silent });
-    const level = edge ? edgeLevel(levels, edge, roomNear) : null;
-    if (level !== null && level <= sp.voice - 15 && !(Number.isFinite(roomNear) && level > roomNear + 12)) return { known: true, level, runs: [{ ...edge, between: true }], all, where: "edges" };
+    for (const edge of keptEdges(levels, sp, { absent, silent })) {
+      const level = edgeLevel(levels, edge, roomNear);
+      if (level !== null && level <= sp.voice - 15 && !(Number.isFinite(roomNear) && level > roomNear + 12)) return { known: true, level, runs: [{ ...edge, between: true }], all, where: "edges" };
+      if (level !== null) tried.push(level);
+    }
+    unknown.edgeTried = tried;
   }
   if (!sp.spans.length || !all.length) return unknown;
   const first = sp.spans[0].from;
@@ -1346,20 +1356,22 @@ function nearEdges(levels, { absent = null, peaks = null } = {}) {
 
 // What a clean that read the room at a take's edges kept of them (see
 // takeRoom): the stretch before the first word without its last 50 ms,
-// where the word's onset sits, else the one after the last word without
-// its first 150 ms, where the word's decay does, 0.15 s long or more and
-// holding none of the digital silence or missing sound around it, or null.
-function keptEdge(levels, sp, { absent = null, silent = null } = {}) {
+// where the word's onset sits, and the one after the last word without
+// its first 150 ms, where the word's decay does, each 0.15 s long or more
+// and holding none of the digital silence or missing sound around it, in
+// that order.
+function keptEdges(levels, sp, { absent = null, silent = null } = {}) {
   const none = (i) => Boolean((absent && absent[i]) || (silent && silent[i]));
   const lead = { a: 0, b: Math.round((sp.spans[0].from - 0.05) / STEP) };
   const tail = { a: Math.round((sp.spans[sp.spans.length - 1].to + 0.15) / STEP), b: levels.length };
+  const out = [];
   for (const e of [lead, tail]) {
     let { a, b } = e;
     while (a < b && none(a)) a++;
     while (b > a && none(b - 1)) b--;
-    if ((b - a) * STEP >= 0.15) return { from: a * STEP, to: b * STEP };
+    if ((b - a) * STEP >= 0.15) out.push({ from: a * STEP, to: b * STEP });
   }
-  return null;
+  return out;
 }
 
 // The level of a stretch a clean kept at a take's edge: the middle of its
