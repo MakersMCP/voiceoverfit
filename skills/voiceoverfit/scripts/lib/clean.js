@@ -351,6 +351,13 @@ function raisedBetween(a) {
 // that came on and went off again had its first change alone. It reads
 // nothing. Null where none ran, and for a hum that comes on part way,
 // which can read as such a room and whose notches take it out.
+// What a run's cuts leave of that louder part, in all, under UNHEARD seconds
+// is too short to hear, and the reports say the track holds none of it (see
+// voice-clean's louderCut and the fit's louderLines); 0.15 to 0.25 s of it,
+// left at its own level 23 to 31 dB over the room around it where the
+// louder room came on a quarter of a second after a word, inside what clean
+// keeps of the pause, is heard.
+const UNHEARD = 0.05;
 function levelChange(a, st) {
   if (!st || !st.denoise || !a.roomKnown || a.bed || a.underWords || a.lines || (a.hum.found && a.hum.part) || !raisedBetween(a)) return null;
   const sp = a.spoken;
@@ -1313,4 +1320,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, analyse, edgePauses, calledFor, EDGE_UNDER, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, analyse, edgePauses, calledFor, EDGE_UNDER, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

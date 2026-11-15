@@ -3724,3 +3724,44 @@ test("a clean.json from anyone gives a room's changes only as a run writes them,
   assert.equal(said(made("up", clean({ changes: [{ up: "yes", at: 7.6 }] }))), "it changes level at 7.60 s of the take");
   assert.equal(said(made("at", clean({ changes: [{ up: true, at: "7.6" }] }))), "it changes level at 7.60 s of the take");
 });
+
+test("a clean.json that says a moment of a louder part stays, how long and where in voice.wav, is read so and said so in the Room tone row, and one from anyone that says it otherwise is not read (the seventeenth fix round)", () => {
+  const { madeBy } = require(path.join(lib, "voice-check"));
+  const { roomChange } = require(path.join(lib, "report"));
+  const made = (name, json) => {
+    const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
+    fs.writeFileSync(path.join(k, "voice.wav"), "");
+    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    return madeBy(path.join(k, "voice.wav"));
+  };
+  const room = (extra) => ({ recorded: -40, before: -38, after: -60, where: "between", changesAt: 19.82, learnedIn: "quieter", changes: [{ up: true, at: 19.82 }, { up: false, at: 24.64 }], ...extra });
+  const clean = (extra) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: room(extra) });
+  assert.deepEqual(made("left", clean({ louderLeft: { seconds: 0.24, at: [16.82] } })).change.left, { seconds: 0.24, at: [16.82] });
+  for (const [name, bad] of [["text", { seconds: "0.24", at: [16.82] }], ["none", { seconds: 0, at: [16.82] }], ["long", { seconds: 3, at: [16.82] }], ["at", { seconds: 0.24, at: [] }], ["at-text", { seconds: 0.24, at: ["16.82"] }]]) assert.equal(made(`left-${name}`, clean({ louderLeft: bad })).change.left, undefined, name);
+  // With the louder part all cut, a moment cannot stay too.
+  assert.equal(made("left-cut", clean({ louderCut: true, louderLeft: { seconds: 0.24, at: [16.82] } })).change.left, undefined);
+  assert.equal(roomChange(room({ louderLeft: { seconds: 0.24, at: [16.82] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, and its louder part came down less; 0.24 s of it stays, at 16.82 s of voice.wav");
+  assert.equal(roomChange(room({ louderLeft: { seconds: 0.4, at: [16.82, 30.1] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, and its louder part came down less; 0.40 s of it stays, at 16.82 s and 30.10 s of voice.wav");
+  assert.equal(roomChange(room({ louderCut: true, louderLeft: { seconds: 0.24, at: [16.82] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, all of its louder part inside a pause that was cut");
+});
+
+test("a fit's line holds what its own tightening cuts leave of a louder part of a room that changes level, and one that holds under a twentieth of a second of it is no line over it (the seventeenth fix round)", () => {
+  const { louderLinesOf } = require(path.join(lib, "voice-fit"));
+  // gap12 on three cues: line 2 from 8.5 to 36.77 s of the take, its pause
+  // over the louder room from 19.85 to 24.6 s tightened away, or all but a
+  // few hundredths, or a fifth, of a second of it.
+  const line = (n, cut) => ({ n, source: { from: 8.5, to: 36.77, at: 8.5 }, cuts: cut ? [{ from: cut - 8.5, to: 28.7 - 8.5 }] : [] });
+  const louder = [[19.85, 24.6]];
+  assert.deepEqual(louderLinesOf([line(1, 19.5), line(2, 19.88), line(3, 20.05), line(4, null)], louder), [3, 4]);
+  // A line laid away from that part, and one with no source, hold none.
+  assert.deepEqual(louderLinesOf([{ n: 5, source: { from: 0.2, to: 6.8, at: 0.2 }, cuts: [] }, { n: 6 }], louder), []);
+});
+
+test("what cuts leave of a stretch of the take, in order (the seventeenth fix round)", () => {
+  const { keptOf } = require(path.join(lib, "edit"));
+  assert.deepEqual(keptOf(19.85, 24.6, [{ from: 20.1, to: 25.0 }]), [[19.85, 20.1]]);
+  assert.deepEqual(keptOf(21, 24.6, [{ from: 20.1, to: 25.0 }]), []);
+  assert.deepEqual(keptOf(10, 20, [{ from: 15, to: 16 }, { from: 11, to: 12 }]), [[10, 11], [12, 15], [16, 20]]);
+  assert.deepEqual(keptOf(10, 20, []), [[10, 20]]);
+});
+

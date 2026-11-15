@@ -11,13 +11,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, edgePauses, calledFor, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS } = require("./clean");
+const { analyse, edgePauses, calledFor, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
 const { readWords } = require("./words");
 const { normalize } = require("./level");
+const { keptOf } = require("./edit");
 const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
@@ -897,6 +898,21 @@ async function planFit(inputs, options) {
   return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, ownVoice, ...(ownVoice ? { beds: mixBeds(videoFile, videoInfo) } : {}), name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
+// The lines of a fit (`lines`, as placed) that hold the louder part of a room
+// that changes level (`louder`, [[from, to], ...] in seconds of the take),
+// by their numbers: each holds what its own tightening cuts (`cuts`, in its
+// own time from `source.at`) leave of that part, and one that holds under
+// UNHEARD seconds of it holds too little to hear (see clean's UNHEARD),
+// where a line whose pause over the louder room was tightened to 0.15 s,
+// outside that room, was named as lying over it.
+function louderLinesOf(lines, louder) {
+  const held = (l) => {
+    const cuts = (l.cuts || []).map((c) => ({ from: l.source.at + c.from, to: l.source.at + c.to }));
+    return louder.reduce((t, [f, e]) => t + keptOf(Math.max(f, l.source.from), Math.min(e, l.source.to), cuts).reduce((s, [a, b]) => s + b - a, 0), 0);
+  };
+  return lines.filter((l) => l.source && Number.isFinite(l.source.from) && Number.isFinite(l.source.to) && Number.isFinite(l.source.at) && held(l) >= UNHEARD).map((l) => l.n);
+}
+
 // A words file's words for a take `duration` seconds long, as the take is
 // split by them: those that start inside it, since the words file of a
 // session a take was cut from holds the words of what came after it too.
@@ -1769,8 +1785,9 @@ async function fitVoice(inputs, options) {
     // new loudness, which check gives beside the room it reads. None of them
     // is said so (`louderLines` empty), as where an air conditioner ran only
     // while the reader waited between two lines: voice.wav holds none of that
-    // part, where the row said it came down less and check warned of it.
-    const louderLines = change ? placed.filter((l) => !lost.includes(l) && l.source && Number.isFinite(l.source.from) && Number.isFinite(l.source.to) && change.louder.some(([f, t]) => l.source.from < t && l.source.to > f)).map((l) => l.n) : [];
+    // part, where the row said it came down less and check warned of it. A
+    // line holds what its tightening left of that part (see louderLinesOf).
+    const louderLines = change ? louderLinesOf(placed.filter((l) => !lost.includes(l)), change.louder) : [];
     const changed = change ? { changesAt: r2(change.at), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, level.after.integrated - take.a.original.integrated)) } : {}), louderLines } : {};
     const fileLevels = take ? [] : lines.map((l) => l.take.loudness).filter(Number.isFinite);
     // Where the noise reduction took a room within NEAR_VOICE dB of the
@@ -2092,4 +2109,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${namedVideo(cueSet, path.basename(video))} as its video, which is not ${whereNot(cueSet)}: this fit would replace the mix.mp4 in ${dir} with none. Give ${giveFor(cueSet)} with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, louderLinesOf, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

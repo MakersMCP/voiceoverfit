@@ -65,6 +65,14 @@ function mapper(cuts) {
   };
 }
 
+// What the cuts leave of the stretch from `from` to `to` (seconds of the
+// take), as [[from, to], ...] in the take's time, in order.
+function keptOf(from, to, cuts) {
+  let pieces = [[from, to]];
+  for (const c of cuts) pieces = pieces.flatMap(([a, b]) => (c.to <= a || c.from >= b ? [[a, b]] : [...(c.from > a ? [[a, c.from]] : []), ...(c.to < b ? [[c.to, b]] : [])]));
+  return pieces.filter(([a, b]) => b - a > 1e-6).sort((x, y) => x[0] - y[0]);
+}
+
 // Shortens pauses by `need` seconds in all, the longest first and never
 // under `floor`: every pause above some level is brought down to it. Each
 // keeps half of what is left at either end.
@@ -103,4 +111,4 @@ async function tempo(raw, factor, { file = null } = {}) {
   return sink.close();
 }
 
-module.exports = { applyCuts, collect, mapper, tighten, tempo };
+module.exports = { applyCuts, collect, mapper, keptOf, tighten, tempo };

@@ -2062,3 +2062,41 @@ test("a room louder only inside one long pause, which clean cuts to a second and
     assert.match(kept.stdout, /and its louder part came down less/);
   }
 });
+
+test("a room louder inside one long pause from a quarter of a second after the sentence before it, inside the half second clean keeps of that pause, is said to leave a moment in voice.wav, how long and where, and check of what clean made warns and points there, where the reports said voice.wav held none of it; and a fit whose tightening of that pause takes all of the louder part out lays no line over it, where it named the line whose pause it was (the seventeenth fix round)", () => {
+  // gap12's six sentences, the room 12 dB louder from 19.85 to 24.6 s: clean
+  // keeps half a second of the pause after the third sentence, which ends
+  // at 19.6 s, so 0.2 to 0.25 s of the louder room stays at its own level.
+  const six = [[1.6, 6.6], [8.6, 13.0], [15.0, 19.6], [25.6, 30.0], [32.0, 36.6], [38.6, 42.8]];
+  const x = synth.voice(44.4, six, { seed: 281 });
+  const room = synth.addPink(new Float32Array(x.length), { level: 0.0032, seed: 282 });
+  for (let i = 0; i < x.length; i++) x[i] += room[i] * 10 ** ((i / 48000 >= 19.85 && i / 48000 < 24.6 ? 12 : 0) / 20);
+  const file = write("gap12-early.wav", x);
+  const c = clean(file, "clean-gap12-early");
+  assert.equal(c.room.louderCut, undefined, JSON.stringify(c.room));
+  const left = c.room.louderLeft;
+  assert.ok(left && left.seconds >= 0.1 && left.seconds < 0.25 && left.at.length === 1, JSON.stringify(c.room));
+  // Where that moment is in voice.wav: the louder room starts there.
+  assert.ok(left.at[0] > 15 && left.at[0] < 18, JSON.stringify(left));
+  const said = `${left.seconds.toFixed(2)} s of it stays, at ${left.at[0].toFixed(2)} s of`;
+  assert.ok(c.stdout.includes(`and its louder part came down less; ${said} voice.wav`), c.stdout);
+  assert.ok(fs.readFileSync(path.join(dir, "clean-gap12-early", "VOICE.md"), "utf8").includes(`and its louder part came down less; ${said} voice.wav |`));
+  const k = check(c.voice, "check-gap12-early-clean");
+  const row = k.row("room");
+  assert.ok(row.found.endsWith(`came down less and is not read here; ${said} this track`), row.found);
+  assert.equal(row.status, "warn", row.found);
+  assert.deepEqual(row.cleanChange.left, left);
+  assert.ok(k.md.includes(`this check does not read it: listen at ${left.at[0].toFixed(2)} s, where ${left.seconds.toFixed(2)} s of it stays.`), k.md);
+  // A fit on three cues by a script lays the second line over the second to
+  // the fifth sentence and tightens its pauses, that one down to 0.15 s,
+  // which leaves none of the louder room: no line lies over it.
+  const script = path.join(dir, "gap12-early.md");
+  fs.writeFileSync(script, "Open the board.\n\nThen add a card, give it a name and an owner, set a date for it, move it to the column where it belongs, and watch the whole team see the change at once on every screen they have open right now.\n\nThat is all.\n");
+  const f = fit([file], "fit-gap12-early", "--cues", "0,7,22", "--script", script, "--length", "46");
+  const two = f.lines.find((l) => l.n === 2);
+  assert.ok(two.source.from < 19 && two.source.to > 26 && two.tightened > 3, JSON.stringify(two));
+  assert.deepEqual(f.before.louderLines, [], JSON.stringify(f.before));
+  assert.match(f.md, /, and no line lies over its louder part \|/);
+  const kf = check(f.voice, "check-gap12-early-fit");
+  assert.ok(kf.row("room").found.endsWith("and no line lies over its louder part, so this track holds none of it"), kf.row("room").found);
+});

@@ -150,16 +150,30 @@ function endCut(x) {
 // about 5 dB (q10 on ffmpeg 8).
 // A louder part that lay inside pauses a clean cut (`louderCut`), or that no
 // line of a fit lies over (`louderLines` empty), is not in what the run
-// made, and the row says so, where it said that part came down less.
+// made, and the row says so, where it said that part came down less. One
+// whose cuts left a moment of it (`louderLeft`) says how long that is and
+// where it is in voice.wav, which the take's times do not lead to.
 function roomChange(room) {
   if (!room || !Number.isFinite(room.changesAt)) return "";
   const when = changesSaid(room);
   const none = Array.isArray(room.louderLines) && !room.louderLines.length;
   const lines = Array.isArray(room.louderLines) && room.louderLines.length ? linesSaid(room.louderLines) : null;
   const gone = room.louderCut === true ? ", all of its louder part inside a pause that was cut" : none ? ", and no line lies over its louder part" : null;
-  if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}${gone || ""}`;
-  return `, where it is quieter; ${when}${gone || `, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}`}`;
+  const left = !gone && leftOf(room.louderLeft) ? `; ${leftSaid(room.louderLeft, "voice.wav")}` : "";
+  if (room.learnedIn === "louder") return `, where it is louder, the noise learned there; ${when}${gone || left}`;
+  return `, where it is quieter; ${when}${gone || `, ${lines ? `so ${lines} ${room.louderLines.length === 1 ? "lies" : "lie"} over its louder part, which came down less` : "and its louder part came down less"}${left}`}`;
 }
+
+// What a clean's cuts left of a louder part, as its clean.json gives it
+// ({ seconds, at }, see voice-clean's louderLeft), or null: a file from
+// anyone says nothing it does not hold.
+function leftOf(left) {
+  const num = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0;
+  return left && typeof left === "object" && num(left.seconds) && left.seconds > 0 && left.seconds < 1 && Array.isArray(left.at) && left.at.length && left.at.length <= 8 && left.at.every(num) ? { seconds: left.seconds, at: left.at } : null;
+}
+
+// That moment in words: "0.22 s of it stays, at 16.82 s of voice.wav".
+const leftSaid = (left, of) => `${left.seconds.toFixed(2)} s of it stays, at ${list(times(left.at))} of ${of}`;
 
 // When a room that changes level part way does so, in seconds of the take
 // (see clean's levelChange): "it gets louder at 7.57 s of the take", or
@@ -275,4 +289,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, roomChange, changesSaid, linesSaid, mp4Peak };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak };

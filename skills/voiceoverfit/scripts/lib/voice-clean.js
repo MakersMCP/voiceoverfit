@@ -8,9 +8,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgePauses, calledFor, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent } = require("./clean");
+const { analyse, edgePauses, calledFor, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
-const { applyCuts, collect, mapper, tempo, tighten } = require("./edit");
+const { applyCuts, collect, mapper, keptOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
 const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
@@ -815,15 +815,25 @@ async function cleanVoice(input, options) {
     // in.
     const change = measured ? levelChange(a, st) : null;
     const changesAt = change ? change.at : null;
-    // A louder part that lay inside pauses the cuts took out, a quarter of a
-    // second of it or less left in voice.wav (`louderCut`), as where an air
-    // conditioner ran only while the reader waited and that pause was cut to
-    // a second: voice.wav holds none of it, and the reports say so, where they
-    // said the louder part came down less and check of voice.wav warned of a
-    // part it does not hold.
-    const keptLouder = change ? change.louder.reduce((t, [from, to]) => t + Math.max(0, to - from - cuts.reduce((s, c) => s + Math.max(0, Math.min(c.to, to) - Math.max(c.from, from)), 0)), 0) : null;
-    const louderCut = change !== null && keptLouder < 0.25;
-    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true } : {}) } : {};
+    // A louder part that lay inside pauses the cuts took out, too little of
+    // it left in voice.wav to hear (`louderCut`, see clean's UNHEARD), as
+    // where an air conditioner ran only while the reader waited and that
+    // pause was cut to a second: voice.wav holds none of it, and the reports
+    // say so, where they said the louder part came down less and check of
+    // voice.wav warned of a part it does not hold. Where the cuts took all
+    // but a moment of it, under a quarter of a second, that moment stays at
+    // its own level, and the reports say how long it is and where it is in
+    // voice.wav (`louderLeft`), where the take's times lead to none of it
+    // there: as the louder room came on 0.25 s after a sentence ended,
+    // inside the half second clean keeps of the pause there, 0.22 s of it
+    // stayed 23 to 31 dB over the room around it, and the reports said
+    // voice.wav held none of it.
+    const keptLouder = change ? change.louder.flatMap(([from, to]) => keptOf(from, to, cuts)) : [];
+    const keptFor = keptLouder.reduce((t, [from, to]) => t + to - from, 0);
+    const louderCut = change !== null && keptFor < UNHEARD;
+    const louderAll = change ? change.louder.reduce((t, [from, to]) => t + to - from, 0) : 0;
+    const louderLeft = change !== null && !louderCut && keptFor < 0.25 && louderAll - keptFor > 0.005 ? { seconds: r2(keptFor / tempoFactor), at: keptLouder.map(([from]) => r2(mapper(cuts)(from) / tempoFactor)) } : null;
+    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.
