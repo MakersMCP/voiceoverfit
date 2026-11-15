@@ -397,6 +397,30 @@ async function planClean(input, options) {
   return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces };
 }
 
+// What stays in voice.wav of the louder part of a room that changes level,
+// its stretches `louder` ([[from, to]] in seconds of the take), where the
+// cuts (`cuts`, in the take's time) cut into it or moved it, at the tempo
+// it was brought to (`tempo`): { seconds, what stays in all; at, where in
+// voice.wav, the pieces a cut joins as one place, up to three; more, where
+// there are others }, or null where they did neither, its times in
+// voice.wav the take's (see cleanVoice's louderLeft).
+function louderLeftOf(louder, cuts, tempo = 1) {
+  const kept = louder.flatMap(([from, to]) => keptOf(from, to, cuts));
+  const seconds = kept.reduce((t, [from, to]) => t + to - from, 0);
+  const shift = mapper(cuts);
+  const placed = [];
+  for (const [from, to] of kept) {
+    const at = [shift(from) / tempo, shift(to) / tempo];
+    const prev = placed[placed.length - 1];
+    if (prev && at[0] - prev[1] < 0.01) prev[1] = at[1];
+    else placed.push(at);
+  }
+  const all = louder.reduce((t, [from, to]) => t + to - from, 0);
+  const moved = kept.some(([from]) => Math.abs(shift(from) / tempo - from) > 0.005);
+  if (!placed.length || !(all - seconds > 0.005 || moved)) return null;
+  return { seconds: r2(seconds / tempo), at: placed.slice(0, 3).map(([from]) => r2(from)), ...(placed.length > 3 ? { more: true } : {}) };
+}
+
 // Names the kits give every file of one kind: a fit's voice.wav, mix.wav and
 // mix.mp4, clean's voice.wav and clean.mp4, easyscreenshotkit's demo.mp4 and
 // launch-film's film.mp4.
@@ -828,19 +852,18 @@ async function cleanVoice(input, options) {
     // where an air conditioner ran only while the reader waited and that
     // pause was cut to a second: voice.wav holds none of it, and the reports
     // say so, where they said the louder part came down less and check of
-    // voice.wav warned of a part it does not hold. Where the cuts took all
-    // but a moment of it, under a quarter of a second, that moment stays at
-    // its own level, and the reports say how long it is and where it is in
-    // voice.wav (`louderLeft`), where the take's times lead to none of it
-    // there: as the louder room came on 0.25 s after a sentence ended,
-    // inside the half second clean keeps of the pause there, 0.22 s of it
-    // stayed 23 to 31 dB over the room around it, and the reports said
-    // voice.wav held none of it.
-    const keptLouder = change ? change.louder.flatMap(([from, to]) => keptOf(from, to, cuts)) : [];
-    const keptFor = keptLouder.reduce((t, [from, to]) => t + to - from, 0);
+    // voice.wav warned of a part it does not hold. Where the cuts cut into
+    // what stays of it, or moved it, the reports say how long what stays is,
+    // at any length, and where it is in voice.wav (`louderLeft`), mapped
+    // through the cuts and at the tempo, the pieces a cut joins as one place,
+    // up to three places (`more` where there are others), where the take's
+    // times lead elsewhere: 0.26 s of a real voice's louder room stayed at
+    // 54.02 s of voice.wav while the reports gave 59.02 s of the take, which
+    // falls on other words there, and gave voice.wav's place only where
+    // under a quarter of a second stayed.
+    const keptFor = change ? change.louder.flatMap(([from, to]) => keptOf(from, to, cuts)).reduce((t, [from, to]) => t + to - from, 0) : 0;
     const louderCut = change !== null && keptFor < UNHEARD;
-    const louderAll = change ? change.louder.reduce((t, [from, to]) => t + to - from, 0) : 0;
-    const louderLeft = change !== null && !louderCut && keptFor < 0.25 && louderAll - keptFor > 0.005 ? { seconds: r2(keptFor / tempoFactor), at: keptLouder.map(([from]) => r2(mapper(cuts)(from) / tempoFactor)) } : null;
+    const louderLeft = change !== null && !louderCut ? louderLeftOf(change.louder, cuts, tempoFactor) : null;
     const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
@@ -984,4 +1007,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, NAMES };
+module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, louderLeftOf, NAMES };

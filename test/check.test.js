@@ -1270,8 +1270,9 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // round).
     "Near silence less than 20 dB under them, where it holds the track's quietest moments, is read as the room, at its own level, and so is a quieter room there, or the level of such a stretch where the room is read in a few short stretches between the words; where the track pauses between its words all the same, a dB or more over the stretch it read the room in, the row says how far those pauses sit over it, and does not read them as the room, reading them through a hum's notches where it found one, as it reads the room",
     "What clean made of such a take is read in what that clean kept of that stretch, before the first word or after the last, and where the row reads the pauses between the words instead, or reads no room in what is kept of that stretch, it says where that clean read the room, and why it reads none there",
-    // A louder part inside pauses a clean cut (the sixteenth fix round).
-    "where all of the louder part lay inside pauses that clean cut, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts left a moment of it, under a quarter of a second, it says how long that is and where in the track, and warns",
+    // A louder part inside pauses a clean cut (the sixteenth fix round), and
+    // what stays of one the cuts cut into or moved (the eighteenth).
+    "where all of the louder part lay inside pauses that clean cut, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts cut into it or moved it, it says how long what stays of it is and where in the track, and warns",
     // What clean made of such a take, by its clean.json, and a room that
     // comes on after the last word, in check of what clean made (the
     // fifteenth fix round).

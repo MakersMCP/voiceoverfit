@@ -3737,12 +3737,16 @@ test("a clean.json that says a moment of a louder part stays, how long and where
   const room = (extra) => ({ recorded: -40, before: -38, after: -60, where: "between", changesAt: 19.82, learnedIn: "quieter", changes: [{ up: true, at: 19.82 }, { up: false, at: 24.64 }], ...extra });
   const clean = (extra) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: room(extra) });
   assert.deepEqual(made("left", clean({ louderLeft: { seconds: 0.24, at: [16.82] } })).change.left, { seconds: 0.24, at: [16.82] });
-  for (const [name, bad] of [["text", { seconds: "0.24", at: [16.82] }], ["none", { seconds: 0, at: [16.82] }], ["long", { seconds: 3, at: [16.82] }], ["at", { seconds: 0.24, at: [] }], ["at-text", { seconds: 0.24, at: ["16.82"] }]]) assert.equal(made(`left-${name}`, clean({ louderLeft: bad })).change.left, undefined, name);
+  // Of any length, up to three places, and more where it says so.
+  assert.deepEqual(made("left-long", clean({ louderLeft: { seconds: 3, at: [16.82] } })).change.left, { seconds: 3, at: [16.82] });
+  assert.deepEqual(made("left-more", clean({ louderLeft: { seconds: 3, at: [1, 2.9, 4.9], more: true } })).change.left, { seconds: 3, at: [1, 2.9, 4.9], more: true });
+  for (const [name, bad] of [["text", { seconds: "0.24", at: [16.82] }], ["none", { seconds: 0, at: [16.82] }], ["at", { seconds: 0.24, at: [] }], ["at-text", { seconds: 0.24, at: ["16.82"] }], ["at-four", { seconds: 0.24, at: [1, 2, 3, 4] }]]) assert.equal(made(`left-${name}`, clean({ louderLeft: bad })).change.left, undefined, name);
   // With the louder part all cut, a moment cannot stay too.
   assert.equal(made("left-cut", clean({ louderCut: true, louderLeft: { seconds: 0.24, at: [16.82] } })).change.left, undefined);
   assert.equal(roomChange(room({ louderLeft: { seconds: 0.24, at: [16.82] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, and its louder part came down less; 0.24 s of it stays, at 16.82 s of voice.wav");
   assert.equal(roomChange(room({ louderLeft: { seconds: 0.4, at: [16.82, 30.1] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, and its louder part came down less; 0.40 s of it stays, at 16.82 s and 30.10 s of voice.wav");
   assert.equal(roomChange(room({ louderCut: true, louderLeft: { seconds: 0.24, at: [16.82] } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, all of its louder part inside a pause that was cut");
+  assert.equal(roomChange(room({ louderLeft: { seconds: 3.9, at: [1, 2.9, 4.9], more: true } })), ", where it is quieter; it gets louder at 19.82 s and quieter at 24.64 s of the take, and its louder part came down less; 3.90 s of it stays, at 1.00 s, 2.90 s and 4.90 s of voice.wav, and in more places after those");
 });
 
 test("a fit's line holds what its own tightening cuts leave of a louder part of a room that changes level, and one that holds under a twentieth of a second of it is no line over it (the seventeenth fix round)", () => {
@@ -3763,6 +3767,23 @@ test("what cuts leave of a stretch of the take, in order (the seventeenth fix ro
   assert.deepEqual(keptOf(21, 24.6, [{ from: 20.1, to: 25.0 }]), []);
   assert.deepEqual(keptOf(10, 20, [{ from: 15, to: 16 }, { from: 11, to: 12 }]), [[10, 11], [12, 15], [16, 20]]);
   assert.deepEqual(keptOf(10, 20, []), [[10, 20]]);
+});
+
+test("what stays in voice.wav of a louder part of a room that changes level is given, at any length, where the cuts cut into it or moved it, mapped through them and at the tempo, the pieces a cut joins as one place, up to three, and nothing where they did neither (the eighteenth fix round)", () => {
+  const { louderLeftOf } = require(path.join(lib, "voice-clean"));
+  // The louder room from 19.85 to 24.6 s, its pause cut from 20.1 to 24.4 s:
+  // what stays on either side of that cut is one place in voice.wav.
+  assert.deepEqual(louderLeftOf([[19.85, 24.6]], [{ from: 20.1, to: 24.4 }]), { seconds: 0.45, at: [19.85] });
+  // A second earlier moves it; the tempo plays it faster.
+  assert.deepEqual(louderLeftOf([[19.85, 24.6]], [{ from: 1, to: 2 }, { from: 20.1, to: 24.4 }]), { seconds: 0.45, at: [18.85] });
+  assert.deepEqual(louderLeftOf([[19.85, 24.6]], [{ from: 20.1, to: 24.4 }], 1.1), { seconds: 0.41, at: [18.05] });
+  // Kept whole but moved by a cut before it, it is given where it is.
+  assert.deepEqual(louderLeftOf([[19.85, 24.6]], [{ from: 1, to: 2 }]), { seconds: 4.75, at: [18.85] });
+  // Neither cut into nor moved, its times are the take's.
+  assert.equal(louderLeftOf([[19.85, 24.6]], []), null);
+  assert.equal(louderLeftOf([[19.85, 24.6]], [{ from: 30, to: 31 }]), null);
+  // Up to three places, and more where there are others.
+  assert.deepEqual(louderLeftOf([[1, 2], [3, 4], [5, 6], [7, 8]], [{ from: 1.5, to: 1.6 }]), { seconds: 3.9, at: [1, 2.9, 4.9], more: true });
 });
 
 test("the pauses held against a room read at a take's edges leave out a pause that holds a stretch the room was read in, and the room sentence and the note say how far over or under that room the rest sit, pointing to the note only where one was given (the seventeenth fix round)", async () => {

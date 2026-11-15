@@ -174,8 +174,8 @@ function endCut(x) {
 // A louder part that lay inside pauses a clean cut (`louderCut`), or that no
 // line of a fit lies over (`louderLines` empty), is not in what the run
 // made, and the row says so, where it said that part came down less. One
-// whose cuts left a moment of it (`louderLeft`) says how long that is and
-// where it is in voice.wav, which the take's times do not lead to.
+// the cuts cut into or moved (`louderLeft`) says how long what stays of it
+// is and where it is in voice.wav, which the take's times do not lead to.
 function roomChange(room) {
   if (!room || !Number.isFinite(room.changesAt)) return "";
   const when = changesSaid(room);
@@ -189,14 +189,15 @@ function roomChange(room) {
 
 // What a clean's cuts left of a louder part, as its clean.json gives it
 // ({ seconds, at }, see voice-clean's louderLeft), or null: a file from
-// anyone says nothing it does not hold.
+// anyone says nothing it does not hold. Up to three places, of any length.
 function leftOf(left) {
-  const num = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0;
-  return left && typeof left === "object" && num(left.seconds) && left.seconds > 0 && left.seconds < 1 && Array.isArray(left.at) && left.at.length && left.at.length <= 8 && left.at.every(num) ? { seconds: left.seconds, at: left.at } : null;
+  const num = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e5;
+  return left && typeof left === "object" && num(left.seconds) && left.seconds > 0 && Array.isArray(left.at) && left.at.length && left.at.length <= 3 && left.at.every(num) ? { seconds: left.seconds, at: left.at, ...(left.more === true ? { more: true } : {}) } : null;
 }
 
-// That moment in words: "0.22 s of it stays, at 16.82 s of voice.wav".
-const leftSaid = (left, of) => `${left.seconds.toFixed(2)} s of it stays, at ${list(times(left.at))} of ${of}`;
+// What stays in words: "0.22 s of it stays, at 16.82 s of voice.wav", and
+// where it stays in more than three places, that it does.
+const leftSaid = (left, of) => `${left.seconds.toFixed(2)} s of it stays, at ${list(times(left.at))} of ${of}${left.more ? ", and in more places after those" : ""}`;
 
 // When a room that changes level part way does so, in seconds of the take
 // (see clean's levelChange): "it gets louder at 7.57 s of the take", or
