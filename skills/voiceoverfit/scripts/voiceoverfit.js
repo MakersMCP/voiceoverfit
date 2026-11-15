@@ -41,9 +41,10 @@ music, mix.wav and music/.
                       which holds that fit's voice: give the video that fit
                       was on, or --video-sound drop or --music to take its
                       picture alone. By default, that fit's own voice on
-                      it, its voice.wav or, not moved since, the take it
-                      was made from or a clean of its voice.wav, is
-                      fitted with all of that sound left out
+                      it, its voice.wav or, not moved or changed since,
+                      the take it was made from or a clean of its
+                      voice.wav, is fitted with all of that sound left
+                      out
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)
@@ -411,6 +412,10 @@ async function dryRun(o) {
     plan = p.folderPlan;
     writes = describe(p.writes);
     notes.push(...p.warnings, ...p.notes);
+    // An earlier fit's own voice on that fit's mix.mp4 whose sound held the
+    // voice alone: the warning on what that fit laid under its lines has
+    // nothing to name, and the run leaves that sound out all the same.
+    if (p.ownVoice && !(p.beds && p.beds.length)) notes.push(`${path.basename(p.videoFile)}'s own sound is an earlier fit's mix of this voice: it is left out of the mix, so the voice is not heard twice, and its picture alone is used.`);
     notes.push(...replacesNote(p.replaces, p.dir));
     // Without a video or a length, the timeline ends where the lines do.
     if (o.hit !== undefined && !p.length) later.push("--hit against the end of the timeline, where the lines end, once the sound is read");
@@ -451,7 +456,9 @@ async function dryRun(o) {
     cues: () => typed(o.cues),
     // With the video read, only one with a sound of its own that stays:
     // not when it has none, nor when the voice is that video's own file.
-    duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) : video && o.videoSound !== "drop")),
+    // Nor when the voice is an earlier fit's own on that fit's mix.mp4, whose
+    // sound the run leaves out whole (see voice-fit's planFit).
+    duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) && !fitPlan.ownVoice : video && o.videoSound !== "drop")),
     maxSpeed: () => o.command !== "clean" || o.length !== undefined,
   };
   const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];

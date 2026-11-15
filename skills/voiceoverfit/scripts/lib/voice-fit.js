@@ -892,10 +892,27 @@ async function planFit(inputs, options) {
   // The job: the voice and the cues, where they are from the folder, or the
   // cue times typed in. An earlier fit there of another job, or a clean, is
   // replaced, and the summary says whose.
-  const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir) };
+  // A single take's size and the hash of its ends (`voiceSum`, see cues'
+  // sumOf): a later fit on this fit's mix.mp4 takes that take as this fit's
+  // own voice only while it holds the same (see voice-check's fitOwnVoice).
+  const voiceSum = !folder && files.length === 1 ? sumOf(files[0]) : null;
+  const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir), ...(voiceSum ? { voiceSum } : {}) };
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });
-  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, ownVoice, ...(ownVoice ? { beds: mixBeds(videoFile, videoInfo) } : {}), name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
+  // What that fit's mix held under its lines goes with its sound, and a
+  // warning says so, with what keeps it, made here so the dry run gives it
+  // too, where it gave --duck among the settings the run goes by and no word
+  // that the mix's sound is left out.
+  const beds = ownVoice ? mixBeds(videoFile, videoInfo) : null;
+  if (beds && beds.length) {
+    const of = mixOf && mixOf.video ? mixOf.video : null;
+    const said = list(beds);
+    const own = beds.some((b) => / own sound$/.test(b));
+    const music = beds.includes("the music");
+    const keep = own ? `Give ${of ? `${of} itself` : "the video that fit laid its lines on"} as --video to keep ${of ? "its" : "that video's"} own sound under these lines${music ? ", or --music with a track to put music under them" : ""}.` : "Give --music with a track to put music under these lines.";
+    warnings.push(`${path.basename(videoFile)}'s own sound is an earlier fit's mix of this voice over ${said}: it is left out of the mix, so the voice is not heard twice, and ${said} under that fit's lines ${beds.length === 1 ? "goes" : "go"} with it. ${keep}`);
+  }
+  return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, ownVoice, ...(beds ? { beds } : {}), name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
 // The lines of a fit (`lines`, as placed) that hold the louder part of a room
@@ -1006,17 +1023,6 @@ async function fitVoice(inputs, options) {
   // over that fit's mix (see planFit), whose sound holds it.
   let fromVideo = p.fromVideo || Boolean(p.ownVoice);
   let fromVideoBy = p.fromVideo ? "file" : p.ownVoice ? "fit" : null;
-  // What that fit's mix held under its lines goes with its sound, and the
-  // warning says so, with what keeps it.
-  if (p.ownVoice && p.beds && p.beds.length) {
-    const name = path.basename(videoFile);
-    const of = p.mixOf && p.mixOf.video ? p.mixOf.video : null;
-    const beds = list(p.beds);
-    const video = p.beds.some((b) => / own sound$/.test(b));
-    const music = p.beds.includes("the music");
-    const keep = video ? `Give ${of ? `${of} itself` : "the video that fit laid its lines on"} as --video to keep ${of ? "its" : "that video's"} own sound under these lines${music ? ", or --music with a track to put music under them" : ""}.` : "Give --music with a track to put music under these lines.";
-    warnings.push(`${name}'s own sound is an earlier fit's mix of this voice over ${beds}: it is left out of the mix, so the voice is not heard twice, and ${beds} under that fit's lines ${p.beds.length === 1 ? "goes" : "go"} with it. ${keep}`);
-  }
   // Where the voice is found in the video's own sound, which holds more
   // than the voice: left out of the mix there alone.
   let narration = null;

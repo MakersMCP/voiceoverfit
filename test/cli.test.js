@@ -55,7 +55,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // What the fit refuses of an earlier fit's mix, and what clean's words and
   // max pause let through (the fourteenth fix round).
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from\./);
-  assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, its voice\.wav or, not moved since, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out/);
+  assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, its voice\.wav or, not moved or changed since, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out/);
   assert.match(flat, /So is musicfit's music\/fitted\.wav in a fit's folder, the music alone\./);
   assert.match(flat, /Another take's words whose pauses fall where this take pauses can get through, and their fillers are then cut out of this take's words: give its own/);
   assert.match(flat, /Music there that stands only a few dB over the room, as a soft bed does, reads as the room and is cut with it unless this is 0/);

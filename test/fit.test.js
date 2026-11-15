@@ -2318,3 +2318,59 @@ test("the parts of the fifteenth fix round that taking back passed every test: a
     assert.doesNotMatch(k.stdout + k.stderr, /parts.evil/);
   }
 });
+
+test("a new recording saved where an earlier fit's take was, or a clean of that fit's voice.wav once a later fit has replaced it, is another take on that fit's mix.mp4 and refused as one, where it was fitted as that fit's own voice with the reports saying the mix held it; the take and the clean as they were are still that fit's own; the dry run of its own voice gives no --duck and says the mix's sound is left out; and with --music no such warning comes (the seventeenth fix round)", () => {
+  const own = path.join(dir, "rerec");
+  fs.mkdirSync(own, { recursive: true });
+  const melody = path.join(own, "melody.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
+  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own });
+  const a = path.join(own, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const cues = read(path.join(a, "cues.json"));
+  assert.match(cues.source.job.voiceSum, /^\d+:[0-9a-f]{32}$/);
+  const k = path.join(own, "k");
+  assert.equal(run(["clean", path.join(a, "voice.wav"), "--out", k]).status, 0);
+  assert.match(read(path.join(k, "clean.json")).job.inputSum, /^\d+:[0-9a-f]{32}$/);
+  // The take and the clean as they were are that fit's own voice.
+  for (const [given, kind] of [[voice, "take"], [path.join(k, "voice.wav"), "clean"]]) {
+    const out = path.join(own, `fit-${kind}`);
+    assert.equal(run([given, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", out]).status, 0, kind);
+    assert.equal(read(path.join(out, "cues.json")).source.ownVoice, kind);
+  }
+  // The dry run of that fit's voice.wav on its mix.mp4: no --duck among the
+  // settings, and the warning on what that fit laid under its lines.
+  const dry = run([path.join(a, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "dry"), "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.doesNotMatch(dry.stdout, /--duck/);
+  assert.match(dry.stdout, /mix\.mp4's own sound is an earlier fit's mix of this voice over melody\.mp4's own sound: it is left out of the mix/);
+  // A fit that left melody.mp4's sound out holds the voice alone in its
+  // mix.mp4: the dry run of its voice.wav there says that sound is left
+  // out, with nothing that fit laid under its lines to name.
+  const alone = path.join(own, "a-alone");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--video-sound", "drop", "--out", alone]).status, 0);
+  const dryAlone = run([path.join(alone, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(alone, "mix.mp4"), "--out", path.join(own, "dry-alone"), "--dry-run"]);
+  assert.equal(dryAlone.status, 0, dryAlone.stderr);
+  assert.doesNotMatch(dryAlone.stdout, /--duck/);
+  assert.match(dryAlone.stdout, /mix\.mp4's own sound is an earlier fit's mix of this voice: it is left out of the mix, so the voice is not heard twice, and its picture alone is used\./);
+  // With --music, which leaves that sound out of its own accord, no warning
+  // on an own voice comes.
+  const music = take("music.wav", { seconds: 9, spans: [[0, 9]], at: own });
+  const withMusic = run([path.join(a, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--music", music, "--musicfit", FAKE_MUSICFIT, "--out", path.join(own, "fit-music")]);
+  assert.equal(withMusic.status, 0, withMusic.stderr);
+  assert.doesNotMatch(withMusic.stdout, /is an earlier fit's mix of this voice/);
+  // Another recording saved over take.wav, and the fit run again into a
+  // with another take, so k's clean is of a voice.wav that is gone.
+  fs.copyFileSync(take("other.wav", { seconds: 8, spans: [[0.4, 1.6], [2.2, 3.1], [3.8, 5.4], [6.0, 7.3]], seed: 23, at: own }), voice);
+  const re = run([voice, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-rerec")]);
+  assert.equal(re.status, 2, re.stdout + re.stderr);
+  assert.ok(re.stderr.includes("mix.mp4 is a fit's mix of melody.mp4, and its sound holds that fit's voice, which would go under this take's lines"), re.stderr);
+  const drop = run([voice, "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--video-sound", "drop", "--out", path.join(own, "fit-rerec-drop")]);
+  assert.equal(drop.status, 0, drop.stderr);
+  assert.equal(read(path.join(own, "fit-rerec-drop", "cues.json")).source.ownVoice, undefined);
+  assert.doesNotMatch(drop.stdout, /holds this voice/);
+  const second = take("second.wav", { seconds: 8, spans: SPANS, seed: 31, at: own });
+  assert.equal(run([second, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const stale = run([path.join(k, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-stale")]);
+  assert.equal(stale.status, 2, stale.stdout + stale.stderr);
+});
