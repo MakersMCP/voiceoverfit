@@ -103,6 +103,35 @@ function sumOf(file) {
   }
 }
 
+// A file's size and a hash of all of it, read a megabyte at a time. A fit
+// keeps it in cues.json for the take it was made from (`voiceSum`), and a
+// clean in clean.json for the file it cleaned (`inputSum`): a later fit on
+// that fit's mix.mp4 takes either as that fit's own voice only while it
+// holds the same (see voice-check's fitOwnVoice), so "not moved or changed
+// since" holds as the texts say it, where with its ends alone (see sumOf) a
+// take with a phrase replaced in its middle at the same size was taken for
+// the recording that mix holds. Null when it cannot be read.
+function wholeSumOf(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    const hash = crypto.createHash("sha256");
+    const buf = Buffer.alloc(1 << 20);
+    for (let at = 0; ; ) {
+      const n = fs.readSync(fd, buf, 0, buf.length, at);
+      if (!n) break;
+      hash.update(buf.subarray(0, n));
+      at += n;
+    }
+    return `${size}:${hash.digest("hex").slice(0, 32)}`;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
@@ -485,4 +514,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, relative, TIMES, FPS_LOW, FPS_HIGH };
+module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, relative, TIMES, FPS_LOW, FPS_HIGH };

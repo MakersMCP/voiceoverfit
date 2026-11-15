@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, edgeSaid, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD } = require("./clean");
-const { readCues, readScript, assign, parseTime, counts, sumOf, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -892,10 +892,11 @@ async function planFit(inputs, options) {
   // The job: the voice and the cues, where they are from the folder, or the
   // cue times typed in. An earlier fit there of another job, or a clean, is
   // replaced, and the summary says whose.
-  // A single take's size and the hash of its ends (`voiceSum`, see cues'
-  // sumOf): a later fit on this fit's mix.mp4 takes that take as this fit's
-  // own voice only while it holds the same (see voice-check's fitOwnVoice).
-  const voiceSum = !folder && files.length === 1 ? sumOf(files[0]) : null;
+  // A single take's size and a hash of all of it (`voiceSum`, see cues'
+  // wholeSumOf): a later fit on this fit's mix.mp4 takes that take as this
+  // fit's own voice only while it holds the same (see voice-check's
+  // fitOwnVoice).
+  const voiceSum = !folder && files.length === 1 ? wholeSumOf(files[0]) : null;
   const job = { voice: jobOf(folder ? [folder] : files, dir), cues: jobOf(cueSet.file ? [cueSet.file] : [cueSet.cues.map((c) => r3(c.time))], dir), ...(voiceSum ? { voiceSum } : {}) };
   const jobNames = { voice: folder ? path.basename(folder) : files.map((f) => path.basename(f)), cues: cueSet.file ? path.basename(cueSet.file) : "--cues" };
   const replaces = earlierRun(dir, { kind: "fit", job, names: jobNames });

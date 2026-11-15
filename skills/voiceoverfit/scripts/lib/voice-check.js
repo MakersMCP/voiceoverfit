@@ -15,7 +15,7 @@ const { ArgumentError } = require("./errors");
 const { analyse, edgePauses, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
-const { sumOf } = require("./cues");
+const { wholeSumOf } = require("./cues");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, sitOver } = require("./report");
 const version = require("./version");
@@ -172,7 +172,7 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
 // the take that fit was made from (`take`), by that fit's cues.json beside
 // the mix, whose source.job.voice says where that take is from the fit's
 // folder (see out's jobOf) and source.job.voiceSum what it held (see cues'
-// sumOf), or a clean of that fit's voice.wav (`clean`), by the clean.json
+// wholeSumOf), or a clean of that fit's voice.wav (`clean`), by the clean.json
 // beside the voice, whose job.input says where the file it cleaned is from
 // the clean's folder and job.inputSum what it held, the same as that
 // voice.wav holds now. A new recording saved where that take was, or a
@@ -197,10 +197,10 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const fit = read(path.join(dir, "cues.json"));
   if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || fit.video !== path.basename(mixFile)) return null;
   const job = fit.source && typeof fit.source === "object" ? fit.source.job : null;
-  if (job && typeof job.voice === "string" && job.voice === jobOf([path.resolve(voiceFile)], dir) && typeof job.voiceSum === "string" && job.voiceSum === sumOf(voiceFile)) return "take";
+  if (job && typeof job.voice === "string" && job.voice === jobOf([path.resolve(voiceFile)], dir) && typeof job.voiceSum === "string" && job.voiceSum === wholeSumOf(voiceFile)) return "take";
   const at = path.dirname(path.resolve(voiceFile));
   const c = read(path.join(at, "clean.json"));
-  if (c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && typeof fit.file === "string" && c.input === fit.file && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, fit.file)], at) && typeof c.job.inputSum === "string" && c.job.inputSum === sumOf(path.join(dir, fit.file))) return "clean";
+  if (c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && typeof fit.file === "string" && c.input === fit.file && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, fit.file)], at) && typeof c.job.inputSum === "string" && c.job.inputSum === wholeSumOf(path.join(dir, fit.file))) return "clean";
   return null;
 }
 

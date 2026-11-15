@@ -19,7 +19,7 @@ const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = 
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
-const { sumOf } = require("./cues");
+const { wholeSumOf } = require("./cues");
 const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
 
@@ -387,11 +387,11 @@ async function planClean(input, options) {
   }
   // The job: the recording, where it is from the folder. A clean there of
   // another one, or a fit, is replaced, and the summary says whose.
-  // With its size and the hash of its ends (`inputSum`, see cues' sumOf):
-  // a fit on the mix.mp4 of the fit whose voice.wav this cleans takes what
-  // it makes as that fit's own voice only while that voice.wav holds the
-  // same (see voice-check's fitOwnVoice).
-  const sum = sumOf(file);
+  // With its size and a hash of all of it (`inputSum`, see cues'
+  // wholeSumOf): a fit on the mix.mp4 of the fit whose voice.wav this cleans
+  // takes what it makes as that fit's own voice only while that voice.wav
+  // holds the same (see voice-check's fitOwnVoice).
+  const sum = wholeSumOf(file);
   const job = { input: jobOf([file], dir), ...(sum ? { inputSum: sum } : {}) };
   const replaces = earlierRun(dir, { kind: "clean", job, names: { input: name } });
   return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces };
