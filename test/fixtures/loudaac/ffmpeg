@@ -1,0 +1,17 @@
+#!/bin/sh
+# The ffmpeg on PATH, with the sound an MP4 is given as AAC (-af ... -c:a
+# aac) put 6 dB louder whatever lowering the command asks for, so a test can
+# see a run whose tries to bring that sound under -1 dBTP run out.
+case " $* " in
+  *" -c:a aac "*" -movflags "*)
+    n=$#
+    after=0
+    for a do
+      if [ "$after" = 1 ]; then a="volume=6dB,apad"; after=0; fi
+      [ "$a" = "-af" ] && after=1
+      set -- "$@" "$a"
+    done
+    shift "$n"
+    ;;
+esac
+exec ffmpeg "$@"

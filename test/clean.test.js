@@ -1243,3 +1243,25 @@ test("a count of one is said with the singular: a take clipped in one place, a s
   const one = run(["--json", file, "--cues", "0,5", "--script", script, "--dry-run"]);
   assert.match(one.stdout, /"error":"1 line in the script, and --cues has 2 cues\./);
 });
+
+test("where every encode of clean.mp4's and mix.mp4's sound stays over -1 dBTP, as an ffmpeg that keeps that sound 6 dB louder makes it, clean.json and cues.json say so with the true peak measured after the last encode, and the summaries and VOICE.md give it, over -1 dBTP (the seventeenth fix round)", () => {
+  const env = { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "loudaac", "ffmpeg") };
+  const voice = take("loud-aac.wav", { seconds: 6, spans: [[0.4, 2.5], [3.2, 5.6]], noise: 0.002 });
+  const film = path.join(dir, "loud-aac.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
+  const out = path.join(dir, "clean-loud-aac");
+  const r = run(["clean", film, "--out", out], { env });
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.video.over, true, JSON.stringify(c.video));
+  assert.ok(c.video.truePeak > -1, JSON.stringify(c.video));
+  assert.match(r.stdout, new RegExp(`its AAC's true peak still ${c.video.truePeak.toFixed(1).replace(/[.-]/g, "\\$&")} dBTP, over -1 dBTP`));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /and the AAC in it still has true peaks at -?\d+\.\d dBTP, over -1 dBTP\./);
+  const f = path.join(dir, "fit-loud-aac");
+  const fr = run([voice, "--cues", "0,3", "--video", film, "--video-sound", "drop", "--out", f], { env });
+  assert.equal(fr.status, 0, fr.stderr);
+  const cues = read(path.join(f, "cues.json"));
+  assert.equal(cues.mp4Over, true, JSON.stringify(cues));
+  assert.ok(cues.mp4TruePeak > -1, JSON.stringify(cues));
+  assert.match(fr.stdout, /Mix +mix\.mp4's sound \d+\.\d dB lower than mix\.wav's, and its AAC's true peak still -?\d+\.\d dBTP, over -1 dBTP/);
+});
