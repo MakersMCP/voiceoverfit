@@ -89,52 +89,53 @@ function mp4Peak(lowered, over, of) {
 }
 
 // Where the room tone was read, in a sentence: between the words, in a
-// stretch at the edge of a take with none there, in a fit's lines, or for
-// digital silence, where it lies. Read at the edges of a take that pauses
-// between its words all the same, `over` dB over that stretch (see clean's
-// edgePauses), it says how far, and where the run's notes say more (`notes`,
-// see edgeNote), that a note says the rest, where it said the take had no
-// quiet between its words, also of a take whose pauses sat 4 dB over a
-// quieter room before its first word.
-function roomSentence(where, recorded, over = null, notes = []) {
+// stretch at the edge of a take, in a fit's lines, or for digital silence,
+// where it lies. Read at the edges, or with its level taken from a stretch
+// there (see clean's edgeFloor), it says so as the run's note on it does
+// (`notes`, see edgeNote), with that note's reason where the note gives one
+// and its way out, a condition the run does not claim.
+function roomSentence(where, recorded, notes = []) {
   if (recorded <= -100) return where === "ends" ? "The room tone is the digital silence at both ends, which the voice fades into." : where === "between" ? "The room tone is the digital silence between the words." : "The room tone is digital silence.";
-  if (where === "edges" && Number.isFinite(over)) return `The room tone is the level of the quiet stretch before the first word or after the last, the take's quietest moments; the pauses between the words sit ${sitOver(over)}${Array.isArray(notes) && notes.some((n) => typeof n === "string" && n.startsWith(EDGE_NOTE)) ? ", as a note below says" : ""}.`;
-  if (where === "edges") return "The room tone is the level of the quiet stretch before the first word or after the last, as the take has none between its words.";
+  if (where === "edges") {
+    const note = Array.isArray(notes) ? notes.find((n) => typeof n === "string" && n.startsWith(EDGE_READ)) : undefined;
+    const way = note ? note.slice(note.indexOf(". ") + 2) : "";
+    return `The room tone is the level of the quiet stretch before the first word or after the last${note && note.startsWith(`${EDGE_READ}${NO_PAUSE_THERE}.`) ? NO_PAUSE_THERE : ""}.${way ? ` ${way}` : ""}`;
+  }
   if (where === "lines") return "The room tone is the level of the steady pauses inside the lines.";
   return "The room tone is the level of the quiet stretches between the words.";
 }
 
-// How far over a room read at a take's edges its pauses between the words
-// sit, at or over which a note says so and gives the trim (see edgeNote), dB:
-// nearer, they sit about as far over it as a room read between the words has
-// its pauses over its own quietest stretches, and the room sentence alone
-// says how far (see roomSentence).
-const EDGE_NOTED = 6;
-
-// Those pauses against that room, in words: "20 dB over it", "4 dB under it",
-// or "at about its level".
-function sitOver(over) {
-  const n = Math.round(over);
-  return n >= 1 ? `${n} dB over it` : n <= -1 ? `${-n} dB under it` : "at about its level";
+// The note on a room read at a take's edges, in the quiet stretch before its
+// first word or after its last, or with its level taken from such a stretch
+// (see clean's edgeRead), on every clean and fit that read it there: where
+// it was read, the reason only where the code makes it true (`none`, no
+// pause of 0.25 s or more between the words), and one way out, a condition
+// the run does not claim, as that stretch can be a recorder's near silence
+// before the room comes in, or a quieter room. The level of the pauses
+// between the words held against that stretch, which said how far over it
+// they sat, is not read: an edit's mutes, the frames of a word at a pause's
+// edge, a hum's notches and line files each bent it, and it read nothing
+// the run goes by.
+const EDGE_READ = "The room tone was read in the quiet stretch before the first word or after the last";
+const NO_PAUSE_THERE = ", as the take has none between its words";
+function edgeNote({ none = false, again = "clean", video = false } = {}) {
+  return `${EDGE_READ}${none ? NO_PAUSE_THERE : ""}. ${edgeWay({ again, video })}`;
 }
 
-// The note on a room read at a take's edges while the take pauses between
-// its words `over` dB over it (see clean's edgePauses): those pauses were not
-// read as the room, and where one learned its noise in that stretch
-// (`reduced`) or none ran though their level would call for one by clean's
-// own bound (`noisy`), that is said, the second as that stretch calling for
-// none: the trimmed take reads its room in its quiet stretches near its
-// quietest moments, which a real voice's breaths and word ends between the
-// words lift its pauses' middle over, so with the near silence trimmed off
-// a take whose pauses sat 48 dB under the voice ran no noise reduction,
-// where this said their level would have called for one. The way out is the
-// take with the near silence a recorder can leave there trimmed off, cleaned
-// or fitted (`again`) once more: nearsil-head trimmed so had its room, at
-// -62 dBFS, taken down 5 dB.
-const EDGE_NOTE = "The room tone was read in the quiet stretch before the first word or after the last";
-function edgeNote(over, { reduced = false, noisy = false, again = "clean" } = {}) {
-  return `${EDGE_NOTE}, the take's quietest moments, and the pauses between the words, ${sitOver(over)}, were not read as the room${reduced ? ", so the noise reduction learned its noise in that stretch" : ""}.${noisy ? " No noise reduction ran, as that stretch called for none." : ""} Where the take starts or ends with a recorder's near silence, trim that off and ${again} again.`;
+// That way out: trim the stretch off and run again (`again`, "clean", "fit"
+// or "check"), off the take (`take`) where the run was of a file made from
+// it, off line files (`files`, how many), or for a video's sound, which
+// keeps the picture's timeline, off the video itself, picture and sound
+// together, or off its sound alone, cleaned on its own.
+function edgeWay({ again = "clean", files = 0, take = false, video = false } = {}) {
+  const cond = "Where that stretch is a recorder's near silence and not the room";
+  if (video) return `${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and ${again} again, or clean the video's sound alone with that stretch trimmed off.`;
+  return `${cond}, trim it off${files > 1 ? " those files" : files === 1 ? " that file" : take ? " the take" : ""} and ${again} again.`;
 }
+
+// Whether a note is the one on a room read at the edges (see edgeNote), for
+// one take or for line files, which VOICE.md's room sentence gives.
+const isEdgeNote = (n) => typeof n === "string" && (n.startsWith(EDGE_READ) || /^Line files? .+?: the room tone was read in the quiet stretch before the first word or after the last\./s.test(n));
 
 // What a noise reduction learned in one stretch leaves, said wherever one
 // ran. The other part comes down too, by another amount: over a room that
@@ -221,6 +222,15 @@ function linesSaid(ns) {
   return `lines ${list(n.map(String))}`;
 }
 
+// Why a take's room tone is not measured where it shows no stretch to read
+// it in, in words that hold whatever lies before its first word and after
+// its last: no pause between the words is long enough, and the stretches
+// there were not read as its room, as a recorder's near silence a little
+// past the bound, before a take with no pause, keeps them from being (see
+// scan's nearEdges), where it said only that no pause was long enough of a
+// take with a second of its room before its first word.
+const NOT_READ = "The take has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.";
+
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
@@ -253,10 +263,10 @@ function cleanMarkdown(given) {
   // A take's digital silence can be a gate's; line files' is a model's,
   // those of a gate being too short to tell (see the fit's roomsSilent).
   if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the ${c.room.byFit}, as text to speech ${c.room.byFit === "take" ? "or a noise gate leaves it" : "leaves it"}, which no gain brings to a level. Loudness is measured on the voice as it comes out of two speakers.`, "");
-  else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, Number.isFinite(c.room.pauses) && Number.isFinite(c.room.recorded) ? c.room.pauses - c.room.recorded : null, c.notes)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
-  else lines.push("The take has no pause long enough to hear the room in, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
+  else lines.push(`${NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
 
   lines.push("## What was done", "");
   const steps = [...c.steps];
@@ -295,7 +305,8 @@ function cleanMarkdown(given) {
     for (const w of c.warnings) lines.push(`- ${prose(w)}`);
     lines.push("");
   }
-  const notes = [...c.notes];
+  // The note on a room read at the edges is the room sentence's above.
+  const notes = c.room.before !== null && (c.room.where === "edges" || c.room.levelFrom === "edges") ? c.notes.filter((n) => !isEdgeNote(n)) : [...c.notes];
   const clip = clippingLine(c.clipping);
   if (clip) notes.push(clip);
   if (notes.length) {
@@ -313,4 +324,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, sitOver, EDGE_NOTED, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak };

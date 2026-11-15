@@ -825,7 +825,7 @@ test("a track with no pause long enough to hear the room in gets no room fix, as
   const tight = take("tight-line.wav", { seconds: 1.6, spans: [[0.02, 1.58]], noise: 0.01 });
   const r = run(["check", tight, "--out", path.join(dir, "check-tight")]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /info {2}room tone: not measured: no pause is long enough to hear the room in/);
+  assert.match(r.stdout, /info {2}room tone: not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room/);
   const md = fs.readFileSync(path.join(dir, "check-tight", "CHECK.md"), "utf8");
   assert.doesNotMatch(md, /The room tone is (audible|loud) under the voice/);
   assert.doesNotMatch(md, /## What to fix/);
@@ -834,7 +834,7 @@ test("a track with no pause long enough to hear the room in gets no room fix, as
   assert.equal(run(["clean", tight, "--out", cleaned]).status, 0);
   assert.equal(run(["check", path.join(cleaned, "voice.wav"), "--out", path.join(dir, "check-tight-clean")]).status, 0);
   const after = fs.readFileSync(path.join(dir, "check-tight-clean", "CHECK.md"), "utf8");
-  assert.match(after, /\| room tone \| info \| {2}\| not measured: no pause is long enough to hear the room in \|/);
+  assert.match(after, /\| room tone \| info \| {2}\| not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room \|/);
   assert.doesNotMatch(after, /The room tone is (audible|loud) under the voice/);
 });
 
@@ -1033,7 +1033,7 @@ test("a fit's or a clean's track whose words rise less than 10 dB over a loud st
     ["skipped", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: ["denoise"] } }, /and the fit left one in on request \(`--skip denoise`\): run the fit again without that, unless that sound is music to keep\./],
     ["ran", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz.", noise], skipped: [] } }, older ? /and the fit's noise reduction left one in: a quieter room leaves less of it, and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's\./ : /and the fit's noise reduction left one in: a quieter room leaves less of it\. The VOICE\.md/],
     ["left", { before: { room: -30, roomAfter: -29.6 }, clean: { steps: ["Cut the rumble under 80 Hz.", "Left out the noise reduction, which left the room tone no quieter."], skipped: [] } }, /and the fit's noise reduction left one in, as loud as it was, and was left out for it: a quieter room leaves less of it/],
-    ["none", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }, /and no noise reduction ran, since the take has no pause long enough to learn the room from: a take with a quieter room, or one that starts with a second of the room's own sound, gives words that stand out\./],
+    ["none", { before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }, /and no noise reduction ran, since the take has no pause long enough to learn the room from: a quieter room gives words that stand out, and so does a take with any near silence trimmed off its start and end and a second of the room's own sound kept before the first word\./],
     ["music", { before: { bed: 9 }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }, /and no noise reduction ran, since that run found music or another sound under the voice, which a noise reduction would take down: fit the voice alone where you have it\./],
     ["nc", { before: {}, clean: null }, /and the fit cleaned nothing \(`--no-clean`\): run the fit again without that flag\./],
   ];
@@ -1268,8 +1268,9 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "Where that cues.json says the take's room changes level part way, the row says so, and when, in seconds of the take: where the room it gives is the part the fit learned the noise in, the quieter one, the lines over the louder part hold a louder room, which came down less and is not read here, so the row names those lines, gives that part's room as it was before the cleaning, at the new loudness, and warns, and where no line holds a twentieth of a second of that part once its pauses were tightened, it says no line lies over it and does not warn; a copy away from that cues.json cannot tell",
     // Near silence read as the room at a take's edges (the sixteenth fix
     // round).
-    "Near silence less than 20 dB under them, where it holds the track's quietest moments, is read as the room, at its own level, and so is a quieter room there, or the level of such a stretch where the room is read in a few short stretches between the words; where the track pauses between its words all the same, a dB or more over the stretch it read the room in, the row says how far those pauses sit over it, and does not read them as the room, reading them through a hum's notches where it found one, as it reads the room",
-    "What clean made of such a take is read in what that clean kept of that stretch, before the first word or after the last, and where the row reads the pauses between the words instead, or reads no room in what is kept of that stretch, it says where that clean read the room, and why it reads none there",
+    // A room read at the edges, in one sentence, and nothing of the pauses'
+    // level held against that stretch (the eighteenth fix round).
+    "Near silence less than 20 dB under them, or a quieter room, that holds the track's quietest moments before the first word or after the last is read as the room at its own level, and the row says it was read there, as it says where the clean or the fit that made the track read it, by its clean.json or cues.json; what clean made of such a take is read in what that clean kept of that stretch, and where it reads no room there, the row says why.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
     // what stays of one the cuts cut into or moved (the eighteenth).
     "where all of the louder part lay inside pauses that clean cut, under a twentieth of a second of it left, the row says the track holds none of it and does not warn, and where those cuts cut into it or moved it, it says how long what stays of it is and where in the track, and warns",
@@ -1278,6 +1279,6 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // fifteenth fix round).
     "What clean made of a take whose room changes level is read so too, by the clean.json beside it",
     "and is named so as a louder part in check of the take, and in what clean made where it stays more than a few dB under the voice, or else by the clean.json beside it",
-    "Near silence less than 20 dB under them, where it holds the track's quietest moments, is read as the room, at its own level",
   ]) assert.ok(how.includes(said), said);
+  assert.doesNotMatch(how, /how far those pauses sit over it|reading them through a hum's notches/);
 });

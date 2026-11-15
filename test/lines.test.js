@@ -165,7 +165,7 @@ test("recorded line files with a room under their words and no pause, padded wit
   const padded = (seed) => synth.pad(synth.addNoise(synth.voice(3, [[0.05, 2.95]], { seed }), { level: 0.006, seed: seed + 1 }), 0.4, 0.4);
   const lines = lineFiles("padded-lines", [41, 43, 45, 47].map(padded));
   const f = fit([lines], "fit-padded-lines", "--cues", "0,5,10,15", "--length", "20");
-  assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav, 03\.wav and 04\.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran\./.test(n)), f.notes.join("\n"));
+  assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav, 03\.wav and 04\.wav: no pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran\./.test(n)), f.notes.join("\n"));
   assert.doesNotMatch(f.md, /\| Room tone/);
 });
 
@@ -1147,7 +1147,7 @@ test("a line file over a steady sound its voice rises under 10 dB over, laid who
   };
   const c = check(write("near-one.wav", one(0)), "check-near-one");
   assert.equal(c.row("room").status, "info", JSON.stringify(c.row("room")));
-  assert.match(c.row("room").found, /^not measured: no pause is long enough/);
+  assert.match(c.row("room").found, /^not measured: no pause between the words is long enough/);
   const g = fit([lineFiles("near-one-lines", [0, 1, 2].map((k) => one(k)))], "fit-near-one-lines", "--cues", "0,7,14", "--length", "21", "--skip", "denoise");
   // Each line past that near silence, which a reading of the cleaned file,
   // its room not read, would take for the room and the drone for words.
@@ -1168,7 +1168,7 @@ test("a line whose softer last words sit within about 4 dB of a drone, the drone
   const d = synth.drone(5.8, { level: -34 });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
   const c = clean(write("soft-end-lead.wav", x), "clean-soft-end-lead");
-  assert.ok(c.steps.some((s) => /noise reduction learned from the quiet stretch at 0\.0\d s|room noise down by \d+ dB, learned from the quiet stretch at 0\.0\d s/.test(s)), c.steps.join("\n"));
+  assert.ok(c.steps.some((s) => /noise reduction learned from the quiet stretch at 0\.0\d s|room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.0\d s/.test(s)), c.steps.join("\n"));
   // Where the noise reduction took the drone down, as ffmpeg 6 or newer's
   // does, the clean keeps those words. ffmpeg 4.4's leaves this drone as it
   // was, wherever it learns it, and is left out: the cut of the silence at
@@ -1335,15 +1335,15 @@ test("line files with a second and a half of their pink room before and after th
   for (const level of [-85, -77]) {
     const file = write(`near-one${-level}.wav`, one(0, level));
     const r = check(file, `check-near-one${-level}`);
-    assert.match(r.row("room").found, /^not measured: no pause is long enough/, `${level}: ${JSON.stringify(r.row("room"))}`);
+    assert.match(r.row("room").found, /^not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room$/, `${level}: ${JSON.stringify(r.row("room"))}`);
     const n = clean(file, `clean-near-one${-level}`);
-    assert.ok(n.notes.some((x) => /^No pause in the take is long enough to hear the room in/.test(x)), `${level}: ${n.notes.join("\n")}`);
+    assert.ok(n.notes.some((x) => /^No pause between the words is long enough to hear the room in/.test(x)), `${level}: ${n.notes.join("\n")}`);
     const o = fit([file], `fit-near-one${-level}`, "--cues", "0", "--length", "8");
-    assert.ok(o.notes.some((x) => /^No pause in the take is long enough to hear the room in/.test(x)), `${level}: ${o.notes.join("\n")}`);
+    assert.ok(o.notes.some((x) => /^No pause between the words is long enough to hear the room in/.test(x)), `${level}: ${o.notes.join("\n")}`);
   }
   const g = fit([lineFiles("near-one-lines8", [0, 1].map((k) => one(k, -85)))], "fit-near-one-lines8", "--cues", "0,7", "--length", "14");
-  assert.ok(g.notes.some((x) => /^Line files 01\.wav and 02\.wav: no pause in the take is long enough to hear the room in/.test(x)), g.notes.join("\n"));
-  assert.match(g.md, /Line files 01\.wav and 02\.wav have no pause long enough to hear the room in, so their room tone is not measured\./);
+  assert.ok(g.notes.some((x) => /^Line files 01\.wav and 02\.wav: no pause between the words is long enough to hear the room in/.test(x)), g.notes.join("\n"));
+  assert.match(g.md, /Line files 01\.wav and 02\.wav have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured\./);
 });
 
 test("a line file, or a take on one cue, in which no word rises 10 dB over a loud steady sound under it, though its sound rises over that sound in places, is laid whole with the notes that say so, and check and clean say no voice stands out in it; a take to be split shows no pause and is refused, saying so (rule 15, H18, the eighth fix round)", () => {

@@ -424,7 +424,7 @@ test("a line of text to speech silent at both ends, whose voice fades into that 
   const r = run(["clean", one, "--out", path.join(dir, "clean-tts-line")]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Room {4}digital silence, before and after/);
-  assert.doesNotMatch(r.stdout, /Note|second of the room's own sound|No pause in the take/);
+  assert.doesNotMatch(r.stdout, /Note|second of the room's own sound|No pause between the words/);
   run(["check", one, "--out", path.join(dir, "check-tts-line")]);
   const k = read(path.join(dir, "check-tts-line", "check.json"));
   const room = k.checks.find((c) => c.key === "room");
@@ -433,18 +433,18 @@ test("a line of text to speech silent at both ends, whose voice fades into that 
   assert.equal(k.checks.find((c) => c.key === "hum").found, "none");
   const fit = run([lines, "--cues", "0,4,8", "--length", "12", "--out", path.join(dir, "fit-tts-lines")]);
   assert.equal(fit.status, 0, fit.stderr);
-  assert.doesNotMatch(fit.stdout, /second of the room's own sound|No pause in the take|no pause in the take/);
+  assert.doesNotMatch(fit.stdout, /second of the room's own sound|No pause between the words|no pause between the words/);
   // The same words with no fade, over a room 33 dB under them, with the
   // same zeros at each end, as an editor exports a recorded line: the zeros
   // are no room, and the line has no pause to hear its room in.
   const recorded = path.join(dir, "recorded-line.wav");
   synth.wav(recorded, [synth.ttsLine(2.6, 0.25, 2.35, { seed: 101, fade: 0, floor: -51 })], { float: true });
   run(["check", recorded, "--out", path.join(dir, "check-recorded-line")]);
-  assert.equal(read(path.join(dir, "check-recorded-line", "check.json")).checks.find((c) => c.key === "room").found, "not measured: no pause is long enough to hear the room in");
+  assert.equal(read(path.join(dir, "check-recorded-line", "check.json")).checks.find((c) => c.key === "room").found, "not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room");
   const c = run(["clean", recorded, "--out", path.join(dir, "clean-recorded-line")]);
   assert.equal(c.status, 0, c.stderr);
   assert.doesNotMatch(c.stdout, /digital silence|Room/);
-  assert.match(c.stdout, /Note {4}No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran\. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\./);
+  assert.match(c.stdout, /Note {4}No pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran\. A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\./);
 });
 
 test("a short take whose own pauses are brief, with one long edit left silent, has its room read without the edit, as the same take without it: checked, and cleaned of its noise", () => {
@@ -519,9 +519,9 @@ test("a take with no pause to learn the room from is not denoised, and says so",
   assert.equal(c.denoise, null);
   assert.equal(c.room.before, null);
   // How loud its room is is not known, so it is not said to be loud.
-  assert.match(c.notes.join(" "), /No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran/);
+  assert.match(c.notes.join(" "), /No pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran/);
   assert.doesNotMatch(c.notes.join(" "), /The room is not quiet/);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The take has no pause long enough to hear the room in, so its room tone is not measured/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /The take has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured/);
 });
 
 test("a video whose sound starts late is cleaned in step with its picture, and clean.mp4 is as long as the picture", () => {
@@ -817,14 +817,14 @@ test("a noisy take with no pause long enough to hear the room in, given with a s
   synth.addNoise(x, { level: 0.01 });
   const lead = new Float32Array(48000 + x.length);
   lead.set(x, 48000);
-  const note = "No pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.";
+  const note = "No pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran. A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.";
   for (const [name, data] of [["plain", x], ["lead", lead]]) {
     const file = path.join(dir, `busy-${name}.wav`);
     synth.wav(file, [data]);
     const checked = run(["check", file, "--out", path.join(dir, `check-busy-${name}`)]);
     assert.equal(checked.status, 0, checked.stdout + checked.stderr);
     const k = read(path.join(dir, `check-busy-${name}`, "check.json"));
-    assert.equal(k.checks.find((c) => c.key === "room").found, "not measured: no pause is long enough to hear the room in", name);
+    assert.equal(k.checks.find((c) => c.key === "room").found, "not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room", name);
     assert.equal(k.audio.room, null, name);
     const r = run(["clean", file, "--out", path.join(dir, `clean-busy-${name}`)]);
     assert.equal(r.status, 0, r.stderr);

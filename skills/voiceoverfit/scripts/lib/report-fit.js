@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, roomSentence, roomChange, mp4Peak } = require("./report");
+const { sec, lufs, dbtp, dbfs, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, roomSentence, edgeWay, isEdgeNote, roomChange, mp4Peak } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -163,14 +163,19 @@ function fitMarkdown(fit) {
     }
     // Why there is no room tone, when there is none: music or another sound
     // under the voice, or no pause long enough to hear the room in.
-    const room = b.room !== null && b.room !== undefined ? `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, b.room, Number.isFinite(b.pauses) && Number.isFinite(b.room) ? b.pauses - b.room : null, c.notes)} It is shown as it would be at the new loudness had only the level changed, so the two compare.${c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : ""}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured." : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : "The take has no pause long enough to hear the room in, so its room tone is not measured.";
+    const room = b.room !== null && b.room !== undefined ? `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, b.room, c.notes)} It is shown as it would be at the new loudness had only the level changed, so the two compare.${c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : ""}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured." : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : NOT_READ;
     const denoised = Boolean(c.clean && ranDenoise(c.clean.steps));
     // Line files whose room is not measured are named, as one take's room
     // not measured is said.
     const named = (of, one, many) => (of.length === 1 ? `Line file ${prose(of[0])} ${one}` : `Line files ${list(of.map(prose))} ${many}`);
-    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${named(b.unmeasured, "has no pause long enough to hear the room in, so its room tone is not measured.", "have no pause long enough to hear the room in, so their room tone is not measured.")}` : "";
+    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${named(b.unmeasured, "has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.", "have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured.")}` : "";
+    // Line files whose room was read at their edges, by name, with the way
+    // out off those files, as the note on them says (see the fit's
+    // edgeFilesNote).
+    const edgeNames = Array.isArray(b.edgeFiles) ? b.edgeFiles.filter((e) => e && typeof e.file === "string").map((e) => e.file) : [];
+    const atEdges = edgeNames.length ? ` ${named(edgeNames, "has its room tone read in the quiet stretch before the first word or after the last.", "have their room tone read in the quiet stretch before the first word or after the last.")} ${edgeWay({ again: "fit", files: edgeNames.length })}` : "";
     const faint = Array.isArray(b.faint) && b.faint.length ? ` ${named(b.faint, "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
-    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}${unmeasured}${faint}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
+    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 
@@ -208,9 +213,12 @@ function fitMarkdown(fit) {
     for (const w of c.warnings) lines.push(`- ${prose(w)}`);
     lines.push("");
   }
-  if (c.notes.length) {
+  // The note on a room read at the edges is the room sentence's above.
+  const edgeSaid = Boolean(b && ((b.room !== null && b.room !== undefined && (b.where === "edges" || b.levelFrom === "edges")) || (Array.isArray(b.edgeFiles) && b.edgeFiles.length)));
+  const notes = edgeSaid ? c.notes.filter((n) => !isEdgeNote(n)) : c.notes;
+  if (notes.length) {
     lines.push("## Notes", "");
-    for (const n of c.notes) lines.push(`- ${prose(n)}`);
+    for (const n of notes) lines.push(`- ${prose(n)}`);
     lines.push("");
   }
   lines.push("## Using it", "");

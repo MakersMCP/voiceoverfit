@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, edgeSaid, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD } = require("./clean");
+const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -29,7 +29,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list, streamsLine, edgeNote } = require("./report");
+const { r1, r2, r3, list, streamsLine, edgeNote, edgeWay } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -934,13 +934,9 @@ function louderLinesOf(lines, louder) {
 // A hum found over line files together given to a file too short to find
 // it in alone (see humAcross): the file's room was read with the hum in it,
 // so it is read again through notches on its lines before the noise
-// reduction is set from it. The room as first read is kept (`roomFirst`),
-// as the reports hold the file's pauses against it with the hum in both
-// (see clean's edgePauses): held against the room read again, a pause at
-// the level of one of the stretches that room was read in sat 10 dB over it.
+// reduction is set from it.
 async function humGiven(a, hum) {
   const { base, hz, harmonics, level, seconds, words } = hum;
-  if (Number.isFinite(a.noise)) a.roomFirst = a.noise;
   a.hum = { found: true, base, hz, harmonics, level, seconds, fromPauses: false, noise: null, ...(words ? { words } : {}) };
   const under = a.runs.length ? await roomUnderHum(a.file, a.runs, a.hum, { map: a.map, timeline: a.timeline }) : null;
   if (under !== null) {
@@ -1515,16 +1511,16 @@ async function fitVoice(inputs, options) {
   // Each take as cleaned, and the name of its file.
   const takes = take ? [take] : lines.map((l) => l.take);
   const takeNames = files.map((f) => path.basename(f));
-  // A room read at a take's edges while it pauses between its words (see
-  // clean's edgePauses and edgeSaid): said as clean says it, where VOICE.md
-  // said the take had no quiet between its words, with --no-clean too,
-  // which reads the take as recorded and runs no noise reduction, so its
-  // note says nothing of one.
+  // A room read at a take's edges, or with its level taken from a stretch
+  // there (see clean's edgeRead): said as clean says it, on every fit that
+  // read it there, with --no-clean too, its way out a fit again; line files
+  // read so are named in one note (see edgeFilesNote), the way out off
+  // those files.
   for (const t of takes) {
-    const edge = t.a.roomKnown && !t.a.bed ? await edgeSaid(t.a, t.st, { skip, clean }) : null;
+    const edge = t.a.roomKnown && !t.a.bed ? edgeRead(t.a, t.st, { clean }) : null;
     if (!edge) continue;
     t.edge = edge;
-    if (edge.noted) t.notes = [...(t.notes || []), edgeNote(edge.over, { reduced: edge.reduced, noisy: edge.noisy, again: "fit" })];
+    if (take) t.notes = [...(t.notes || []), edgeNote({ none: edge.none, again: "fit" })];
   }
   const under = bedWarning(takes, takeNames);
   if (under) warnings.push(under);
@@ -1785,7 +1781,7 @@ async function fitVoice(inputs, options) {
     const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? atGain(take.a.noise, level.after.integrated - take.a.original.integrated) : null;
     if (take && roomAfter !== null && stillSilent(take.a, atGain(roomAfter, level.gain)) <= -100) roomAfter = -120;
     // How far the denoiser took the take's room down, as measured.
-    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - atGain(roomAfter, level.gain) : null, { atEdge: Boolean(take.edge && take.edge.reduced) });
+    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - atGain(roomAfter, level.gain) : null, { edge: Boolean(take.edge) });
     // A room that changes level part way, as clean says it (see clean's
     // levelChange): the Room row gives the part the noise was learned in,
     // and says when the room changes level and how the other part fared,
@@ -1812,12 +1808,12 @@ async function fitVoice(inputs, options) {
     // it (see analyse's `faint`), digital silence and music aside, by name.
     const unmeasured = take ? [] : lines.filter((l) => !l.take.a.roomKnown && !l.take.a.faint && !l.take.a.bed && !l.take.a.onlySilence && !l.take.a.modelRoom).map((l) => l.source.file);
     const faintFiles = take ? [] : lines.filter((l) => l.take.a.faint).map((l) => l.source.file);
-    // Line files whose room was read at their edges while they pause between
-    // their words at a level of their own, as a note says of each (see
-    // clean's edgeSaid), by name, with how far over that room those pauses
-    // sat: check of voice.wav gives the trim as its fix by them, where it
-    // asked for a second of the room's own sound before the first word.
-    const edgeFiles = take ? [] : lines.filter((l) => l.take.edge && l.take.edge.noted && l.source).map((l) => ({ file: l.source.file, pausesOver: r1(l.take.edge.over) }));
+    // Line files whose room was read at their edges, every one of them (see
+    // clean's edgeRead), by name: a note names them, and check of voice.wav
+    // gives the trim of those files as its way out, where it asked for a
+    // second of the room's own sound before the first word, and named only
+    // those whose pauses sat 6 dB or more over that stretch.
+    const edgeFiles = take ? [] : lines.filter((l) => l.take.edge && l.source).map((l) => ({ file: l.source.file }));
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -1905,7 +1901,7 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...(roomBefore !== null && take.edge ? { pauses: r1(atGain(take.edge.level, level.after.integrated - take.a.original.integrated)) } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}) }
         : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
@@ -1914,7 +1910,7 @@ async function fitVoice(inputs, options) {
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
-      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
+      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(edgeFiles.map((e) => e.file))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
     fs.writeFileSync(out.file("cues.json"), JSON.stringify(result, null, 2) + "\n");
@@ -2019,7 +2015,11 @@ function cleanSummary(takes) {
   if (takes.length > 1 && drops.length) {
     const ran = /^Took the room noise down|^Ran noise reduction/;
     const first = steps.findIndex((d) => ran.test(d));
-    steps[first] = denoiseAcross(drops, takes.filter((t) => t.st.denoise).reduce((m, t) => Math.max(m, t.st.denoise.passes || 1), 1));
+    // The files whose drop the step gives where their room tone was read,
+    // in the quiet stretch before the first word or after the last (see
+    // clean's edgeRead), by name.
+    const edges = takes.filter((t) => t.st.denoise && t.edge && Number.isFinite(t.drop) && t.drop >= 1).map((t) => t.a.name);
+    steps[first] = denoiseAcross(drops, takes.filter((t) => t.st.denoise).reduce((m, t) => Math.max(m, t.st.denoise.passes || 1), 1), edges);
     for (let i = steps.length - 1; i > first; i--) if (ran.test(steps[i])) steps.splice(i, 1);
     const out = steps.findIndex((d) => /^Left out the noise reduction/.test(d));
     if (out >= 0) {
@@ -2033,8 +2033,12 @@ function cleanSummary(takes) {
 
 // The noise reduction over line files, each with its own drop (dB, or null
 // when its room was not measured): how far the room came down in those it
-// came down in, in one step. No figure known is said as such.
-function denoiseAcross(drops, passes = 1) {
+// came down in, in one step. No figure known is said as such. The files
+// whose room tone was read in the quiet stretch before the first word or
+// after the last (`edges`, names, of those it came down in) are named as
+// one take's step names that stretch (see clean's denoised), where the step
+// gave their drop as the room's.
+function denoiseAcross(drops, passes = 1, edges = []) {
   // Where ffmpeg 4.4's denoiser ran over its own output in a line file, as
   // a take's step says of it.
   const runs = passes > 1 ? `, running up to ${passes === 2 ? "twice" : `${passes} times`} over its own output in a line file (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
@@ -2046,7 +2050,16 @@ function denoiseAcross(drops, passes = 1) {
   const hi = Math.round(down[down.length - 1]);
   const by = lo === hi ? `${hi} dB` : `${lo} to ${hi} dB`;
   const rest = known.length - down.length;
-  return `Took the room noise down by ${by}${runs}${rest ? `, and in ${rest === 1 ? "one line file" : `${rest} line files`} the room tone is no quieter after it` : ""}.`;
+  const named = edges.length === 1 ? `line file ${edges[0]}` : `line files ${list(edges)}`;
+  const where = !edges.length ? "" : edges.length === down.length ? ` ${EDGE_DROP}, in ${named}` : `, as measured where each file's room tone was read: in ${named}, in the quiet stretch before the first word or after the last`;
+  return `Took the room noise down by ${by}${where}${runs}${rest ? `, and in ${rest === 1 ? "one line file" : `${rest} line files`} the room tone is no quieter after it` : ""}.`;
+}
+
+// The note on line files whose room was read at their edges (see clean's
+// edgeRead), naming them, with the way out off those files: written for a
+// take, it said "the take" of a fit that has none.
+function edgeFilesNote(names) {
+  return `${names.length === 1 ? `Line file ${names[0]}` : `Line files ${list(names)}`}: the room tone was read in the quiet stretch before the first word or after the last. ${edgeWay({ again: "fit", files: names.length })}`;
 }
 
 // What each take's reading and cleaning say they left out, and why (see
@@ -2127,4 +2140,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${namedVideo(cueSet, path.basename(video))} as its video, which is not ${whereNot(cueSet)}: this fit would replace the mix.mp4 in ${dir} with none. Give ${giveFor(cueSet)} with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, humGiven, louderLinesOf, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, humGiven, edgeFilesNote, louderLinesOf, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

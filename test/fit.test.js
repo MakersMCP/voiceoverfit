@@ -1649,7 +1649,7 @@ test("a fit of a take with music under the voice says that sound is cut at each 
   const l = run([lines, "--cues", "0,5", "--out", path.join(dir, "fit-notes-out")]);
   assert.equal(l.status, 0, l.stderr);
   const ln = read(path.join(dir, "fit-notes-out", "cues.json"));
-  assert.ok(ln.notes.includes("Line file 02.wav: no pause in the take is long enough to hear the room in or learn its sound from, so no noise reduction ran. A recording that starts with a second of the room's own sound, before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out."), ln.notes.join("\n"));
+  assert.ok(ln.notes.includes("Line file 02.wav: no pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran. A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out."), ln.notes.join("\n"));
   // --no-clean cleans nothing, and says nothing of what cleaning left out.
   const raw = run([lines, "--cues", "0,5", "--no-clean", "--out", path.join(dir, "fit-notes-raw")]);
   assert.equal(raw.status, 0, raw.stderr);
