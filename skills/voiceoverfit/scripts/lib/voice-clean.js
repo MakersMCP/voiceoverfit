@@ -38,21 +38,24 @@ const FIT_MOST = 30 * 60;
 // The refusal of a clean --length more than PAD_MOST longer than the take
 // (`take`, seconds), for the file named `name`: its length as the file
 // states it for its sound (`stated`), which can be more than it holds, or
-// as it decodes.
+// as it decodes. Only the length it decodes to gives the most --length it
+// takes: by what a file states, that most was refused once the take was
+// read, where the file held less.
 function lengthRefusal(name, take, length, { stated = false } = {}) {
   const most = Math.floor((take + PAD_MOST) * 100) / 100;
-  return `--length ${sec(length)} is more than a minute longer than ${name} (${sec(take)}${stated ? " as its file states it" : ""}), and clean makes up the difference with silence at the end: give a --length of ${sec(most)} or less${take < FIT_MOST - PAD_MOST ? ", or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes" : ""}.`;
+  return `--length ${sec(length)} is more than a minute longer than ${name} (${sec(take)}${stated ? " as its file states it" : ""}), and clean makes up the difference with silence at the end: give a --length ${stated ? "no more than a minute longer than the take" : `of ${sec(most)} or less`}${take < FIT_MOST - PAD_MOST ? ", or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes" : ""}.`;
 }
 
 // The most seconds a take may run for a clean, as VOICEOVERFIT_MAX_SECONDS
 // sets it, else null: a service that runs clean for others bounds a clean by
 // how long the take is, not by its bytes, where a take of a few megabytes
 // holding hours of digital silence wrote a voice.wav of 4 GB in minutes. A
-// value that is no number of seconds over 0 refuses every clean, rather
-// than let a misspelt setting lift the bound.
+// value that is no number of seconds over 0, an empty one too, refuses
+// every clean, rather than let a misspelt setting lift the bound, or one
+// a service fills from a variable that is not set.
 function maxSeconds(env = process.env) {
   const raw = env.VOICEOVERFIT_MAX_SECONDS;
-  if (raw === undefined || raw === "") return null;
+  if (raw === undefined) return null;
   const n = /^\s*\d+(\.\d+)?\s*$/.test(raw) ? Number(raw) : NaN;
   if (!(n > 0)) throw new ArgumentError("VOICEOVERFIT_MAX_SECONDS is set, but not to a number of seconds over 0, like 3600.");
   return n;

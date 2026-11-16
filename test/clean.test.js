@@ -61,7 +61,10 @@ test("--length more than a minute longer than the take is refused before any wor
   for (const extra of [[], ["--dry-run"]]) {
     const r = run(["clean", file, "--length", "4:00:00", ...extra, "--out", path.join(dir, "clean-pad-most")]);
     assert.equal(r.status, 2, r.stdout + r.stderr);
-    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s as its file states it\), and clean makes up the difference with silence at the end: give a --length of 68\.00 s or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
+    // By what the file states, no most is named: a file that states more
+    // than it holds would have that most refused once read (the
+    // twenty-first fix round).
+    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s as its file states it\), and clean makes up the difference with silence at the end: give a --length no more than a minute longer than the take, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
     assert.ok(!fs.existsSync(path.join(dir, "clean-pad-most", "voice.wav")));
   }
   assert.equal(run(["clean", file, "--length", "68.5", "--dry-run", "--out", path.join(dir, "clean-pad-most")]).status, 2);
@@ -107,7 +110,7 @@ test("--length is held to the take as it decodes once it is read, before anythin
   }
 });
 
-test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work, in the dry run too, by the length its file states and once read by the length it decodes to, and any clean while it holds no number of seconds, where a take of a few megabytes holding hours of silence wrote a voice.wav of 4 GB in minutes on a service that runs clean for others (the twentieth fix round)", () => {
+test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work, in the dry run too, by the length its file states and once read by the length it decodes to, and any clean while it is set to anything but a number of seconds over 0, an empty value too, where a take of a few megabytes holding hours of silence wrote a voice.wav of 4 GB in minutes on a service that runs clean for others (the twentieth fix round; the empty value, the twenty-first)", () => {
   const file = take("max-seconds.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.4]] });
   const env = (value) => ({ env: { ...process.env, VOICEOVERFIT_MAX_SECONDS: value } });
   const out = path.join(dir, "clean-max-seconds");
@@ -116,7 +119,10 @@ test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work,
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, /max-seconds\.wav is 6\.00 s long as its file states it, longer than the 5\.00 s VOICEOVERFIT_MAX_SECONDS allows a clean here: clean a shorter recording, or one part of it at a time\./);
     assert.ok(!fs.existsSync(out), "nothing written");
-    for (const bad of ["1h", "0", "-60"]) {
+    // An empty value too, as a service gives one from a variable it has not
+    // set, where it was taken as unset and bounded nothing (the twenty-first
+    // fix round).
+    for (const bad of ["1h", "0", "-60", ""]) {
       const b = run(["clean", file, ...extra, "--out", out], env(bad));
       assert.equal(b.status, 2, b.stdout + b.stderr);
       assert.match(b.stderr, /VOICEOVERFIT_MAX_SECONDS is set, but not to a number of seconds over 0, like 3600\./);
@@ -145,7 +151,12 @@ test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work,
 test("the refusal of a clean --length past the take gives a fit's longer timeline as the way out only where a fit takes the take and lays it on a timeline a minute longer, where it gave it for a take of 40 minutes, which a fit refuses (the twentieth fix round)", () => {
   const { lengthRefusal } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
   assert.equal(lengthRefusal("long40.ogg", 2400.01, 7200), "--length 7200.00 s is more than a minute longer than long40.ogg (2400.01 s), and clean makes up the difference with silence at the end: give a --length of 2460.01 s or less.");
-  assert.match(lengthRefusal("t.wav", 1739.99, 7200, { stated: true }), /\(1739\.99 s as its file states it\), .*or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\.$/);
+  assert.match(lengthRefusal("t.wav", 1739.99, 7200, { stated: true }), /\(1739\.99 s as its file states it\), .*give a --length no more than a minute longer than the take, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\.$/);
+  // By what a file states, which can be more than it holds, no number: an
+  // MP3 that states 31.88 s for 17.01 s was told to give 91.87 s, then
+  // refused that once read (the twenty-first fix round).
+  assert.doesNotMatch(lengthRefusal("t.wav", 31.88, 95, { stated: true }), /\d s or less/);
+  assert.match(lengthRefusal("t.wav", 17.01, 91.87), /give a --length of 77\.01 s or less/);
   assert.doesNotMatch(lengthRefusal("t.wav", 1740, 7200), /with a fit/);
 });
 
