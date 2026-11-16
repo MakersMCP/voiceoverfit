@@ -118,7 +118,11 @@ function sumOf(file) {
 // with no signal heard while the read held the process. It is opened
 // without waiting, as a pipe with nothing writing to it would have it wait,
 // and then known for what it is. Null when it cannot be read so.
+// A file is hashed once a run: the sum is kept by its full path and what
+// tells it from a file that came in its place, its device, inode, size and
+// times, as a check reads what made a track more than once.
 const SUM_MOST = 8 * 2 ** 30;
+const sums = new Map();
 function wholeSumOf(file, expect = null) {
   let fd;
   try {
@@ -127,6 +131,8 @@ function wholeSumOf(file, expect = null) {
     if (!stat.isFile() || stat.size > SUM_MOST) return null;
     const size = stat.size;
     if (typeof expect === "string" && expect.slice(0, expect.indexOf(":")) !== String(size)) return null;
+    const key = `${path.resolve(String(file))}\0${stat.dev}:${stat.ino}:${size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    if (sums.has(key)) return sums.get(key);
     const hash = crypto.createHash("sha256");
     const buf = Buffer.alloc(1 << 20);
     for (let at = 0; at < size; ) {
@@ -135,7 +141,9 @@ function wholeSumOf(file, expect = null) {
       hash.update(buf.subarray(0, n));
       at += n;
     }
-    return `${size}:${hash.digest("hex").slice(0, 32)}`;
+    const sum = `${size}:${hash.digest("hex").slice(0, 32)}`;
+    sums.set(key, sum);
+    return sum;
   } catch {
     return null;
   } finally {

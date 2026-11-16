@@ -4149,6 +4149,47 @@ test("the hash a fit and a clean keep of a take, of the file a clean cleaned and
   assert.equal(fitOwnVoice(voice, null, mix, null), null);
 });
 
+test("the whole-file hash reads a file once a run, kept by its full path, device, inode, size and times, so a check that reads what made a track more than once reads it once, and a file changed in place or another one put in its place is read again (kit-lessons 3.8, the twentieth fix round)", () => {
+  const { wholeSumOf } = require(path.join(lib, "cues"));
+  const at = path.join(dir, "sum-once");
+  fs.mkdirSync(at, { recursive: true });
+  const file = path.join(at, "three.bin");
+  const b = Buffer.alloc(3 * 2 ** 20, 7);
+  fs.writeFileSync(file, b);
+  // The reads it makes, counted.
+  const reads = (f) => {
+    const was = fs.readSync;
+    let n = 0;
+    fs.readSync = (...args) => {
+      n++;
+      return was.apply(fs, args);
+    };
+    try {
+      return { sum: f(), n };
+    } finally {
+      fs.readSync = was;
+    }
+  };
+  const first = reads(() => wholeSumOf(file));
+  assert.equal(first.n, 3);
+  const again = reads(() => wholeSumOf(file, first.sum));
+  assert.equal(again.sum, first.sum);
+  assert.equal(again.n, 0, "read once a run");
+  // Changed in place at the same size: read again.
+  b[2 * 2 ** 20 + 5] = 8;
+  fs.writeFileSync(file, b);
+  const changed = reads(() => wholeSumOf(file));
+  assert.equal(changed.n, 3);
+  assert.notEqual(changed.sum, first.sum);
+  // Another file put in its place with the first bytes: read again.
+  const other = path.join(at, "other.bin");
+  fs.writeFileSync(other, Buffer.alloc(3 * 2 ** 20, 7));
+  fs.renameSync(other, file);
+  const replaced = reads(() => wholeSumOf(file));
+  assert.equal(replaced.n, 3);
+  assert.equal(replaced.sum, first.sum);
+});
+
 test("a fit's step that names line files read at their edges writes their names into VOICE.md as every name there is written, where a backtick opened code in the list of steps and line breaks ended it and wrote a heading of their own (the nineteenth fix round)", () => {
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
   const { denoiseAcross } = require(path.join(lib, "voice-fit"));

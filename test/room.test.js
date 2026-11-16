@@ -1791,12 +1791,23 @@ test("check of what clean made of a take whose room that clean read in the quiet
     const b = r.stdout;
     return new Float32Array(b.buffer, b.byteOffset, b.length / 4).slice();
   };
+  // What that clean made with its ends changed, its clean.json given the
+  // size and hash of the file as it is then (`job.outputSum`), as if that
+  // clean had written it so: a voice.wav changed after its clean is read
+  // as a take (the twentieth fix round).
+  const { wholeSumOf } = require(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/cues"));
+  const asWritten = (voice) => {
+    const at = path.join(path.dirname(voice), "clean.json");
+    const c = JSON.parse(fs.readFileSync(at, "utf8"));
+    fs.writeFileSync(at, JSON.stringify({ ...c, job: { ...c.job, outputSum: wholeSumOf(voice) } }));
+  };
   const made = (name, x, json = null) => {
     const k = path.join(dir, name);
     fs.mkdirSync(k, { recursive: true });
     if (json) fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
     else fs.copyFileSync(path.join(dir, "clean-nearsil-tail-kept", "clean.json"), path.join(k, "clean.json"));
     synth.wav(path.join(k, "voice.wav"), [x], { float: true });
+    asWritten(path.join(k, "voice.wav"));
     return path.join(k, "voice.wav");
   };
   const said = (why) => new RegExp(`^not measured here: the clean that made it read the take's room at -\\d+ dBFS in the quiet stretch before the first word or after the last, and ${why}$`);

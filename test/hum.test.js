@@ -654,12 +654,23 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
   assert.match(fix[1], / --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14$/);
   assert.doesNotMatch(k.md, /cleaned it: what is left needs the recording made again/);
   // That clean takes it out; a hum over what it made gets the recording.
+  // The hum is added to what that clean wrote and its clean.json given the
+  // size and hash of the file as it is then (`job.outputSum`), as if that
+  // clean had written it so: a voice.wav changed after its clean is read
+  // as a take (the twentieth fix round).
+  const asWritten = (voice) => {
+    const at = path.join(path.dirname(voice), "clean.json");
+    const c = JSON.parse(fs.readFileSync(at, "utf8"));
+    c.job.outputSum = require("../skills/voiceoverfit/scripts/lib/cues").wholeSumOf(voice);
+    fs.writeFileSync(at, JSON.stringify(c));
+  };
   const again = clean(c.voice, "clean-loud-hum-again", "--max-pause", "0", "--skip", "highpass,denoise,deess,compress", "--lufs", "-14");
   assert.match(again.stdout, /Hum {5}50 Hz, notched out/);
   assert.notEqual(check(again.voice, "check-loud-hum-again").row("hum").status, "warn");
   const y = decode(again.voice);
   synth.addHum(y, { base: 50, level: 0.02, lines: [1, 2, 3] });
   synth.wav(again.voice, [y, y]);
+  asWritten(again.voice);
   assert.match(check(again.voice, "check-loud-hum-again-2").md, /Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums\./);
   // A hum clean found none of: the same clean, at the loudness that clean gave it.
   const plain = synth.voice(23.5, spans, { seed: 103 });
@@ -668,6 +679,7 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
   const z = decode(none.voice);
   synth.addHum(z, { base: 50, level: 0.01, lines: [1, 2] });
   synth.wav(none.voice, [z, z]);
+  asWritten(none.voice);
   assert.match(check(none.voice, "check-no-hum-14").md, /found none to notch out; `voiceoverfit clean [^`]* --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches it out\./);
 });
 

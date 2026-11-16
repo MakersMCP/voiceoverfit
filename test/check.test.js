@@ -890,6 +890,31 @@ test("a track under 0.4 s is measured by its power, as clean levels it, so clean
   assert.equal(again.status, 0, again.stdout);
 });
 
+test("check takes the clean.json beside a voice.wav as what made it only while that voice.wav holds what the clean wrote, as clean.json keeps its size and a hash of all of it: trimmed in place after the clean, it is read as a take, its fixes clean it into a folder of its own, where check said it was what the clean made, placed a louder part by the clean's numbers past where it now is, and gave a fix that cleaned the take again into that folder, in place of the trimmed file (the twentieth fix round)", () => {
+  const file = take("trimmed-take.wav", { seconds: 12, noise: 0.01, spans: [[0.5, 2.6], [5.6, 7.8], [8.6, 11.4]] });
+  const k = path.join(dir, "check-trimmed-clean");
+  assert.equal(run(["clean", file, "--out", k, "--max-pause", "0"]).status, 0);
+  const voice = path.join(k, "voice.wav");
+  const before = run(["check", voice, "--max-pause", "1", "--out", path.join(dir, "check-trimmed-a")]);
+  assert.ok(before.status === 0 || before.status === 1, before.stderr);
+  const a = read(path.join(dir, "check-trimmed-a", "check.json"));
+  assert.equal(a.cleanedFrom, "trimmed-take.wav");
+  assert.equal(a.madeBy.by, "clean");
+  // Trimmed in place: the first second gone.
+  const trimmed = path.join(dir, "trimmed-voice.wav");
+  ffmpeg(["-ss", "1", "-i", voice, "-c", "copy", trimmed]);
+  fs.copyFileSync(trimmed, voice);
+  const after = run(["check", voice, "--max-pause", "1", "--out", path.join(dir, "check-trimmed-b")]);
+  assert.ok(after.status === 0 || after.status === 1, after.stderr);
+  const b = read(path.join(dir, "check-trimmed-b", "check.json"));
+  assert.equal(b.cleanedFrom, undefined);
+  assert.equal(b.madeBy, undefined);
+  const md = fs.readFileSync(path.join(dir, "check-trimmed-b", "CHECK.md"), "utf8");
+  assert.doesNotMatch(md, /is what `voiceoverfit clean` made|the clean\.json next to it says so|trimmed-take\.wav/, md);
+  assert.match(md, literal(`voiceoverfit clean ${typed(voice)} --max-pause 1`));
+  assert.doesNotMatch(md, literal(`--out`), "no fix writes into the clean's folder");
+});
+
 test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, clean into folders of their own, and a clean into another's folder says whose it replaced", () => {
   const cwd = path.join(dir, "two-fits");
   fs.mkdirSync(cwd, { recursive: true });

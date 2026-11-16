@@ -381,6 +381,19 @@ function plainName(name) {
   return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
 }
 
+// Whether a clean.json is of the file beside it as that clean wrote it:
+// its voice.wav holds the size and hash the clean kept of it (`outputSum`,
+// see cues' wholeSumOf), where one kept. One trimmed in place after the
+// clean, or with another recording saved over it, was read as what that
+// clean made, the louder part placed by the clean's numbers past where it
+// now is, and the fix cleaned the take again into that folder, in place of
+// the file as it now is. A clean.json of before it kept that hash, and
+// clean.mp4, which it keeps none of, are taken by name.
+function wroteIt(c, file) {
+  if (path.basename(file) !== c.file || !c.job || typeof c.job.outputSum !== "string") return true;
+  return c.job.outputSum === wholeSumOf(file, c.job.outputSum);
+}
+
 // The take a voice.wav was cleaned from, when clean.json next to it says
 // so: the fixes then clean that take again, not the voice cleaned once. A
 // still picture over a recording is such a take too, and the clean.mp4 made
@@ -389,7 +402,7 @@ function cleanedFrom(file) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
     const still = Boolean(c && c.video && c.video.still);
-    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && sayable(c.input) ? c.input : null;
+    return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && wroteIt(c, file) && sayable(c.input) ? c.input : null;
   } catch {
     return null;
   }
@@ -440,7 +453,7 @@ function madeBy(file, info = null) {
     }
   };
   const c = read("clean.json");
-  if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name)) {
+  if (c && c.voiceoverfit && c.kind === "clean" && [c.file, c.video && c.video.file].includes(name) && wroteIt(c, file)) {
     const down = c.denoise && Number(c.denoise.roomDown);
     const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
     const left = c.hum && Array.isArray(c.hum.notched) && !c.hum.notched.length && [50, 60].includes(c.hum.base) ? { base: c.hum.base, level: Number.isFinite(c.hum.before) ? c.hum.before : null } : null;
