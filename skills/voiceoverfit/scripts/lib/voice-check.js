@@ -65,6 +65,9 @@ const RULES = {
 // says whether the fit had a video (and wrote mix.mp4), or put the voice on
 // its cues alone.
 function timelineOf(file, info = null) {
+  // A voice.wav changed since the run that wrote it is a take (see
+  // changedSince).
+  if (changedSince(file)) return null;
   const dir = path.dirname(file);
   const name = path.basename(file);
   const read = (n) => {
@@ -305,6 +308,7 @@ function changeOf(r) {
 // whether the hum was left in on request and whether the take had music or
 // another sound under the voice. Else null.
 function fitOf(file, info = null) {
+  if (changedSince(file)) return null;
   let fit = null;
   try {
     fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
@@ -407,6 +411,36 @@ function wroteIt(c, file) {
   return c.job.outputSum === wholeSumOf(file, c.job.outputSum);
 }
 
+// Whether a voiceoverfit report beside a file says its run wrote that file,
+// as its voice.wav, and the file no longer holds the size and hash the
+// report keeps of it (a fit's source.job.outputSum, a clean's
+// job.outputSum, see cues' wholeSumOf): trimmed or edited in place since,
+// or another recording saved over it. Such a file is read as a take, and
+// neither that report nor the mark it carries is taken for what made it
+// (see timelineOf, fitOf and madeBy), where a fit's voice.wav trimmed in
+// place was read as on that fit's timeline by its cues.json, its room read
+// in lines whose times the trim had moved and its fix running the fit again
+// over the trimmed file, and a clean's voice.wav changed since was read by
+// the mark it carries. A report of before it kept that hash, and a copy
+// away from its report, known by its mark alone, cannot tell.
+function changedSince(file) {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  for (const [report, kind] of [["cues.json", "fit"], ["clean.json", "clean"]]) {
+    let r = null;
+    try {
+      r = JSON.parse(fs.readFileSync(path.join(dir, report), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!r || !r.voiceoverfit || r.kind !== kind || r.file !== name) continue;
+    const job = kind === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
+    const sum = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
+    if (sum !== null && sum !== wholeSumOf(file, sum)) return true;
+  }
+  return false;
+}
+
 // The take a voice.wav was cleaned from, when clean.json next to it says
 // so: the fixes then clean that take again, not the voice cleaned once. A
 // still picture over a recording is such a take too, and the clean.mp4 made
@@ -456,6 +490,9 @@ function cleanSettings(s) {
 // fit's mix with music or the video's sound under the voice is the fit's
 // to make again: neither is here.
 function madeBy(file, info = null) {
+  // Changed since the run that wrote it, it is a take, whatever mark it
+  // carries (see changedSince).
+  if (changedSince(file)) return null;
   const dir = path.dirname(file);
   const name = path.basename(file);
   const read = (n) => {

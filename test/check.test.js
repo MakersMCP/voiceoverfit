@@ -947,6 +947,70 @@ test("check takes the clean.json beside a voice.wav as what made it only while t
   assert.doesNotMatch(md, literal(`--out`), "no fix writes into the clean's folder");
 });
 
+test("a voice.wav changed since the fit or the clean that wrote it, as the size and hash its cues.json or clean.json keeps tell, is read as a take, whatever mark it carries: a fit's voice.wav trimmed in place, a clean --max-pause 0 of one trimmed so, and a video's cleaned sound edited in place, where check read each as on its timeline by that report or by the mark it carries, the fit's room in lines whose times the trim had moved and its fix running the fit again over the trimmed file; a copy away from its report is known by its mark alone, which cannot tell (the twenty-first fix round)", () => {
+  const voice = take("changed-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const fit = path.join(dir, "changed-fit");
+  assert.equal(run([voice, "--cues", "0,6,12", "--length", "16", "--out", fit]).status, 0);
+  const fitted = path.join(fit, "voice.wav");
+  const was = fs.readFileSync(fitted);
+  const checked = (file, name, extra = []) => {
+    const r = run(["check", file, "--max-pause", "1", ...extra, "--out", path.join(dir, name)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
+  };
+  // As the fit wrote it: on the timeline of its cues.
+  assert.equal(checked(fitted, "changed-fit-a").c.timeline.by, "fit");
+  // Trimmed in place, its mark kept: a take, its pauses held to --max-pause.
+  const trimmed = path.join(dir, "changed-fit-trimmed.wav");
+  ffmpeg(["-ss", "2", "-i", fitted, "-c", "copy", trimmed]);
+  fs.copyFileSync(trimmed, fitted);
+  const b = checked(fitted, "changed-fit-b", ["--lufs", "-14"]);
+  assert.equal(b.c.timeline, null);
+  assert.equal(b.c.madeBy, undefined);
+  assert.equal(b.c.checks.find((x) => x.key === "pause").status, "warn", JSON.stringify(b.c.checks));
+  // Its room read as a take's, not in the lines cues.json gives, whose
+  // times the trim moved.
+  const fitRoom = /inside a line|the fit laid|as the fit read it|"byFit"/;
+  assert.doesNotMatch(JSON.stringify(b.c.checks.find((x) => x.key === "room")), fitRoom);
+  assert.doesNotMatch(b.md, /It is on the timeline|Run the fit again|is on the timeline of its cues/, b.md);
+  assert.match(b.md, literal(`voiceoverfit clean ${typed(fitted)} --max-pause 1`));
+  // A copy of it away from that cues.json is known by its mark alone.
+  const away = path.join(dir, "changed-away");
+  fs.mkdirSync(away, { recursive: true });
+  fs.copyFileSync(fitted, path.join(away, "vo.wav"));
+  assert.equal(checked(path.join(away, "vo.wav"), "changed-away-c").c.timeline.by, "fit");
+  // A clean --max-pause 0 of that fit's voice.wav as written keeps its mark,
+  // and trimmed in place after the clean it is a take too.
+  fs.writeFileSync(fitted, was);
+  const k0 = path.join(dir, "changed-k0");
+  assert.equal(run(["clean", fitted, "--max-pause", "0", "--out", k0]).status, 0);
+  assert.equal(checked(path.join(k0, "voice.wav"), "changed-k0-a").c.timeline.by, "fit");
+  ffmpeg(["-ss", "2", "-i", path.join(k0, "voice.wav"), "-c", "copy", path.join(dir, "changed-k0-trimmed.wav")]);
+  fs.copyFileSync(path.join(dir, "changed-k0-trimmed.wav"), path.join(k0, "voice.wav"));
+  const k0b = checked(path.join(k0, "voice.wav"), "changed-k0-b");
+  assert.equal(k0b.c.timeline, null);
+  assert.equal(k0b.c.madeBy, undefined);
+  assert.doesNotMatch(JSON.stringify(k0b.c.checks.find((x) => x.key === "room")), fitRoom);
+  assert.doesNotMatch(k0b.md, /It is on the timeline|the mark voiceoverfit wrote on the file says so/);
+  // A video's cleaned sound, edited in place at the same size with its mark
+  // kept: a take, where it was read as that video's sound by its mark.
+  const film = path.join(dir, "changed-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const kv = path.join(dir, "changed-film-clean");
+  assert.equal(run(["clean", film, "--out", kv]).status, 0);
+  const sound = path.join(kv, "voice.wav");
+  assert.equal(checked(sound, "changed-film-a").c.timeline.by, "clean");
+  const bytes = fs.readFileSync(sound);
+  const edited = Buffer.from(bytes);
+  edited.copy(edited, 1200000, 300000, 400000);
+  assert.ok(!edited.equals(bytes), "the edit changed it");
+  fs.writeFileSync(sound, edited);
+  const kvb = checked(sound, "changed-film-b");
+  assert.equal(kvb.c.timeline, null);
+  assert.equal(kvb.c.madeBy, undefined);
+  assert.doesNotMatch(kvb.md, /cleaned sound of a video|a pause in the video's own sound/);
+});
+
 test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, clean into folders of their own, and a clean into another's folder says whose it replaced", () => {
   const cwd = path.join(dir, "two-fits");
   fs.mkdirSync(cwd, { recursive: true });
