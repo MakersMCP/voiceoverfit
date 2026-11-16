@@ -2403,7 +2403,7 @@ test("a clean of an earlier fit's voice.wav is that fit's own voice on its mix.m
   assert.equal(read(path.join(own, "fit-back", "cues.json")).source.ownVoice, "clean");
 });
 
-test("an earlier fit's own voice.wav is that fit's own voice on its mix.mp4 only while it holds what that fit wrote, as its cues.json keeps the size and a hash of all of it, and so is a copy known by its mark while the mix's cues.json is there: with another recording saved over it, edited in place at the same size, or a copy edited, it is another take, refused as one with the refusal's way out, where it was fitted with all of the mix's sound left out and the reports saying the mix held this voice (the twentieth fix round)", () => {
+test("an earlier fit's own voice.wav is that fit's own voice on its mix.mp4 only while it holds what that fit wrote, as its cues.json keeps the size and a hash of all of it, and so is a copy known by its mark while the mix's cues.json is there: with another recording saved over it, edited in place at the same size, or a copy edited, it is another take, refused as one with the refusal's way out, and so is a clean of another recording saved over it, as what that clean cleaned is not what the fit wrote, where each was fitted with all of the mix's sound left out and the reports saying the mix held this voice (the twentieth fix round, and the twenty-first for the clean)", () => {
   const own = path.join(dir, "fitvoiceedit");
   fs.mkdirSync(own, { recursive: true });
   const melody = path.join(own, "melody.mp4");
@@ -2427,6 +2427,15 @@ test("an earlier fit's own voice.wav is that fit's own voice on its mix.mp4 only
   const other = again(fitted, "fit-other");
   assert.equal(other.status, 2, other.stdout + other.stderr);
   assert.ok(other.stderr.includes(refusal), other.stderr);
+  // A clean of that other recording is no clean of that fit's voice: what it
+  // cleaned is not what that fit wrote, as its cues.json keeps it, where it
+  // was fitted with the mix's sound left out and the reports saying the mix
+  // held this voice (the twenty-first fix round).
+  const cleanedOther = path.join(own, "k-other");
+  assert.equal(run(["clean", fitted, "--out", cleanedOther]).status, 0);
+  const viaClean = again(path.join(cleanedOther, "voice.wav"), "fit-clean-other");
+  assert.equal(viaClean.status, 2, viaClean.stdout + viaClean.stderr);
+  assert.ok(viaClean.stderr.includes(refusal), viaClean.stderr);
   // Edited in place at the same size, its mark kept.
   const b = Buffer.from(was);
   b.copy(b, 1500000, 600000, 700000);

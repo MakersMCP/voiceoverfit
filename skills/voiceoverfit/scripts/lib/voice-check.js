@@ -203,8 +203,9 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
 // wholeSumOf), or a clean of that fit's voice.wav (`clean`), by the clean.json
 // beside the voice, whose job.input says where the file it cleaned is from
 // the clean's folder and job.inputSum what it held, the same as that
-// voice.wav holds now, and job.outputSum what the clean wrote, the same as
-// the voice given holds now. A new recording saved where that take was, or a
+// voice.wav holds now and as what that fit wrote, where its cues.json keeps
+// that (source.job.outputSum), and job.outputSum what the clean wrote, the
+// same as the voice given holds now. A new recording saved where that take was, or a
 // clean of a voice.wav a later fit there has replaced, is another take, as
 // the mix holds another recording: known by the path alone it was fitted
 // with the reports saying the mix held this voice. The mix's sound holds
@@ -233,9 +234,14 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   // and the clean's own voice.wav holds what that clean wrote (`outputSum`):
   // one edited in place at the same size, or another recording saved over
   // it, was taken as a clean of that voice.wav, the reports saying the mix
-  // held it.
+  // held it. What the clean cleaned (`inputSum`) is what that fit wrote,
+  // where its cues.json keeps that (`source.job.outputSum`): a clean of
+  // another recording saved over that fit's voice.wav was taken as a clean
+  // of its voice, the mix's sound left out, cut.mp4's own sound with it, and
+  // the reports saying the mix held this voice.
   const own = typeof fit.file === "string" && plainOf(fit.file) !== null && fit.file !== "." && fit.file !== ".." ? fit.file : null;
-  if (own && c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && c.input === own && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, own)], at) && typeof c.job.inputSum === "string" && typeof c.job.outputSum === "string" && c.job.outputSum === wholeSumOf(voiceFile, c.job.outputSum) && c.job.inputSum === wholeSumOf(path.join(dir, own), c.job.inputSum)) return "clean";
+  const wrote = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
+  if (own && c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && c.input === own && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, own)], at) && typeof c.job.inputSum === "string" && (wrote === null || c.job.inputSum === wrote) && typeof c.job.outputSum === "string" && c.job.outputSum === wholeSumOf(voiceFile, c.job.outputSum) && c.job.inputSum === wholeSumOf(path.join(dir, own), c.job.inputSum)) return "clean";
   return null;
 }
 
