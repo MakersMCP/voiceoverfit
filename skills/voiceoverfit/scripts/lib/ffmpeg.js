@@ -481,7 +481,12 @@ function readError(file, said, { given = false } = {}) {
     const ours = fmt && fmt.split(",").includes(PIPE) && !/\.(mkv|mka|webm)$/i.test(name);
     const quote = '"Format not on whitelist"';
     if (ours) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${PIPE}, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${PIPE} with FFMPEG_PATH.`);
-    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${fmt ? `the ${fmt.split(",")[0]} format` : "its format"}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
+    // ffmpeg 9 names no demuxer ("[in#0 @ ...] Format not on whitelist"):
+    // the format it refused is the file's or the Matroska voiceoverfit
+    // hands the sound on in, and the message holds either way, where it
+    // called it the file's and gave a way out that left the pipe as it was.
+    if (!fmt) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the ${PIPE} format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, or give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open the ${fmt.split(",")[0]} format, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
   }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
