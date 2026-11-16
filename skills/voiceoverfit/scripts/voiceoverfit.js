@@ -44,8 +44,10 @@ music, mix.wav and music/.
                       it, not changed since, its voice.wav or, not moved
                       either, the take it was made from or a clean of its
                       voice.wav, is fitted with all of that sound left
-                      out (a take over 8 GiB keeps no hash and is refused
-                      as another take)
+                      out (a copy of a mix away from its cues.json is
+                      known by its mark alone, which cannot tell a
+                      voice.wav edited since, and a take over 8 GiB keeps
+                      no hash and is refused as another take)
   --music <file>      a music track: musicfit fits it to the video and
                       ducks it under the voice, into music/ and the mix
                       (musicfit 0.1.2 and older need ffmpeg 6 or newer)

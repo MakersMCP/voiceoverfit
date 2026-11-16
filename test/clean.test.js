@@ -64,7 +64,7 @@ test("--length more than a minute longer than the take is refused before any wor
     // By what the file states, no most is named: a file that states more
     // than it holds would have that most refused once read (the
     // twenty-first fix round).
-    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s as its file states it\), and clean makes up the difference with silence at the end: give a --length no more than a minute longer than the take, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
+    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s as its file states it\), and clean makes up the difference with silence at the end: give a --length no more than a minute longer than the length its file states, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
     assert.ok(!fs.existsSync(path.join(dir, "clean-pad-most", "voice.wav")));
   }
   assert.equal(run(["clean", file, "--length", "68.5", "--dry-run", "--out", path.join(dir, "clean-pad-most")]).status, 2);
@@ -203,7 +203,11 @@ test("the step of a noise reduction gives no drop where VOICE.md's Room tone row
 test("the refusal of a clean --length past the take gives a fit's longer timeline as the way out only where a fit takes the take and lays it on a timeline a minute longer, where it gave it for a take of 40 minutes, which a fit refuses (the twentieth fix round)", () => {
   const { lengthRefusal } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
   assert.equal(lengthRefusal("long40.ogg", 2400.01, 7200), "--length 7200.00 s is more than a minute longer than long40.ogg (2400.01 s), and clean makes up the difference with silence at the end: give a --length of 2460.01 s or less.");
-  assert.match(lengthRefusal("t.wav", 1739.99, 7200, { stated: true }), /\(1739\.99 s as its file states it\), .*give a --length no more than a minute longer than the take, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\.$/);
+  // By the length a file states, held to that length, which a file that
+  // states less than it holds may be far under, where it said "than the
+  // take", which such a file could not follow (v7 round, item 3).
+  assert.match(lengthRefusal("t.wav", 1739.99, 7200, { stated: true }), /\(1739\.99 s as its file states it\), .*give a --length no more than a minute longer than the length its file states, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\.$/);
+  assert.doesNotMatch(lengthRefusal("t.wav", 1.44, 70, { stated: true }), /than the take/);
   // By what a file states, which can be more than it holds, no number: an
   // MP3 that states 31.88 s for 17.01 s was told to give 91.87 s, then
   // refused that once read (the twenty-first fix round).

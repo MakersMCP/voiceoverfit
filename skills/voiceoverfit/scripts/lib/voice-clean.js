@@ -40,10 +40,13 @@ const FIT_MOST = 30 * 60;
 // states it for its sound (`stated`), which can be more than it holds, or
 // as it decodes. Only the length it decodes to gives the most --length it
 // takes: by what a file states, that most was refused once the take was
-// read, where the file held less.
+// read, where the file held less. By what it states, the refusal is held
+// to that length, which a file that states less than it holds may be far
+// under: "no more than a minute longer than the take" could not be
+// followed where the take decodes to more.
 function lengthRefusal(name, take, length, { stated = false } = {}) {
   const most = Math.floor((take + PAD_MOST) * 100) / 100;
-  return `--length ${sec(length)} is more than a minute longer than ${name} (${sec(take)}${stated ? " as its file states it" : ""}), and clean makes up the difference with silence at the end: give a --length ${stated ? "no more than a minute longer than the take" : `of ${sec(most)} or less`}${take < FIT_MOST - PAD_MOST ? ", or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes" : ""}.`;
+  return `--length ${sec(length)} is more than a minute longer than ${name} (${sec(take)}${stated ? " as its file states it" : ""}), and clean makes up the difference with silence at the end: give a --length ${stated ? "no more than a minute longer than the length its file states" : `of ${sec(most)} or less`}${take < FIT_MOST - PAD_MOST ? ", or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes" : ""}.`;
 }
 
 // The most seconds a take may run for a clean, as VOICEOVERFIT_MAX_SECONDS
