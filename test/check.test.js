@@ -1588,7 +1588,7 @@ test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the
   assert.doesNotMatch(md, /--skip highpass,denoise,deess,compress --lufs/);
 });
 
-test("CHECK.md's How it was measured says what a check cannot tell of the room: a louder part's level held syllables give where its pauses are short, a room that comes on only after the last word, that a sound at the ends counts as speech, and that a copy of a fit's voice.wav cannot tell a room that changes level (the fourteenth fix round)", () => {
+test("CHECK.md's How it was measured says what a check cannot tell of the room: a louder part's level held syllables give where its pauses are short, a room that comes on only after the last word, that a sound at the ends counts as speech, and that a copy of a fit's voice.wav cannot tell a room that changes level (the fourteenth fix round); and that what a clean or a fit made is read by its report only while it holds what that run wrote (v7 round)", () => {
   const voice = take("measured-words.wav", { seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]] });
   const r = run(["check", voice, "--out", path.join(dir, "check-measured-words")]);
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
@@ -1614,6 +1614,11 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // range (the nineteenth fix round); by the clean.json beside it only
     // while the track holds what that clean wrote (v7 round, item 12).
     "Stretches before the first word or after the last count only when there are none between and they are not fading, or when the clean.json next to the track says the clean that made it read the room there and the track holds what that clean wrote; the pauses' own sound is read in those of them that are not fading too, so the level can be theirs.",
+    // What a clean or a fit made is read by its report only while it holds
+    // what that run wrote, which every bullet's clean.json or cues.json
+    // holds to, where How spoke of a fit's voice.wav read by its lines over
+    // one changed since and read as a take (v7 round, D11).
+    "What a clean or a fit made is read by the clean.json or cues.json beside it only while it holds what that run wrote, as the size and hash that report keeps of it tell; one changed since is read as a take, whatever mark it carries.",
     "is no room either, nor speech, and the track is read as it would be without it, but for near silence only a little more than 20 dB under the room at the start or end of a track with no pause between its words, which can keep the room there from being read, or be read as the room at its own level.",
     "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as its room, digital silence between the words, and the row gives the room that clean read beside it.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
