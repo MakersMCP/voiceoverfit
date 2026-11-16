@@ -1154,7 +1154,13 @@ const floorWith = (h, level) => (!Number.isFinite(h.noise) ? level : h.spans ? M
 // it gave it as the room's: over a recorder's near silence before a room
 // 15 dB louder, the pauses between the words came down about 1.5 dB where
 // the step said the room noise came down 8.
-function denoised(st, drop, { edge = false } = {}) {
+// A clean's VOICE.md, and a fit's of one take, give the room tone before
+// and after in a row of their own, each rounded, which put the drop the step
+// gave, rounded from the tenth, a dB from the drop the row shows in 142 of
+// 452 runs (`number` false): the step gives no number there, and check of
+// what it made none either. A fit of line files has no such row, and its
+// step gives the drop (see voice-fit's denoiseAcross).
+function denoised(st, drop, { edge = false, number = true } = {}) {
   // One left out for leaving a loud room as it was (see cleanRun) says so.
   if (st.left && st.left.step !== undefined) {
     if (st.loud) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was, so it was left out.`;
@@ -1169,7 +1175,7 @@ function denoised(st, drop, { edge = false } = {}) {
   else if (st.loud) st.loud.down = true;
   const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
   const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
-  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down by ${Math.round(drop)} dB${edge ? ` ${EDGE_DROP}` : ""}, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
+  const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down${number ? ` by ${Math.round(drop)} dB` : ""}${edge ? ` ${EDGE_DROP}` : ""}, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
 }
 

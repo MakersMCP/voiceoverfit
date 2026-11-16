@@ -728,7 +728,7 @@ test("clean over a steady sound within 30 dB of the voice that its noise reducti
     if (older) assert.equal(c.denoise.left, true, JSON.stringify(c.denoise));
     else {
       assert.ok(!c.denoise.left && c.denoise.roomDown >= 10, JSON.stringify(c.denoise));
-      assert.ok(c.steps.some((x) => /^Took the room noise down by \d+ dB/.test(x)), c.steps.join("\n"));
+      assert.ok(c.steps.some((x) => /^Took the room noise down, learned from/.test(x)), c.steps.join("\n"));
       // Taken down past 30 dB under the voice, the drone stays no more, and
       // nothing is said of words near it (the sixth fix round).
       assert.ok(!c.notes.some((n) => /^Words within about 4 dB/.test(n)), c.notes.join("\n"));
@@ -823,7 +823,7 @@ test("clean over a steady sound within 30 dB of the voice that stays under the w
     assert.doesNotMatch(fs.readFileSync(path.join(dir, "clean-drone-stays-denoise", "VOICE.md"), "utf8"), /noise is learned in one stretch/);
   } else {
     assert.ok(d.denoise.roomDown >= 10, JSON.stringify(d.denoise));
-    assert.ok(d.steps.some((s) => /^Took the room noise down by \d+ dB/.test(s)), d.steps.join("\n"));
+    assert.ok(d.steps.some((s) => /^Took the room noise down, learned from/.test(s)), d.steps.join("\n"));
     assert.ok(!d.steps.some((s) => /^Left out/.test(s)), d.steps.join("\n"));
   }
 });
@@ -1605,7 +1605,7 @@ test("a room read at a take's edges in a recorder's near silence before the firs
   const lead = clean(leadFile, "clean-lead-nopause");
   assert.equal(lead.room.where, "edges");
   assert.ok(lead.notes.includes(`The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`), JSON.stringify(lead.notes));
-  assert.ok(lead.steps.some((x) => /^Took the room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.\d\d s\.$/.test(x)), JSON.stringify(lead.steps));
+  assert.ok(lead.steps.some((x) => /^Took the room noise down where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.\d\d s\.$/.test(x)), JSON.stringify(lead.steps));
   const leadMd = fs.readFileSync(path.join(dir, "clean-lead-nopause", "VOICE.md"), "utf8");
   assert.match(leadMd, /The room tone is the level of the quiet stretch before the first word or after the last\. Where that stretch is a recorder's near silence and not the room, trim it off and clean again\./);
   assert.doesNotMatch(leadMd, /none between its words/);
@@ -1647,7 +1647,7 @@ test("a room read at a take's edges in a quieter room 4 dB under the room betwee
   // ffmpeg 4.4's noise reduction can run more than once, which the step
   // says after where it was learned.
   const runs = loud.denoise.passes > 1 ? ", running (twice|\\d+ times) over its own output \\(ffmpeg 4\\.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down\\)" : "";
-  assert.ok(loud.steps.some((x) => new RegExp(`^Took the room noise down by \\d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\\.\\d\\d s${runs}\\.$`).test(x)), JSON.stringify(loud.steps));
+  assert.ok(loud.steps.some((x) => new RegExp(`^Took the room noise down where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\\.\\d\\d s${runs}\\.$`).test(x)), JSON.stringify(loud.steps));
   // With --no-clean, nearsil-head's fit says where it read the room, with
   // the way out, and nothing of a noise reduction.
   const nc = path.join(dir, "fit-nearsil-noclean");
@@ -1755,15 +1755,15 @@ test("line files whose room was read at their edges are all named in cues.json, 
   const c = clean(loud, "clean-nearsil-loud");
   assert.equal(c.room.where, "edges");
   assert.equal(c.denoise.atEdge, true, JSON.stringify(c.denoise));
-  assert.ok(c.steps.some((x) => /^Took the room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.\d\d s\.$/.test(x)), JSON.stringify(c.steps));
+  assert.ok(c.steps.some((x) => /^Took the room noise down where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.\d\d s\.$/.test(x)), JSON.stringify(c.steps));
   const fl = path.join(dir, "fit-nearsil-loud");
   assert.equal(run([loud, "--cues", "0,8,16", "--length", "26", "--out", fl]).status, 0);
   const lc = read(path.join(fl, "cues.json"));
   assert.equal(lc.clean.atEdge, true);
-  assert.ok(lc.clean.steps.some((x) => /^Took the room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last\.$/.test(x)), JSON.stringify(lc.clean.steps));
+  assert.ok(lc.clean.steps.some((x) => /^Took the room noise down where the room tone was read, in the quiet stretch before the first word or after the last\.$/.test(x)), JSON.stringify(lc.clean.steps));
   const kl = check(path.join(fl, "voice.wav"), "check-nearsil-loud-fit");
   assert.notEqual(kl.row("room").status, "pass", kl.row("room").found);
-  assert.match(kl.md, new RegExp(`after the fit took the room noise down by \\d+ dB where it read the room tone and learned its noise, in the quiet stretch before the first word or after the last\\. ${cond}, trim it off the take and fit again; a quieter room does more\\.`));
+  assert.match(kl.md, new RegExp(`after the fit took the room noise down where it read the room tone and learned its noise, in the quiet stretch before the first word or after the last\\. ${cond}, trim it off the take and fit again; a quieter room does more\\.`));
   assert.doesNotMatch(kl.md, /the take's pauses, where it learned the room|came down by another amount/);
   // Two such files as line files: the step names them, and check of the
   // fit's voice.wav gives the drop as measured where each file's room tone

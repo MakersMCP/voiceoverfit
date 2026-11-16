@@ -1172,6 +1172,31 @@ test("where a fit's track read as a take, as one changed since is, holds the fit
   assert.equal(room(nb.c).status, "pass", JSON.stringify(room(nb.c)));
 });
 
+test("check's room fix for a fit of line files gives the most the fit's noise reduction took any file's room down, as its VOICE.md's step does, and for a fit of one take, whose VOICE.md gives the room before and after in a row, no number (v7 round, item 5)", () => {
+  const lines = path.join(dir, "fix-drop-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  // Noisy enough that the room is still heard after the fit, with ffmpeg
+  // 4.4's denoiser as with 8's: at 0.03 the fit left these line files' room
+  // 49 dB under the voice on 4.4.2, which passes.
+  for (const [i, seed] of [[1, 51], [2, 52]]) take(`0${i}.wav`, { seconds: 12, noise: 0.05, seed, at: lines });
+  const fl = path.join(dir, "fix-drop-lines-fit");
+  assert.equal(run([lines, "--cues", "0,14", "--out", fl]).status, 0);
+  const most = read(path.join(fl, "cues.json")).clean.roomDown;
+  assert.ok(Number.isFinite(most) && most >= 1, String(most));
+  const at = path.join(dir, "fix-drop-lines-check");
+  run(["check", path.join(fl, "voice.wav"), "--out", at]);
+  const c = read(path.join(at, "check.json"));
+  const room = c.checks.find((x) => x.key === "room");
+  assert.ok(["warn", "fail"].includes(room.status), room.found);
+  assert.equal(c.madeBy.lineFiles, true);
+  assert.match(fs.readFileSync(path.join(at, "CHECK.md"), "utf8"), new RegExp(`after the fit took it down by ${Math.round(most)} dB`));
+  const one = path.join(dir, "fix-drop-one-fit");
+  assert.equal(run([path.join(lines, "01.wav"), "--cues", "0,6", "--length", "14", "--out", one]).status, 0);
+  const oneAt = path.join(dir, "fix-drop-one-check");
+  run(["check", path.join(one, "voice.wav"), "--out", oneAt]);
+  assert.doesNotMatch(fs.readFileSync(path.join(oneAt, "CHECK.md"), "utf8"), /took (it|the room noise) down by \d+ dB/);
+});
+
 test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, clean into folders of their own, and a clean into another's folder says whose it replaced", () => {
   const cwd = path.join(dir, "two-fits");
   fs.mkdirSync(cwd, { recursive: true });
@@ -1392,7 +1417,7 @@ test("check's fix for a room says what the cleaning did: took it down by so much
   const room = c.checks.find((x) => x.key === "room");
   assert.ok(["warn", "fail"].includes(room.status), room.found);
   const fix = (roomDown, denoised = true) => checkMarkdown({ ...c, madeBy: { by: "fit", skipped: [], denoised, roomDown, notched: false } });
-  assert.match(fix(12), /after the fit took it down by 12 dB:/);
+  assert.match(fix(12), /after the fit took it down:/);
   assert.match(fix(0.3), /the fit's noise reduction left it as loud as it was/);
   assert.match(fix(null), /after the fit ran its noise reduction:/);
 });
@@ -1534,12 +1559,12 @@ test("check of a fit's voice.wav whose room between the words sits 3 dB or more 
   fs.writeFileSync(path.join(at, "cues.json"), cues(room - 5));
   run(["check", voice, "--out", path.join(dir, "check-fit-room-over")]);
   const md = fs.readFileSync(path.join(dir, "check-fit-room-over", "CHECK.md"), "utf8");
-  assert.match(md, /after the fit took it down by 17 dB, and between the words it sits 5 dB over the -\d+ dBFS the fit left in the take's pauses, where it learned the room: `voiceoverfit clean \S*voice\.wav --max-pause 0 --lufs -14` learns it in the lines' own pauses and takes it down there, keeping the timing\./);
+  assert.match(md, /after the fit took it down, and between the words it sits 5 dB over the -\d+ dBFS the fit left in the take's pauses, where it learned the room: `voiceoverfit clean \S*voice\.wav --max-pause 0 --lufs -14` learns it in the lines' own pauses and takes it down there, keeping the timing\./);
   // Where the room between the words is what the fit left: no such clean.
   fs.writeFileSync(path.join(at, "cues.json"), cues(room - 1));
   run(["check", voice, "--out", path.join(dir, "check-fit-room-same")]);
   const same = fs.readFileSync(path.join(dir, "check-fit-room-same", "CHECK.md"), "utf8");
-  assert.match(same, /after the fit took it down by 17 dB: what is left needs a quieter room, or a speech model made for it\./);
+  assert.match(same, /after the fit took it down: what is left needs a quieter room, or a speech model made for it\./);
   assert.doesNotMatch(same, /learns it in the lines' own pauses/);
 });
 

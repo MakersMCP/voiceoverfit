@@ -881,7 +881,7 @@ test("line files whose soft ends went down with a steady sound within 30 dB of t
   }
   const at = lineFiles("taken-soft-lines", files);
   const f = fit([at], "fit-taken-soft-lines", "--cues", "0,7,14", "--length", "21");
-  if (!/^Took the room noise down by/.test(f.clean.steps.find((x) => /noise/.test(x)) || "")) ctx.diagnostic(`the noise reduction: ${f.clean.steps.join(" | ")}`);
+  if (!/^Took the room noise down/.test(f.clean.steps.find((x) => /noise/.test(x)) || "")) ctx.diagnostic(`the noise reduction: ${f.clean.steps.join(" | ")}`);
   // Each line to its last word, at 5 s, and the decay after it.
   f.lines.forEach((l, i) => assert.ok(l.source.to >= 5.04, `line ${i + 1}: ${JSON.stringify(l.source)}`));
 });
@@ -946,7 +946,8 @@ test("a take whose sentences each end in a sound a few dB over a room 22 dB unde
   // then runs over, and no line is told to be shortened.
   for (const [cues, length] of [["0,5,10,15,20", Math.ceil(t) + 2], ["0,7,14,21,28", 36]]) {
     const f = fit([file], `fit-fading-ends-nr-${cues.length}`, "--cues", cues, "--length", String(length));
-    assert.ok(/^Took the room noise down by/.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
+    // ffmpeg 4.4's step says how often it ran the denoiser, with no drop.
+    assert.ok(/^Took the room noise down(?:, running (?:twice|\d+ times) over its own output \([^)]*\))?\./.test(f.clean.steps.find((s) => /noise/.test(s)) || ""), f.clean.steps.join(" | "));
     if (right(f)) continue;
     assert.ok(f.notes.some((n) => /^Line \d holds [\d.]+ s, more than an even share of the [\d.]+ s the lines hold, while line \d holds only [\d.]+ s, under half of one: the pauses the split went by may not be where the lines end\./.test(n)), f.notes.join("\n"));
     assert.ok(!f.warnings.some((w) => /[Ss]horten (the line|line \d|lines)/.test(w)), f.warnings.join("\n"));
@@ -1168,7 +1169,7 @@ test("a line whose softer last words sit within about 4 dB of a drone, the drone
   const d = synth.drone(5.8, { level: -34 });
   for (let i = 0; i < x.length; i++) x[i] += d[i];
   const c = clean(write("soft-end-lead.wav", x), "clean-soft-end-lead");
-  assert.ok(c.steps.some((s) => /noise reduction learned from the quiet stretch at 0\.0\d s|room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.0\d s/.test(s)), c.steps.join("\n"));
+  assert.ok(c.steps.some((s) => /noise reduction learned from the quiet stretch at 0\.0\d s|room noise down where the room tone was read, in the quiet stretch before the first word or after the last, learned from the quiet stretch at 0\.0\d s/.test(s)), c.steps.join("\n"));
   // Where the noise reduction took the drone down, as ffmpeg 6 or newer's
   // does, the clean keeps those words. ffmpeg 4.4's leaves this drone as it
   // was, wherever it learns it, and is left out: the cut of the silence at
@@ -1738,7 +1739,7 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   // by it all through (the twelfth fix round).
   assert.ok(Math.abs(c.room.changesAt - 7.6) < 0.3, JSON.stringify(c.room));
   const k = check(c.voice, "check-kept-up10-clean");
-  assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down by \d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
+  assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
   // Read over the louder part, more than 3 dB over the room clean read
   // after its cleaning, the row says the clean read the room changing
   // level, and never that it gives the quieter part's (the fifteenth fix
@@ -1848,7 +1849,7 @@ test("check of what clean made of a take whose room is 10 dB louder until its fi
   const left = loud.room.louderLeft;
   const listen = left ? `listen at ${left.at[0].toFixed(2)} s of this track, where ${left.seconds.toFixed(2)} s of it stays` : "listen there";
   if (!left) assert.ok(!loud.cuts.some((x) => x.from < loud.room.changes[0].at), JSON.stringify(loud.cuts));
-  assert.match(kl.md, new RegExp(`^- The room tone is (audible|loud) under the voice after \`voiceoverfit clean\` took it down by \\d+ dB where it learned it, in one part of a room that changes level part way, and the other part by another amount: [^\\n]+\\n- The room changes level part way \\(it gets quieter at [\\d.]+ s of the take\\), and \`voiceoverfit clean\` learned its noise in the quieter part, so the louder part came down less and this check does not read it: ${listen.replace(/\./g, "\\.")}\\.$`, "m"));
+  assert.match(kl.md, new RegExp(`^- The room tone is (audible|loud) under the voice after \`voiceoverfit clean\` took it down where it learned it, in one part of a room that changes level part way, and the other part by another amount: [^\\n]+\\n- The room changes level part way \\(it gets quieter at [\\d.]+ s of the take\\), and \`voiceoverfit clean\` learned its noise in the quieter part, so the louder part came down less and this check does not read it: ${listen.replace(/\./g, "\\.")}\\.$`, "m"));
 });
 
 test("check of what clean made of a take whose room comes on 16 dB louder 3 s after its last word, within about 10 dB of the voice, warns of the louder part it names there, where a pass on the quieter room kept it out of the summary (the fifteenth fix round)", () => {

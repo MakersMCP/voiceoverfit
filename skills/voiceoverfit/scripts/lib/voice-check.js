@@ -627,7 +627,9 @@ function madeBy(file, info = null) {
     const levelFrom = where === "between" && b.levelFrom === "edges";
     const unsaid = (where === "edges" || levelFrom) && !saysEdge(f.notes);
     const files = edgeFilesOf(b);
-    return { by: "fit", ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
+    // A fit of line files, whose VOICE.md gives the drop in its step, where
+    // that of one take gives the room before and after in a row instead.
+    return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -1367,19 +1369,19 @@ function checkMarkdown(r) {
       // drop of a recorder's near silence as the room's; for line files, as
       // measured where each file's room tone was read, up to the most any
       // came down.
-      else if (madeEdge && made.roomDown >= 1 && !made.roomChanges) fixes.push(`${roomTone} after ${who} took the room noise down by ${files ? `up to ${Math.round(made.roomDown)} dB, as measured where each file's room tone was read, for ${edgeFilesSaid(files)} in the quiet stretch before the first word or after the last` : `${Math.round(made.roomDown)} dB where it read the room tone${made.atEdge ? " and learned its noise" : ""}, in the quiet stretch before the first word or after the last`}. ${edgeOf.way}; a quieter room does more.`);
+      else if (madeEdge && made.roomDown >= 1 && !made.roomChanges) fixes.push(`${roomTone} after ${who} took the room noise down ${files ? `by up to ${Math.round(made.roomDown)} dB, as measured where each file's room tone was read, for ${edgeFilesSaid(files)} in the quiet stretch before the first word or after the last` : `where it read the room tone${made.atEdge ? " and learned its noise" : ""}, in the quiet stretch before the first word or after the last`}. ${edgeOf.way}; a quieter room does more.`);
       // Read between a fit's words 3 dB or more over what its noise reduction
       // left in the take's pauses, learned in one stretch of the take: a
       // clean of the track learns the room in its lines' own pauses.
       else if (made.by === "fit" && made.roomDown >= 1 && Number.isFinite(by.room.fitAfter) && r.audio.room - by.room.fitAfter >= 3) {
         const fitLevel = level || (Number.isFinite(made.lufs) && made.lufs !== -16 ? ` --lufs ${made.lufs}` : "");
-        fixes.push(`${roomTone} after the fit took it down by ${Math.round(made.roomDown)} dB, and between the words it sits ${Math.round(r.audio.room - by.room.fitAfter)} dB over the ${dbfs(by.room.fitAfter)} the fit left in the take's pauses, where it learned the room: \`voiceoverfit clean ${given} --max-pause 0${fitLevel}\` learns it in the lines' own pauses and takes it down there, keeping the timing. What that leaves needs a quieter room, or a speech model made for it.`);
+        fixes.push(`${roomTone} after the fit took it down, and between the words it sits ${Math.round(r.audio.room - by.room.fitAfter)} dB over the ${dbfs(by.room.fitAfter)} the fit left in the take's pauses, where it learned the room: \`voiceoverfit clean ${given} --max-pause 0${fitLevel}\` learns it in the lines' own pauses and takes it down there, keeping the timing. What that leaves needs a quieter room, or a speech model made for it.`);
       // A newer ffmpeg also where the room is the After of a clean that ran
       // ffmpeg 4.4's noise reduction several times (see cleanAfter), on
       // whatever ffmpeg the check runs: one run of ffmpeg 8's took near0's
       // room down 22 dB where 4.4's three took 13, and this fix sent every
       // such clean on the hosted worker to a quieter room.
-      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down by ${Math.round(made.roomDown)} dB${made.roomChanges ? " where it learned it, in one part of a room that changes level part way, and the other part by another amount" : ""}` : "ran its noise reduction"}: what is left needs a quieter room, ${(made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser) || by.room.byClean ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
+      } else fixes.push(`${roomTone} after ${who} ${made.roomDown >= 1 ? `took it down${made.lineFiles ? ` by ${Math.round(made.roomDown)} dB` : ""}${made.roomChanges ? " where it learned it, in one part of a room that changes level part way, and the other part by another amount" : ""}` : "ran its noise reduction"}: what is left needs a quieter room, ${(made.roomDown !== null && made.roomDown < FEW && by.room.olderDenoiser) || by.room.byClean ? "ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's, " : ""}or a speech model made for it.`);
       if (nearPart === null && unread && !by.room.levelPasses) fixes.push(unreadFix);
     }
     // The way out of a room read at the edges, where no room fix gave it:

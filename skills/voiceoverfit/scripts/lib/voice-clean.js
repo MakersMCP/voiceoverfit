@@ -939,7 +939,7 @@ async function cleanVoice(input, options) {
     const gainOf = Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain;
     const roomBefore = measured ? atGain(a.noise, gainOf) : null;
     const roomDown = roomBefore !== null && roomAfter !== null ? r1(roomBefore - roomAfter) : null;
-    st.done = denoised(st, roomDown, { edge: Boolean(edge) });
+    st.done = denoised(st, roomDown, { edge: Boolean(edge), number: false });
     // The note on a loud room, as that says what became of it.
     if (st.loud) notes[st.loud.at] = st.notes[st.loud.at];
     // A room the take as recorded shows changing level part way between its

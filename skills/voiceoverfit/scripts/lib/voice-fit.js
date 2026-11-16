@@ -1819,7 +1819,7 @@ async function fitVoice(inputs, options) {
     // tenths cues.json keeps of the room before and after (before.room and
     // before.roomAfter), as check of voice.wav reads it: from the figures as
     // measured, the step could give a dB less than check.
-    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? r1(r1(roomBefore) - r1(atGain(roomAfter, level.gain))) : null, { edge: Boolean(take.edge) });
+    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? r1(r1(roomBefore) - r1(atGain(roomAfter, level.gain))) : null, { edge: Boolean(take.edge), number: false });
     // A room that changes level part way, as clean says it (see clean's
     // levelChange): the Room row gives the part the noise was learned in,
     // and says when the room changes level and how the other part fared,

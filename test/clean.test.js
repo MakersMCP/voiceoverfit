@@ -148,7 +148,7 @@ test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work,
   assert.equal(fine.status, 0, fine.stderr);
 });
 
-test("the drop a noise reduction's step gives in VOICE.md is rounded from the tenth clean.json or cues.json keeps, as check of what that run made rounds it, of a clean, of a fit of one take and of line files, where the step rounded the figure as measured and gave 5 dB where check gave 6 (the twenty-first fix round)", () => {
+test("the step of a noise reduction gives no drop where VOICE.md's Room tone row gives the room before and after, a clean's and a fit's of one take, and check of what it made none either, where the step rounded the drop from the tenth and the row rounded each level, a dB apart in 142 of 452 runs; for line files, which have no such row, the step gives the drop rounded from the tenth cues.json keeps, as check rounds it (v7 round, item 5; the twenty-first fix round)", () => {
   const said = (md) => {
     const m = /[Tt]ook the room noise down by (?:up to )?(?:\d+ to )?(\d+) dB/.exec(md);
     return m ? Number(m[1]) : null;
@@ -162,18 +162,21 @@ test("the drop a noise reduction's step gives in VOICE.md is rounded from the te
     const k1 = path.join(dir, `clean-drop-${k}`);
     assert.equal(run(["clean", file, "--out", k1]).status, 0);
     const c = read(path.join(k1, "clean.json"));
-    const n = said(fs.readFileSync(path.join(k1, "VOICE.md"), "utf8"));
-    if (n !== null && c.denoise && Number.isFinite(c.denoise.roomDown)) {
-      assert.equal(n, Math.round(c.denoise.roomDown), `clean at ${level}: the step says ${n} dB, clean.json keeps ${c.denoise.roomDown}`);
+    const md = fs.readFileSync(path.join(k1, "VOICE.md"), "utf8");
+    if (c.denoise && Number.isFinite(c.denoise.roomDown) && c.denoise.roomDown >= 1) {
+      assert.equal(said(md), null, `clean at ${level}: ${md}`);
+      assert.match(md, /\| Room tone at the new loudness \| -?\d+ dBFS \| -?\d+ dBFS/);
+      assert.match(md, /Took the room noise down, learned from the quiet stretch at/);
       compared++;
     }
     const f = path.join(dir, `fit-drop-${k}`);
     assert.equal(run([file, "--cues", "0,3,6,9", "--out", f]).status, 0);
     const cues = read(path.join(f, "cues.json"));
-    const m = said(fs.readFileSync(path.join(f, "VOICE.md"), "utf8"));
-    if (m !== null && Number.isFinite(cues.before.room) && Number.isFinite(cues.before.roomAfter)) {
-      const tenth = Math.round((cues.before.room - cues.before.roomAfter) * 10) / 10;
-      assert.equal(m, Math.round(tenth), `fit at ${level}: the step says ${m} dB, cues.json keeps ${cues.before.room} and ${cues.before.roomAfter}`);
+    const fmd = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
+    if (Number.isFinite(cues.before.room) && Number.isFinite(cues.before.roomAfter) && cues.before.room - cues.before.roomAfter >= 1) {
+      assert.equal(said(fmd), null, `fit at ${level}: ${fmd}`);
+      // ffmpeg 4.4's step says how often it ran the denoiser, with no drop.
+      assert.match(fmd, /took the room noise down(?:, running (?:twice|\d+ times) over its own output \([^)]*\))?[;.]/);
       compared++;
     }
   });
@@ -956,7 +959,7 @@ test("a noisy take that starts with a second of digital silence, or holds two ed
     assert.doesNotMatch(f.room.found, /digital silence/, name);
     assert.ok(Math.abs(f.recorded - plain.recorded) <= 1, `${name}: ${f.recorded} against ${plain.recorded}`);
     assert.ok(f.denoise && Math.abs(f.denoise.nr - plain.denoise.nr) <= 2, `${name}: ${JSON.stringify(f.denoise)}`);
-    assert.ok(f.steps.some((s) => /^Took the room noise down by \d+ dB/.test(s)), `${name}: ${f.steps.join(" ")}`);
+    assert.ok(f.steps.some((s) => /^Took the room noise down, learned from/.test(s)), `${name}: ${f.steps.join(" ")}`);
   }
   // A fit cleans such a take as clean does.
   const fit = run([path.join(dir, "silent-lead.wav"), "--cues", "0,8,16", "--out", path.join(dir, "fit-silent-lead")]);
@@ -1099,12 +1102,12 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   // takes 9 dB in one, and runs again over its own output to near that.
   assert.ok(c.denoise && c.room.after < c.room.before - 12, JSON.stringify(c.room));
   assert.ok(c.denoise.passes >= 1 && c.denoise.passes <= 3, JSON.stringify(c.denoise));
-  // The measured drop, not the setting.
+  // The measured drop, not the setting, in clean.json; VOICE.md's Room tone
+  // row gives the room before and after, and its step no number of its own.
   const step = c.steps.find((s) => /room noise down/.test(s));
-  const said = Number(/down by (\d+) dB/.exec(step)[1]);
-  assert.ok(Math.abs(said - (c.room.before - c.room.after)) <= 0.6, `${step} against ${c.room.before} -> ${c.room.after}`);
+  assert.match(step, /^Took the room noise down, learned from the quiet stretch at/);
   assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.after) * 10) / 10);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`Took the room noise down by ${said} dB, learned from the quiet stretch at`));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Took the room noise down, learned from the quiet stretch at/);
   // More than one run is said, and why.
   if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down\)/);
   else assert.doesNotMatch(step, /running/);

@@ -1264,7 +1264,11 @@ test("check's fix after a clean or a fit whose noise reduction left the room no 
     });
   assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 0.3 }), /The room tone is loud under the voice, and the noise reduction of `voiceoverfit clean` left it as loud as it was: a quieter room does more, or a speech model made for it\./);
   assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: -0.4 }), /The room tone is loud under the voice, and the fit's noise reduction left it as loud as it was: a quieter room does more, or a speech model made for it\./);
-  assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by 6 dB: what is left needs a quieter room, or a speech model made for it\./);
+  // No number where the fit's VOICE.md gives the room before and after in
+  // a row, a dB from the drop rounded alone; one for line files, whose
+  // VOICE.md gives the drop in its step (v7 round, item 5).
+  assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down: what is left needs a quieter room, or a speech model made for it\./);
+  assert.match(md({ by: "fit", lineFiles: true, skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by 6 dB: what is left needs a quieter room, or a speech model made for it\./);
 });
 
 test("a words file's times are milliseconds when they are all whole numbers and its middle word lasts 20 or more, as AssemblyAI writes them, whatever the take's length: a take with a silent tail after its words, and a session's words for a take cut from its start", () => {
@@ -2095,7 +2099,7 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
     assert.doesNotMatch(md(made, {}), newer);
   }
   // One that took the room down by a few dB, and one that took it down by more.
-  assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 3.4 }, older), /after `voiceoverfit clean` took it down by 3 dB: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
+  assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 3.4 }, older), /after `voiceoverfit clean` took it down: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
   assert.doesNotMatch(md({ by: "clean", skipped: [], denoised: true, roomDown: 17 }, older), newer);
   // A room given as the After of a clean whose ffmpeg 4.4 ran its noise
   // reduction several times (byClean), on any ffmpeg, though it took the
@@ -2103,7 +2107,7 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
   // room further down (the tenth fix round: near0's clean on 4.4.2, 13 dB
   // in three runs against 22 in one on ffmpeg 8, was sent to a quieter room
   // or a speech model alone).
-  for (const row of [{ byClean: true, readHere: -76 }, { ...older, byClean: true, readHere: -76 }]) assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 13, passes: 3 }, row), /after `voiceoverfit clean` took it down by 13 dB: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
+  for (const row of [{ byClean: true, readHere: -76 }, { ...older, byClean: true, readHere: -76 }]) assert.match(md({ by: "clean", skipped: [], denoised: true, roomDown: 13, passes: 3 }, row), /after `voiceoverfit clean` took it down: what is left needs a quieter room, ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4\.4's or 5's, or a speech model made for it\./);
 });
 
 test("VOICE.md says where the room was read, and each of clean's and a fit's reports says what it holds of it (rule 18)", () => {
@@ -3908,7 +3912,7 @@ test("where the room was read is said, with the way out, only where every stretc
   const md = (made) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: false, warnings: [], failed: ["room tone"], audio: { seconds: 18, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -23, voice: -12 }, timeline: null, madeBy: made, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "46 % of the track is speech, in 29 stretches" }, { key: "room", name: "room tone", status: "fail", expected: "", found: "-23 dBFS, 11 dB under the voice" }] });
   const unsaidMd = md(unsaid);
   assert.doesNotMatch(unsaidMd, /quiet stretch before the first word|trim it off/, unsaidMd);
-  assert.match(unsaidMd, /The room tone is loud under the voice after `voiceoverfit clean` took it down by 6 dB: what is left needs a quieter room/);
+  assert.match(unsaidMd, /The room tone is loud under the voice after `voiceoverfit clean` took it down: what is left needs a quieter room/);
   assert.match(md({ ...unsaid, edgeUnsaid: undefined }), /trim it off the take and clean again/);
   // A fit of one take: its cues.json gives the place to check only with the
   // note on it.
@@ -3983,8 +3987,8 @@ test("check's fixes give the one way out of a room read in the quiet stretch bef
   // there, or learned elsewhere.
   const none = fixes(md({ by: "clean", skipped: [], denoised: false, where: "edges", roomDown: null, settings: null }));
   assert.deepEqual(none, [`- The room tone is audible under the voice, and \`voiceoverfit clean\` took none of it out: it read the take's room in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
-  assert.deepEqual(fixes(md({ by: "clean", skipped: [], denoised: true, where: "edges", atEdge: true, roomDown: 8.4, settings: null })), [`- The room tone is audible under the voice after \`voiceoverfit clean\` took the room noise down by 8 dB where it read the room tone and learned its noise, in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
-  assert.deepEqual(fixes(md({ by: "clean", skipped: [], denoised: true, where: "between", levelFrom: "edges", roomDown: 8.4, settings: null })), [`- The room tone is audible under the voice after \`voiceoverfit clean\` took the room noise down by 8 dB where it read the room tone, in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
+  assert.deepEqual(fixes(md({ by: "clean", skipped: [], denoised: true, where: "edges", atEdge: true, roomDown: 8.4, settings: null })), [`- The room tone is audible under the voice after \`voiceoverfit clean\` took the room noise down where it read the room tone and learned its noise, in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
+  assert.deepEqual(fixes(md({ by: "clean", skipped: [], denoised: true, where: "between", levelFrom: "edges", roomDown: 8.4, settings: null })), [`- The room tone is audible under the voice after \`voiceoverfit clean\` took the room noise down where it read the room tone, in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
   // Of a video's sound: the video's way out, and the room of its sound.
   const ofVideo = fixes(md({ by: "clean", skipped: [], denoised: false, where: "edges", roomDown: null, settings: null, source: "screen.mp4" }, { status: "pass" }, { timeline: { by: "clean", report: "clean.json", video: "screen.mp4" } }));
   assert.ok(ofVideo.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and clean again, or clean the video's sound alone with that stretch trimmed off.`), ofVideo.join("\n"));
