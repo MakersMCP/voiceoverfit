@@ -113,7 +113,7 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   assert.match(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8"), literal(`\`voiceoverfit clean ${typed(plain)} --max-pause 2\` shortens every pause`));
 });
 
-test("the longest pause of a fit's voice.wav is called a gap between lines where the fit placed them only where it lies outside every line, as the fit's cues.json and its mark give the lines, and no pause in it, inside a line or between lines, is held to --max-pause, where a pause of 3 s the take kept inside a line was called a gap the fit placed (the twentieth fix round)", () => {
+test("the longest pause of a fit's voice.wav is called a gap between lines where the fit placed them only where no line, as the fit's cues.json and its mark give the lines, reaches more than a tenth of a second into it, and no pause in it, inside a line or between lines, is held to --max-pause, CHECK.md's opening saying so, where a pause of 3 s the take kept inside a line was called a gap the fit placed (the twentieth fix round) and CHECK.md opened saying its pauses were the gaps between lines (the twenty-first)", () => {
   const voice = take("gap-inside.wav", { seconds: 10, spans: [[0.4, 3.4], [6.4, 9.4]] });
   const one = path.join(dir, "check-gap-one");
   assert.equal(run([voice, "--cues", "0", "--length", "14", "--out", one]).status, 0);
@@ -125,18 +125,50 @@ test("the longest pause of a fit's voice.wav is called a gap between lines where
   assert.match(pause.found, /^\d+\.\d\d s at \d+\.\d\d s$/, pause.found);
   assert.ok(Number(pause.found.split(" ")[0]) > 2.5, pause.found);
   assert.ok(pause.at >= lines[0].start && pause.at <= lines[0].end, "inside the one line");
+  // CHECK.md opens with no word of the gaps between lines either: a pause a
+  // line keeps is no gap the fit placed (the twenty-first fix round).
+  const opening = "It is on the timeline of its cues (the fit's cues.json is next to it), so no pause in it, between its lines or inside one, is held against it.";
+  const oneMd = fs.readFileSync(path.join(dir, "check-gap-one-c", "CHECK.md"), "utf8");
+  assert.ok(oneMd.includes(opening), oneMd);
+  assert.doesNotMatch(oneMd, /gaps? between lines/);
   // A copy away from cues.json, known by its mark, the same.
   const copy = path.join(dir, "check-gap-copy");
   fs.mkdirSync(copy, { recursive: true });
   fs.copyFileSync(path.join(one, "voice.wav"), path.join(copy, "vo.wav"));
   run(["check", path.join(copy, "vo.wav"), "--out", path.join(dir, "check-gap-copy-c")]);
   assert.match(read(path.join(dir, "check-gap-copy-c", "check.json")).checks.find((x) => x.key === "pause").found, /^\d+\.\d\d s at \d+\.\d\d s$/);
+  const copyMd = fs.readFileSync(path.join(dir, "check-gap-copy-c", "CHECK.md"), "utf8");
+  assert.ok(copyMd.includes("It is on the timeline of its cues (the mark voiceoverfit wrote on the file says so), so no pause in it, between its lines or inside one, is held against it."), copyMd);
+  assert.doesNotMatch(copyMd, /gaps? between lines/);
   // Between two lines: the gap the fit placed.
   const two = path.join(dir, "check-gap-two");
   const pair = take("gap-between.wav", { seconds: 8, spans: [[0.4, 2.4], [3.0, 5.4]] });
   assert.equal(run([pair, "--cues", "0,7", "--length", "14", "--out", two]).status, 0);
   run(["check", path.join(two, "voice.wav"), "--out", path.join(dir, "check-gap-two-c")]);
-  assert.match(read(path.join(dir, "check-gap-two-c", "check.json")).checks.find((x) => x.key === "pause").found, /, a gap between lines where the fit placed them$/);
+  const between = read(path.join(dir, "check-gap-two-c", "check.json")).checks.find((x) => x.key === "pause");
+  assert.match(between.found, /, a gap between lines where the fit placed them$/);
+  // A line that reaches more than a tenth of a second into that pause holds
+  // that much of it as the take's own: no word of a gap then, where a pause
+  // that ran from inside a line into the gap after it, most of it inside
+  // that line, was called a gap the fit placed; a line that reaches less far
+  // into it, as a line's margin around its words does, leaves the wording
+  // (the twenty-first fix round). The cues.json is from anyone, read as given.
+  const cues = read(path.join(two, "cues.json"));
+  const len = Number(between.found.split(" ")[0]);
+  const reach = (into, name) => {
+    const at = path.join(dir, name);
+    fs.mkdirSync(at, { recursive: true });
+    fs.copyFileSync(path.join(two, "voice.wav"), path.join(at, "voice.wav"));
+    const moved = JSON.parse(JSON.stringify(cues));
+    moved.lines[0].end = Math.max(moved.lines[0].end, between.at + into);
+    fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify(moved, null, 2));
+    run(["check", path.join(at, "voice.wav"), "--out", path.join(at, "c")]);
+    return read(path.join(at, "c", "check.json")).checks.find((x) => x.key === "pause").found;
+  };
+  assert.ok(len > 1, between.found);
+  assert.equal(reach(len / 2, "check-gap-half"), between.found.replace(/, a gap between lines where the fit placed them$/, ""));
+  assert.match(reach(0.15, "check-gap-tenth"), /^\d+\.\d\d s at \d+\.\d\d s$/);
+  assert.match(reach(0.05, "check-gap-margin"), /, a gap between lines where the fit placed them$/);
 });
 
 test("check says what clean would do with one live channel, and what it does with two that cancel", () => {

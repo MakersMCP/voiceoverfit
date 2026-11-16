@@ -35,6 +35,13 @@ const AFTER_GAP = 6;
 // last (see report's NOT_READ).
 const NO_STRETCH = "no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room";
 
+// How far a line of a fit, as its cues.json or its mark gives the line, may
+// reach into the longest pause of the fit's track for that pause to be
+// called a gap between lines where the fit placed them, seconds: a line
+// starts a little before its first word and ends a little past its last,
+// as check reads them (see checkVoice).
+const GAP_INTO = 0.1;
+
 const RULES = {
   lufs: 1, // LU either side of the loudness asked for
   truePeak: -1, // dBTP
@@ -901,11 +908,12 @@ async function checkVoice(input, options = {}) {
     // and no pause of a fit's track is held to the bound, between its lines
     // or inside one. A gap between lines where the fit placed them only
     // where no line, as the fit's cues.json or its mark gives the lines,
-    // holds all of that pause: one inside a line is the take's own, which
-    // a line that fits its time keeps, where every such pause was called a
-    // gap the fit placed.
+    // reaches more than GAP_INTO seconds into that pause: what a line holds
+    // of it is the take's own, which a line keeps, where every such pause
+    // was called a gap the fit placed, and then one that ran from inside a
+    // line into the gap after it, most of it inside that line.
     const fitLines = timeline && timeline.by === "fit" && a.fit && Array.isArray(a.fit.lines) && a.fit.lines.length ? a.fit.lines : null;
-    const gapOfFit = Boolean(longest) && Boolean(fitLines) && !fitLines.some((l) => l.from <= longest.from && longest.to <= l.to);
+    const gapOfFit = Boolean(longest) && Boolean(fitLines) && !fitLines.some((l) => Math.min(l.to, longest.to) - Math.max(l.from, longest.from) > GAP_INTO);
     if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}${timeline.by === "fit" ? (gapOfFit ? ", a gap between lines where the fit placed them" : "") : ", a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
     else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${unread ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(unread ? { louderLeftOut: true } : {}) });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
@@ -1021,7 +1029,10 @@ function checkMarkdown(r) {
       : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture` : ""}`;
     lines.push(`It is a fit's mix (${known}): the voice over ${prose(t.bed)}, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.`, "");
   }
-  else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so its pauses are the gaps between lines and are not held against it.`, "");
+  // No pause of a fit's track is held against it, between its lines or
+  // inside one: a pause a line keeps is the take's own, where this sentence
+  // called every pause a gap between lines.
+  else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so no pause in it, between its lines or inside one, is held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
   const table = lines.length;
