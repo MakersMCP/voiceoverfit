@@ -19,7 +19,7 @@ const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = 
 const { cleanWave } = require("./draw");
 const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
-const { wholeSumOf } = require("./cues");
+const { wholeSumOf, writtenSumOf } = require("./cues");
 const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
 
@@ -881,8 +881,9 @@ async function cleanVoice(input, options) {
     // What it wrote, its size and a hash of all of it (`outputSum`, see
     // cues' wholeSumOf): a fit on the mix.mp4 of the fit whose voice.wav
     // this cleans takes this voice.wav as that fit's own voice only while it
-    // holds the same (see voice-check's fitOwnVoice).
-    const outputSum = wholeSumOf(out.file("voice.wav"));
+    // holds the same (see voice-check's fitOwnVoice). Read without holding
+    // the main thread, so a stop is heard meanwhile (see cues' writtenSumOf).
+    const outputSum = await writtenSumOf(out.file("voice.wav"));
     let picture = null;
     // Where clean.mp4 ends: with the picture, whatever the length of its
     // sound, or for a still, with the clean sound. A sound that runs on past

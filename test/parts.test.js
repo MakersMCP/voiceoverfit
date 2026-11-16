@@ -4149,6 +4149,45 @@ test("the hash a fit and a clean keep of a take, of the file a clean cleaned and
   assert.equal(fitOwnVoice(voice, null, mix, null), null);
 });
 
+test("the voice.wav a fit or a clean has just written is hashed without holding the main thread, a megabyte at a time, so a stop is heard meanwhile, and gives the sum the whole-file hash gives, where both read it in one go on the main thread (kit-lessons 3.8, the twenty-first fix round)", async () => {
+  const { wholeSumOf, writtenSumOf, SUM_MOST } = require(path.join(lib, "cues"));
+  const at = path.join(dir, "sum-written");
+  fs.mkdirSync(at, { recursive: true });
+  const file = path.join(at, "big.bin");
+  const b = Buffer.alloc(48 * 2 ** 20);
+  for (let i = 0; i < b.length; i += 4096) b[i] = i % 251;
+  fs.writeFileSync(file, b);
+  // The event loop turns while it reads: a timer set to come at once comes
+  // many times before the sum is done.
+  let turns = 0;
+  let going = true;
+  const tick = () => {
+    turns++;
+    if (going) setImmediate(tick);
+  };
+  setImmediate(tick);
+  const sum = await writtenSumOf(file);
+  going = false;
+  assert.ok(turns >= 10, `the loop turned ${turns} times while 48 MB were read`);
+  assert.equal(sum, `${b.length}:${require("node:crypto").createHash("sha256").update(b).digest("hex").slice(0, 32)}`);
+  // Only a regular file, of SUM_MOST bytes or less.
+  assert.equal(await writtenSumOf(at), null);
+  assert.equal(await writtenSumOf(path.join(at, "none.bin")), null);
+  assert.equal(SUM_MOST, 8 * 2 ** 30);
+  // A fit and a clean hash the voice.wav they have just written so: none
+  // reads a file of its own work folder with the whole-file hash.
+  const { spawnSync } = require("node:child_process");
+  const { CLI, take, read } = require("./helpers");
+  const voice = take("written-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const preload = path.join(__dirname, "fixtures", "written.js");
+  for (const [args, out, report, key] of [[["clean", voice], "written-clean", "clean.json", (r) => r.job.outputSum], [[voice, "--cues", "0,3,6"], "written-fit", "cues.json", (r) => r.source.job.outputSum]]) {
+    const r = spawnSync(process.execPath, ["--require", preload, CLI, ...args, "--out", path.join(at, out)], { cwd: dir, encoding: "utf8", timeout: 300000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /in the run's work folder/);
+    assert.equal(key(read(path.join(at, out, report))), wholeSumOf(path.join(at, out, "voice.wav")));
+  }
+});
+
 test("the whole-file hash reads a file once a run, kept by its full path, device, inode, size and times, so a check that reads what made a track more than once reads it once, and a file changed in place or another one put in its place is read again (kit-lessons 3.8, the twentieth fix round)", () => {
   const { wholeSumOf } = require(path.join(lib, "cues"));
   const at = path.join(dir, "sum-once");

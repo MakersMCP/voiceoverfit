@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
-const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -1642,8 +1642,10 @@ async function fitVoice(inputs, options) {
     // voice.wav, or a copy of it known by its mark, as this fit's own voice
     // only while it holds the same (see voice-check's sameFitVoice), where
     // another recording saved over it was fitted with the mix's sound left
-    // out and the reports saying the mix held this voice.
-    const outputSum = wholeSumOf(out.file("voice.wav"));
+    // out and the reports saying the mix held this voice. Read without
+    // holding the main thread, so a stop is heard meanwhile (see cues'
+    // writtenSumOf).
+    const outputSum = await writtenSumOf(out.file("voice.wav"));
 
     // Captions from the script. A take split by its words times each
     // line's phrases by them, where they land on the timeline.

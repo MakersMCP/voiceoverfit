@@ -151,6 +151,38 @@ function wholeSumOf(file, expect = null) {
   }
 }
 
+// The same sum of a file the run has just written, its voice.wav, read a
+// megabyte at a time without holding the main thread, so a stop is heard
+// while a long file is read: read in one go, a fit's voice.wav of 30
+// minutes held a stop off for some 0.4 s, and a clean's of four hours for
+// several seconds, with the work folder made (kit-lessons 3.8).
+async function writtenSumOf(file) {
+  let handle;
+  try {
+    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > SUM_MOST) return null;
+    const size = stat.size;
+    const key = `${path.resolve(String(file))}\0${stat.dev}:${stat.ino}:${size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    if (sums.has(key)) return sums.get(key);
+    const hash = crypto.createHash("sha256");
+    const buf = Buffer.alloc(1 << 20);
+    for (let at = 0; at < size; ) {
+      const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, size - at), at);
+      if (!bytesRead) break;
+      hash.update(buf.subarray(0, bytesRead));
+      at += bytesRead;
+    }
+    const sum = `${size}:${hash.digest("hex").slice(0, 32)}`;
+    sums.set(key, sum);
+    return sum;
+  } catch {
+    return null;
+  } finally {
+    if (handle !== undefined) await handle.close();
+  }
+}
+
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
@@ -533,4 +565,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST };
+module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST };
