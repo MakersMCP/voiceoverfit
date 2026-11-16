@@ -24,6 +24,11 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // `edgeFloor`).
 const EDGE_FLOOR = 6;
 
+// How far into the speech a report counts, in seconds, a stretch the room
+// was read in may reach and still lie before its first word or after its
+// last (see edgeRead): a word's onset or decay at the stretch's edge.
+const EDGE_SLACK = 0.1;
+
 // Everything the cleaning decides from: the file, which channel holds the
 // voice, where it speaks, the room tone, hum, esses and clipping. `fit` is
 // the fit a track is the voice of (see voice-check's fitOf), whose lines
@@ -308,9 +313,27 @@ const calledFor = (voice, level, { compress = true } = {}) => voice - level < 45
 // words held against that stretch, which an edit's mutes, the frames of a
 // word at a pause's edge, a hum's notches and line files each bent, is no
 // longer read.
-function edgeRead(a, st, { clean = true } = {}) {
+//
+// Said only where every stretch the room was read in, or for a level taken
+// from a stretch at the edges every such stretch at that level, lies before
+// the first or after the last of the speech the report counts (`spans`,
+// else analyse's `spoken`), EDGE_SLACK seconds into it at the most: the
+// room reading's own words, read against the take's quietest moments, can
+// end long before those (over a drone 11 dB under a real voice they ended
+// at 1.25 s of 18.29, the room read in 18 stretches among the 19 stretches
+// of speech check gave beside it), and the reports then said the room was
+// read before the first word or after the last, and gave the trim of that
+// stretch as the way out, of a take that spoke there. Elsewhere they give
+// the level alone, as a0b6d21's check did, saying no place.
+function edgeRead(a, st, { clean = true, spans: counted = null } = {}) {
   if (!a || !a.roomKnown || a.bed || a.lines || !(a.roomWhere === "edges" || a.edgeFloor) || !(a.noise > -100)) return null;
-  const spans = (a.spoken && a.spoken.spans.length ? a.spoken : a.speech).spans;
+  const spans = counted || (a.spoken && a.spoken.spans.length ? a.spoken : a.speech).spans;
+  if (!spans.length) return null;
+  const first = spans[0].from;
+  const last = spans[spans.length - 1].to;
+  const runs = a.runs || [];
+  const read = a.roomWhere === "edges" ? runs.filter((r) => r.between) : runs.filter((r) => !r.between && levelIn(a.map.levels, [r]) <= a.noise + 3);
+  if (!read.length || !read.every((r) => r.to <= first + EDGE_SLACK || r.from >= last - EDGE_SLACK)) return null;
   const sample = clean && st && st.denoise ? st.denoise.sample : null;
   const reduced = Boolean(sample) && spans.length > 0 && (sample.to <= spans[0].from + 0.01 || sample.from >= spans[spans.length - 1].to - 0.01);
   return { reduced };

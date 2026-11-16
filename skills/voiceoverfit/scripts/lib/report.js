@@ -94,12 +94,15 @@ function mp4Peak(lowered, over, of) {
 // there (see clean's edgeFloor), it says so as the run's note on it does
 // (`notes`, see edgeNote), with that note's way out, a condition the run
 // does not claim.
+// Where the run said no place, every stretch it read the room in not lying
+// before the first word or after the last of the speech it counts (see
+// clean's edgeRead), the sentence gives none either: no note on it is there.
 function roomSentence(where, recorded, notes = []) {
   if (recorded <= -100) return where === "ends" ? "The room tone is the digital silence at both ends, which the voice fades into." : where === "between" ? "The room tone is the digital silence between the words." : "The room tone is digital silence.";
   if (where === "edges") {
     const note = Array.isArray(notes) ? notes.find((n) => typeof n === "string" && n.startsWith(`${EDGE_READ}. `)) : undefined;
-    const way = note ? note.slice(EDGE_READ.length + 2) : "";
-    return `The room tone is the level of the quiet stretch before the first word or after the last.${way ? ` ${way}` : ""}`;
+    if (!note) return "The room tone is the level of the take's quiet stretches.";
+    return `The room tone is the level of the quiet stretch before the first word or after the last. ${note.slice(EDGE_READ.length + 2)}`;
   }
   if (where === "lines") return "The room tone is the level of the steady pauses inside the lines.";
   return "The room tone is the level of the quiet stretches between the words.";

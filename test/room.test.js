@@ -1809,6 +1809,38 @@ test("check of what clean made of a take whose room that clean read in the quiet
   assert.match(loud.row("room").found, said("what this track keeps of that stretch reads \\d+ dB over that, too far over it to be read as that room"));
   assert.doesNotMatch(loud.row("room").found, /soft words or a breath|quietest moments|pauses between the words/);
   assert.ok(loud.md.includes(`- The clean that made it read the take's room in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again.`), loud.md);
+  // That clean having said no place, as no stretch it read the room in lay
+  // before the first word or after the last of the speech it counts: the
+  // level that clean read, with no place and no way out (the twentieth fix
+  // round).
+  const kept = read(path.join(dir, "clean-nearsil-tail-kept", "clean.json"));
+  const stripped = kept.notes.filter((n) => !n.startsWith("The room tone was read in the quiet stretch"));
+  const above = (k) => k.md.slice(0, k.md.indexOf("## How it was measured"));
+  const unsaid = check(made("made-loud-ends-unsaid", x, { ...kept, notes: stripped }), "check-made-loud-ends-unsaid");
+  assert.match(unsaid.row("room").found, /^not measured here: the clean that made it read the take's room at -\d+ dBFS$/);
+  assert.doesNotMatch(above(unsaid), /quiet stretch before the first word|trim it off/);
+  // What it made as it made it: the row says where this check read the
+  // room, by the speech it counts, and not that the clean read it there.
+  const asMade = check(made("made-as-made-unsaid", samples(), { ...kept, notes: stripped }), "check-made-as-made-unsaid");
+  assert.match(asMade.row("room").found, /; read in the quiet stretch before the first word or after the last$/);
+  // Where that clean kept its words, as its clean.json says, reaching over
+  // the stretch this check reads the room in, this check counts that
+  // stretch as speech, as its voice row does, and says only that the clean
+  // read the room there, by that clean's note.
+  const z = samples();
+  const words = { ...kept, speech: { ...(kept.speech || {}), asRecorded: true, spans: [[0.3, Math.floor((z.length / 48000) * 100) / 100]] } };
+  const over = check(made("made-words-over-tail", z, words), "check-made-words-over-tail");
+  assert.match(over.row("room").found, /; the clean that made it read the take's room at -\d+ dBFS in the quiet stretch before the first word or after the last$/);
+  // A clean that took the room's level from a stretch at the edges, read
+  // here between the words: said only where that clean said it.
+  const paused = synth.voice(8, [[0.4, 2.2], [3.0, 5.0], [5.8, 7.6]], { seed: 93 });
+  synth.addNoise(paused, { level: 0.002, seed: 94 });
+  const levelFrom = { ...kept, room: { ...kept.room, where: "between", levelFrom: "edges" } };
+  const saidFrom = check(made("made-level-edges", paused, levelFrom), "check-made-level-edges");
+  assert.match(saidFrom.row("room").found, /; the clean that made it read the take's room at -\d+ dBFS in the quiet stretch before the first word or after the last$/);
+  const unsaidFrom = check(made("made-level-edges-unsaid", paused, { ...levelFrom, notes: stripped }), "check-made-level-edges-unsaid");
+  assert.doesNotMatch(unsaidFrom.row("room").found, /quiet stretch/);
+  assert.doesNotMatch(above(unsaidFrom), /quiet stretch before the first word|trim it off/);
   // Those stretches trimmed to under 0.15 s past the words.
   const y = samples();
   const short = check(made("made-short-ends", y.slice(Math.round(0.2 * 48000), y.length - Math.round(0.35 * 48000))), "check-made-short-ends");
@@ -1838,4 +1870,32 @@ test("a video's sound whose room was read in the quiet stretch before its first 
   const kc = check(path.join(dir, "clean-nearsil-screen", "clean.mp4"), "check-nearsil-screen-clean");
   assert.match(kc.row("room").found, /, where the clean that made it read the room of the video's sound$/);
   assert.ok(kc.md.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${way}, and clean again, or clean the video's sound alone with that stretch trimmed off.`), kc.md);
+});
+
+test("check of a fit's voice.wav made of line files whose room the fit read at their edges, their names with a ? in them, which check does not say, counts them as the fit's VOICE.md names them, with the way out off those files, in its fix, where it said nothing of where the fit read the room and gave the edge stretch's drop as the room's; with --no-clean, over lines that hold pauses check reads the room in, neither its row nor a fix says where the fit read it, as the README and CHECK.md now say (A67, the twentieth fix round)", () => {
+  const cond = "Where that stretch is a recorder's near silence and not the room";
+  const files = path.join(dir, "nearsil-asked");
+  fs.mkdirSync(files, { recursive: true });
+  fs.copyFileSync(edgeTake("nearsil-asked-1"), path.join(files, "01 Ready?.wav"));
+  fs.copyFileSync(edgeTake("nearsil-asked-2", { head: -66 }), path.join(files, "02 Go?.wav"));
+  const f = path.join(dir, "fit-nearsil-asked");
+  assert.equal(run([files, "--cues", "0,22", "--length", "44", "--out", f]).status, 0);
+  const cues = read(path.join(f, "cues.json"));
+  assert.deepEqual(cues.before.edgeFiles, [{ file: "01 Ready?.wav" }, { file: "02 Go?.wav" }], JSON.stringify(cues.before));
+  const md = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
+  assert.ok(md.includes("Line files 01 Ready?.wav and 02 Go?.wav have their room tone read in the quiet stretch before the first word or after the last."), md);
+  const kf = check(path.join(f, "voice.wav"), "check-nearsil-asked-fit");
+  assert.deepEqual(kf.madeBy.edgeCount, 2, JSON.stringify(kf.madeBy));
+  assert.ok(kf.md.includes(`read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), kf.md);
+  assert.doesNotMatch(kf.md, /Ready|Go\?/);
+  // With --no-clean, whose lines here hold pauses check reads the room in
+  // itself: neither its row nor a fix says where the fit read the room, as
+  // CHECK.md, the README and SKILL.md promise that only of a clean, or a fit
+  // that cleaned (the twentieth fix round, D1').
+  const nc = path.join(dir, "fit-nearsil-asked-nc");
+  assert.equal(run([files, "--cues", "0,22", "--length", "44", "--no-clean", "--out", nc]).status, 0);
+  assert.equal(read(path.join(nc, "cues.json")).before.edgeFiles.length, 2);
+  const kn = check(path.join(nc, "voice.wav"), "check-nearsil-asked-nc");
+  assert.equal(kn.row("room").fitEdges, undefined);
+  assert.doesNotMatch(kn.md.slice(0, kn.md.indexOf("## How it was measured")), /quiet stretch before the first word/);
 });

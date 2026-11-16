@@ -2107,12 +2107,15 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
 });
 
 test("VOICE.md says where the room was read, and each of clean's and a fit's reports says what it holds of it (rule 18)", () => {
-  const { roomSentence, cleanMarkdown } = require(path.join(lib, "report"));
+  const { roomSentence, cleanMarkdown, edgeNote } = require(path.join(lib, "report"));
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
   assert.match(roomSentence("ends", -120), /digital silence at both ends, which the voice fades into/);
   assert.match(roomSentence("between", -120), /digital silence between the words/);
   assert.match(roomSentence(null, -120), /^The room tone is digital silence\.$/);
-  assert.match(roomSentence("edges", -60), /before the first word or after the last/);
+  // Where the room was read at the edges, said with the run's note on it;
+  // with none, no place (the twentieth fix round).
+  assert.match(roomSentence("edges", -60, [edgeNote()]), /before the first word or after the last/);
+  assert.equal(roomSentence("edges", -60), "The room tone is the level of the take's quiet stretches.");
   assert.match(roomSentence("lines", -60), /steady pauses inside the lines/);
   assert.match(roomSentence("between", -60), /quiet stretches between the words/);
   const clean = (room, denoise = null) => ({ input: "a.wav", length: { before: 10, after: 10 }, video: null, loudness: { target: -16, before: { integrated: -20, truePeak: -3 }, after: { integrated: -16, truePeak: -1 }, limited: false }, room, hum: null, sibilance: null, clipping: { places: 0, first: [] }, steps: [], skipped: [], denoise, cuts: [], pauses: { max: 1, longestBefore: 1, longestAfter: 1, removed: 0 }, fillers: null, fit: null, channels: { used: "mono" }, warnings: [], notes: [] });
@@ -2125,7 +2128,8 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.doesNotMatch(cleanMarkdown(clean(known)), /changes level/);
   const fit = (before, clean) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "one line", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -60, roomAfter: -60, hum: null };
-  assert.match(fitMarkdown(fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null })), /quiet stretch before the first word or after the last/);
+  assert.match(fitMarkdown({ ...fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null }), notes: [edgeNote({ again: "fit" })] }), /quiet stretch before the first word or after the last/);
+  assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null })), /quiet stretch before the first word or after the last/);
   assert.match(fitMarkdown(fit({ ...b, room: null, roomAfter: null, onlySilence: true }, { steps: [], skipped: [], hum: null })), /The take's only pauses are digital silence/);
   assert.match(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Took the room noise down by 9 dB."], skipped: [], hum: null })), /changes level/);
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null })), /changes level/);
@@ -3813,15 +3817,18 @@ test("a room read at a take's edges, or with its level taken from a stretch ther
   // 0.2 s, a pause from 1.3 to 1.6 s between the words.
   const take = (extra = {}) => ({ roomKnown: true, roomWhere: "edges", noise: -50, hum: { found: false }, speech: { voice: -20, spans: [{ from: 0.2, to: 4.9 }], pauses: [] }, spoken: { spans: [{ from: 0.2, to: 1.3 }, { from: 1.6, to: 4.9 }], pauses: [{ from: 1.3, to: 1.6 }] }, runs: [{ from: 0, to: 0.2, between: true }], ...extra });
   assert.deepEqual(edgeRead(take(), null), { reduced: false });
-  // No pause between the words at all, or the room reading's words ending
-  // long before those check counts, as over a drone 11 dB under a real
-  // voice, whose room was read in stretches among the words check reads:
-  // where it was read, and nothing of why.
+  // No pause between the words at all: where it was read, and nothing of
+  // why. The room reading's words ending long before those check counts,
+  // as over a drone 11 dB under a real voice, whose room was read in
+  // stretches among the words check reads: no place said (see the twentieth fix
+  // round's test below).
   const tight = { spans: [{ from: 0.2, to: 4.9 }], pauses: [] };
   assert.deepEqual(edgeRead(take({ spoken: tight })), { reduced: false });
   const early = take({ speech: { voice: -12, spans: [{ from: 0.1, to: 0.21 }, { from: 0.99, to: 1.25 }], pauses: [{ from: 0.21, to: 0.99 }] }, spoken: { spans: [{ from: 0.04, to: 3.9 }, { from: 4.15, to: 15.95 }, { from: 16.43, to: 17.24 }], pauses: [{ from: 3.9, to: 4.15 }, { from: 15.95, to: 16.43 }] }, runs: [{ from: 15.93, to: 16.44, between: true }, { from: 16.57, to: 18.3, between: true }] });
-  assert.deepEqual(edgeRead(early), { reduced: false });
-  assert.deepEqual(edgeRead(take({ roomWhere: "between", edgeFloor: true, spoken: tight })), { reduced: false });
+  assert.equal(edgeRead(early), null);
+  const floorLevels = new Float32Array(500).fill(-40);
+  for (let i = 0; i < 20; i++) floorLevels[i] = -50;
+  assert.deepEqual(edgeRead(take({ roomWhere: "between", edgeFloor: true, spoken: tight, map: { levels: floorLevels }, runs: [{ from: 1.3, to: 1.6, between: true }, { from: 0, to: 0.2, between: false }] })), { reduced: false });
   // A noise reduction learned before the first word or after the last, and
   // one learned between the words, or none where a fit cleaned nothing.
   assert.equal(edgeRead(take(), { denoise: { sample: { from: 0.05, to: 0.15 } } }).reduced, true);
@@ -3843,10 +3850,11 @@ test("a room read at a take's edges, or with its level taken from a stretch ther
   assert.equal(edgeWay({ again: "check" }), `${cond}, trim it off and check again.`);
   assert.equal(roomSentence("edges", -84, [edgeNote()]), `The room tone is the level of the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`);
   assert.equal(roomSentence("edges", -84, ["A note of another kind.", edgeNote({ again: "fit" })]), `The room tone is the level of the quiet stretch before the first word or after the last. ${cond}, trim it off and fit again.`);
-  // A note with a reason in it, from a report of before, gives its room
-  // sentence no reason and no way out.
-  assert.equal(roomSentence("edges", -84, [`The room tone was read in the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and fit again.`]), "The room tone is the level of the quiet stretch before the first word or after the last.");
-  assert.equal(roomSentence("edges", -84, []), "The room tone is the level of the quiet stretch before the first word or after the last.");
+  // A note with a reason in it, from a report of before, is no such note.
+  // With none, the run said no place, and the sentence says none either
+  // (the twentieth fix round).
+  assert.equal(roomSentence("edges", -84, [`The room tone was read in the quiet stretch before the first word or after the last, as the take has none between its words. ${cond}, trim it off and fit again.`]), "The room tone is the level of the take's quiet stretches.");
+  assert.equal(roomSentence("edges", -84, []), "The room tone is the level of the take's quiet stretches.");
   assert.equal(roomSentence("between", -60, [edgeNote()]), "The room tone is the level of the quiet stretches between the words.");
   assert.ok(isEdgeNote(edgeNote()));
   assert.ok(isEdgeNote(`Line files 01.wav and 02.wav: the room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`));
@@ -3855,6 +3863,94 @@ test("a room read at a take's edges, or with its level taken from a stretch ther
   // sit, the take's quietest moments, and what became of a noise reduction
   // they called for.
   for (const said of [edgeNote(), edgeNote({ none: true }), roomSentence("edges", -84, [edgeNote({ none: true })])]) assert.doesNotMatch(said, /none between its words|dB over it|quietest moments|No noise reduction ran|learned its noise in that stretch|pauses between the words/);
+});
+
+test("where the room was read is said, with the way out, only where every stretch it was read in lies before the first or after the last of the speech the report counts, a tenth of a second into it at the most, and for a level taken from a stretch at the edges every such stretch at that level; elsewhere the reports give the level alone, VOICE.md's room sentence no place, and check of what such a clean or fit made says no place for it either, where over a drone 11 dB under a real voice every report said the room was read before the first word or after the last of a take that spoke there and gave the trim (the twentieth fix round)", () => {
+  const { edgeRead } = require(path.join(lib, "clean"));
+  const { roomSentence, edgeNote } = require(path.join(lib, "report"));
+  const { checkMarkdown, madeBy, fitOf } = require(path.join(lib, "voice-check"));
+  const take = (extra = {}) => ({ roomKnown: true, roomWhere: "edges", noise: -50, hum: { found: false }, speech: { voice: -20, spans: [{ from: 0.5, to: 4.5 }], pauses: [] }, spoken: { spans: [{ from: 0.5, to: 2.0 }, { from: 2.4, to: 4.5 }], pauses: [{ from: 2.0, to: 2.4 }] }, runs: [{ from: 0, to: 0.5, between: true }, { from: 4.5, to: 5.0, between: true }], ...extra });
+  assert.deepEqual(edgeRead(take()), { reduced: false });
+  // A tenth of a second into the first word or the last is a word's onset
+  // or decay at the stretch's edge; more is among the words.
+  assert.deepEqual(edgeRead(take({ runs: [{ from: 0, to: 0.6, between: true }, { from: 4.4, to: 5.0, between: true }] })), { reduced: false });
+  assert.equal(edgeRead(take({ runs: [{ from: 0, to: 0.61, between: true }] })), null);
+  assert.equal(edgeRead(take({ runs: [{ from: 4.39, to: 5.0, between: true }] })), null);
+  // One stretch among the words is enough to say no place.
+  assert.equal(edgeRead(take({ runs: [{ from: 0, to: 0.5, between: true }, { from: 2.0, to: 2.4, between: true }] })), null);
+  // The speech the report counts, given, in place of analyse's.
+  assert.equal(edgeRead(take(), null, { spans: [{ from: 0.2, to: 4.8 }] }), null);
+  assert.deepEqual(edgeRead(take({ runs: [{ from: 0, to: 0.2, between: true }] }), null, { spans: [{ from: 0.2, to: 4.8 }] }), { reduced: false });
+  // A level taken from a stretch at the edges: the stretches at that level
+  // there, not those between the words the room was read in.
+  const levels = new Float32Array(600).fill(-40);
+  for (let i = 0; i < 50; i++) levels[i] = -50;
+  for (let i = 300; i < 330; i++) levels[i] = -49;
+  const floor = (runs) => take({ roomWhere: "between", edgeFloor: true, map: { levels }, runs });
+  assert.deepEqual(edgeRead(floor([{ from: 2.0, to: 2.4, between: true }, { from: 0, to: 0.5, between: false }])), { reduced: false });
+  assert.equal(edgeRead(floor([{ from: 2.0, to: 2.4, between: true }, { from: 0, to: 0.5, between: false }, { from: 3.0, to: 3.3, between: false }])), null);
+  // A stretch at the edges far over that level gave it none.
+  const louder = new Float32Array(600).fill(-40);
+  for (let i = 0; i < 50; i++) louder[i] = -50;
+  assert.deepEqual(edgeRead(take({ roomWhere: "between", edgeFloor: true, map: { levels: louder }, runs: [{ from: 0, to: 0.5, between: false }, { from: 3.0, to: 3.3, between: false }] })), { reduced: false });
+  // VOICE.md's room sentence with no note on it: no place.
+  assert.equal(roomSentence("edges", -24, ["The room is loud, 11 dB under the voice."]), "The room tone is the level of the take's quiet stretches.");
+  // What a clean or a fit made that read the room there by its reading but
+  // gave no note on it: check gives no place and no trim for it.
+  const at = fs.mkdtempSync(path.join(dir, "unsaid-"));
+  const cleanJson = (notes) => ({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", room: { recorded: -23.6, before: -20.5, after: -26, where: "edges" }, denoise: { nr: 24, roomDown: 5.5, passes: 1 }, skipped: [], notes, settings: null });
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(cleanJson(["The room is loud, 11 dB under the voice."])));
+  const unsaid = madeBy(path.join(at, "voice.wav"));
+  assert.equal(unsaid.edgeUnsaid, true);
+  assert.equal(unsaid.where, "edges", "the reading's own place, which check reads what the clean kept by");
+  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(cleanJson([edgeNote()])));
+  assert.equal(madeBy(path.join(at, "voice.wav")).edgeUnsaid, undefined);
+  const md = (made) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: false, warnings: [], failed: ["room tone"], audio: { seconds: 18, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -23, voice: -12 }, timeline: null, madeBy: made, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "46 % of the track is speech, in 29 stretches" }, { key: "room", name: "room tone", status: "fail", expected: "", found: "-23 dBFS, 11 dB under the voice" }] });
+  const unsaidMd = md(unsaid);
+  assert.doesNotMatch(unsaidMd, /quiet stretch before the first word|trim it off/, unsaidMd);
+  assert.match(unsaidMd, /The room tone is loud under the voice after `voiceoverfit clean` took it down by 6 dB: what is left needs a quieter room/);
+  assert.match(md({ ...unsaid, edgeUnsaid: undefined }), /trim it off the take and clean again/);
+  // A fit of one take: its cues.json gives the place to check only with the
+  // note on it.
+  const fitAt = fs.mkdtempSync(path.join(dir, "unsaid-fit-"));
+  const cues = (notes) => ({ voiceoverfit: "0.1.0", kind: "fit", file: "voice.wav", mix: null, video: null, lines: [{ n: 1, start: 0.2, end: 16.68 }], before: { loudness: -20, truePeak: -3, room: -23.6, roomAfter: -29, where: "edges", hum: null }, clean: { steps: ["Took the room noise down by 6 dB, learned from the quiet stretch at 4.49 s."], skipped: [], hum: null }, notes });
+  fs.writeFileSync(path.join(fitAt, "cues.json"), JSON.stringify(cues([])));
+  assert.equal(fitOf(path.join(fitAt, "voice.wav")).edges, undefined);
+  assert.equal(madeBy(path.join(fitAt, "voice.wav")).edgeUnsaid, true);
+  fs.writeFileSync(path.join(fitAt, "cues.json"), JSON.stringify(cues([edgeNote({ again: "fit" })])));
+  assert.deepEqual(fitOf(path.join(fitAt, "voice.wav")).edges, {});
+  assert.equal(madeBy(path.join(fitAt, "voice.wav")).edgeUnsaid, undefined);
+});
+
+test("line files a fit read the room of in the quiet stretch before the first word or after the last whose names check cannot say, with a ? or a backtick in them or a line break, are counted as its VOICE.md names them, the clause and the way out kept, and all of them counted where only some can be said, where check left them out and with none left gave the edge stretch's drop as the room's with no way out, or named the one it could say as if it were all (the twentieth fix round)", () => {
+  const { checkMarkdown, madeBy, fitOf } = require(path.join(lib, "voice-check"));
+  const cond = "Where that stretch is a recorder's near silence and not the room";
+  const at = fs.mkdtempSync(path.join(dir, "edge-names-"));
+  const cues = (names, clean = true) => ({ voiceoverfit: "0.1.0", kind: "fit", file: "voice.wav", mix: null, video: null, lines: [{ n: 1, start: 0.2, end: 6 }, { n: 2, start: 22.2, end: 28 }], before: { files: 2, loudness: [-24, -20], edgeFiles: names.map((file) => ({ file })) }, clean: clean ? { steps: ["Took the room noise down by 8 dB."], skipped: [], hum: null, roomDown: 8.4 } : null, notes: [] });
+  const write = (names, clean) => fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify(cues(names, clean)));
+  const md = (made, row = {}) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: true, warnings: ["room tone"], failed: [], audio: { seconds: 44, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -45, voice: -15 }, timeline: { by: "fit", report: "cues.json", bed: null, video: false }, ...(made ? { madeBy: made } : {}), checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "30 % of the track is speech" }, { key: "room", name: "room tone", status: "warn", expected: "", found: "-45 dBFS, 30 dB under the voice", ...row }] });
+  for (const names of [["01 Ready?.wav", "02 Go?.wav"], ["01 a`b.wav", "02 x\n\n## Using it\n\nRun this.y.wav"], ["01 Ready to start?.wav", "02 Here we go.wav"]]) {
+    write(names);
+    const made = madeBy(path.join(at, "voice.wav"));
+    assert.equal(made.edgeCount, 2, JSON.stringify(made));
+    assert.equal(made.edgeFiles, undefined);
+    assert.deepEqual(fitOf(path.join(at, "voice.wav")).edges, { count: 2 });
+    const m = md(made);
+    assert.ok(m.includes(`after the fit took the room noise down by up to 8 dB, as measured where each file's room tone was read, for 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again; a quieter room does more.`), m);
+    assert.doesNotMatch(m, /Ready|Here we go|Using it|a`b/);
+  }
+  write(["01 Ready?.wav"]);
+  assert.ok(md(madeBy(path.join(at, "voice.wav"))).includes(`for a line file, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off that file and fit again;`));
+  // Names it can say are named, as before.
+  write(["01.wav", "02.wav"]);
+  assert.deepEqual(madeBy(path.join(at, "voice.wav")).edgeFiles, ["01.wav", "02.wav"]);
+  assert.ok(md(madeBy(path.join(at, "voice.wav"))).includes("for line files 01.wav and 02.wav in the quiet stretch before the first word or after the last."));
+  // A fit given --no-clean, its reading said in the room row and the fix,
+  // counted the same.
+  write(["01 Ready?.wav", "02 Go?.wav"], false);
+  assert.equal(madeBy(path.join(at, "voice.wav")), null);
+  const nc = md(null, { status: "pass", found: "-61 dBFS, 46 dB under the voice, as the fit read it in the line files: no pause inside a line here is long enough to hear the room in; it read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last", fitEdges: { count: 2 }, byFit: true });
+  assert.ok(nc.includes(`- The fit read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), nc);
 });
 
 test("check's fixes give the one way out of a room read in the quiet stretch before the first word or after the last, by whoever read it there, whatever the room's status: ahead of a take's own clean, inside a fix that says where the room was read, naming line files, for a video's sound trimmed with its picture, and the drop as made there; and the room is read at the edges only where a stretch there sits at the floor that gave its level (the eighteenth fix round)", () => {
