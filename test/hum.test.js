@@ -662,6 +662,8 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
     const at = path.join(path.dirname(voice), "clean.json");
     const c = JSON.parse(fs.readFileSync(at, "utf8"));
     c.job.outputSum = require("../skills/voiceoverfit/scripts/lib/cues").wholeSumOf(voice);
+    // So does the sum it keeps of every file the clean wrote (`sums`).
+    c.sums = { ...c.sums, "voice.wav": c.job.outputSum };
     fs.writeFileSync(at, JSON.stringify(c));
   };
   const again = clean(c.voice, "clean-loud-hum-again", "--max-pause", "0", "--skip", "highpass,denoise,deess,compress", "--lufs", "-14");

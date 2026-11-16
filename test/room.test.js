@@ -1799,7 +1799,7 @@ test("check of what clean made of a take whose room that clean read in the quiet
   const asWritten = (voice) => {
     const at = path.join(path.dirname(voice), "clean.json");
     const c = JSON.parse(fs.readFileSync(at, "utf8"));
-    fs.writeFileSync(at, JSON.stringify({ ...c, job: { ...c.job, outputSum: wholeSumOf(voice) } }));
+    fs.writeFileSync(at, JSON.stringify({ ...c, job: { ...c.job, outputSum: wholeSumOf(voice) }, sums: { ...c.sums, "voice.wav": wholeSumOf(voice) } }));
   };
   const made = (name, x, json = null) => {
     const k = path.join(dir, name);

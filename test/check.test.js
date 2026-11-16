@@ -514,6 +514,21 @@ test("what clean made of a still picture over a recording is checked and cleaned
   assert.equal(run(["clean", path.join(out, "voice.wav"), "--max-pause", "0", "--out", path.join(dir, "still-kept")]).status, 0);
   const { spawnSync } = require("node:child_process");
   assert.equal(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0", path.join(dir, "still-kept", "voice.wav")], { encoding: "utf8" }).stdout.trim(), "");
+  // Its clean.mp4 trimmed in place since, as the size and hash its
+  // clean.json keeps of every file the clean wrote tell: a take, no longer
+  // what that clean made of the still, where it was taken by its name and
+  // its fixes cleaned the take again over it (D11 of the v7 round).
+  const mp4 = path.join(out, "clean.mp4");
+  ffmpeg(["-ss", "2", "-i", mp4, "-map", "0", "-c", "copy", "-map_metadata", "0", path.join(dir, "still-clean-trimmed.mp4")]);
+  fs.copyFileSync(path.join(dir, "still-clean-trimmed.mp4"), mp4);
+  const trimmed = path.join(dir, "check-still-trimmed");
+  run(["check", mp4, "--lufs", "-14", "--out", trimmed]);
+  const tmd = fs.readFileSync(path.join(trimmed, "CHECK.md"), "utf8");
+  const tc = read(path.join(trimmed, "check.json"));
+  assert.equal(tc.changedSince, "clean.json");
+  assert.equal(tc.cleanedFrom, undefined, "no longer what the clean made of the still");
+  assert.match(tmd, /It has changed since voiceoverfit wrote it, as the size and hash its clean\.json keeps tell, so it is read as a take\./);
+  assert.doesNotMatch(tmd, /is what `voiceoverfit clean` made of|--out still-clean|voiceoverfit clean still-podcast\.mp4/);
 });
 
 test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that changes only its level, as its voice.wav does, and not a clean that compresses the voice again", () => {
@@ -1009,6 +1024,152 @@ test("a voice.wav changed since the fit or the clean that wrote it, as the size 
   assert.equal(kvb.c.timeline, null);
   assert.equal(kvb.c.madeBy, undefined);
   assert.doesNotMatch(kvb.md, /cleaned sound of a video|a pause in the video's own sound/);
+});
+
+test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrote them, are read as takes as its voice.wav is, as the size and hash its cues.json keeps of every file it wrote tell, and CHECK.md says so; a clean of such a mix writes no fit's mark or line times; and a mix with music under the voice, trimmed so, is still refused as clean's take, where both were read on that fit's timeline by its cues.json (D11 of the v7 round)", () => {
+  const voice = take("mixed-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const silent = path.join(dir, "mixed-silent.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
+  const fit = path.join(dir, "mixed-fit");
+  assert.equal(run([voice, "--cues", "0,6", "--video", silent, "--out", fit]).status, 0);
+  const sums = read(path.join(fit, "cues.json")).sums;
+  for (const name of ["voice.wav", "mix.wav", "mix.mp4"]) assert.ok(sums[name], name);
+  // Each is hashed by the sum its cues.json keeps without holding the main
+  // thread, before anything reads it by that cues.json (kit-lessons 3.8).
+  {
+    const { spawnSync } = require("node:child_process");
+    const { CLI } = require("./helpers");
+    for (const [name, args] of [["mix.mp4", ["check", path.join(fit, "mix.mp4"), "--out", path.join(dir, "mixed-sync-check")]], ["mix.wav", ["clean", path.join(fit, "mix.wav"), "--max-pause", "0", "--out", path.join(dir, "mixed-sync-clean"), "--dry-run"]]]) {
+      const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "syncread.js"), CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SYNC_READ: name } });
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      assert.doesNotMatch(r.stderr, /on the main thread/, `${name}: ${r.stderr}`);
+    }
+  }
+  const checked = (file, name) => {
+    const r = run(["check", file, "--max-pause", "0.5", "--out", path.join(dir, name)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
+  };
+  for (const name of ["mix.wav", "mix.mp4"]) {
+    const file = path.join(fit, name);
+    const as = checked(file, `mixed-${name}-a`);
+    assert.equal(as.c.timeline.by, "fit", name);
+    assert.equal(as.c.changedSince, undefined);
+    // Trimmed in place, its mark kept: a take, its pauses held.
+    const cut = path.join(dir, `mixed-cut-${name}`);
+    ffmpeg(["-ss", "2", "-i", file, "-map", "0", "-c", "copy", "-map_metadata", "0", cut]);
+    const was = fs.readFileSync(file);
+    fs.copyFileSync(cut, file);
+    const b = checked(file, `mixed-${name}-b`);
+    assert.equal(b.c.timeline, null, name);
+    assert.equal(b.c.changedSince, "cues.json");
+    assert.notEqual(b.c.checks.find((x) => x.key === "pause").status, "info", name);
+    assert.match(b.md, /It has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell, so it is read as a take\./);
+    assert.doesNotMatch(b.md, /It is on a video's timeline|It is on the timeline/);
+    // Trimmed, it still holds that fit's voice: as a fit's video it is a
+    // fit's mix, refused where the mix would keep its sound, as written.
+    if (name === "mix.mp4") {
+      const r = run([take("mixed-other.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]], seed: 41 }), "--cues", "0,6", "--video", file, "--out", path.join(dir, "mixed-again"), "--dry-run"]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /mix\.mp4 is a fit's mix of mixed-silent\.mp4, and its sound holds that fit's voice/);
+    }
+    if (name === "mix.wav") {
+      // A clean of it keeps no fit's mark and gives no fit's line times.
+      const k = path.join(dir, "mixed-clean");
+      assert.equal(run(["clean", file, "--max-pause", "0", "--out", k]).status, 0);
+      const { spawnSync } = require("node:child_process");
+      const tags = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1", path.join(k, "voice.wav")], { encoding: "utf8" }).stdout;
+      assert.doesNotMatch(tags, /voiceoverfit fit|lines at/, tags);
+      assert.doesNotMatch(fs.readFileSync(path.join(k, "VOICE.md"), "utf8"), /sat on a video's timeline|lines at/);
+    }
+    fs.writeFileSync(file, was);
+  }
+  // A mix with music under the voice, trimmed in place, still holds that
+  // music: refused as clean's take and as a fit's voice, as when written.
+  const track = path.join(dir, "mixed-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const m = path.join(dir, "mixed-music");
+  assert.equal(run([voice, "--cues", "0,6", "--length", "12", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"), "--out", m]).status, 0);
+  const mix = path.join(m, "mix.wav");
+  ffmpeg(["-ss", "1", "-i", mix, "-map", "0", "-c", "copy", "-map_metadata", "0", path.join(dir, "mixed-music-cut.wav")]);
+  fs.copyFileSync(path.join(dir, "mixed-music-cut.wav"), mix);
+  for (const args of [["clean", mix], [mix, "--cues", "0,6"]]) {
+    const r = run([...args, "--out", path.join(dir, `mixed-music-${args[0] === "clean" ? "k" : "f"}`), "--dry-run"]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /mix\.wav is a fit's mix, the voice over the music/);
+  }
+});
+
+test("where a fit's track read as a take, as one changed since is, holds the fit's digital silence between its lines and too few pauses of its own, that silence is never passed as the room: check gives it as info and CHECK.md says it is the fit's and not the take's room, a clean of it says so in VOICE.md and keeps it in clean.json, check of what that clean made passes it neither, and a fit given that fit's voice.wav as its take says so and keeps it in cues.json, where a fit's voice.wav turned up 0.5 dB in place over a room 26 dB under the voice passed as digital silence between the words (D11 of the v7 round)", () => {
+  const voice = take("laid-take.wav", { seconds: 12, noise: 0.02 });
+  const fit = path.join(dir, "laid-fit");
+  assert.equal(run([voice, "--cues", "0,6,12,18", "--length", "26", "--no-clean", "--out", fit]).status, 0);
+  const fitted = path.join(fit, "voice.wav");
+  const checked = (file, name) => {
+    const r = run(["check", file, "--out", path.join(dir, name)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8"), status: r.status };
+  };
+  const room = (c) => c.checks.find((x) => x.key === "room");
+  // As written: the room as the fit read it in the take, which fails.
+  const as = checked(fitted, "laid-a");
+  assert.notEqual(room(as.c).status, "pass", JSON.stringify(room(as.c)));
+  // Turned up 0.5 dB in place, its timing and mark kept.
+  const up = path.join(dir, "laid-up.wav");
+  ffmpeg(["-i", fitted, "-map_metadata", "0", "-af", "volume=0.5dB", "-c:a", "pcm_s24le", up]);
+  const was = fs.readFileSync(fitted);
+  fs.copyFileSync(up, fitted);
+  const b = checked(fitted, "laid-b");
+  assert.equal(b.c.changedSince, "cues.json");
+  assert.equal(room(b.c).status, "info", JSON.stringify(room(b.c)));
+  assert.equal(room(b.c).fitSilence, "laid");
+  assert.match(room(b.c).found, /^digital silence/);
+  const said = "The digital silence between the words is the silence a voiceoverfit fit laid between the lines, not the take's room.";
+  assert.ok(b.md.includes(`It has changed since voiceoverfit wrote it, as the size and hash its cues.json keeps tell, so it is read as a take. ${said}`), b.md);
+  assert.equal((b.md.match(/a voiceoverfit fit laid between the lines/g) || []).length, 1, "said once");
+  // A clean of it says so, and check of what that clean made passes no
+  // such room either.
+  const k = path.join(dir, "laid-clean");
+  assert.equal(run(["clean", fitted, "--max-pause", "0", "--out", k]).status, 0);
+  const c = read(path.join(k, "clean.json"));
+  assert.equal(c.room.fitSilence, "laid");
+  assert.equal(c.room.changedSince, "cues.json");
+  const md = fs.readFileSync(path.join(k, "VOICE.md"), "utf8");
+  assert.ok(md.includes(`voice.wav has changed since voiceoverfit wrote it, as the size and hash its cues.json keeps tell, so it was cleaned as a take. ${said}`), md);
+  assert.doesNotMatch(md, /The room tone is the digital silence between the words/);
+  const kc = checked(path.join(k, "voice.wav"), "laid-clean-check");
+  assert.equal(room(kc.c).status, "info", JSON.stringify(room(kc.c)));
+  assert.ok(kc.md.includes(said), kc.md);
+  // A fit given that fit's own voice.wav, as written, as its take.
+  fs.writeFileSync(fitted, was);
+  const again = path.join(dir, "laid-again");
+  assert.equal(run([fitted, "--cues", "0,6,12,18", "--length", "26", "--out", again]).status, 0);
+  const cues = read(path.join(again, "cues.json"));
+  assert.equal(cues.before.fitSilence, "laid", JSON.stringify(cues.before));
+  const vmd = fs.readFileSync(path.join(again, "VOICE.md"), "utf8");
+  assert.ok(vmd.includes(said), vmd);
+  assert.doesNotMatch(vmd, /The room tone is the digital silence between the words/);
+  const ag = checked(path.join(again, "voice.wav"), "laid-again-check");
+  assert.notEqual(room(ag.c).status, "pass", JSON.stringify(room(ag.c)));
+  // Another recording saved over it, its own pauses digital silence, as
+  // text to speech leaves them, carries no fit's mark: its cues.json names
+  // the file, which can hold that fit's silence or its own, and that is
+  // said as can be, the room info all the same.
+  const other = take("laid-other.wav", { seconds: 12 });
+  fs.copyFileSync(other, fitted);
+  const ot = checked(fitted, "laid-other-check");
+  assert.equal(room(ot.c).status, "info", JSON.stringify(room(ot.c)));
+  assert.equal(room(ot.c).fitSilence, "named");
+  assert.ok(ot.md.includes("can be the silence a voiceoverfit fit lays between its lines, not the take's room, as a fit's report names the file it comes from"), ot.md);
+  assert.doesNotMatch(ot.md, /fit laid between the lines/);
+  fs.writeFileSync(fitted, was);
+  // With neither its cues.json nor its mark, nothing tells it from a take,
+  // as README's Limits say: its room passes as digital silence.
+  const bare = path.join(dir, "laid-bare");
+  fs.mkdirSync(bare, { recursive: true });
+  ffmpeg(["-i", fitted, "-map_metadata", "-1", "-c", "copy", path.join(bare, "vo.wav")]);
+  const nb = checked(path.join(bare, "vo.wav"), "laid-bare-check");
+  assert.equal(room(nb.c).status, "pass", JSON.stringify(room(nb.c)));
 });
 
 test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, clean into folders of their own, and a clean into another's folder says whose it replaced", () => {

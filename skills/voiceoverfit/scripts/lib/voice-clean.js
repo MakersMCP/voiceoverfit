@@ -20,7 +20,7 @@ const { cleanWave } = require("./draw");
 const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
 const { ArgumentError } = require("./errors");
 const { wholeSumOf, writtenSumOf } = require("./cues");
-const { timelineOf, fitAbove, fitOf, madeBy } = require("./voice-check");
+const { timelineOf, madeOn, changedSince, fromFit, primeSums, fitAbove, fitOf, madeBy } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -404,6 +404,10 @@ async function planClean(input, options) {
   const most = maxSeconds();
   const info = await probe(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
+  // The track by the sum the report beside it keeps, hashed without holding
+  // the main thread, before anything reads it by that report (see
+  // voice-check's primeSums).
+  await primeSums(file);
   // A still picture over a recording (a podcast's cover) is no timeline to
   // keep in step with: its sound is cleaned as any recording is, and
   // clean.mp4 has that picture over the clean sound.
@@ -414,7 +418,8 @@ async function planClean(input, options) {
   // take that sound down wherever it is soft, as it takes down a room, and
   // check of what it made then read the music as a room 30 dB under the
   // voice. The voice in it is the fit's voice.wav, which the fit cleaned.
-  const sat = timelineOf(file, info);
+  // So is one changed since that fit wrote it, which still holds that sound.
+  const sat = madeOn(file, info);
   // A fit given --no-clean (its cues.json's clean, or the mark's "not
   // cleaned") left its voice.wav as the take was recorded.
   if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${name} is a fit's mix, the voice over ${sat.bed}, which a clean would take down wherever it is soft, as it takes down a room. Its voice is that fit's voice.wav, ${sat.cleaned === false ? "the voice alone as it was recorded, since the fit cleaned nothing (--no-clean): clean voice.wav." : "which the fit cleaned: clean voice.wav, or fit again from a cleaned take."}`);
@@ -562,6 +567,9 @@ async function cleanVoice(input, options) {
   // A fit's voice.wav has the silence the fit laid between its lines, which
   // is no room of the take's (see fitOf).
   const a = await analyse(file, { log, info, fit: fitOf(file, info) });
+  // A track a voiceoverfit report beside it says changed since that run
+  // wrote it, which is read as a take (see voice-check's changedSince).
+  const changed = changedSince(file);
   // The take as it decodes, held to the bounds planClean held the length
   // its file states to, before anything is written: an MP3 whose Xing
   // header states more frames than it holds, or a Matroska file whose
@@ -665,6 +673,19 @@ async function cleanVoice(input, options) {
     // A fit's track whose lines hold no pause to read the room in, where
     // the fit read it as digital silence in its take or its line files.
     const silentByFit = !measured && !a.bed && Boolean(a.lines) && Boolean(a.fit) && a.fit.by === "cues.json" && Number.isFinite(a.fit.room) && a.fit.room <= -100;
+    // The silence a voiceoverfit fit laid between its lines, read as the
+    // room: of a track known to come from a fit (see voice-check's
+    // fromFit), read as a take, as one changed since is, where its room
+    // reads as digital silence, or its only pauses are, or where the fit
+    // that made the track read such silence in its own take as the take's
+    // room. VOICE.md says so once, plainly, and clean.json keeps it
+    // (`room.fitSilence`), so check of what this clean made passes no such
+    // room, where a fit's voice.wav turned up 0.5 dB in place, over lines
+    // that hold a room 26 dB under the voice, was cleaned with "The room
+    // tone is the digital silence between the words", and check of what
+    // that clean made passed it (D11).
+    const fitSilence = (!a.lines && !a.bed && ((measured && a.noise <= -100) || a.onlySilence) ? fromFit(file, info) : null) || (silentByFit && a.fit.fitSilence) || null;
+    const laid = fitSilence ? { fitSilence, ...(changed ? { changedSince: changed } : {}) } : {};
     const roomFloor = measured ? cleaned.roomFloor : null;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
@@ -969,7 +990,7 @@ async function cleanVoice(input, options) {
     const louderCut = change !== null && keptBefore < UNHEARD;
     const louderEnd = louderCut && keptFor >= UNHEARD;
     const louderLeft = change !== null && !louderCut ? louderLeftOf(louderAll, cuts, tempoFactor, { end: written, upTo: ranges.length > 0 }) : null;
-    const changed = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true, ...(louderEnd ? { louderEnd: true } : {}) } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
+    const changedLevel = change ? { changesAt: r2(changesAt), changes: change.changes.map((c) => ({ up: c.up, at: r2(c.at), ...(c.till !== undefined ? { till: r2(c.till) } : {}) })), learnedIn: change.learnedIn, ...(Number.isFinite(change.level) ? { louder: r1(atGain(change.level, gainOf)) } : {}), ...(louderCut ? { louderCut: true, ...(louderEnd ? { louderEnd: true } : {}) } : {}), ...(louderLeft ? { louderLeft } : {}) } : {};
     // The numbers after, read from what was written.
     const after = await measureRaw(raw);
     // Cut, the take's frames have moved: its digital silence is found again.
@@ -1031,7 +1052,7 @@ async function cleanVoice(input, options) {
       // Read between the words with its level taken from a stretch before
       // the first word or after the last, `levelFrom` says so (see clean's
       // edgeFloor).
-      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}) } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take" } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}) },
+      room: measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changedLevel, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(a.modelRoom ? { model: true } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}), ...laid } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take", ...laid } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}), ...laid },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

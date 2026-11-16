@@ -15,9 +15,9 @@ const { ArgumentError } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
-const { wholeSumOf } = require("./cues");
+const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -63,11 +63,20 @@ const RULES = {
 // the mix is under the loudness the fit was asked for (`target`) because
 // the video's own sound under the voice is quiet (see voice-fit). `video`
 // says whether the fit had a video (and wrote mix.mp4), or put the voice on
-// its cues alone.
+// its cues alone. A track changed since the run that wrote it is a take (see
+// changedSince), off that timeline.
 function timelineOf(file, info = null) {
-  // A voice.wav changed since the run that wrote it is a take (see
-  // changedSince).
   if (changedSince(file)) return null;
+  return madeOn(file, info);
+}
+
+// What a track was made as, by the report beside it or its mark, whatever
+// it holds now: as timelineOf, also for a track changed since. A fit's mix
+// with music or the video's own sound under the voice is refused as clean's
+// take and as a fit's voice by it, and a fit's mix.mp4 as a fit's video
+// (see fitMix), changed since or not: a mix trimmed in place still holds
+// that sound, and that fit's voice.
+function madeOn(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
   const read = (n) => {
@@ -112,7 +121,7 @@ function timelineOf(file, info = null) {
 // itself; and never the file itself, as a demo.mp4 a fit's mix of it was
 // put in the place of names it.
 function fitMix(file, info) {
-  const t = timelineOf(file, info);
+  const t = madeOn(file, info);
   if (!t || t.by !== "fit" || !info || !info.video) return null;
   let video = null;
   let read = false;
@@ -340,7 +349,10 @@ function fitOf(file, info = null) {
     // files it read so, by name, with --no-clean too, whose cleaning is no
     // one's to say (see madeBy).
     const edges = edgeFilesOf(b) || (num(b.room) && (b.where === "edges" || (b.where === "between" && b.levelFrom === "edges")) && saysEdge(fit.notes) ? {} : null);
-    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), by: "cues.json" };
+    // The room the fit read in its take, where that is the silence an
+    // earlier voiceoverfit fit laid between its lines, as a take that was
+    // such a fit's track holds it (`before.fitSilence`, D11).
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), ...(["laid", "named"].includes(b.fitSilence) ? { fitSilence: b.fitSilence } : {}), by: "cues.json" };
   }
   const comment = info && typeof info.comment === "string" ? info.comment : "";
   if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
@@ -398,31 +410,45 @@ function plainName(name) {
   return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
 }
 
-// Whether a clean.json is of the file beside it as that clean wrote it:
-// its voice.wav holds the size and hash the clean kept of it (`outputSum`,
-// see cues' wholeSumOf), where one kept. One trimmed in place after the
-// clean, or with another recording saved over it, was read as what that
-// clean made, the louder part placed by the clean's numbers past where it
-// now is, and the fix cleaned the take again into that folder, in place of
-// the file as it now is. A clean.json of before it kept that hash, and
-// clean.mp4, which it keeps none of, are taken by name.
-function wroteIt(c, file) {
-  if (path.basename(file) !== c.file || !c.job || typeof c.job.outputSum !== "string") return true;
-  return c.job.outputSum === wholeSumOf(file, c.job.outputSum);
+// The size and hash a run's report keeps of a file it wrote, by the file's
+// name: from its `sums` (see out's writeReport), which keeps every file the
+// run wrote, or for a report of before it kept them, its voice.wav's alone
+// (a fit's source.job.outputSum, a clean's job.outputSum). Null where it
+// keeps none of that name.
+function keptSum(r, kind, name) {
+  if (r.sums && typeof r.sums === "object" && !Array.isArray(r.sums)) return Object.hasOwn(r.sums, name) && typeof r.sums[name] === "string" ? r.sums[name] : null;
+  if (r.file !== name) return null;
+  const job = kind === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
+  return job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
 }
 
-// Whether a voiceoverfit report beside a file says its run wrote that file,
-// as its voice.wav, and the file no longer holds the size and hash the
-// report keeps of it (a fit's source.job.outputSum, a clean's
-// job.outputSum, see cues' wholeSumOf): trimmed or edited in place since,
-// or another recording saved over it. Such a file is read as a take, and
-// neither that report nor the mark it carries is taken for what made it
-// (see timelineOf, fitOf and madeBy), where a fit's voice.wav trimmed in
-// place was read as on that fit's timeline by its cues.json, its room read
-// in lines whose times the trim had moved and its fix running the fit again
-// over the trimmed file, and a clean's voice.wav changed since was read by
-// the mark it carries. A report of before it kept that hash, and a copy
-// away from its report, known by its mark alone, cannot tell.
+// Whether a clean.json is of the file beside it as that clean wrote it:
+// the file holds the size and hash the clean kept of it (see keptSum),
+// where one kept. One trimmed in place after the clean, or with another
+// recording saved over it, was read as what that clean made, the louder
+// part placed by the clean's numbers past where it now is, and the fix
+// cleaned the take again into that folder, in place of the file as it now
+// is. A clean.json that keeps none of it is taken by name.
+function wroteIt(c, file) {
+  const sum = keptSum(c, "clean", path.basename(file));
+  return sum === null || holdsSum(file, sum);
+}
+
+// The report beside a file, cues.json or clean.json, that says its run
+// wrote that file, its voice.wav, a fit's mix.wav or mix.mp4 or a clean's
+// clean.mp4, where the file no longer holds the size and hash that report
+// keeps of it (see keptSum): trimmed or edited in place since, turned up or
+// down, or another recording saved over it; else null. Such a file is read
+// as a take, and neither that report nor the mark it carries is taken for
+// what made it (see timelineOf, fitOf and madeBy), where a fit's voice.wav
+// trimmed in place was read as on that fit's timeline by its cues.json, its
+// room read in lines whose times the trim had moved and its fix running the
+// fit again over the trimmed file, a clean's voice.wav changed since was
+// read by the mark it carries, and a fit's mix.wav or mix.mp4 of the voice
+// alone, trimmed in place, was still read on that fit's timeline, its
+// pauses held against nothing, and cleaned with that fit's mark and line
+// times written again. A report that keeps none of it, and a copy away from
+// its report, known by its mark alone, cannot tell.
 function changedSince(file) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -433,12 +459,65 @@ function changedSince(file) {
     } catch {
       continue;
     }
-    if (!r || !r.voiceoverfit || r.kind !== kind || r.file !== name) continue;
-    const job = kind === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
-    const sum = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
-    if (sum !== null && sum !== wholeSumOf(file, sum)) return true;
+    if (!r || !r.voiceoverfit || r.kind !== kind) continue;
+    const named = kind === "fit" ? [r.file, r.mix, r.video] : [r.file, r.video && typeof r.video === "object" ? r.video.file : null];
+    if (!named.includes(name)) continue;
+    const sum = keptSum(r, kind, name);
+    if (sum !== null && !holdsSum(file, sum)) return report;
   }
-  return false;
+  return null;
+}
+
+// The files a check, a clean or a fit reads a track by, hashed before they
+// are read, without holding the main thread (see cues' heldSum), so the
+// look of changedSince, which holds it, finds each sum read already: the
+// track by the sum the report beside it keeps of it. A long mix.mp4 read in
+// one go held a stop off for as long as it took.
+async function primeSums(file) {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  for (const [report, kind] of [["cues.json", "fit"], ["clean.json", "clean"]]) {
+    let r = null;
+    try {
+      r = JSON.parse(fs.readFileSync(path.join(dir, report), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!r || !r.voiceoverfit || r.kind !== kind) continue;
+    const sum = keptSum(r, kind, name);
+    if (sum !== null) await heldSum(file, sum);
+  }
+}
+
+// Whether a file is known to come from a voiceoverfit fit, as a track that
+// holds the silence a fit lays between its lines, and how sure that is:
+// "laid" where it carries a fit's mark, which an edit keeps, as a fit's
+// track and a clean of one that kept its timing do, or a fit's cues.json
+// beside it names it (its voice.wav, mix.wav or mix.mp4) and it holds what
+// that fit wrote; "named" where that cues.json names it but it changed
+// since and carries no fit's mark, as another recording saved over it can
+// be, so its silence can be its own; or what the clean.json beside it says
+// its clean found of the file it cleaned (`room.fitSilence`), "named"
+// where it changed since that clean wrote it. Null for any other file.
+// Where such a track is read as a take, as one changed since is, the
+// reading can take that silence for its room (see laidByFit).
+function fromFit(file, info = null) {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  const read = (n) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const m = info && typeof info.comment === "string" ? MARK.exec(info.comment) : null;
+  if (m && m[1] === "fit") return "laid";
+  const fit = read("cues.json");
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) return changedSince(file) === "cues.json" ? "named" : "laid";
+  const c = read("clean.json");
+  if (c && c.voiceoverfit && c.kind === "clean" && c.file === name && c.room && ["laid", "named"].includes(c.room.fitSilence)) return changedSince(file) === "clean.json" ? "named" : c.room.fitSilence;
+  return null;
 }
 
 // The take a voice.wav was cleaned from, when clean.json next to it says
@@ -524,7 +603,7 @@ function madeBy(file, info = null) {
     // stretch it read the room in lay before the first word or after the
     // last of the speech it counts (see saysEdge).
     const unsaid = (where === "edges" || levelFrom) && !saysEdge(c.notes);
-    return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(spans && spans.length ? { spans } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+    return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), ...(c.room && c.room.model === true ? { model: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence } : {}), ...(spans && spans.length ? { spans } : {}), after: c.room && Number.isFinite(c.room.after) ? c.room.after : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
   }
   const f = read("cues.json");
   if (f && f.voiceoverfit && f.kind === "fit" && [f.file, f.mix, f.video].includes(name)) {
@@ -671,6 +750,12 @@ function roomChange(a) {
 async function checkVoice(input, options = {}) {
   const log = options.log || (() => {});
   const { file, name, info, dir, plan } = await planCheck(input, options);
+  // The track by the sum the report beside it keeps, hashed without holding
+  // the main thread, before anything reads it by that report.
+  await primeSums(file);
+  // A track a voiceoverfit report beside it says changed since that run
+  // wrote it is read as a take (see changedSince), and CHECK.md says so.
+  const changed = changedSince(file);
   // The check of another file there, which this one replaces, is named.
   let replacesCheckOf = null;
   try {
@@ -836,7 +921,7 @@ async function checkVoice(input, options = {}) {
     // little past the bound before a take with no pause keeps the second of
     // its room after it from being read (see scan's nearEdges), where it said
     // only that no pause was long enough.
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : `not measured: ${NO_STRETCH}`);
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
     // A room read far under what sits under the words: that sound is said,
     // and in a fit's track, whose lines leave no rest to read it from, as
     // the fit read it in the take (see the fit's cues.json).
@@ -862,6 +947,17 @@ async function checkVoice(input, options = {}) {
       const whose = timeline && timeline.by === "clean" ? "the room of the video's sound" : "the take's room";
       const edgeSaid = edge ? `; read in the quiet stretch before the first word or after the last${byMade ? `, where the clean that made it read ${whose}` : ""}` : madeEdge ? `; the clean that made it read ${whose} at ${dbfs(madeEdge.after)} in the quiet stretch before the first word or after the last` : "";
       let status = digital || gap >= RULES.gapPass ? "pass" : gap >= RULES.gapFail ? "warn" : "fail";
+      // Digital silence that a voiceoverfit fit laid between its lines, read
+      // as the room: of a track known to come from a fit read as a take, as
+      // one changed since is (see fromFit), or as the fit that made the
+      // track, or the clean of such a fit's track, read it in its take
+      // (`fitSilence` in its cues.json or clean.json). The level is given,
+      // with info and no pass, and CHECK.md says why once (D11), where a
+      // fit's voice.wav turned up 0.5 dB in place over lines that hold a
+      // room 26 dB under the voice passed "digital silence between the
+      // words".
+      const laidByFit = !digital ? null : takeRoom !== null ? (byFit && byFit.fitSilence) || (kept && kept.fitSilence) || null : !a.lines ? fromFit(file, info) : null;
+      if (laidByFit) status = "info";
       // Whether this ffmpeg's noise reduction takes out less of a steady
       // sound in one run than a newer one's (see clean's floorOffset), which
       // the fix for a room it warns of then says.
@@ -919,7 +1015,7 @@ async function checkVoice(input, options = {}) {
       // changeBetween).
       const named = Boolean(louder) && status === "pass" && !(louder.pauses !== undefined && Math.floor(sp.voice - louder.pauses) >= RULES.gapPass);
       if (named) status = "warn";
-      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${edgeSaid}${fitChange}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(run ? { [run.by === "the fit" ? "fitChange" : "cleanChange"]: { at: run.at, learnedIn: run.learnedIn, ...(run.changes ? { changes: run.changes } : {}), ...(Number.isFinite(run.louder) ? { louder: run.louder } : {}), ...(run.lines ? { lines: run.lines } : {}), ...(run.left ? { left: run.left } : {}) } } : {}), ...(unread ? { louderUnread: true, ...(gap >= RULES.gapPass ? { levelPasses: true } : {}) } : {}), ...(named ? { louderNamed: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}), ...(edge ? { edges: true } : {}), ...(edgesByFit ? { fitEdges: edgesByFit.files ? { files: edgesByFit.files } : edgesByFit.count ? { count: edgesByFit.count } : {} } : {}) });
+      add("room", "room tone", status, `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${edgeSaid}${fitChange}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}), ...(run ? { [run.by === "the fit" ? "fitChange" : "cleanChange"]: { at: run.at, learnedIn: run.learnedIn, ...(run.changes ? { changes: run.changes } : {}), ...(Number.isFinite(run.louder) ? { louder: run.louder } : {}), ...(run.lines ? { lines: run.lines } : {}), ...(run.left ? { left: run.left } : {}) } } : {}), ...(unread ? { louderUnread: true, ...(gap >= RULES.gapPass ? { levelPasses: true } : {}) } : {}), ...(named ? { louderNamed: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}), ...(edge ? { edges: true } : {}), ...(edgesByFit ? { fitEdges: edgesByFit.files ? { files: edgesByFit.files } : edgesByFit.count ? { count: edgesByFit.count } : {} } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -975,6 +1071,8 @@ async function checkVoice(input, options = {}) {
     file: name,
     // The file as the check was given it, which the fixes in CHECK.md name.
     path: input,
+    // The report beside it that says it changed since its run wrote it.
+    ...(changed ? { changedSince: changed } : {}),
     ...(cleanedFrom(file) ? { cleanedFrom: cleanedFrom(file) } : {}),
     // What made it and what that did, for the fixes.
     ...(made ? { madeBy: made } : {}),
@@ -1080,6 +1178,13 @@ function checkMarkdown(r) {
   else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so no pause in it, between its lines or inside one, is held against it.`, "");
   else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
   else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
+  // A track changed since the run that wrote it is read as a take (see
+  // changedSince), and the silence a voiceoverfit fit laid between its lines
+  // read as its room is no room of the take's (D11): each said once,
+  // plainly, where neither was said and the room passed.
+  const laid = r.checks.find((c) => c.key === "room" && c.fitSilence);
+  const changed = r.changedSince ? `It has changed since voiceoverfit wrote it, as the size and hash its ${r.changedSince} keeps tell, so it is read as a take.` : "";
+  if (changed || laid) lines.push([changed, laid ? fitSilenceSaid({ only: Boolean(laid.onlySilence), byFit: Boolean(laid.byFit), sure: laid.fitSilence === "laid" }) : ""].filter(Boolean).join(" "), "");
   const table = lines.length;
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found).replace(/\|/g, "\\|")} |`);
@@ -1385,4 +1490,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, fitMix, sameFitVoice, fitOwnVoice, mixBeds, madeBy, fitAbove, fitOf, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, fromFit, primeSums, fitMix, sameFitVoice, fitOwnVoice, mixBeds, madeBy, fitAbove, fitOf, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
