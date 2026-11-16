@@ -148,6 +148,55 @@ test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work,
   assert.equal(fine.status, 0, fine.stderr);
 });
 
+test("the drop a noise reduction's step gives in VOICE.md is rounded from the tenth clean.json or cues.json keeps, as check of what that run made rounds it, of a clean, of a fit of one take and of line files, where the step rounded the figure as measured and gave 5 dB where check gave 6 (the twenty-first fix round)", () => {
+  const said = (md) => {
+    const m = /[Tt]ook the room noise down by (?:up to )?(?:\d+ to )?(\d+) dB/.exec(md);
+    return m ? Number(m[1]) : null;
+  };
+  // Noise at these levels comes down by a figure near a half in its tenths
+  // here, where rounding it as measured and from its tenth part ways.
+  const levels = [0.0036, 0.0045, 0.0051, 0.006];
+  let compared = 0;
+  levels.forEach((level, k) => {
+    const file = take(`drop-${k}.wav`, { noise: level });
+    const k1 = path.join(dir, `clean-drop-${k}`);
+    assert.equal(run(["clean", file, "--out", k1]).status, 0);
+    const c = read(path.join(k1, "clean.json"));
+    const n = said(fs.readFileSync(path.join(k1, "VOICE.md"), "utf8"));
+    if (n !== null && c.denoise && Number.isFinite(c.denoise.roomDown)) {
+      assert.equal(n, Math.round(c.denoise.roomDown), `clean at ${level}: the step says ${n} dB, clean.json keeps ${c.denoise.roomDown}`);
+      compared++;
+    }
+    const f = path.join(dir, `fit-drop-${k}`);
+    assert.equal(run([file, "--cues", "0,3,6,9", "--out", f]).status, 0);
+    const cues = read(path.join(f, "cues.json"));
+    const m = said(fs.readFileSync(path.join(f, "VOICE.md"), "utf8"));
+    if (m !== null && Number.isFinite(cues.before.room) && Number.isFinite(cues.before.roomAfter)) {
+      const tenth = Math.round((cues.before.room - cues.before.roomAfter) * 10) / 10;
+      assert.equal(m, Math.round(tenth), `fit at ${level}: the step says ${m} dB, cues.json keeps ${cues.before.room} and ${cues.before.roomAfter}`);
+      compared++;
+    }
+  });
+  assert.ok(compared >= 6, `${compared} steps compared`);
+  // Line files over a hum and a room at these levels: the most any came
+  // down, as cues.json keeps it.
+  let files = 0;
+  [0.003, 0.0035, 0.0041, 0.0049].forEach((level, k) => {
+    const lines = path.join(dir, `drop-lines-${k}`);
+    fs.mkdirSync(lines, { recursive: true });
+    for (const [i, seed] of [[1, 40], [2, 41]]) take(`0${i}.wav`, { seconds: 5, spans: [[0.6, 2.2], [2.9, 4.4]], noise: level, hum: 0.002, seed, at: lines });
+    const fl = path.join(dir, `fit-drop-lines-${k}`);
+    assert.equal(run([lines, "--cues", "0,6", "--out", fl]).status, 0);
+    const across = read(path.join(fl, "cues.json")).clean.roomDown;
+    const most = said(fs.readFileSync(path.join(fl, "VOICE.md"), "utf8"));
+    if (most !== null && Number.isFinite(across)) {
+      assert.equal(most, Math.round(across), `line files at ${level}: the step says ${most} dB, cues.json keeps ${across}`);
+      files++;
+    }
+  });
+  assert.ok(files >= 2, `${files} steps over line files compared`);
+});
+
 test("the refusal of a clean --length past the take gives a fit's longer timeline as the way out only where a fit takes the take and lays it on a timeline a minute longer, where it gave it for a take of 40 minutes, which a fit refuses (the twentieth fix round)", () => {
   const { lengthRefusal } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
   assert.equal(lengthRefusal("long40.ogg", 2400.01, 7200), "--length 7200.00 s is more than a minute longer than long40.ogg (2400.01 s), and clean makes up the difference with silence at the end: give a --length of 2460.01 s or less.");

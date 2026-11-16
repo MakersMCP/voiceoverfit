@@ -911,10 +911,13 @@ async function cleanVoice(input, options) {
     // the filters rang into a little (see stillSilent).
     const roomAfter = roomFloor === null ? null : stillSilent(a, atGain(roomFloor, level.gain));
     // The room as recorded, at the new loudness, to compare with after; the
-    // denoise step says how far it came down, as measured.
+    // denoise step says how far it came down, as measured, to the tenth
+    // clean.json keeps, which check of what it made rounds as this step
+    // does: rounded from the figure as measured, the step gave 5 dB where
+    // check gave 6.
     const gainOf = Number.isFinite(a.original.integrated) && Number.isFinite(level.after.integrated) ? level.after.integrated - a.original.integrated : level.gain;
     const roomBefore = measured ? atGain(a.noise, gainOf) : null;
-    const roomDown = roomBefore !== null && roomAfter !== null ? roomBefore - roomAfter : null;
+    const roomDown = roomBefore !== null && roomAfter !== null ? r1(roomBefore - roomAfter) : null;
     st.done = denoised(st, roomDown, { edge: Boolean(edge) });
     // The note on a loud room, as that says what became of it.
     if (st.loud) notes[st.loud.at] = st.notes[st.loud.at];

@@ -1488,10 +1488,12 @@ async function fitVoice(inputs, options) {
       // How far the noise reduction took this file's room down, read as one
       // take's is (see clean's roomAfter), both at the loudness it was brought
       // to; the step that says so is made over all the files (see cleanSummary).
+      // To the tenth cues.json keeps of the most of them (clean.roomDown),
+      // which check of voice.wav rounds as the step does.
       let drop = null;
       if (clean && t.st.denoise && t.a.roomKnown && !t.a.bed && gain !== 0 && Number.isFinite(t.a.original.integrated)) {
         const after = t.roomFloor;
-        if (after !== null) drop = t.a.noise - t.a.original.integrated - 23 - (after + gain);
+        if (after !== null) drop = r1(t.a.noise - t.a.original.integrated - 23 - (after + gain));
       }
       t.st.done = denoised(t.st, drop);
       // The file's loudness as given goes in the report; the cleaned one only
@@ -1804,8 +1806,11 @@ async function fitVoice(inputs, options) {
     // stillSilent).
     const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? atGain(take.a.noise, level.after.integrated - take.a.original.integrated) : null;
     if (take && roomAfter !== null && stillSilent(take.a, atGain(roomAfter, level.gain)) <= -100) roomAfter = -120;
-    // How far the denoiser took the take's room down, as measured.
-    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? roomBefore - atGain(roomAfter, level.gain) : null, { edge: Boolean(take.edge) });
+    // How far the denoiser took the take's room down, as measured, from the
+    // tenths cues.json keeps of the room before and after (before.room and
+    // before.roomAfter), as check of voice.wav reads it: from the figures as
+    // measured, the step could give a dB less than check.
+    if (take && clean) take.st.done = denoised(take.st, roomBefore !== null && roomAfter !== null ? r1(r1(roomBefore) - r1(atGain(roomAfter, level.gain))) : null, { edge: Boolean(take.edge) });
     // A room that changes level part way, as clean says it (see clean's
     // levelChange): the Room row gives the part the noise was learned in,
     // and says when the room changes level and how the other part fared,
