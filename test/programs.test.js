@@ -271,7 +271,8 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
   fs.mkdirSync(mount, { recursive: true });
   const namespaced = spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs -o noexec,size=1m tmpfs "$1"', "sh", mount], { encoding: "utf8" }).status === 0;
   await t.test("a file on a file system mounted noexec", { skip: !namespaced && "needs unshare to mount a file system of its own" }, () => {
-    const inside = (role, mode) => (args, options) => spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs -o noexec,size=128m tmpfs "$1" && cp "$2" "$1/$3" && chmod "$4" "$1/$3" && shift 4 && exec "$@"', "sh", mount, fs.realpathSync(found[role]), role, mode, process.execPath, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
+    // Room for a static build, as the pinned 9.0.2's 173 MB ffmpeg is.
+    const inside = (role, mode) => (args, options) => spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs -o noexec,size=512m tmpfs "$1" && cp "$2" "$1/$3" && chmod "$4" "$1/$3" && shift 4 && exec "$@"', "sh", mount, fs.realpathSync(found[role]), role, mode, process.execPath, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
     for (const [mode, what] of [["755", "may not be run: permission denied"], ["644", "is not executable"]]) {
       refused({ FFMPEG_PATH: path.join(mount, "ffmpeg"), FFPROBE_PATH: found.ffprobe }, ["check"], pointed("ffmpeg", path.join(mount, "ffmpeg"), what), { spawn: inside("ffmpeg", mode) });
       refused({ FFMPEG_PATH: found.ffmpeg, FFPROBE_PATH: path.join(mount, "ffprobe") }, ["check"], pointed("ffprobe", path.join(mount, "ffprobe"), what), { spawn: inside("ffprobe", mode) });
@@ -406,7 +407,10 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", nut]).status, 0);
   const n = run(["check", nut, "--out", path.join(root, "kept-nut")], { env });
   assert.equal(n.status, 1, n.stdout);
-  assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4\.$/m);
+  // ffmpeg 4.4 and 8 name the demuxer the whitelist refused, nut, and the
+  // pinned 9.0.2 names none ("[in#0 @ ...] Format not on whitelist"), so the
+  // message names the format only where ffmpeg does.
+  assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open (the nut format|its format), as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4\.$/m);
   // What it says when it will not open voiceoverfit's own Matroska.
   const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   assert.match(readError("/x/clip.mp4", "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n").message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out/);

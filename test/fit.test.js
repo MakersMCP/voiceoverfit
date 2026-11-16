@@ -1410,7 +1410,12 @@ test("where a video's sound starts is read the same through the hosted worker's 
   }
   const plain = [];
   for (const f of files) plain.push((await inspect(f)).audio.offset);
-  assert.ok(plain[0] > 0.003 && plain[0] < 0.02, `Opus starts at ${plain[0]} s`);
+  // ffmpeg 4.4 and 8 write that stream into WebM starting a few
+  // milliseconds in, and the pinned 9.0.2 of the hosted worker starts it at
+  // 0; either way the guard reads where it starts as ffmpeg does.
+  const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
+  if (major >= 9) assert.equal(plain[0], 0, `Opus starts at ${plain[0]} s`);
+  else assert.ok(plain[0] > 0.003 && plain[0] < 0.02, `Opus starts at ${plain[0]} s`);
   assert.ok(Math.abs(plain[1] - 1.5) < 0.02, `the late sound starts at ${plain[1]} s`);
   const before = process.env.FFMPEG_PATH;
   process.env.FFMPEG_PATH = guard;
