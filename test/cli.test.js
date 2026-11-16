@@ -46,6 +46,10 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   const flat = help.stdout.replace(/\s+/g, " ");
   assert.match(flat, /--length <time> how long voice\.wav is when there is no video, 1 second to 30 minutes/);
   assert.match(flat, /--length <time> make it this long, 1 second to 4 hours/);
+  // The --length bound held to the take as its file states it and as it
+  // decodes, and VOICEOVERFIT_MAX_SECONDS (the twentieth fix round).
+  assert.match(flat, /--length <time> make it this long, 1 second to 4 hours, like 30, 1:05 or 1:30:00, and no more than a minute longer than the take, by the length its file states before any sound is read and by the length it decodes to once read:/);
+  assert.match(flat, /Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that many seconds, as --length is held to the take\./);
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
   // An address is refused, as musicfit's help says it is.
   assert.match(flat, /Any file ffmpeg reads works, a video's sound included, but a file, not an address\./);

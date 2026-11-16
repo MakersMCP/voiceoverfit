@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir } = require("./helpers");
+const synth = require("./synth");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
   const file = take("hum.wav", { noise: 0.004, hum: 0.012, base: 60 });
@@ -60,13 +61,92 @@ test("--length more than a minute longer than the take is refused before any wor
   for (const extra of [[], ["--dry-run"]]) {
     const r = run(["clean", file, "--length", "4:00:00", ...extra, "--out", path.join(dir, "clean-pad-most")]);
     assert.equal(r.status, 2, r.stdout + r.stderr);
-    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s\), and clean makes up the difference with silence at the end: give a --length of 68\.00 s or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
+    assert.match(r.stderr, /--length 14400\.00 s is more than a minute longer than pad-most\.wav \(8\.00 s as its file states it\), and clean makes up the difference with silence at the end: give a --length of 68\.00 s or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
     assert.ok(!fs.existsSync(path.join(dir, "clean-pad-most", "voice.wav")));
   }
   assert.equal(run(["clean", file, "--length", "68.5", "--dry-run", "--out", path.join(dir, "clean-pad-most")]).status, 2);
   const most = run(["clean", file, "--length", "68", "--out", path.join(dir, "clean-pad-most")]);
   assert.equal(most.status, 0, most.stderr);
   assert.ok(Math.abs(probe(path.join(dir, "clean-pad-most", "voice.wav")).duration - 68) < 0.01);
+});
+
+test("--length is held to the take as it decodes once it is read, before anything is written, where its file states more: an MP3 whose Xing header states a hundred times its frames passed the dry run's bound and was padded with 296 s of silence; and to its first sound stream's own length before any sound is read, where a Matroska file's second stream ran 300 s (the twentieth fix round)", () => {
+  const file = take("xing-src.wav", { seconds: 4, spans: [[0.4, 1.8], [2.3, 3.6]] });
+  const mp3 = path.join(dir, "xing-long.mp3");
+  ffmpeg(["-i", file, "-c:a", "libmp3lame", "-b:a", "64k", mp3]);
+  // The frame count of the Xing or Info header a CBR MP3 starts with,
+  // raised a hundred times: ffprobe states its length from it.
+  const bytes = fs.readFileSync(mp3);
+  const at = [bytes.indexOf("Xing"), bytes.indexOf("Info")].find((i) => i >= 0 && i < 512);
+  assert.ok(at !== undefined && bytes.readUInt32BE(at + 4) & 1, "a Xing header with a frame count");
+  bytes.writeUInt32BE(bytes.readUInt32BE(at + 8) * 100, at + 8);
+  fs.writeFileSync(mp3, bytes);
+  assert.ok(probe(mp3).audio.duration > 300, `ffprobe states ${probe(mp3).audio.duration} s`);
+  const out = path.join(dir, "clean-xing");
+  const dry = run(["clean", mp3, "--length", "300", "--dry-run", "--out", out]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const r = run(["clean", mp3, "--length", "300", "--out", out]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /--length 300\.00 s is more than a minute longer than xing-long\.mp3 \(4\.\d\d s\), and clean makes up the difference with silence at the end: give a --length of 64\.\d\d s or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\./);
+  assert.ok(!fs.existsSync(out), "nothing written");
+  // A minute more than it decodes to is taken.
+  const most = run(["clean", mp3, "--length", "63", "--out", out]);
+  assert.equal(most.status, 0, most.stderr);
+  assert.ok(Math.abs(probe(path.join(out, "voice.wav")).duration - 63) < 0.01);
+  // The first sound stream's own length, before any sound is read.
+  const silent = path.join(dir, "second-stream.wav");
+  synth.wav(silent, [new Float32Array(8000 * 300)], { rate: 8000 });
+  const mka = path.join(dir, "two-streams.mka");
+  ffmpeg(["-i", file, "-i", silent, "-map", "0:a", "-map", "1:a", "-c:a", "flac", mka]);
+  assert.ok(probe(mka).duration > 299, "the file states the second stream's length");
+  for (const extra of [[], ["--dry-run"]]) {
+    const two = run(["clean", mka, "--length", "290", ...extra, "--out", path.join(dir, "clean-two-streams")]);
+    assert.equal(two.status, 2, two.stdout + two.stderr);
+    assert.match(two.stderr, /--length 290\.00 s is more than a minute longer than two-streams\.mka \(4\.00 s as its file states it\)/);
+    assert.ok(!fs.existsSync(path.join(dir, "clean-two-streams")), "nothing written");
+  }
+});
+
+test("VOICEOVERFIT_MAX_SECONDS refuses a clean of a longer take before any work, in the dry run too, by the length its file states and once read by the length it decodes to, and any clean while it holds no number of seconds, where a take of a few megabytes holding hours of silence wrote a voice.wav of 4 GB in minutes on a service that runs clean for others (the twentieth fix round)", () => {
+  const file = take("max-seconds.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.4]] });
+  const env = (value) => ({ env: { ...process.env, VOICEOVERFIT_MAX_SECONDS: value } });
+  const out = path.join(dir, "clean-max-seconds");
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = run(["clean", file, ...extra, "--out", out], env("5"));
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /max-seconds\.wav is 6\.00 s long as its file states it, longer than the 5\.00 s VOICEOVERFIT_MAX_SECONDS allows a clean here: clean a shorter recording, or one part of it at a time\./);
+    assert.ok(!fs.existsSync(out), "nothing written");
+    for (const bad of ["1h", "0", "-60"]) {
+      const b = run(["clean", file, ...extra, "--out", out], env(bad));
+      assert.equal(b.status, 2, b.stdout + b.stderr);
+      assert.match(b.stderr, /VOICEOVERFIT_MAX_SECONDS is set, but not to a number of seconds over 0, like 3600\./);
+    }
+  }
+  // Refused with the file not there yet too, for a setting that is no number.
+  assert.equal(run(["clean", path.join(dir, "not-yet.wav"), "--dry-run"], env("an hour")).status, 2);
+  // An MP3 whose header states less than it holds, as its Xing frame count
+  // cut to a tenth: refused once read, by the length it decodes to.
+  const mp3 = path.join(dir, "xing-short.mp3");
+  ffmpeg(["-i", file, "-c:a", "libmp3lame", "-b:a", "64k", mp3]);
+  const bytes = fs.readFileSync(mp3);
+  const at = [bytes.indexOf("Xing"), bytes.indexOf("Info")].find((i) => i >= 0 && i < 512);
+  bytes.writeUInt32BE(Math.floor(bytes.readUInt32BE(at + 8) / 10), at + 8);
+  fs.writeFileSync(mp3, bytes);
+  assert.ok(probe(mp3).audio.duration < 1, `ffprobe states ${probe(mp3).audio.duration} s`);
+  assert.equal(run(["clean", mp3, "--dry-run", "--out", out], env("5")).status, 0);
+  const r = run(["clean", mp3, "--out", out], env("5"));
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /xing-short\.mp3 is 6\.\d\d s long, longer than the 5\.00 s VOICEOVERFIT_MAX_SECONDS allows a clean here/);
+  assert.ok(!fs.existsSync(out), "nothing written");
+  const fine = run(["clean", file, "--out", out], env("6.5"));
+  assert.equal(fine.status, 0, fine.stderr);
+});
+
+test("the refusal of a clean --length past the take gives a fit's longer timeline as the way out only where a fit takes the take and lays it on a timeline a minute longer, where it gave it for a take of 40 minutes, which a fit refuses (the twentieth fix round)", () => {
+  const { lengthRefusal } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
+  assert.equal(lengthRefusal("long40.ogg", 2400.01, 7200), "--length 7200.00 s is more than a minute longer than long40.ogg (2400.01 s), and clean makes up the difference with silence at the end: give a --length of 2460.01 s or less.");
+  assert.match(lengthRefusal("t.wav", 1739.99, 7200, { stated: true }), /\(1739\.99 s as its file states it\), .*or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes\.$/);
+  assert.doesNotMatch(lengthRefusal("t.wav", 1740, 7200), /with a fit/);
 });
 
 test("--length fits the take: shorter pauses, then a faster tempo, then silence to the exact length", () => {

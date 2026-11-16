@@ -29,6 +29,48 @@ const NAMES = OUT_NAMES.clean;
 // all of it silence added at the end (see planClean).
 const PAD_MOST = 60;
 
+// How long a voice a fit takes and how long a timeline it lays one on, in
+// seconds, as voiceoverfit.js and voice-fit hold them: the refusal of a
+// --length past PAD_MOST gives a fit as the way to a longer one only where
+// a fit takes the take and lays it on a timeline that much longer.
+const FIT_MOST = 30 * 60;
+
+// The refusal of a clean --length more than PAD_MOST longer than the take
+// (`take`, seconds), for the file named `name`: its length as the file
+// states it for its sound (`stated`), which can be more than it holds, or
+// as it decodes.
+function lengthRefusal(name, take, length, { stated = false } = {}) {
+  const most = Math.floor((take + PAD_MOST) * 100) / 100;
+  return `--length ${sec(length)} is more than a minute longer than ${name} (${sec(take)}${stated ? " as its file states it" : ""}), and clean makes up the difference with silence at the end: give a --length of ${sec(most)} or less${take < FIT_MOST - PAD_MOST ? ", or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes" : ""}.`;
+}
+
+// The most seconds a take may run for a clean, as VOICEOVERFIT_MAX_SECONDS
+// sets it, else null: a service that runs clean for others bounds a clean by
+// how long the take is, not by its bytes, where a take of a few megabytes
+// holding hours of digital silence wrote a voice.wav of 4 GB in minutes. A
+// value that is no number of seconds over 0 refuses every clean, rather
+// than let a misspelt setting lift the bound.
+function maxSeconds(env = process.env) {
+  const raw = env.VOICEOVERFIT_MAX_SECONDS;
+  if (raw === undefined || raw === "") return null;
+  const n = /^\s*\d+(\.\d+)?\s*$/.test(raw) ? Number(raw) : NaN;
+  if (!(n > 0)) throw new ArgumentError("VOICEOVERFIT_MAX_SECONDS is set, but not to a number of seconds over 0, like 3600.");
+  return n;
+}
+
+// The refusal of a take longer than VOICEOVERFIT_MAX_SECONDS allows.
+const tooLong = (name, take, most, { stated = false } = {}) => `${name} is ${sec(take)} long${stated ? " as its file states it" : ""}, longer than the ${sec(most)} VOICEOVERFIT_MAX_SECONDS allows a clean here: clean a shorter recording, or one part of it at a time.`;
+
+// The take's length held to those bounds: before any sound is read, in the
+// dry run too, as the file states it for its first sound stream (`stated`),
+// and once the take is read, as it decodes (see cleanVoice), since a header
+// can state more than the file holds, or less.
+function heldTo(name, take, { length, most, stated = false }) {
+  if (!Number.isFinite(take) || take <= 0) return;
+  if (most !== null && take > most) throw new ArgumentError(tooLong(name, take, most, { stated }));
+  if (length !== undefined && length > take + PAD_MOST) throw new ArgumentError(lengthRefusal(name, take, length, { stated }));
+}
+
 // The cleaning steps as the progress line names them.
 function stepNames(st) {
   const names = [];
@@ -356,6 +398,7 @@ function snap(levels, t, dir) {
 async function planClean(input, options) {
   const file = path.resolve(input);
   const name = path.basename(file);
+  const most = maxSeconds();
   const info = await probe(file);
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   // A still picture over a recording (a podcast's cover) is no timeline to
@@ -381,8 +424,14 @@ async function planClean(input, options) {
   // shortened and its tempo raised, falls short of, up to a minute more
   // than the take is long (PAD_MOST): a 15 s take given four hours wrote a
   // voice.wav of 4 GB in two minutes, more than a service that runs clean
-  // for others keeps free. A fit lays a take on a longer timeline.
-  if (options.length !== undefined && Number.isFinite(info.duration) && options.length > info.duration + PAD_MOST) throw new ArgumentError(`--length ${sec(options.length)} is more than a minute longer than ${name} (${sec(info.duration)}), and clean makes up the difference with silence at the end: give a --length of ${sec(Math.floor((info.duration + PAD_MOST) * 100) / 100)} or less, or lay the take on a longer timeline with a fit, whose --length goes to 30 minutes.`);
+  // for others keeps free. A fit lays a take on a longer timeline. Held to
+  // the length the file states for its first sound stream, which clean
+  // reads, where the file's own length took a longer second stream, or a
+  // Matroska Duration of four hours, for the take's; once the take is read,
+  // again to the length it decodes to (see cleanVoice), as an MP3's Xing
+  // header can state more frames than it holds. So is a take longer than
+  // VOICEOVERFIT_MAX_SECONDS, where that is set.
+  heldTo(name, info.audio.duration, { length: options.length, most, stated: true });
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
@@ -404,7 +453,7 @@ async function planClean(input, options) {
   const sum = wholeSumOf(file);
   const job = { input: jobOf([file], dir), ...(sum ? { inputSum: sum } : {}) };
   const replaces = earlierRun(dir, { kind: "clean", job, names: { input: name } });
-  return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces };
+  return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces, most };
 }
 
 // What stays in voice.wav of the louder part of a room that changes level,
@@ -504,12 +553,18 @@ function fromTake(file, to) {
 
 async function cleanVoice(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, isVideo, still, plan, words, job } = await planClean(input, options);
+  const { file, name, info, isVideo, still, plan, words, job, most } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   // A fit's voice.wav has the silence the fit laid between its lines, which
   // is no room of the take's (see fitOf).
   const a = await analyse(file, { log, info, fit: fitOf(file, info) });
+  // The take as it decodes, held to the bounds planClean held the length
+  // its file states to, before anything is written: an MP3 whose Xing
+  // header states more frames than it holds, or a Matroska file whose
+  // stream says so, passed them, and a clean of 15 s of sound given 300
+  // wrote 286 s of silence.
+  heldTo(name, a.duration, { length: options.length, most });
   if (a.silent) {
     // What a fit or a clean made over a loud steady sound it left in, its
     // words less than 10 dB over that sound: said so, as no muted file.
@@ -1050,4 +1105,4 @@ async function cleanVoice(input, options) {
   }
 }
 
-module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, louderLeftOf, NAMES, PAD_MOST };
+module.exports = { cleanVoice, planClean, cleanName, measureRaw, merge, pauseCutsTo, stepNames, otherTake, louderLeftOf, lengthRefusal, maxSeconds, NAMES, PAD_MOST };

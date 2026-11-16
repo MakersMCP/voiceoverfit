@@ -106,7 +106,9 @@ given to ffmpeg once, without -loop 1) is, as a recording's:
                       the room and is cut with it unless this is 0
   --length <time>     make it this long, 1 second to 4 hours, like 30,
                       1:05 or 1:30:00, and no more than a minute longer
-                      than the take: shorter pauses first, then a faster
+                      than the take, by the length its file states before
+                      any sound is read and by the length it decodes to
+                      once read: shorter pauses first, then a faster
                       tempo (up to --max-speed), then silence added. A
                       take that still does not fit is cut at the length,
                       and the summary and VOICE.md warn how much is lost.
@@ -157,7 +159,9 @@ are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
 reads works, a video's sound included, but a file, not an address. Needs
 Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
 musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
-run checks that ffmpeg and ffprobe start and answer as themselves.
+run checks that ffmpeg and ffprobe start and answer as themselves. Where
+VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
+many seconds, as --length is held to the take.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there or that ffmpeg cannot read,
 an --out it cannot write to, or one that does not suit the run, like
@@ -401,6 +405,9 @@ async function dryRun(o) {
       plan = p.plan;
       notes.push(...replacesNote(p.replaces, p.dir));
     } else {
+      // A VOICEOVERFIT_MAX_SECONDS that is no number of seconds refuses the
+      // run whatever the take is (see maxSeconds).
+      require("./lib/voice-clean").maxSeconds();
       out = o.out || require("./lib/out").defaultDir(`voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`, "clean");
       plan = claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
