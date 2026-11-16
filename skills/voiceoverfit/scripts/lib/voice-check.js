@@ -160,20 +160,32 @@ function keptWhy(tried, after, voice) {
 // A fit finds such a voice in the mix's sound and leaves that sound out,
 // so the voice is not heard twice (see fitVoice), as a0b6d21 did, where a
 // refusal said the mix's sound would go under the new lines.
+//
+// That fit's cues.json keeps the size and a hash of all of the voice.wav it
+// wrote (`source.job.outputSum`, see cues' wholeSumOf): its voice.wav, and a
+// copy known by its mark where that cues.json is beside the mix, count only
+// while they hold the same, where another recording saved over it, or the
+// file edited in place, was fitted as that fit's own voice with the mix's
+// sound left out and the reports saying the mix held this voice. A
+// cues.json of before it kept that hash, and a mix away from its cues.json,
+// leave it to the name and the marks, which cannot tell.
 function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const dir = path.dirname(path.resolve(mixFile));
-  if (path.dirname(path.resolve(voiceFile)) === dir) {
-    try {
-      const fit = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
-      if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.file === path.basename(voiceFile) && fit.video === path.basename(mixFile)) return true;
-    } catch {
-      // No cues.json there: the marks say.
-    }
+  let fit = null;
+  try {
+    fit = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
+  } catch {
+    // No cues.json there: the marks say.
   }
+  const ofMix = Boolean(fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(mixFile));
+  const job = ofMix && fit.source && typeof fit.source === "object" && fit.source.job && typeof fit.source.job === "object" ? fit.source.job : null;
+  const sum = job && typeof job.outputSum === "string" ? job.outputSum : null;
+  const holds = () => sum === null || sum === wholeSumOf(voiceFile, sum);
+  if (ofMix && path.dirname(path.resolve(voiceFile)) === dir && fit.file === path.basename(voiceFile)) return holds();
   const lines = (info) => (info && typeof info.comment === "string" && /^voiceoverfit fit: /.test(info.comment) ? markRead(info.comment).lines : null);
   const a = lines(voiceInfo);
   const b = lines(mixInfo);
-  return Boolean(a && b && a.length && JSON.stringify(a) === JSON.stringify(b));
+  return Boolean(a && b && a.length && JSON.stringify(a) === JSON.stringify(b)) && holds();
 }
 
 // Whether a voice file is that fit's own voice, where the video is a fit's

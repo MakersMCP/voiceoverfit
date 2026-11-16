@@ -1637,6 +1637,13 @@ async function fitVoice(inputs, options) {
     const pictureOf = p.mixOf && p.mixOf.video && videoInfo && (!videoInfo.audio || (options.videoSound || (options.music || fromVideo ? "drop" : "duck")) === "drop") ? p.mixOf.video : null;
     const on = `on the timeline of ${pictureOf || (videoInfo ? path.basename(videoFile) : "its cues")}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
+    // What it wrote, its size and a hash of all of it (`outputSum`, see
+    // cues' wholeSumOf): a later fit on this fit's mix.mp4 takes this
+    // voice.wav, or a copy of it known by its mark, as this fit's own voice
+    // only while it holds the same (see voice-check's sameFitVoice), where
+    // another recording saved over it was fitted with the mix's sound left
+    // out and the reports saying the mix held this voice.
+    const outputSum = wholeSumOf(out.file("voice.wav"));
 
     // Captions from the script. A take split by its words times each
     // line's phrases by them, where they land on the timeline.
@@ -1852,8 +1859,9 @@ async function fitVoice(inputs, options) {
         split: files.length === 1 ? splitBy : "one file per line",
         cues: cueSet.file ? path.basename(cueSet.file) : "--cues",
         // Where the voice and the cues are, as a hash (see jobOf): a later
-        // fit in this folder tells by it whether it is of the same job.
-        job: p.job,
+        // fit in this folder tells by it whether it is of the same job. With
+        // the size and a hash of the voice.wav it wrote (`outputSum`).
+        job: { ...p.job, ...(outputSum ? { outputSum } : {}) },
         cueKind: cueSet.kind,
         lines: plan.by,
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,

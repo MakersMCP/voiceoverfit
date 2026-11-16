@@ -2398,6 +2398,56 @@ test("a clean of an earlier fit's voice.wav is that fit's own voice on its mix.m
   assert.equal(read(path.join(own, "fit-back", "cues.json")).source.ownVoice, "clean");
 });
 
+test("an earlier fit's own voice.wav is that fit's own voice on its mix.mp4 only while it holds what that fit wrote, as its cues.json keeps the size and a hash of all of it, and so is a copy known by its mark while the mix's cues.json is there: with another recording saved over it, edited in place at the same size, or a copy edited, it is another take, refused as one with the refusal's way out, where it was fitted with all of the mix's sound left out and the reports saying the mix held this voice (the twentieth fix round)", () => {
+  const own = path.join(dir, "fitvoiceedit");
+  fs.mkdirSync(own, { recursive: true });
+  const melody = path.join(own, "melody.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
+  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own });
+  const a = path.join(own, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const fitted = path.join(a, "voice.wav");
+  const { wholeSumOf } = require(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/cues"));
+  assert.equal(read(path.join(a, "cues.json")).source.job.outputSum, wholeSumOf(fitted));
+  const mix = path.join(a, "mix.mp4");
+  const again = (given, name) => run([given, "--cues", "0,1.5,6.5", "--video", mix, "--out", path.join(own, name)]);
+  // As that fit wrote it: its own voice.
+  const asMade = again(fitted, "fit-made");
+  assert.equal(asMade.status, 0, asMade.stderr);
+  assert.equal(read(path.join(own, "fit-made", "cues.json")).source.ownVoice, "voice");
+  const refusal = "mix.mp4 is a fit's mix of melody.mp4, and its sound holds that fit's voice, which would go under this take's lines: give melody.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone.";
+  const was = fs.readFileSync(fitted);
+  // Another recording saved over it, its mark gone with it.
+  fs.copyFileSync(take("other-take.wav", { seconds: 8, spans: [[0.3, 2.2], [2.9, 5.1], [5.8, 7.6]], seed: 29, at: own }), fitted);
+  const other = again(fitted, "fit-other");
+  assert.equal(other.status, 2, other.stdout + other.stderr);
+  assert.ok(other.stderr.includes(refusal), other.stderr);
+  // Edited in place at the same size, its mark kept.
+  const b = Buffer.from(was);
+  b.copy(b, 1500000, 600000, 700000);
+  assert.ok(!b.equals(was), "the edit changed it");
+  fs.writeFileSync(fitted, b);
+  assert.equal(fs.statSync(fitted).size, was.length);
+  const edited = again(fitted, "fit-edited");
+  assert.equal(edited.status, 2, edited.stdout + edited.stderr);
+  assert.ok(edited.stderr.includes(refusal), edited.stderr);
+  // Put back as it was, its own voice again; a copy of it elsewhere, known
+  // by its mark, too, and that copy edited is another take.
+  fs.writeFileSync(fitted, was);
+  assert.equal(again(fitted, "fit-back").status, 0);
+  const copies = path.join(own, "copies");
+  fs.mkdirSync(copies, { recursive: true });
+  const copy = path.join(copies, "vo.wav");
+  fs.writeFileSync(copy, was);
+  const byMark = again(copy, "fit-copy");
+  assert.equal(byMark.status, 0, byMark.stderr);
+  assert.equal(read(path.join(own, "fit-copy", "cues.json")).source.ownVoice, "voice");
+  fs.writeFileSync(copy, b);
+  const copyEdited = again(copy, "fit-copy-edited");
+  assert.equal(copyEdited.status, 2, copyEdited.stdout + copyEdited.stderr);
+  assert.ok(copyEdited.stderr.includes(refusal), copyEdited.stderr);
+});
+
 test("a new recording saved where an earlier fit's take was, or a clean of that fit's voice.wav once a later fit has replaced it, is another take on that fit's mix.mp4 and refused as one, where it was fitted as that fit's own voice with the reports saying the mix held it; the take and the clean as they were are still that fit's own; the dry run of its own voice gives no --duck and says the mix's sound is left out; and with --music no such warning comes (the seventeenth fix round)", () => {
   const own = path.join(dir, "rerec");
   fs.mkdirSync(own, { recursive: true });
