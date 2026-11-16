@@ -872,8 +872,16 @@ async function checkVoice(input, options = {}) {
     // where they read as pauses, well under the level held syllables gave
     // that part (see roomChange).
     const unread = Boolean(change) && change.pauses === undefined;
-    // On a video's timeline a long pause is a gap the video has, not a fault.
-    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}, ${timeline.by === "fit" ? "a gap between lines where the fit placed them" : "a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    // On a video's timeline a long pause is a gap the video has, not a fault,
+    // and no pause of a fit's track is held to the bound, between its lines
+    // or inside one. A gap between lines where the fit placed them only
+    // where no line, as the fit's cues.json or its mark gives the lines,
+    // holds all of that pause: one inside a line is the take's own, which
+    // a line that fits its time keeps, where every such pause was called a
+    // gap the fit placed.
+    const fitLines = timeline && timeline.by === "fit" && a.fit && Array.isArray(a.fit.lines) && a.fit.lines.length ? a.fit.lines : null;
+    const gapOfFit = Boolean(longest) && Boolean(fitLines) && !fitLines.some((l) => l.from <= longest.from && longest.to <= l.to);
+    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}${timeline.by === "fit" ? (gapOfFit ? ", a gap between lines where the fit placed them" : "") : ", a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
     else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${unread ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(unread ? { louderLeftOut: true } : {}) });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }

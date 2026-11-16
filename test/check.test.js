@@ -113,6 +113,32 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   assert.match(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8"), literal(`\`voiceoverfit clean ${typed(plain)} --max-pause 2\` shortens every pause`));
 });
 
+test("the longest pause of a fit's voice.wav is called a gap between lines where the fit placed them only where it lies outside every line, as the fit's cues.json and its mark give the lines, and no pause in it, inside a line or between lines, is held to --max-pause, where a pause of 3 s the take kept inside a line was called a gap the fit placed (the twentieth fix round)", () => {
+  const voice = take("gap-inside.wav", { seconds: 10, spans: [[0.4, 3.4], [6.4, 9.4]] });
+  const one = path.join(dir, "check-gap-one");
+  assert.equal(run([voice, "--cues", "0", "--length", "14", "--out", one]).status, 0);
+  const lines = read(path.join(one, "cues.json")).lines;
+  assert.equal(lines.length, 1);
+  const r = run(["check", path.join(one, "voice.wav"), "--max-pause", "1", "--out", path.join(dir, "check-gap-one-c")]);
+  const pause = read(path.join(dir, "check-gap-one-c", "check.json")).checks.find((x) => x.key === "pause");
+  assert.equal(pause.status, "info", r.stdout);
+  assert.match(pause.found, /^\d+\.\d\d s at \d+\.\d\d s$/, pause.found);
+  assert.ok(Number(pause.found.split(" ")[0]) > 2.5, pause.found);
+  assert.ok(pause.at >= lines[0].start && pause.at <= lines[0].end, "inside the one line");
+  // A copy away from cues.json, known by its mark, the same.
+  const copy = path.join(dir, "check-gap-copy");
+  fs.mkdirSync(copy, { recursive: true });
+  fs.copyFileSync(path.join(one, "voice.wav"), path.join(copy, "vo.wav"));
+  run(["check", path.join(copy, "vo.wav"), "--out", path.join(dir, "check-gap-copy-c")]);
+  assert.match(read(path.join(dir, "check-gap-copy-c", "check.json")).checks.find((x) => x.key === "pause").found, /^\d+\.\d\d s at \d+\.\d\d s$/);
+  // Between two lines: the gap the fit placed.
+  const two = path.join(dir, "check-gap-two");
+  const pair = take("gap-between.wav", { seconds: 8, spans: [[0.4, 2.4], [3.0, 5.4]] });
+  assert.equal(run([pair, "--cues", "0,7", "--length", "14", "--out", two]).status, 0);
+  run(["check", path.join(two, "voice.wav"), "--out", path.join(dir, "check-gap-two-c")]);
+  assert.match(read(path.join(dir, "check-gap-two-c", "check.json")).checks.find((x) => x.key === "pause").found, /, a gap between lines where the fit placed them$/);
+});
+
 test("check says what clean would do with one live channel, and what it does with two that cancel", () => {
   const left = take("check-left.wav", { stereo: "left" });
   run(["check", left, "--out", path.join(dir, "check-left")]);
