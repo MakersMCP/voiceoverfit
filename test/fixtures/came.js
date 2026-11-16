@@ -4,8 +4,10 @@
 // run begins to move its files in, another program writes into the output
 // folder. With CAME_FROM and CAME_INTO, that is another voiceoverfit run
 // ending there first: the files of the finished run in CAME_FROM are put
-// into CAME_INTO as the run removes its .work folder. Else a file of the
-// user's own, under the name CAME_NAME (wave.png unless set), goes into
+// into CAME_INTO as the run removes its .work folder. With CAME_EDIT, the
+// user edits the file of that name in the output folder as the run makes
+// the work folder's .old, a thousand bytes added to its end. Else a file of
+// the user's own, under the name CAME_NAME (wave.png unless set), goes into
 // the output folder as the run makes the work folder's .old (music/mix.wav
 // makes music/ too).
 
@@ -19,6 +21,15 @@ if (process.env.CAME_FROM) {
     if (!done && path.basename(String(at)) === ".work") {
       done = true;
       fs.cpSync(process.env.CAME_FROM, process.env.CAME_INTO, { recursive: true });
+    }
+    return real.apply(this, arguments);
+  };
+} else if (process.env.CAME_EDIT) {
+  const real = fs.mkdirSync;
+  fs.mkdirSync = function (at) {
+    if (!done && path.basename(String(at)) === ".old") {
+      done = true;
+      fs.appendFileSync(path.join(path.dirname(path.dirname(String(at))), process.env.CAME_EDIT), Buffer.alloc(1000));
     }
     return real.apply(this, arguments);
   };

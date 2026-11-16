@@ -12,7 +12,9 @@
 // ever emptied of musicfit's own files, a folder is never deleted with what
 // is in it, and nothing is written through a music/ that is a link. Before
 // any work, a run is refused when a file it writes is there already and no
-// such report lists it (the user's own, or another tool's), when it would
+// such report lists it (the user's own, or another tool's), when the
+// voice.wav an earlier run wrote no longer holds the size and hash that
+// run's report keeps of it, changed since by the user, when it would
 // write over one of its own inputs, replace another tool's report, write
 // through a music/ link, put musicfit's files into a music/ folder that
 // holds other files, or mix a check with a fit. The files go in only once
@@ -24,6 +26,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError } = require("./errors");
 const children = require("./children");
+const { wholeSumOf } = require("./cues");
 
 const MUSIC = "music";
 // What musicfit writes in its folder; its cues.json says "musicfit".
@@ -173,6 +176,25 @@ function listedIn(target, family) {
   return names;
 }
 
+// The report in `target` of a run of the family `family` whose voice.wav
+// there no longer holds the size and hash that report keeps of the
+// voice.wav its run wrote (a fit's source.job.outputSum, a clean's
+// job.outputSum, see cues' wholeSumOf), or null: it changed since, trimmed
+// or edited in place, or another recording saved over it. A report of
+// before it kept that hash, and a voice.wav that is gone, say nothing.
+function changedVoice(target, family) {
+  const at = path.join(target, "voice.wav");
+  for (const [file, of] of Object.entries(REPORTS)) {
+    if (familyOf(of) !== family) continue;
+    const r = readJson(path.join(target, file));
+    if (!r || !r.voiceoverfit || r.kind !== of || r.file !== "voice.wav") continue;
+    const job = of === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
+    const sum = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
+    if (sum !== null && lstat(at) && wholeSumOf(at, sum) !== sum) return file;
+  }
+  return null;
+}
+
 // Whether `entry` in `folder` is the file musicfit writes as `name`: that
 // very name, or other letters for it on a disk that ignores letter case,
 // where both names reach one file. On a disk that keeps case, Mix.wav next
@@ -281,6 +303,12 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
     }
     if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Copy it elsewhere first, or pick another folder with --out.`);
   }
+  // A voice.wav an earlier run wrote there that no longer holds what that
+  // run wrote, as its report keeps it, has changed since: the user's now,
+  // not this run's to replace, where a run replaced a voice.wav trimmed in
+  // place with no word of it.
+  const changed = plan.earlier.has("voice.wav") ? changedVoice(target, family) : null;
+  if (changed) throw new ArgumentError(`${where("voice.wav")} has changed since the voiceoverfit run that wrote it there, as the size and hash its ${changed} keeps tell, and this run would ${names.includes("voice.wav") ? "write over" : "remove"} it. Copy it elsewhere first, or give the run another folder with --out.`);
   // A file under a name this run writes that no earlier voiceoverfit run
   // wrote is the user's, or another tool's: it is not replaced.
   const theirs = names.filter((n) => n !== MUSIC && !plan.earlier.has(n) && lstat(path.join(target, n)));
@@ -667,6 +695,10 @@ function stage(plan) {
       // run's to replace.
       const came = (file, what = "a file") => Object.assign(new Error(`${what} came there while the run worked`), { file });
       try {
+        // A voice.wav that changed while the run worked, so that it no
+        // longer holds what the run that wrote it left, as that run's report
+        // there now keeps it, is the user's: the folder stays as it was.
+        if (earlier.has("voice.wav") && changedVoice(target, familyOf(plan.kind))) throw Object.assign(new Error("it changed while the run worked, and no longer holds what the voiceoverfit run that wrote it left"), { file: "voice.wav" });
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {
           const from = path.join(work, name);

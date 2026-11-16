@@ -717,6 +717,51 @@ test("a file another program writes into the output folder under a name the run 
   }
 });
 
+test("a voice.wav an earlier run wrote that changed since, trimmed or edited in place, is not replaced: a clean or a fit into its folder is refused before any work, in the dry run too, as that run's report keeps the size and a hash of all of it, and one that changes while a run works stops that run with the folder as it was, where a run replaced it with no word of it (the twenty-first fix round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("edited-take.wav");
+  // A clean's voice.wav trimmed in place.
+  const k = path.join(dir, "edited-clean");
+  assert.equal(run(["clean", voice, "--out", k]).status, 0);
+  const cleaned = path.join(k, "voice.wav");
+  ffmpeg(["-ss", "1", "-i", cleaned, "-c", "copy", path.join(dir, "edited-clean-trimmed.wav")]);
+  fs.copyFileSync(path.join(dir, "edited-clean-trimmed.wav"), cleaned);
+  const trimmed = fs.readFileSync(cleaned);
+  const refusal = (file, report) => `${file} has changed since the voiceoverfit run that wrote it there, as the size and hash its ${report} keeps tell, and this run would write over it. Copy it elsewhere first, or give the run another folder with --out.`;
+  for (const command of [["clean", voice, "--dry-run"], ["clean", voice], [voice, "--cues", "0,3,6,9", "--dry-run"], [voice, "--cues", "0,3,6,9"]]) {
+    const r = run([...command, "--out", k]);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(refusal(cleaned, "clean.json")), r.stderr);
+    assert.doesNotMatch(r.stderr, /Reading/);
+  }
+  assert.ok(fs.readFileSync(cleaned).equals(trimmed), "the trimmed file stays as the user left it");
+  // A fit's voice.wav edited in place at the same size, by its cues.json.
+  const f = path.join(dir, "edited-fit");
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--out", f]).status, 0);
+  const fitted = path.join(f, "voice.wav");
+  const was = fs.readFileSync(fitted);
+  const edited = Buffer.from(was);
+  edited.copy(edited, 1500000, 600000, 700000);
+  assert.ok(!edited.equals(was), "the edit changed it");
+  fs.writeFileSync(fitted, edited);
+  const again = run([voice, "--cues", "0,3,6,9", "--out", f]);
+  assert.equal(again.status, 2, again.stdout + again.stderr);
+  assert.ok(again.stderr.includes(refusal(fitted, "cues.json")), again.stderr);
+  assert.ok(fs.readFileSync(fitted).equals(edited));
+  // Put back as that fit wrote it, it is that run's to replace again.
+  fs.writeFileSync(fitted, was);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--out", f]).status, 0);
+  // Changed while a run works: the run stops, and the folder is as it was,
+  // that voice.wav as the user left it.
+  const before = fs.readFileSync(fitted);
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "came.js"), CLI, voice, "--cues", "0,3,6,9", "--out", f], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT: "voice.wav" } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(`Could not move the new files into ${f}: ${fitted}: it changed while the run worked, and no longer holds what the voiceoverfit run that wrote it left. ${f} is as it was.`), r.stderr);
+  assert.ok(fs.readFileSync(fitted).equals(Buffer.concat([before, Buffer.alloc(1000)])));
+  assert.deepEqual(fs.readdirSync(f).filter((e) => e.startsWith(".")), []);
+});
+
 test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
