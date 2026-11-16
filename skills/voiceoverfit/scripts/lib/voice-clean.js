@@ -438,7 +438,7 @@ async function planClean(input, options) {
   if (isVideo && options.words) throw new ArgumentError(`${name} is a video: cutting fillers out of its sound would leave the picture out of step. Give the sound alone as an audio file.`);
   const dir = options.out || defaultDir(`voiceoverfit-clean-${cleanName(file)}`, "clean");
   const writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])];
-  const plan = claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
+  const plan = await claim(dir, { kind: "clean", writes, inputs: [file, options.words] });
   const words = options.words ? readWords(path.resolve(options.words), { fillers: true }) : null;
   // Words that start after the take ends are no word of it: the file is
   // another recording's, or a longer one's, and its fillers would be cut
@@ -1078,7 +1078,6 @@ async function cleanVoice(input, options) {
       warnings,
       notes,
     };
-    fs.writeFileSync(out.file("clean.json"), JSON.stringify(result, null, 2) + "\n");
     fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result));
     const joints = [];
     let shift = 0;
@@ -1102,9 +1101,12 @@ async function cleanVoice(input, options) {
         cuts,
       }),
     );
+    // clean.json last, with the size and a hash of every file the clean
+    // wrote and of itself (see out's writeReport).
+    await out.report("clean.json", result, result.files);
     // Whose fit or clean this one replaces is told as the files go in, so
     // one that ended there while this clean worked is named too.
-    const folder = out.finish({ kind: "clean", job, names: { input: name } });
+    const folder = await out.finish({ kind: "clean", job, names: { input: name } });
     return { dir: out.dir, result, folder };
   } catch (err) {
     out.abort();

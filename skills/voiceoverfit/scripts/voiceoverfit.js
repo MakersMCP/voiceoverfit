@@ -162,7 +162,10 @@ Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
 musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
 run checks that ffmpeg and ffprobe start and answer as themselves. Where
 VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
-many seconds, as --length is held to the take.
+many seconds, as --length is held to the take. A run into a folder an
+earlier run wrote replaces or removes only the files that run wrote, and
+is refused before any work when one of them, or its report, changed since
+it was written: move that file elsewhere, or give another --out.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there or that ffmpeg cannot read,
 an --out it cannot write to, or one that does not suit the run, like
@@ -395,7 +398,7 @@ async function dryRun(o) {
     if (!missing.length) ({ dir: out, plan } = await require("./lib/voice-check").planCheck(o.inputs[0], o));
     else {
       out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
-      plan = claim(out, { kind: "check", inputs: [] });
+      plan = await claim(out, { kind: "check", inputs: [] });
     }
     writes = ["CHECK.md", "check.json", "wave.png"];
   } else if (o.command === "clean") {
@@ -410,7 +413,7 @@ async function dryRun(o) {
       // run whatever the take is (see maxSeconds).
       require("./lib/voice-clean").maxSeconds();
       out = o.out || require("./lib/out").defaultDir(`voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`, "clean");
-      plan = claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+      plan = await claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
       undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
     }
@@ -454,7 +457,7 @@ async function dryRun(o) {
       notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
     }
     // The folder as the run would find it, refused now as it would be then.
-    plan = claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+    plan = await claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
   }
   // The settings the run goes by, each only where it applies: typed cues
   // (a cues file is an input), how far the video's own sound or the music

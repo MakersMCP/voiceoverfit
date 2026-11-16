@@ -60,6 +60,9 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // max pause let through (the fourteenth fix round).
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from\./);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a take over 8 GiB keeps no hash and is refused as another take\)/);
+  // A run into a folder an earlier run wrote is refused where a file of
+  // that run's, or its report, changed since (D10 of the v7 round).
+  assert.match(flat, /A run into a folder an earlier run wrote replaces or removes only the files that run wrote, and is refused before any work when one of them, or its report, changed since it was written: move that file elsewhere, or give another --out\./);
   assert.match(flat, /So is musicfit's music\/fitted\.wav in a fit's folder, the music alone\./);
   assert.match(flat, /Another take's words whose pauses fall where this take pauses can get through, and their fillers are then cut out of this take's words: give its own/);
   assert.match(flat, /Music there that stands only a few dB over the room, as a soft bed does, reads as the room and is cut with it unless this is 0/);
@@ -250,6 +253,16 @@ test("a name an earlier run's report holds goes to the terminal only as a plain 
   assert.equal(run([voice, "--cues", "0,3,6,9", "--length", "12", "--out", shared]).status, 0);
   const cues = read(path.join(shared, "cues.json"));
   cues.source.voice = ["\u001b]0;TITLE SET BY cues.json\u0007\u001b[2K\u001b[1Gintro.wav"];
+  // Edited, the report no longer holds the sum it keeps of itself, and the
+  // run is refused, naming it, with no control character said (D10).
+  fs.writeFileSync(path.join(shared, "cues.json"), JSON.stringify(cues));
+  const edited = run([other, "--cues", "0,3,6,9", "--length", "12", "--out", shared, "--dry-run"]);
+  assert.equal(edited.status, 2, edited.stderr);
+  assert.ok(edited.stderr.includes(`${path.join(shared, "cues.json")} changed since voiceoverfit wrote it.`), edited.stderr);
+  assert.doesNotMatch(edited.stderr, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  // A shared folder's report from anyone can hold such a name with the sum
+  // of itself made again: it reaches the terminal as no more than a name.
+  cues.sums["cues.json"] = require("../skills/voiceoverfit/scripts/lib/out").sealOf(cues, "cues.json");
   fs.writeFileSync(path.join(shared, "cues.json"), JSON.stringify(cues));
   const dry = run([other, "--cues", "0,3,6,9", "--length", "12", "--out", shared, "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
@@ -530,7 +543,7 @@ test("a music/ that is a link is never written through, with the music or withou
   assert.deepEqual(snapshot(), before);
 });
 
-test("a file held open while the new files go in leaves the folder as it was", () => {
+test("a file held open while the new files go in leaves the folder as it was", async () => {
   const out = require("../skills/voiceoverfit/scripts/lib/out");
   const folder = path.join(dir, "held");
   fs.mkdirSync(folder, { recursive: true });
@@ -539,7 +552,7 @@ test("a file held open while the new files go in leaves the folder as it was", (
   fs.writeFileSync(path.join(folder, "cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "captions.srt", "wave.png", "VOICE.md"] }));
   const listing = () => Object.fromEntries(fs.readdirSync(folder).sort().map((n) => [n, fs.readFileSync(path.join(folder, n), "utf8")]));
   const before = listing();
-  const plan = out.claim(folder, { kind: "fit", writes: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "wave.png", "VOICE.md"] });
+  const plan = await out.claim(folder, { kind: "fit", writes: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "wave.png", "VOICE.md"] });
   const work = out.stage(plan);
   for (const name of ["voice.wav", "mix.wav", "mix.mp4", "wave.png", "VOICE.md"]) fs.writeFileSync(work.file(name), `new ${name}`);
   fs.writeFileSync(work.file("cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav"] }));
@@ -551,7 +564,7 @@ test("a file held open while the new files go in leaves the folder as it was", (
     return rename(from, to);
   };
   try {
-    assert.throws(() => work.finish(), /Could not move the new files into .*held: .*mix\.mp4 is held open by another program, or may not be changed \(EBUSY\)\. .*held is as it was; close the file and run again/);
+    await assert.rejects(() => work.finish(), /Could not move the new files into .*held: .*mix\.mp4 is held open by another program, or may not be changed \(EBUSY\)\. .*held is as it was; close the file and run again/);
   } finally {
     fs.renameSync = rename;
   }
@@ -559,7 +572,7 @@ test("a file held open while the new files go in leaves the folder as it was", (
   assert.deepEqual(listing(), before);
   assert.deepEqual(fs.readdirSync(folder).filter((n) => n.startsWith(".voiceoverfit-")), []);
   // A new file that cannot go in once the old ones are aside: all of them go back.
-  const again = out.stage(out.claim(folder, { kind: "fit", writes: ["voice.wav", "cues.json", "wave.png", "VOICE.md"] }));
+  const again = out.stage(await out.claim(folder, { kind: "fit", writes: ["voice.wav", "cues.json", "wave.png", "VOICE.md"] }));
   for (const name of ["voice.wav", "wave.png", "VOICE.md"]) fs.writeFileSync(again.file(name), `new ${name}`);
   fs.writeFileSync(again.file("cues.json"), "{}");
   const wave = path.join(folder, "wave.png");
@@ -568,7 +581,7 @@ test("a file held open while the new files go in leaves the folder as it was", (
     return rename(from, to);
   };
   try {
-    assert.throws(() => again.finish(), /wave\.png is held open by another program, or may not be changed \(EPERM\)/);
+    await assert.rejects(() => again.finish(), /wave\.png is held open by another program, or may not be changed \(EPERM\)/);
   } finally {
     fs.renameSync = rename;
   }
@@ -717,49 +730,109 @@ test("a file another program writes into the output folder under a name the run 
   }
 });
 
-test("a voice.wav an earlier run wrote that changed since, trimmed or edited in place, is not replaced: a clean or a fit into its folder is refused before any work, in the dry run too, as that run's report keeps the size and a hash of all of it, and one that changes while a run works stops that run with the folder as it was, where a run replaced it with no word of it (the twenty-first fix round)", () => {
+test("a file an earlier run wrote that changed since, its report included, is neither replaced nor removed: a run into its folder is refused before any work, in the dry run too, naming it, as that run's report keeps the size and a hash of every file it wrote and of itself, and one that changes while a run works, in the remove branch too, stops that run with the folder as it was, where a run replaced every file but voice.wav as it was (D10 of the v7 round; the twenty-first fix round for voice.wav)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("edited-take.wav");
+  const refusal = (...files) => `${files.length === 1 ? files[0] : `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}`} changed since voiceoverfit wrote ${files.length === 1 ? "it" : "them"}. Move ${files.length === 1 ? "it" : "them"} elsewhere first, or give the run another folder with --out.`;
+  const refused = (args, ...files) => {
+    for (const dry of [["--dry-run"], []]) {
+      const r = run([...args, ...dry]);
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.ok(r.stderr.includes(refusal(...files)), r.stderr);
+      assert.doesNotMatch(r.stderr, /Reading/);
+    }
+  };
   // A clean's voice.wav trimmed in place.
   const k = path.join(dir, "edited-clean");
   assert.equal(run(["clean", voice, "--out", k]).status, 0);
+  const sums = read(path.join(k, "clean.json")).sums;
+  assert.deepEqual(Object.keys(sums), ["voice.wav", "wave.png", "VOICE.md", "clean.json"]);
   const cleaned = path.join(k, "voice.wav");
   ffmpeg(["-ss", "1", "-i", cleaned, "-c", "copy", path.join(dir, "edited-clean-trimmed.wav")]);
   fs.copyFileSync(path.join(dir, "edited-clean-trimmed.wav"), cleaned);
   const trimmed = fs.readFileSync(cleaned);
-  const refusal = (file, report) => `${file} has changed since the voiceoverfit run that wrote it there, as the size and hash its ${report} keeps tell, and this run would write over it. Copy it elsewhere first, or give the run another folder with --out.`;
-  for (const command of [["clean", voice, "--dry-run"], ["clean", voice], [voice, "--cues", "0,3,6,9", "--dry-run"], [voice, "--cues", "0,3,6,9"]]) {
-    const r = run([...command, "--out", k]);
-    assert.equal(r.status, 2, r.stdout + r.stderr);
-    assert.ok(r.stderr.includes(refusal(cleaned, "clean.json")), r.stderr);
-    assert.doesNotMatch(r.stderr, /Reading/);
-  }
+  refused(["clean", voice, "--out", k], cleaned);
+  refused([voice, "--cues", "0,3,6,9", "--out", k], cleaned);
   assert.ok(fs.readFileSync(cleaned).equals(trimmed), "the trimmed file stays as the user left it");
-  // A fit's voice.wav edited in place at the same size, by its cues.json.
+  // A fit's voice.wav edited in place at the same size, and its captions
+  // corrected by hand: both named, neither replaced.
   const f = path.join(dir, "edited-fit");
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--out", f]).status, 0);
+  const fit = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour.", "--out", f];
+  assert.equal(run(fit).status, 0);
+  assert.deepEqual(Object.keys(read(path.join(f, "cues.json")).sums), ["voice.wav", "phrases.json", "captions.srt", "captions.vtt", "wave.png", "VOICE.md", "cues.json"]);
   const fitted = path.join(f, "voice.wav");
   const was = fs.readFileSync(fitted);
   const edited = Buffer.from(was);
   edited.copy(edited, 1500000, 600000, 700000);
   assert.ok(!edited.equals(was), "the edit changed it");
   fs.writeFileSync(fitted, edited);
-  const again = run([voice, "--cues", "0,3,6,9", "--out", f]);
-  assert.equal(again.status, 2, again.stdout + again.stderr);
-  assert.ok(again.stderr.includes(refusal(fitted, "cues.json")), again.stderr);
+  const captions = path.join(f, "captions.srt");
+  const words = fs.readFileSync(captions, "utf8");
+  fs.writeFileSync(captions, words.replace("One.", "One, as I say it."));
+  refused(fit, fitted, captions);
   assert.ok(fs.readFileSync(fitted).equals(edited));
-  // Put back as that fit wrote it, it is that run's to replace again.
+  assert.match(fs.readFileSync(captions, "utf8"), /One, as I say it\./);
+  // Put back as that fit wrote them, they are that run's to replace again.
   fs.writeFileSync(fitted, was);
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--out", f]).status, 0);
-  // Changed while a run works: the run stops, and the folder is as it was,
-  // that voice.wav as the user left it.
-  const before = fs.readFileSync(fitted);
-  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "came.js"), CLI, voice, "--cues", "0,3,6,9", "--out", f], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT: "voice.wav" } });
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.ok(r.stderr.includes(`Could not move the new files into ${f}: ${fitted}: it changed while the run worked, and no longer holds what the voiceoverfit run that wrote it left. ${f} is as it was.`), r.stderr);
-  assert.ok(fs.readFileSync(fitted).equals(Buffer.concat([before, Buffer.alloc(1000)])));
-  assert.deepEqual(fs.readdirSync(f).filter((e) => e.startsWith(".")), []);
+  fs.writeFileSync(captions, words);
+  assert.equal(run(fit).status, 0);
+  // A file the run would remove, not write: a clean into a fit's folder
+  // whose captions.vtt was corrected is refused, and removes nothing.
+  const vtt = path.join(f, "captions.vtt");
+  fs.appendFileSync(vtt, "\n");
+  refused(["clean", voice, "--out", f], vtt);
+  assert.ok(fs.existsSync(path.join(f, "cues.json")) && fs.existsSync(vtt));
+  fs.writeFileSync(vtt, fs.readFileSync(vtt, "utf8").replace(/\n$/, ""));
+  // The report itself, edited: refused too, where it names the files.
+  const report = path.join(f, "cues.json");
+  const cues = read(report);
+  const text = fs.readFileSync(report, "utf8");
+  fs.writeFileSync(report, JSON.stringify({ ...cues, notes: [...cues.notes, "my note"] }, null, 2) + "\n");
+  refused(fit, report);
+  // Laid out again, with its line ends turned into CR LF, it is the same.
+  fs.writeFileSync(report, JSON.stringify(cues, null, 4).replace(/\n/g, "\r\n"));
+  assert.equal(run([...fit, "--dry-run"]).status, 0);
+  fs.writeFileSync(report, text);
+  // A check's CHECK.md, edited.
+  const c = path.join(dir, "edited-check");
+  assert.equal(run(["check", voice, "--out", c]).status, 0);
+  assert.deepEqual(Object.keys(read(path.join(c, "check.json")).sums), ["CHECK.md", "wave.png", "check.json"]);
+  fs.appendFileSync(path.join(c, "CHECK.md"), "My notes.\n");
+  refused(["check", voice, "--out", c], path.join(c, "CHECK.md"));
+  // musicfit's files in a fit's music/, by music/<name>.
+  const track = path.join(dir, "edited-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const m = path.join(dir, "edited-music");
+  const withMusic = [voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", m];
+  assert.equal(run(withMusic).status, 0);
+  assert.ok(Object.keys(read(path.join(m, "cues.json")).sums).includes("music/mix.wav"));
+  fs.appendFileSync(path.join(m, "music", "mix.wav"), Buffer.alloc(10));
+  refused(withMusic, path.join(m, "music", "mix.wav"));
+  refused([voice, "--cues", "0,3,6,9", "--out", m], path.join(m, "music", "mix.wav"));
+  // Changed while a run works, in the replace branch and in the remove
+  // branch: the run stops, and the folder is as it was, that file as the
+  // user left it.
+  const g = path.join(dir, "edited-while");
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--out", g]).status, 0);
+  // As the run moves its files in, after it looked at the folder again, and
+  // while it works, before that look.
+  for (const [args, name, when] of [[[voice, "--cues", "0,3,6,9"], "voice.wav", ""], [["clean", voice], "cues.json", ""], [[voice, "--cues", "0,3,6,9"], "wave.png", "work"], [["clean", voice], "VOICE.md", "work"]]) {
+    const at = path.join(g, name);
+    const before = fs.readFileSync(at);
+    const listing = fs.readdirSync(g).sort();
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "came.js"), CLI, ...args, "--out", g], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT: name, CAME_EDIT_AT: when } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(`Could not move the new files into ${g}: ${refusal(at)} ${g} is as it was.`), r.stderr);
+    assert.ok(fs.readFileSync(at).equals(Buffer.concat([before, Buffer.alloc(1000)])));
+    assert.deepEqual(fs.readdirSync(g).sort(), listing);
+    fs.writeFileSync(at, before);
+  }
+  // An input this run writes is to be moved elsewhere, as a copy leaves it
+  // in the way.
+  const own = run(["clean", fitted, "--out", f]);
+  assert.equal(own.status, 2, own.stderr);
+  assert.match(own.stderr, /is a file this run writes in .*edited-fit \(voice\.wav\)\. Move it elsewhere first, or pick another folder with --out\./);
 });
 
 test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {

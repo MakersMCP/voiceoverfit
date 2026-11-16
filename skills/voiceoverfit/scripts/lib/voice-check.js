@@ -647,7 +647,7 @@ async function planCheck(input, options = {}) {
   if (!info.audio) throw new ArgumentError(`${name} has no sound`);
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || checkDir(file);
-  return { file, name, info, dir, plan: claim(dir, { kind: "check", inputs: [file] }) };
+  return { file, name, info, dir, plan: await claim(dir, { kind: "check", inputs: [file] }) };
 }
 
 // A room that changes level part way and whose louder part sits within
@@ -1016,7 +1016,6 @@ async function checkVoice(input, options = {}) {
   const out = stage(plan);
   let folder;
   try {
-    fs.writeFileSync(out.file("check.json"), JSON.stringify(result, null, 2) + "\n");
     fs.writeFileSync(out.file("CHECK.md"), checkMarkdown(result));
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);
     fs.writeFileSync(
@@ -1032,7 +1031,10 @@ async function checkVoice(input, options = {}) {
         room: room === null || mix ? null : room,
       }),
     );
-    folder = out.finish();
+    // check.json last, with the size and a hash of CHECK.md, wave.png and
+    // itself (see out's writeReport).
+    await out.report("check.json", result, NAMES);
+    folder = await out.finish();
   } catch (err) {
     out.abort();
     throw err;

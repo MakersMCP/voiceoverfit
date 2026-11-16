@@ -183,6 +183,120 @@ async function writtenSumOf(file) {
   }
 }
 
+// What a run keeps of each file it wrote, in its report's `sums` (see out's
+// writeReport): its size and a hash of all of it, as wholeSumOf hashes it,
+// read a megabyte at a time without holding the main thread. A file over
+// SUM_MOST keeps its size and a hash of its first and last ENDS bytes
+// instead, which a size over SUM_MOST in the sum says: read whole, a clean's
+// voice.wav of a take of more than eight hours, or the mix.mp4 of a video
+// that large, would be read again before every run into its folder. So an
+// edit inside the middle of such a file, at the same size, goes unseen, as
+// the README's Limits say. Never taken to say which recording a file holds
+// (see wholeSumOf): only that a file a run wrote is still as it wrote it.
+// Null where the file is no regular file.
+const ENDS = 64 * 2 ** 20;
+const endsKey = (file, stat) => `ends\0${path.resolve(String(file))}\0${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+const sizeOf = (sum) => (typeof sum === "string" && /^\d+:[0-9a-f]{32}$/.test(sum) ? Number(sum.slice(0, sum.indexOf(":"))) : null);
+
+async function keptSumOf(file) {
+  let handle;
+  try {
+    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = await handle.stat();
+    if (!stat.isFile()) return null;
+    if (stat.size <= SUM_MOST) {
+      await handle.close();
+      handle = undefined;
+      return await writtenSumOf(file);
+    }
+    return await endsAsync(handle, stat, file);
+  } catch {
+    return null;
+  } finally {
+    if (handle !== undefined) await handle.close();
+  }
+}
+
+// The hash of a file's first and last ENDS bytes, with its size, as
+// keptSumOf keeps it of a file over SUM_MOST: async, and sync for a run
+// that reads a report before any work (see holdsSum).
+async function endsAsync(handle, stat, file) {
+  const key = endsKey(file, stat);
+  if (sums.has(key)) return sums.get(key);
+  const hash = crypto.createHash("sha256");
+  const buf = Buffer.alloc(1 << 20);
+  for (const [from, to] of [[0, ENDS], [stat.size - ENDS, stat.size]]) {
+    for (let at = from; at < to; ) {
+      const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, to - at), at);
+      if (!bytesRead) break;
+      hash.update(buf.subarray(0, bytesRead));
+      at += bytesRead;
+    }
+  }
+  const sum = `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
+  sums.set(key, sum);
+  return sum;
+}
+
+function endsSync(fd, stat, file) {
+  const key = endsKey(file, stat);
+  if (sums.has(key)) return sums.get(key);
+  const hash = crypto.createHash("sha256");
+  const buf = Buffer.alloc(1 << 20);
+  for (const [from, to] of [[0, ENDS], [stat.size - ENDS, stat.size]]) {
+    for (let at = from; at < to; ) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, to - at), at);
+      if (!n) break;
+      hash.update(buf.subarray(0, n));
+      at += n;
+    }
+  }
+  const sum = `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
+  sums.set(key, sum);
+  return sum;
+}
+
+// Whether a file still holds what a report keeps of it (see keptSumOf),
+// hashed once a run: a file of another size, or no regular file, does not,
+// and is not read. holdsSum reads on the main thread, for what has to know
+// at once (see voice-check's changedSince), once heldSum has hashed the
+// file without holding it, as each run does first for the files beside
+// the track it reads (see primeSums).
+function holdsSum(file, sum) {
+  const size = sizeOf(sum);
+  if (size === null) return false;
+  if (size <= SUM_MOST) return wholeSumOf(file, sum) === sum;
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    return stat.isFile() && stat.size === size && endsSync(fd, stat, file) === sum;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+async function heldSum(file, sum) {
+  const size = sizeOf(sum);
+  if (size === null) return false;
+  let handle;
+  try {
+    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size !== size) return false;
+    if (size > SUM_MOST) return (await endsAsync(handle, stat, file)) === sum;
+    await handle.close();
+    handle = undefined;
+    return (await writtenSumOf(file)) === sum;
+  } catch {
+    return false;
+  } finally {
+    if (handle !== undefined) await handle.close();
+  }
+}
+
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
@@ -565,4 +679,4 @@ function assign(script, cues, { voices = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST };
+module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };

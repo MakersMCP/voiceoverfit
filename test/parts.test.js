@@ -4188,6 +4188,93 @@ test("the voice.wav a fit or a clean has just written is hashed without holding 
   }
 });
 
+test("a run keeps the size and a hash of every file it writes in its report, and of the report itself: all of a file up to SUM_MOST, read without holding the main thread, and over it its first and last 64 MiB, which its size says; a later run holds each to it before any work, a folder under one of those names left alone and a file that is no regular file where one was written counted as changed, and an input it read whole is its to replace (D10 of the v7 round)", async () => {
+  const crypto = require("node:crypto");
+  const { keptSumOf, holdsSum, heldSum, writtenSumOf, SUM_MOST, ENDS } = require(path.join(lib, "cues"));
+  const out = require(path.join(lib, "out"));
+  const at = path.join(dir, "kept-sums");
+  fs.mkdirSync(at, { recursive: true });
+  const small = path.join(at, "small.bin");
+  const b = Buffer.alloc(3 * 2 ** 20);
+  for (let i = 0; i < b.length; i++) b[i] = (i * 2654435761) >>> 24;
+  fs.writeFileSync(small, b);
+  // Up to SUM_MOST, the hash of all of it, as writtenSumOf gives it.
+  const sum = await keptSumOf(small);
+  assert.equal(sum, await writtenSumOf(small));
+  assert.ok(holdsSum(small, sum) && (await heldSum(small, sum)));
+  b[Math.round(2.5 * 2 ** 20)] ^= 1;
+  fs.writeFileSync(small, b);
+  assert.ok(!holdsSum(small, sum) && !(await heldSum(small, sum)));
+  // Over SUM_MOST, its size and the hash of its first and last ENDS bytes,
+  // which a sparse file of that size gives without filling the disk: an
+  // edit in its middle at the same size goes unseen, one near an end not.
+  assert.equal(ENDS, 64 * 2 ** 20);
+  const big = path.join(at, "big.bin");
+  fs.writeFileSync(big, "");
+  fs.truncateSync(big, SUM_MOST + 2 ** 20);
+  const zeros = crypto.createHash("sha256").update(Buffer.alloc(2 * ENDS)).digest("hex").slice(0, 32);
+  const kept = await keptSumOf(big);
+  assert.equal(kept, `${SUM_MOST + 2 ** 20}:${zeros}`);
+  assert.ok(holdsSum(big, kept) && (await heldSum(big, kept)));
+  const fd = fs.openSync(big, "r+");
+  fs.writeSync(fd, Buffer.from([1]), 0, 1, Math.floor((SUM_MOST + 2 ** 20) / 2));
+  fs.closeSync(fd);
+  assert.ok(await heldSum(big, kept), "an edit in the middle goes unseen");
+  const fd2 = fs.openSync(big, "r+");
+  fs.writeSync(fd2, Buffer.from([1]), 0, 1, SUM_MOST + 2 ** 20 - 10);
+  fs.closeSync(fd2);
+  assert.ok(!(await heldSum(big, kept)) && !holdsSum(big, kept), "one in its last 64 MiB is seen");
+  fs.rmSync(big);
+  // A folder, a file that is not there and a sum of another size hold none.
+  assert.equal(await keptSumOf(at), null);
+  assert.ok(!(await heldSum(path.join(at, "none.bin"), sum)));
+  assert.ok(!(await heldSum(small, `1:${"0".repeat(32)}`)));
+  // The report's own sum, of its text without that one: laid out again, or
+  // with its line ends turned into CR LF, it holds; edited, not.
+  const report = { voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", files: ["voice.wav", "clean.json"], sums: { "voice.wav": sum } };
+  report.sums["clean.json"] = out.sealOf(report, "clean.json");
+  const again = JSON.parse(JSON.stringify(report, null, 4).replace(/\n/g, "\r\n"));
+  assert.equal(out.sealOf(again, "clean.json"), report.sums["clean.json"]);
+  assert.notEqual(out.sealOf({ ...again, file: "other.wav" }, "clean.json"), report.sums["clean.json"]);
+  // A run's report, written last into its work folder by stage's report():
+  // every name it lists but its own with its sum, and its own last.
+  const folder = path.join(at, "run");
+  const plan = await out.claim(folder, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"] });
+  const work = out.stage(plan);
+  for (const name of ["voice.wav", "wave.png", "VOICE.md"]) fs.writeFileSync(work.file(name), `the run's ${name}`);
+  const result = { voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", files: ["voice.wav", "clean.json", "wave.png", "VOICE.md"] };
+  await work.report("clean.json", result, result.files);
+  await work.finish();
+  const written = JSON.parse(fs.readFileSync(path.join(folder, "clean.json"), "utf8"));
+  assert.deepEqual(Object.keys(written.sums), ["voice.wav", "wave.png", "VOICE.md", "clean.json"]);
+  assert.equal(written.sums["VOICE.md"], `${"the run's VOICE.md".length}:${crypto.createHash("sha256").update("the run's VOICE.md").digest("hex").slice(0, 32)}`);
+  assert.equal(out.sealOf(written, "clean.json"), written.sums["clean.json"]);
+  // As written, nothing has changed; each file changed counts, a link in
+  // the place of one too, and a folder there, which no run moves, not.
+  const look = (o = {}) => out.changedIn(path.resolve(folder), "voice", { names: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], ...o });
+  assert.deepEqual(await look(), []);
+  fs.appendFileSync(path.join(folder, "VOICE.md"), "\nMy notes.\n");
+  // A link to a file that holds what the run wrote is no file it wrote.
+  const elsewhere = path.join(at, "wave-elsewhere.png");
+  fs.copyFileSync(path.join(folder, "wave.png"), elsewhere);
+  fs.rmSync(path.join(folder, "wave.png"));
+  fs.symlinkSync(elsewhere, path.join(folder, "wave.png"));
+  assert.deepEqual(await look(), ["wave.png", "VOICE.md"]);
+  fs.rmSync(path.join(folder, "wave.png"));
+  fs.mkdirSync(path.join(folder, "wave.png"));
+  assert.deepEqual(await look(), ["VOICE.md"]);
+  // An input the run reads whole is its to replace.
+  const id = out.identity(path.join(folder, "VOICE.md"));
+  assert.deepEqual(await look({ readIds: new Set([id]) }), []);
+  // The report edited counts as changed too.
+  fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify({ ...written, input: "other.wav" }, null, 2) + "\n");
+  assert.deepEqual(await look(), ["clean.json", "VOICE.md"]);
+  // A report of before it kept every file's sum holds its voice.wav alone,
+  // by the sum it kept of that, and is taken at its word for the rest.
+  fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", files: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], job: { outputSum: `1:${"0".repeat(32)}` } }));
+  assert.deepEqual(await look(), ["voice.wav"]);
+});
+
 test("the whole-file hash reads a file once a run, kept by its full path, device, inode, size and times, so a check that reads what made a track more than once reads it once, and a file changed in place or another one put in its place is read again (kit-lessons 3.8, the twentieth fix round)", () => {
   const { wholeSumOf } = require(path.join(lib, "cues"));
   const at = path.join(dir, "sum-once");

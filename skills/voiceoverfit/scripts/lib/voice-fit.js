@@ -888,7 +888,7 @@ async function planFit(inputs, options) {
   // The cues file is read whole by now, so an earlier fit's cues.json in
   // the folder this fit writes to (a new take on that fit's cues) is one it
   // may write over.
-  const folderPlan = claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
+  const folderPlan = await claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
   // The job: the voice and the cues, where they are from the folder, or the
   // cue times typed in. An earlier fit there of another job, or a clean, is
   // replaced, and the summary says whose.
@@ -1945,7 +1945,6 @@ async function fitVoice(inputs, options) {
       notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(edgeFiles.map((e) => e.file))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
-    fs.writeFileSync(out.file("cues.json"), JSON.stringify(result, null, 2) + "\n");
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
@@ -1966,9 +1965,12 @@ async function fitVoice(inputs, options) {
         video: Boolean(videoInfo),
       }),
     );
+    // cues.json last, with the size and a hash of every file the fit wrote
+    // and of itself (see out's writeReport).
+    await out.report("cues.json", result, result.files);
     // Whose fit or clean this one replaces is told as the files go in, so
     // one that ended there while this fit worked is named too.
-    const folderChanges = out.finish({ kind: "fit", job: p.job, names: p.jobNames });
+    const folderChanges = await out.finish({ kind: "fit", job: p.job, names: p.jobNames });
     // The hum, as the summary gives it: what was done with it, and for line
     // files whether it was found over them together.
     const heardHum = takes.find((t) => t.a.hum.found);

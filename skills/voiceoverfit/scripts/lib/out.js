@@ -7,26 +7,29 @@
 //
 // In a folder that is there already, a run replaces and removes only what an
 // earlier voiceoverfit run wrote there: that run's cues.json, clean.json or
-// check.json lists the files it wrote. A name an earlier run wrote goes when
-// this run does not write it again. Nothing else is touched: music/ is only
-// ever emptied of musicfit's own files, a folder is never deleted with what
-// is in it, and nothing is written through a music/ that is a link. Before
-// any work, a run is refused when a file it writes is there already and no
-// such report lists it (the user's own, or another tool's), when the
-// voice.wav an earlier run wrote no longer holds the size and hash that
-// run's report keeps of it, changed since by the user, when it would
-// write over one of its own inputs, replace another tool's report, write
-// through a music/ link, put musicfit's files into a music/ folder that
-// holds other files, or mix a check with a fit. The files go in only once
-// what they replace has been moved aside, so a file another program holds
-// open stops the move before anything is changed.
+// check.json lists the files it wrote, and keeps the size and a hash of each
+// of them and of itself (`sums`, see writeReport). A name an earlier run
+// wrote goes when this run does not write it again. Nothing else is
+// touched: music/ is only ever emptied of musicfit's own files, a folder is
+// never deleted with what is in it, and nothing is written through a
+// music/ that is a link. Before any work, a run is refused when a file it
+// writes is there already and no such report lists it (the user's own, or
+// another tool's), when a file an earlier run wrote that this one would
+// replace or remove no longer holds the size and hash that run's report
+// keeps of it, changed since by the user, when it would write over one of
+// its own inputs, replace another tool's report, write through a music/
+// link, put musicfit's files into a music/ folder that holds other files,
+// or mix a check with a fit. The files go in only once what they replace
+// has been moved aside, so a file another program holds open stops the move
+// before anything is changed, and so does a file of the earlier run's that
+// changed while this one worked.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError } = require("./errors");
 const children = require("./children");
-const { wholeSumOf } = require("./cues");
+const { keptSumOf, heldSum } = require("./cues");
 
 const MUSIC = "music";
 // What musicfit writes in its folder; its cues.json says "musicfit".
@@ -176,23 +179,146 @@ function listedIn(target, family) {
   return names;
 }
 
-// The report in `target` of a run of the family `family` whose voice.wav
-// there no longer holds the size and hash that report keeps of the
-// voice.wav its run wrote (a fit's source.job.outputSum, a clean's
-// job.outputSum, see cues' wholeSumOf), or null: it changed since, trimmed
-// or edited in place, or another recording saved over it. A report of
-// before it kept that hash, and a voice.wav that is gone, say nothing.
-function changedVoice(target, family) {
-  const at = path.join(target, "voice.wav");
+// A sum as a run keeps one (see cues' keptSumOf): the size, a colon and 32
+// hex digits.
+const isSum = (s) => typeof s === "string" && /^\d+:[0-9a-f]{32}$/.test(s);
+
+// A report as voiceoverfit writes it, and the sum of its text without its
+// own sum, which it keeps as `sums[<its name>]`: read and written again, a
+// report gives the text it was hashed as whatever its line ends, so an edit
+// of its values, and not of how it is laid out, changes it.
+const reportText = (r) => JSON.stringify(r, null, 2) + "\n";
+function sealOf(r, name) {
+  const copy = JSON.parse(JSON.stringify(r));
+  if (copy.sums && typeof copy.sums === "object") delete copy.sums[name];
+  const text = reportText(copy);
+  return `${Buffer.byteLength(text)}:${crypto.createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
+}
+
+// What an earlier voiceoverfit report keeps of the files its run wrote: a
+// Map of each name it lists (see listed), musicfit's files in music/ by
+// music/<name>, to the size and hash it keeps of that file (`sums`, see
+// writeReport), and of itself. A report of before it kept them has the
+// voice.wav its run wrote alone, a fit's source.job.outputSum or a clean's
+// job.outputSum; one of before that, nothing, and is taken at its word.
+function keptBy(kind, r, file) {
+  const kept = new Map();
+  const names = listed(kind, r);
+  const sums = r.sums && typeof r.sums === "object" && !Array.isArray(r.sums) ? r.sums : null;
+  if (sums) {
+    for (const name of names) {
+      if (name === MUSIC) {
+        for (const entry of MUSICFIT) if (Object.hasOwn(sums, `${MUSIC}/${entry}`) && isSum(sums[`${MUSIC}/${entry}`])) kept.set(`${MUSIC}/${entry}`, sums[`${MUSIC}/${entry}`]);
+      } else if (Object.hasOwn(sums, name) && isSum(sums[name])) kept.set(name, sums[name]);
+    }
+    if (Object.hasOwn(sums, file) && isSum(sums[file])) kept.set(file, sums[file]);
+    return kept;
+  }
+  const job = kind === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
+  if (r.file === "voice.wav" && names.includes("voice.wav") && job && typeof job === "object" && isSum(job.outputSum)) kept.set("voice.wav", job.outputSum);
+  return kept;
+}
+
+// The files in `target` that an earlier voiceoverfit run of the family
+// `family` wrote and that no longer hold what its report keeps of them (see
+// keptBy), trimmed or edited in place, or another file saved over one, by
+// name in the folder, in the order a run writes them; empty where none has
+// changed. Only those this run replaces or removes count: the names it
+// writes (`names`) and the earlier run's that it does not write again, a
+// folder under one of those names, which no run moves, aside, and of
+// music/, musicfit's files there where this run fills it or empties it. A
+// file that is no regular file where the run wrote one has changed too. An
+// input the run has read whole (`readIds`, as an earlier fit's cues.json
+// given as --cues is) is the run's to replace. `seen`, where given, keeps
+// what each file it found unchanged was, for a look just before the move
+// (see stage's finish).
+async function changedIn(target, family, { names, music = false, readIds = new Set(), seen = null }) {
+  const changed = [];
+  const look = async (name, sum) => {
+    const at = path.join(target, ...name.split("/"));
+    const there = lstat(at);
+    if (!there || (there.isDirectory() && !there.isSymbolicLink())) return;
+    if (readIds.has(identity(at))) return;
+    if (!there.isFile() || !(await heldSum(at, sum))) changed.push(name);
+    else if (seen) seen.set(name, statKey(at));
+  };
   for (const [file, of] of Object.entries(REPORTS)) {
     if (familyOf(of) !== family) continue;
-    const r = readJson(path.join(target, file));
-    if (!r || !r.voiceoverfit || r.kind !== of || r.file !== "voice.wav") continue;
-    const job = of === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
-    const sum = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
-    if (sum !== null && lstat(at) && wholeSumOf(at, sum) !== sum) return file;
+    const at = path.join(target, file);
+    if (!lstat(at)) continue;
+    const r = readJson(at);
+    if (!r || !r.voiceoverfit || r.kind !== of) continue;
+    const kept = keptBy(of, r, file);
+    for (const [name, sum] of kept) {
+      if (name === file) {
+        // The report itself, held to its own sum, unless it is an input
+        // read whole.
+        if (readIds.has(identity(at))) continue;
+        if (!lstat(at).isFile() || sealOf(r, file) !== sum) changed.push(file);
+        else if (seen) seen.set(file, statKey(at));
+        continue;
+      }
+      if (name.startsWith(`${MUSIC}/`)) {
+        const folder = lstat(path.join(target, MUSIC));
+        if (!(music || listed(of, r).includes(MUSIC)) || !folder || !folder.isDirectory() || folder.isSymbolicLink()) continue;
+        if (!musicfitEntries(path.join(target, MUSIC)).some((e) => sameName(path.join(target, MUSIC), e, name.slice(MUSIC.length + 1)))) continue;
+      }
+      await look(name, sum);
+    }
   }
-  return null;
+  const order = [...names, ...NAMES.fit, ...NAMES.clean, ...NAMES.check];
+  const rank = (n) => (order.includes(n.split("/")[0]) ? order.indexOf(n.split("/")[0]) : order.length);
+  return [...new Set(changed)].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
+}
+
+// What tells a file from one that came in its place or was written since,
+// as the hash a run keeps is keyed (see cues' wholeSumOf).
+function statKey(at) {
+  const s = lstat(at);
+  return s ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}` : null;
+}
+
+// Writes a run's report, cues.json, clean.json or check.json, into its work
+// folder once every other file the run writes is there: with the size and
+// a hash of each of them (`sums`, see cues' keptSumOf), musicfit's files in
+// music/ as music/<name>, read without holding the main thread, and of the
+// report itself, of its text without that one (see sealOf). A later run
+// into the folder replaces or removes them only while they hold what it
+// keeps (see changedIn), as each is the user's once written, and a check
+// reads a track by its report only while the track holds it (see
+// voice-check's changedSince), where a report kept a hash of voice.wav
+// alone and a mix.mp4 trimmed in place, or a captions.srt corrected by
+// hand, was replaced with no word of it.
+async function writeReport(work, report, result, names) {
+  const sums = {};
+  for (const name of names) {
+    if (name === report) continue;
+    if (name === MUSIC) {
+      const folder = path.join(work, MUSIC);
+      const s = lstat(folder);
+      if (!s || !s.isDirectory()) continue;
+      const entries = musicfitEntries(folder);
+      for (const entry of MUSICFIT.filter((n) => entries.includes(n))) {
+        const sum = await keptSumOf(path.join(folder, entry));
+        if (sum) sums[`${MUSIC}/${entry}`] = sum;
+      }
+      continue;
+    }
+    const sum = await keptSumOf(path.join(work, name));
+    if (sum) sums[name] = sum;
+  }
+  result.sums = sums;
+  result.sums[report] = sealOf(result, report);
+  fs.writeFileSync(path.join(work, report), reportText(result));
+}
+
+// Files an earlier run wrote that changed since, as a refusal names them,
+// through the folder as it was given: "<dir>/captions.srt and <dir>/mix.mp4
+// changed since voiceoverfit wrote them. Move them elsewhere first, or give
+// the run another folder with --out."
+function changedSaid(dir, changed) {
+  const one = changed.length === 1;
+  return `${and(changed.map((n) => path.join(dir, ...n.split("/"))))} changed since voiceoverfit wrote ${one ? "it" : "them"}. Move ${one ? "it" : "them"} elsewhere first, or give the run another folder with --out.`;
 }
 
 // Whether `entry` in `folder` is the file musicfit writes as `name`: that
@@ -245,12 +371,15 @@ function musicOwner(folder) {
 // whether the run puts musicfit's fit in music/; inputs are the files it
 // reads; writes, the names it writes (by default every name of its kind);
 // read, the inputs it has read whole already, which it may write over.
-function claim(dir, { kind, music = false, inputs = [], writes = null, read = [] }) {
+// Asynchronous, as it hashes the files an earlier run wrote there without
+// holding the main thread (see changedIn).
+async function claim(dir, { kind, music = false, inputs = [], writes = null, read = [] }) {
   writable(dir);
   claimed.add(String(dir));
   const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
-  const plan = { kind, names, music, dir, target, earlier: new Set() };
+  const readIds = new Set(read.filter(Boolean).map(identity).filter(Boolean));
+  const plan = { kind, names, music, dir, target, earlier: new Set(), readIds };
   if (!fs.existsSync(target)) return plan;
   const where = (name) => path.join(dir, name);
   const family = familyOf(kind);
@@ -291,24 +420,25 @@ function claim(dir, { kind, music = false, inputs = [], writes = null, read = []
     const why = musicOwner(musicAt);
     if (why) throw new ArgumentError(`${where(MUSIC)} is not musicfit's: ${why}. voiceoverfit puts musicfit's fit of the track there. Move those files, or give the run another folder with --out.`);
   }
-  // No input may be a file this run writes or removes, by any path.
+  // No input may be a file this run writes or removes, by any path: moved
+  // elsewhere first, it is no longer in the way, where a copy left it there.
   const touched = [...new Set([...names, ...plan.earlier])].filter((n) => n !== MUSIC);
   const musicTouched = musicThere && (music || plan.earlier.has(MUSIC));
-  const readIds = new Set(read.filter(Boolean).map(identity).filter(Boolean));
   for (const input of inputs.filter(Boolean)) {
     const id = identity(input);
     if (!id) continue;
     for (const name of readIds.has(id) ? [] : touched) {
-      if (identity(path.join(target, name)) === id) throw new ArgumentError(`${input} is a file this run writes in ${dir} (${name}). Copy it elsewhere first, or pick another folder with --out.`);
+      if (identity(path.join(target, name)) === id) throw new ArgumentError(`${input} is a file this run writes in ${dir} (${name}). Move it elsewhere first, or pick another folder with --out.`);
     }
-    if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Copy it elsewhere first, or pick another folder with --out.`);
+    if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Move it elsewhere first, or pick another folder with --out.`);
   }
-  // A voice.wav an earlier run wrote there that no longer holds what that
-  // run wrote, as its report keeps it, has changed since: the user's now,
-  // not this run's to replace, where a run replaced a voice.wav trimmed in
-  // place with no word of it.
-  const changed = plan.earlier.has("voice.wav") ? changedVoice(target, family) : null;
-  if (changed) throw new ArgumentError(`${where("voice.wav")} has changed since the voiceoverfit run that wrote it there, as the size and hash its ${changed} keeps tell, and this run would ${names.includes("voice.wav") ? "write over" : "remove"} it. Copy it elsewhere first, or give the run another folder with --out.`);
+  // A file an earlier run wrote there, which this run would replace or
+  // remove, that no longer holds what that run wrote, as its report keeps
+  // it, has changed since: the user's now, not this run's to replace, where
+  // a run replaced a mix.mp4 trimmed in place, or captions.srt corrected by
+  // hand, with no word of it. Its report itself counts too.
+  const changed = await changedIn(target, family, { names, music, readIds });
+  if (changed.length) throw new ArgumentError(changedSaid(dir, changed));
   // A file under a name this run writes that no earlier voiceoverfit run
   // wrote is the user's, or another tool's: it is not replaced.
   const theirs = names.filter((n) => n !== MUSIC && !plan.earlier.has(n) && lstat(path.join(target, n)));
@@ -456,10 +586,13 @@ function remove(dir) {
 
 // Why the files could not go in, and where the folder stands.
 function moveError(err, plan, kept) {
+  const after = kept ? `Some of the files it held could not be put back; they are in ${kept}, which no later run removes.` : `${plan.dir} is as it was${["EBUSY", "EPERM", "EACCES"].includes(err.code) ? "; close the file and run again" : ""}.`;
+  // A file of an earlier run's that changed while this run worked (see
+  // changedIn): said as the refusal before any work says it.
+  if (err.changed) return new Error(`Could not move the new files into ${plan.dir}: ${changedSaid(plan.dir, err.changed)} ${after}`);
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
-  const after = kept ? `Some of the files it held could not be put back; they are in ${kept}, which no later run removes.` : `${plan.dir} is as it was${held ? "; close the file and run again" : ""}.`;
   return Object.assign(new Error(`Could not move the new files into ${plan.dir}: ${why}. ${after}`), { code: err.code });
 }
 
@@ -614,16 +747,17 @@ function sweep(folder) {
   return kept;
 }
 
-// stage(plan): a hidden folder to write in, then finish() to move the
-// files into the output folder, or abort() to leave no trace. finish()
-// returns what was in the folder before and was removed: the earlier run's
-// files this run does not write again, and given `whose` ({ kind, job,
-// names }, as earlierRun takes them) the earlier run of another job it
-// replaced, as the folder holds it in that moment. A file that turned up
-// under one of its names while it worked and no voiceoverfit report lists,
-// which claim would have refused had it been there before, is no earlier
-// run's: finish() stops there and leaves the folder as it was, as a file
-// held open does.
+// stage(plan): a hidden folder to write in, report() to write the run's
+// report there last, then finish() to move the files into the output
+// folder, or abort() to leave no trace. finish(), asynchronous, returns
+// what was in the folder before and was removed: the earlier run's files
+// this run does not write again, and given `whose` ({ kind, job, names },
+// as earlierRun takes them) the earlier run of another job it replaced, as
+// the folder holds it in that moment. A file that turned up under one of
+// its names while it worked and no voiceoverfit report lists, which claim
+// would have refused had it been there before, is no earlier run's, and a
+// file of an earlier run's that changed meanwhile is the user's: finish()
+// stops there and leaves the folder as it was, as a file held open does.
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
@@ -653,7 +787,9 @@ function stage(plan) {
     keep: false,
     file: (name) => path.join(work, name),
     tempFile: (name) => path.join(temp, name),
-    finish(whose = null) {
+    // The run's report, written last of its files (see writeReport).
+    report: (name, result, names) => writeReport(work, name, result, names),
+    async finish(whose = null) {
       // Removed with retries, and left when a file in it is still held (on
       // Windows): the next run in this place sweeps it.
       remove(temp);
@@ -669,6 +805,17 @@ function stage(plan) {
         fs.mkdirSync(target);
         madeHere = true;
       }
+      // A file an earlier run wrote that changed while this one worked, so
+      // that it no longer holds what that run wrote, as the report there now
+      // keeps it, the remove branch included, is the user's: the folder
+      // stays as it was. Looked at as claim looks before any work, without
+      // holding the main thread, and each file the look found as written is
+      // held to what it was then as it is moved aside.
+      const seen = new Map();
+      if (!madeHere) {
+        const changed = await changedIn(target, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen });
+        if (changed.length) throw moveError(Object.assign(new Error("changed"), { changed }), plan, null);
+      }
       // What the new files replace, and what an earlier run wrote that this
       // one does not, is moved aside first; then the new files go in. Any
       // move that fails puts back what was moved.
@@ -683,6 +830,10 @@ function stage(plan) {
         }
         done.push([from, to]);
       };
+      // An earlier run's file, as the look above found it.
+      const still = (name, at) => {
+        if (seen.has(name) && statKey(at) !== seen.get(name)) throw Object.assign(new Error("changed"), { changed: [name] });
+      };
       const removed = [];
       let emptied = null;
       // What earlier runs wrote there: what claim found, and what a run that
@@ -695,10 +846,6 @@ function stage(plan) {
       // run's to replace.
       const came = (file, what = "a file") => Object.assign(new Error(`${what} came there while the run worked`), { file });
       try {
-        // A voice.wav that changed while the run worked, so that it no
-        // longer holds what the run that wrote it left, as that run's report
-        // there now keeps it, is the user's: the folder stays as it was.
-        if (earlier.has("voice.wav") && changedVoice(target, familyOf(plan.kind))) throw Object.assign(new Error("it changed while the run worked, and no longer holds what the voiceoverfit run that wrote it left"), { file: "voice.wav" });
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {
           const from = path.join(work, name);
@@ -719,7 +866,10 @@ function stage(plan) {
               if (fresh && !ours && entries.length) throw came(MUSIC, "musicfit's files");
               const aside = path.join(old, MUSIC);
               fs.mkdirSync(aside);
-              for (const entry of entries) move(path.join(to, entry), path.join(aside, entry), path.join(MUSIC, entry));
+              for (const entry of entries) {
+                still(`${MUSIC}/${entry}`, path.join(to, entry));
+                move(path.join(to, entry), path.join(aside, entry), path.join(MUSIC, entry));
+              }
               if (!fresh) {
                 removed.push(MUSIC);
                 emptied = to;
@@ -731,6 +881,7 @@ function stage(plan) {
           if (there && fresh && !ours) throw came(name);
           // A folder under a file's name is not this run's to move.
           if (there && (fresh || ours) && !(there.isDirectory() && !there.isSymbolicLink())) {
+            still(name, to);
             move(to, path.join(old, name), name);
             if (!fresh) removed.push(name);
           }
@@ -798,4 +949,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT };

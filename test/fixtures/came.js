@@ -9,7 +9,9 @@
 // the work folder's .old, a thousand bytes added to its end. Else a file of
 // the user's own, under the name CAME_NAME (wave.png unless set), goes into
 // the output folder as the run makes the work folder's .old (music/mix.wav
-// makes music/ too).
+// makes music/ too). With CAME_EDIT_AT=work, the edit comes as the run
+// makes its .work folder instead, while it works, before it looks at the
+// output folder again to move its files in.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -26,8 +28,9 @@ if (process.env.CAME_FROM) {
   };
 } else if (process.env.CAME_EDIT) {
   const real = fs.mkdirSync;
+  const when = process.env.CAME_EDIT_AT === "work" ? ".work" : ".old";
   fs.mkdirSync = function (at) {
-    if (!done && path.basename(String(at)) === ".old") {
+    if (!done && path.basename(String(at)) === when) {
       done = true;
       fs.appendFileSync(path.join(path.dirname(path.dirname(String(at))), process.env.CAME_EDIT), Buffer.alloc(1000));
     }
