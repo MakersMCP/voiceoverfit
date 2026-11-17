@@ -1157,7 +1157,63 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(r.status, 1, r.stdout + r.stderr);
     const md = fs.readFileSync(path.join(dir, "mixed-music-check-lufs", "CHECK.md"), "utf8");
     assert.match(md, /Run the fit again with `--lufs -30`/);
-    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into its folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first."), md);
+    // The refusal names every file of the fit's that changed, which moving
+    // this mix alone left in the way (v8 round).
+    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), md);
+  }
+  // musicfit's music/mix.wav in that fit's folder, whose size and hash the
+  // fit's cues.json in the folder above keeps, as claim holds it: as
+  // written, on the timeline of its cues; trimmed in place, said once to
+  // have changed since voiceoverfit wrote it, never to be on that timeline,
+  // still checked as that fit's mix, and its fix saying a fit run again
+  // into the fit's folder is refused while it is there, where it was said
+  // to be on the timeline of its cues and given no word of that refusal
+  // (D15 of the v8 round). Where that cues.json keeps no sum of it, it says
+  // so, and only another folder lets a fit run again through.
+  {
+    const music = path.join(m, "music", "mix.wav");
+    const checked = (out, lufs = []) => {
+      const r = run(["check", music, ...lufs, "--out", path.join(dir, out)]);
+      return { status: r.status, c: read(path.join(dir, out, "check.json")), md: fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8") };
+    };
+    const as = checked("music-mix-as");
+    assert.equal(as.status, 0);
+    assert.equal(as.c.changedSince, undefined);
+    assert.equal(as.c.timeline.above, true);
+    assert.ok(as.md.includes("It is a fit's mix (the fit's cues.json in the folder above it says so): the voice over the music, on the timeline of its cues."), as.md);
+    const cutMusic = path.join(dir, "music-mix-cut.wav");
+    ffmpeg(["-ss", "1", "-i", music, "-map", "0", "-c", "copy", "-map_metadata", "0", cutMusic]);
+    const kept = fs.readFileSync(music);
+    fs.copyFileSync(cutMusic, music);
+    const t = checked("music-mix-trimmed", ["--lufs", "-30"]);
+    assert.equal(t.status, 1, t.md);
+    assert.equal(t.c.changedSince, "cues.json");
+    assert.equal(t.c.keptNoSum, undefined);
+    assert.equal(t.c.timeline, null);
+    assert.equal(t.c.mix.above, true);
+    assert.deepEqual(t.c.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
+    assert.ok(t.md.includes("It is a fit's mix (the fit's cues.json in the folder above it says so): the voice over the music; it has changed since voiceoverfit wrote it, as the size and hash that cues.json keeps tell. Only its loudness, true peak and clipping are checked here"), t.md);
+    assert.doesNotMatch(t.md, /on the timeline of its cues/);
+    assert.ok(t.md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), t.md);
+    const again = run([voice, "--cues", "0,6", "--length", "12", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"), "--lufs", "-30", "--out", m, "--dry-run"]);
+    assert.equal(again.status, 2, again.stderr);
+    // With the fit's own mix.wav trimmed above too: the refusal names both.
+    assert.ok(again.stderr.includes(`${mix} and ${music} changed since voiceoverfit wrote them.`), again.stderr);
+    // The fit's cues.json resealed without that sum.
+    const { sealOf } = require("../skills/voiceoverfit/scripts/lib/out");
+    const report = path.join(m, "cues.json");
+    const was = fs.readFileSync(report);
+    const r = read(report);
+    delete r.sums["music/mix.wav"];
+    r.sums["cues.json"] = sealOf(r, "cues.json");
+    fs.writeFileSync(report, JSON.stringify(r, null, 2) + "\n");
+    const n = checked("music-mix-nosum", ["--lufs", "-30"]);
+    assert.equal(n.c.changedSince, "cues.json");
+    assert.equal(n.c.keptNoSum, true);
+    assert.ok(n.md.includes("the voice over the music; that cues.json keeps no size and hash of it."), n.md);
+    assert.ok(n.md.includes("The fit's cues.json in the folder above keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), n.md);
+    fs.writeFileSync(report, was);
+    fs.writeFileSync(music, kept);
   }
   const sounding = path.join(dir, "mixed-sound.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.05:seed=4:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sounding]);
@@ -1169,6 +1225,22 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     ffmpeg(["-ss", "2", "-i", file, "-map", "0", "-c", "copy", "-map_metadata", "0", cut]);
     fs.copyFileSync(cut, file);
     asMix(file, `mixed-sounding-check-${name}`, "mixed-sound.mp4's own sound");
+  }
+  // Beside a cues.json that keeps no sums, as no release writes, nothing
+  // says the mix changed and moving it does not let a fit run again
+  // through: only another folder does, where the fix said it was not as the
+  // fit wrote it and to move it elsewhere (v8 round).
+  {
+    const report = path.join(s2, "cues.json");
+    const r = read(report);
+    delete r.sums;
+    fs.writeFileSync(report, JSON.stringify(r, null, 2) + "\n");
+    const out = path.join(dir, "mixed-sounding-nosums");
+    assert.equal(run(["check", path.join(s2, "mix.wav"), "--lufs", "-30", "--out", out]).status, 1);
+    const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+    assert.ok(md.includes("the voice over mixed-sound.mp4's own sound; its cues.json keeps no size and hash of it."), md);
+    assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), md);
+    assert.doesNotMatch(md, /This mix is not as the fit wrote it/);
   }
 });
 
@@ -1870,7 +1942,11 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // one changed since and read as a take (v7 round, D11).
     // One a report keeps no sum of too, a video as any video's own sound, and
     // a copy known by its mark alone, which cannot tell an edit (v7 round 2).
-    "What a clean or a fit made is read by the clean.json or cues.json beside it only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, and a copy away from that report is known by its mark alone, which cannot tell an edit.",
+    // musicfit's mix in a fit's music/ by the fit's cues.json above it, and a
+    // fit's mix with music or the video's sound under the voice checked as
+    // that mix either way, where a changed one's CHECK.md said both that and
+    // that it was read as a take (v8 round, D15).
+    "What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit.",
     "is no room either, nor speech, and the track is read as it would be without it, but for near silence only a little more than 20 dB under the room at the start or end of a track with no pause between its words, which can keep the room there from being read, or be read as the room at its own level.",
     "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as its room, digital silence between the words, and the row gives the room that clean read beside it.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
