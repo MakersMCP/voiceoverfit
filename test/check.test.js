@@ -1488,8 +1488,60 @@ test("the digital silence an earlier fit laid between its lines is never passed 
   assert.deepEqual(lb.fitSilenceFiles, ["01.wav", "02.wav"]);
   const lmd = fs.readFileSync(path.join(lf, "VOICE.md"), "utf8");
   assert.ok(lmd.includes("Line files 01.wav and 02.wav hold earlier voiceoverfit fits' lines: the silence between them is those fits', not their room, and this reading can take it for the room."), lmd);
-  assert.doesNotMatch(lmd, /as text to speech leaves it/);
+  assert.doesNotMatch(lmd, /as text to speech leaves it|Every line file has digital silence for its room/);
   assert.notEqual(room(checked(path.join(lf, "voice.wav"), "fewer-lines-check").c).status, "pass");
+});
+
+test("line files that hold earlier fits' lines get no more said of their room than that the silence between those lines is those fits' and can be taken for the room, where VOICE.md also said every line file has digital silence for its room, false of a take whose room sat 26 dB under the voice (D16 of the v8 round); they are named by their lines where two share a name, as two fits' voice.wav do; and check of the fit's track, and of a clean of it, says the fit's line files held those lines, where it said the fit's take did (v8 round)", () => {
+  const voice = take("d16-take.wav", { seconds: 12, noise: 0.02 });
+  const fits = ["d16-a", "d16-b"].map((n) => path.join(dir, n));
+  for (const at of fits) assert.equal(run([voice, "--cues", "0,6,12,18", "--length", "26", "--no-clean", "--out", at]).status, 0);
+  const l = path.join(dir, "d16-lines");
+  assert.equal(run([...fits.map((at) => path.join(at, "voice.wav")), "--cues", "0,30", "--length", "60", "--out", l]).status, 0);
+  const b = read(path.join(l, "cues.json")).before;
+  assert.equal(b.fitSilence, "laid", JSON.stringify(b));
+  assert.deepEqual(b.fitSilenceFiles, ["voice.wav", "voice.wav"]);
+  assert.deepEqual(b.fitSilenceLines, [1, 2]);
+  const md = fs.readFileSync(path.join(l, "VOICE.md"), "utf8");
+  assert.ok(md.includes("Each line file was brought to the same loudness before the lines were placed. The files of lines 1 and 2 hold earlier voiceoverfit fits' lines: the silence between them is those fits', not their room, and this reading can take it for the room."), md);
+  assert.doesNotMatch(md, /Every line file has digital silence for its room|Line files voice\.wav and voice\.wav/);
+  // The row stays, as the fit read the line files.
+  if (b.room === -120) assert.match(md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  const checked = (file, name) => {
+    run(["check", file, "--out", path.join(dir, name)]);
+    return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
+  };
+  const room = (c) => c.checks.find((x) => x.key === "room");
+  const lineFiles = /The fit's line files held earlier voiceoverfit fits' lines: (this track's lines can hold the silence those fits laid between them|the silence between them is those fits'), not the line files' room, and (this reading can take|the fit can have taken) it for the room\./;
+  const cf = checked(path.join(l, "voice.wav"), "d16-lines-check");
+  assert.equal(room(cf.c).status, "info", JSON.stringify(room(cf.c)));
+  assert.equal(room(cf.c).fitSilence, "laid");
+  assert.equal(room(cf.c).fitFiles, true);
+  assert.match(cf.md, lineFiles);
+  assert.doesNotMatch(cf.md, /The fit's take/);
+  // A clean of it that keeps its timing, and check of what it made.
+  const k = path.join(dir, "d16-lines-clean");
+  assert.equal(run(["clean", path.join(l, "voice.wav"), "--max-pause", "0", "--out", k]).status, 0);
+  const kr = read(path.join(k, "clean.json")).room;
+  assert.ok(kr.fitFiles === true || kr.byFit === "line files", JSON.stringify(kr));
+  const kmd = fs.readFileSync(path.join(k, "VOICE.md"), "utf8");
+  assert.match(kmd, lineFiles);
+  assert.doesNotMatch(kmd, /The fit's take/);
+  const ck = checked(path.join(k, "voice.wav"), "d16-lines-clean-check");
+  assert.notEqual(room(ck.c).status, "pass", JSON.stringify(room(ck.c)));
+  if (room(ck.c).fitSilence) {
+    assert.equal(room(ck.c).fitFiles, true, JSON.stringify(room(ck.c)));
+    assert.match(ck.md, lineFiles);
+  }
+  assert.doesNotMatch(ck.md, /The fit's take/);
+  // Line files of text to speech that are no fit's tracks keep their
+  // sentence.
+  const tts = path.join(dir, "d16-tts");
+  fs.mkdirSync(tts, { recursive: true });
+  for (const [i, seed] of [[1, 61], [2, 62]]) take(`0${i}.wav`, { seconds: 6, spans: [[0.4, 2.6], [3.2, 5.6]], seed, at: tts });
+  const tl = path.join(dir, "d16-tts-fit");
+  assert.equal(run([tts, "--cues", "0,10", "--length", "20", "--out", tl]).status, 0);
+  if (read(path.join(tl, "cues.json")).before.room === -120) assert.match(fs.readFileSync(path.join(tl, "VOICE.md"), "utf8"), /Every line file has digital silence for its room, as text to speech leaves it\./);
 });
 
 test("check's room fix for a fit of line files gives the most the fit's noise reduction took any file's room down, as its VOICE.md's step does, and for a fit of one take, whose VOICE.md gives the room before and after in a row, no number (v7 round, item 5)", () => {

@@ -1872,8 +1872,12 @@ async function fitVoice(inputs, options) {
     const laidOf = (t) => Boolean(t.fromFit) && !t.a.bed && ((t.a.roomKnown && t.a.noise <= -100) || t.a.onlySilence);
     const laidBy = takes.filter(laidOf).map((t) => t.fromFit);
     const laidByFit = laidBy.length ? (laidBy.every((x) => x === "laid") ? "laid" : "named") : null;
-    // Line files that are such tracks, by name, as VOICE.md names them.
+    // Line files that are such tracks, by name, as VOICE.md names them, and
+    // by line, as it names them where two line files share a name, as two
+    // fits' voice.wav do, where it said "Line files voice.wav and
+    // voice.wav" (v8 round).
     const laidFiles = take ? [] : lines.filter((l) => laidOf(l.take) && l.source).map((l) => l.source.file);
+    const laidLines = take ? [] : lines.filter((l) => laidOf(l.take) && l.source).map((l) => l.n);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -1963,7 +1967,7 @@ async function fitVoice(inputs, options) {
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles } : {}) },
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles, fitSilenceLines: laidLines } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,

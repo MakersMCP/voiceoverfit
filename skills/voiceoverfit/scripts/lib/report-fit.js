@@ -180,9 +180,18 @@ function fitMarkdown(fit) {
     const atEdges = edgeNames.length ? ` ${named(edgeNames, "has its room tone read in the quiet stretch before the first word or after the last.", "have their room tone read in the quiet stretch before the first word or after the last.")} ${edgeWay({ again: "fit", files: edgeNames.length })}` : "";
     const faint = Array.isArray(b.faint) && b.faint.length ? ` ${named(b.faint, "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
     // Line files that are earlier fits' tracks, by name (D11): their digital
-    // silence is that fit's, not text to speech's.
+    // silence is that fit's, not text to speech's. Where two of the fit's
+    // line files share a name, as two fits' voice.wav do, by their lines,
+    // where "Line files voice.wav and voice.wav" named neither (v8 round).
     const fitFiles = Array.isArray(b.fitSilenceFiles) ? b.fitSilenceFiles.filter((f) => typeof f === "string") : [];
-    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined ? ` Every line file has digital silence for its room${b.fitSilence ? "" : ", as text to speech leaves it"}.` : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitFiles, sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
+    const voices = Array.isArray(c.source.voice) ? c.source.voice : [];
+    const fitLines = new Set(voices).size < voices.length && Array.isArray(b.fitSilenceLines) && b.fitSilenceLines.length && b.fitSilenceLines.every((n) => Number.isInteger(n) && n > 0) ? b.fitSilenceLines : null;
+    // Such line files' digital silence is no room the reports can name: it
+    // is said once as those fits' silence, where VOICE.md also said every
+    // line file has digital silence for its room, false where their take's
+    // room sat 26 dB under the voice (D16). Text to speech's line files keep
+    // that sentence.
+    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined && !b.fitSilence ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitLines ? [] : fitFiles, lines: fitLines || [], sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 

@@ -696,7 +696,9 @@ async function cleanVoice(input, options) {
     // fewer cues laid two of its lines and the silence between them in one.
     const laidInLines = Boolean(a.lines) && measured && a.noise <= -100 && Boolean(a.fit) && ["laid", "named"].includes(a.fit.fitSilence);
     const fitSilence = (!a.lines && !a.bed && ((measured && a.noise <= -100) || a.onlySilence) ? fromFit(file, info) : null) || (silentByFit && a.fit.fitSilence) || (laidInLines ? a.fit.fitSilence : null) || null;
-    const laid = fitSilence ? { fitSilence, ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}), ...(laidInLines && !silentByFit ? { inLines: true } : {}) } : {};
+    // Of a fit of line files, which had no take: its VOICE.md, and check of
+    // what this clean made, say its line files held that silence (v8 round).
+    const laid = fitSilence ? { fitSilence, ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}), ...(laidInLines && !silentByFit ? { inLines: true, ...(a.fit.files ? { fitFiles: true } : {}) } : {}) } : {};
     const roomFloor = measured ? cleaned.roomFloor : null;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
