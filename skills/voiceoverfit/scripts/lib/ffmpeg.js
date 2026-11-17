@@ -394,10 +394,11 @@ function ffmpegStream(args, { input = null } = {}) {
 const PIPE = "matroska";
 // How far before a stretch (`seek`) a read of it seeks, seconds: the
 // stretch is then cut out by its times (atrim), as ffmpeg's own seek cuts
-// it. After any seek into an MP4 or M4A whose sound sits behind an edit
+// it. After a seek into an MP4 or M4A whose sound sits behind an edit
 // list, as one cut with -c copy keeps it, the hosted worker's pinned FFmpeg
-// 9.0.2 drops the sound that follows for as long as that list skips at the
-// start, about a second for such a cut: a stretch read with the seek at
+// 9.0.2 drops up to about a second of the sound that follows, whatever that
+// list skips (measured on such cuts whose lists skip 2 s and 12 to 19 s),
+// and an AAC file's priming, 1,024 samples: a stretch read with the seek at
 // its start came back empty, the file then called damaged, or began with
 // silence where that sound was. A seek this much earlier leaves that loss
 // before the stretch, on every ffmpeg, and the first frames decoded after
