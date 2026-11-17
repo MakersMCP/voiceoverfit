@@ -2034,7 +2034,7 @@ test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the
   assert.doesNotMatch(md, /--skip highpass,denoise,deess,compress --lufs/);
 });
 
-test("CHECK.md's How it was measured says what a check cannot tell of the room: a louder part's level held syllables give where its pauses are short, a room that comes on only after the last word, that a sound at the ends counts as speech, and that a copy of a fit's voice.wav cannot tell a room that changes level (the fourteenth fix round); and that what a clean or a fit made is read by its report only while it holds what that run wrote (v7 round)", () => {
+test("CHECK.md's How it was measured says what a check cannot tell of the room: a louder part's level held syllables give where its pauses are short, a room that comes on only after the last word, that a sound at the ends counts as speech, and that a copy of a fit's voice.wav cannot tell a room that changes level (the fourteenth fix round); and that what a clean or a fit made is read by its report only while it holds what that run wrote (v7 round), and that a copy known by its mark alone cannot tell whether its lines hold the silence an earlier fit laid between that fit's lines (v8 round)", () => {
   const voice = take("measured-words.wav", { seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]] });
   const r = run(["check", voice, "--out", path.join(dir, "check-measured-words")]);
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
@@ -2069,8 +2069,9 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // musicfit's mix in a fit's music/ by the fit's cues.json above it, and a
     // fit's mix with music or the video's sound under the voice checked as
     // that mix either way, where a changed one's CHECK.md said both that and
-    // that it was read as a take (v8 round, D15).
-    "What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit.",
+    // that it was read as a take (v8 round, D15). Nor that its lines hold
+    // the silence an earlier fit laid between its own (v8 round).
+    "What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit, nor whether its lines hold the silence an earlier voiceoverfit fit laid between that fit's lines.",
     "is no room either, nor speech, and the track is read as it would be without it, but for near silence only a little more than 20 dB under the room at the start or end of a track with no pause between its words, which can keep the room there from being read, or be read as the room at its own level.",
     "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as its room, digital silence between the words, and the row gives the room that clean read beside it.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
