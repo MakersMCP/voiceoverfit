@@ -2875,11 +2875,19 @@ test("the note on a split by pauses with no script over a loud room comes where 
   assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false }), null);
 });
 
-test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence, as text to speech leaves them, and those that kept too little (rule 13, H29)", () => {
+test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence, as text to speech leaves them, and those that kept too little (rule 13, H29); where the take or the line files held an earlier fit's lines, no more than that no noise reduction ran (v8 round)", () => {
   const { noPauseInLines } = require(path.join(lib, "clean"));
   assert.equal(noPauseInLines({ fit: { files: 3, taken: -120, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn.");
   assert.equal(noPauseInLines({ fit: { files: 3, taken: -60, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the line files' pauses, or they had none.");
   assert.match(noPauseInLines({ fit: { by: "cues.json", taken: -120 } }), /the take's pauses are digital silence, as text to speech or a noise gate leaves them/);
+  // Where the fit's take or line files held an earlier fit's lines, that
+  // silence is that fit's, as VOICE.md says above the note: the note says
+  // no more of it, where it called it text to speech's (v8 round).
+  const only = "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.";
+  for (const fitSilence of ["laid", "named"]) {
+    assert.equal(noPauseInLines({ fit: { files: 2, taken: -120, by: "cues.json", fitSilence } }), only);
+    assert.equal(noPauseInLines({ fit: { taken: -120, by: "cues.json", fitSilence } }), only);
+  }
 });
 
 test("VOICE.md names the musicfit a fit ran by its version and where it came from, never by its path on this machine (the seventh fix round)", () => {

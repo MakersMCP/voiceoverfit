@@ -717,9 +717,15 @@ const ONLY_SILENCE = `The take's only pauses are digital silence, as an edit lea
 // as text to speech or a noise gate leaves it, which holds no room to learn;
 // none measured, the take having no pause long enough either; or a level,
 // read in the take's pauses.
-// Known by its mark alone, what the take had is not known.
+// Known by its mark alone, what the take had is not known. Where the fit's
+// take or line files held an earlier voiceoverfit fit's lines (its
+// cues.json's `before.fitSilence`), the digital silence the fit read is
+// that earlier fit's, as VOICE.md says once above this note, so no more is
+// said of it, where the note called it text to speech's or a noise gate's,
+// false of a recorded take whose room sat 26 dB under the voice (v8 round).
 function noPauseInLines(a) {
   const f = a.fit || {};
+  if (["laid", "named"].includes(f.fitSilence)) return "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.";
   const why = f.files ? (f.taken !== null && f.taken !== undefined && f.taken <= -100 ? "the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn" : "the fit kept too little of the line files' pauses, or they had none") : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take's room was not measured either: no pause between its words was long enough to hear it in, and the stretches before its first word and after its last were not read as its room" : f.taken <= -100 ? "the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
   return `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: ${why}.`;
 }

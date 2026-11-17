@@ -1506,7 +1506,7 @@ test("the digital silence an earlier fit laid between its lines is never passed 
   assert.notEqual(room(checked(path.join(lf, "voice.wav"), "fewer-lines-check").c).status, "pass");
 });
 
-test("line files that hold earlier fits' lines get no more said of their room than that the silence between those lines is those fits' and can be taken for the room, where VOICE.md also said every line file has digital silence for its room, false of a take whose room sat 26 dB under the voice (D16 of the v8 round); they are named by their lines where two share a name, as two fits' voice.wav do; and check of the fit's track, and of a clean of it, says the fit's line files held those lines, where it said the fit's take did (v8 round)", () => {
+test("line files that hold earlier fits' lines get no more said of their room than that the silence between those lines is those fits' and can be taken for the room, where VOICE.md also said every line file has digital silence for its room, false of a take whose room sat 26 dB under the voice (D16 of the v8 round); they are named by their lines where two share a name, as two fits' voice.wav do; and check of the fit's track, and of a clean of it, says the fit's line files held those lines, where it said the fit's take did (v8 round); and a clean of such a fit's track, or of a fit of a fit's voice.wav as its take, whose lines hold no steady pause says no more than that no noise reduction ran, where it called that silence text to speech's (v8 round)", () => {
   const voice = take("d16-take.wav", { seconds: 12, noise: 0.02 });
   const fits = ["d16-a", "d16-b"].map((n) => path.join(dir, n));
   for (const at of fits) assert.equal(run([voice, "--cues", "0,6,12,18", "--length", "26", "--no-clean", "--out", at]).status, 0);
@@ -1548,6 +1548,24 @@ test("line files that hold earlier fits' lines get no more said of their room th
     assert.match(ck.md, lineFiles);
   }
   assert.doesNotMatch(ck.md, /The fit's take/);
+  // On cues that tighten their lines, a fit of those line files, and one of
+  // a fit's voice.wav as its take, hold no steady pause in their lines: a
+  // clean of either says no more of that silence than VOICE.md's sentence
+  // above its note, where the note called it text to speech's, or a noise
+  // gate's, false of this take with its room under the voice (v8 round).
+  const tight = path.join(dir, "d16-lines-tight");
+  assert.equal(run([...fits.map((at) => path.join(at, "voice.wav")), "--cues", "0,9", "--length", "18", "--out", tight]).status, 0);
+  const asTake = path.join(dir, "d16-take-tight");
+  assert.equal(run([path.join(fits[0], "voice.wav"), "--cues", "0,6", "--length", "12", "--out", asTake]).status, 0);
+  for (const [from, name] of [[tight, "d16-lines-tight-clean"], [asTake, "d16-take-tight-clean"]]) {
+    const out = path.join(dir, name);
+    const r = run(["clean", path.join(from, "voice.wav"), "--max-pause", "0", "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const vmd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+    assert.ok(vmd.includes("- No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.\n"), vmd);
+    assert.ok(r.stdout.includes("Note    No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.\n"), r.stdout);
+    for (const said of [vmd, r.stdout]) assert.doesNotMatch(said, /as text to speech|a noise gate leaves/);
+  }
   // Line files of text to speech that are no fit's tracks keep their
   // sentence.
   const tts = path.join(dir, "d16-tts");
