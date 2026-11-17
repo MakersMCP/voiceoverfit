@@ -1770,7 +1770,9 @@ async function fitVoice(inputs, options) {
     // A take or a video with more than one sound stream: only the first is
     // read, and mix.mp4 holds the picture and the mix.
     const isVideo = (f) => Boolean(videoInfo) && identity(f) === identity(videoFile);
-    const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(path.basename(f), infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);
+    // Each line file by its label, its line beside its name where two share
+    // it (see fileLabels), where the note named it by its name alone.
+    const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(labels[i], infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);
     const over = placed.filter((l) => l.fit === "over");
     const unitName = cueSet.kind === "steps" ? "step" : cueSet.kind === "timeline" ? "clip" : "cue";
     for (const l of over) {

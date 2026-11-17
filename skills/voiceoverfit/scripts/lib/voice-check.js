@@ -1593,7 +1593,10 @@ function checkMarkdown(r) {
   // A fit's line whose file held no voice that stands out, laid whole.
   if (by.speech && by.speech.faintLines) {
     const f = by.speech.faintLines;
-    const said = f.every((x) => Number.isInteger(x.n)) && f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${f[0].file},` : ""}` : faintSaid(f);
+    // The file's name as the prose of every Markdown report writes it, its
+    // backslashes and backticks escaped (kit-lessons 3.18), where o`k.wav
+    // opened code here while the row above wrote o\`k.wav.
+    const said = f.every((x) => Number.isInteger(x.n)) && f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${prose(f[0].file)},` : ""}` : faintSaid(f);
     fixes.push(`${said[0].toUpperCase()}${said.slice(1)} ${f.length === 1 ? "holds" : "hold"} no voice that rises 10 dB over the steady sound under ${f.length === 1 ? "it" : "them"}, so the fit laid all of ${f.length === 1 ? "its" : "their"} sound as ${f.length === 1 ? "the line" : "the lines"}, that sound with the words, as its cues.json says. A quieter room, or a speech model made for it, gives words that stand out.`);
   }
   if (fixes.length) {

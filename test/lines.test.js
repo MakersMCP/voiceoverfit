@@ -1397,6 +1397,18 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   assert.equal(cf.row("speech").status, "warn", cf.row("speech").found);
   assert.match(cf.row("speech").found, /, but line 2 \(02\.wav\) holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
   assert.match(cf.md, /- Line 2, 02\.wav, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  // A name with a backtick goes into the fix as the row and VOICE.md write
+  // it, escaped, where the fix wrote it as it is and a name with two
+  // backticks turned part of the sentence into code (item 8 of the v8
+  // rechecks, kit-lessons 3.18).
+  const tick = path.join(dir, "faint-tick");
+  fs.mkdirSync(tick, { recursive: true });
+  fs.copyFileSync(clear, path.join(tick, "01.wav"));
+  fs.copyFileSync(faint, path.join(tick, "o`k.wav"));
+  const ft = fit([path.join(tick, "01.wav"), path.join(tick, "o`k.wav")], "fit-faint-tick", "--cues", "0,9", "--length", "18");
+  const ct = check(ft.voice, "check-fit-faint-tick");
+  assert.ok(ct.md.includes("- Line 2, o\\`k.wav, holds no voice that rises 10 dB over the steady sound under it"), ct.md);
+  assert.ok(!ct.md.includes("Line 2, o`k.wav,"), ct.md);
   // Too long for its cue, the line laid whole is told to be trimmed to its
   // words first, the sound before and after them in it.
   const tight = fit([at], "fit-faint-lines-tight", "--cues", "0,10", "--length", "16");

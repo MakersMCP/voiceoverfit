@@ -1333,6 +1333,20 @@ test("a video with two sound streams is cleaned by its first, and the summary an
   assert.match(fit.stdout, /two-streams\.mp4 has 2 sound streams, and only the first was read: mix\.mp4 holds the picture and one track of sound\./);
   // One stream, nothing to say.
   assert.doesNotMatch(run(["clean", file, "--out", path.join(dir, "clean-one-stream")]).stdout, /sound streams/);
+  // Line files of one name, line.mka in two folders, the second with two
+  // sound streams: the note names it by its line too, as VOICE.md names
+  // such files, where it named it by the name both share (item 6 of the v8
+  // rechecks).
+  const shared = ["a", "b"].map((k) => path.join(dir, "streams-shared", k, "line.mka"));
+  for (const [i, at] of shared.entries()) {
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    ffmpeg(["-i", file, ...(i ? ["-i", system, "-map", "0:a", "-map", "1:a"] : []), "-c:a", "flac", at]);
+  }
+  const sh = run([...shared, "--cues", "0,12", "--length", "24", "--out", path.join(dir, "fit-streams-shared")]);
+  assert.equal(sh.status, 0, sh.stderr);
+  assert.match(sh.stdout, /line\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
+  assert.match(fs.readFileSync(path.join(dir, "fit-streams-shared", "VOICE.md"), "utf8"), /- line\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
+  assert.doesNotMatch(sh.stdout, /line\.mka has 2 sound streams/);
 });
 
 test("what an input names goes into VOICE.md and CHECK.md as prose, on one line with every backslash and backtick escaped, warnings and notes too, while the summary and the JSON keep it as it is; and a words file's language that is not one is no language", () => {
