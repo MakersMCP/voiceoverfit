@@ -901,7 +901,7 @@ test("a file an earlier run wrote that changed since, its report included, is ne
   assert.match(own.stderr, /is a file this run writes in .*edited-fit \(voice\.wav\)\. Move it elsewhere first, or pick another folder with --out\./);
 });
 
-test("a file of an earlier run's whose report no longer vouches for it, as that report was made into text that is no JSON, moved out or saved over while a run works, is neither replaced nor removed: the run stops at the move-in with exit 2 and the folder as it was, naming that report, and the same done before the run keeps its refusal, where the move-in moved aside every file that report had listed and the run ended with exit 0 (D13 of the v8 round)", () => {
+test("a file of an earlier run's whose report no longer vouches for it, as that report was made into text that is no JSON, moved out or saved over while a run works, is neither replaced nor removed: the run stops at the move-in with exit 2 and the folder as it was, naming that report, and the same done before the run keeps its refusal, where the move-in moved aside every file that report had listed and the run ended with exit 0 (D13 of the v8 round); its way out is another folder, where moving that run's files left the user's own JSON saved over check.json in the way (v8 round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("gone-take.wav");
@@ -913,7 +913,11 @@ test("a file of an earlier run's whose report no longer vouches for it, as that 
   assert.equal(run(["check", voice, "--out", c]).status, 0);
   // Every file of a folder, by name, as it is now.
   const files = (at) => Object.fromEntries(fs.readdirSync(at).sort().map((e) => [e, fs.readFileSync(path.join(at, e))]));
-  const gone = (at, report) => `Could not move the new files into ${at}: ${path.join(at, report)} is no longer the voiceoverfit report it was when this run began. Move that run's files elsewhere first, or give the run another folder with --out. ${at} is as it was.`;
+  // Its way out is another folder, which lets the run through whatever is
+  // under the report's name now: moving that run's files elsewhere left
+  // the user's own JSON saved over check.json there, and the run was
+  // refused again for it.
+  const gone = (at, report) => `Could not move the new files into ${at}: ${path.join(at, report)} is no longer the voiceoverfit report it was when this run began. Give the run another folder with --out. ${at} is as it was.`;
   // The run with the user's change made while it works, as it makes its
   // .work folder, before it looks at the folder again to move its files in:
   // exit 2, every file as the user left it, and no work folder left.
@@ -950,6 +954,9 @@ test("a file of an earlier run's whose report no longer vouches for it, as that 
     const now = files(at);
     assert.deepEqual(Object.keys(now), Object.keys(was));
     for (const name of Object.keys(was)) assert.ok(name === "check.json" ? now[name].toString() === '{"my": "notes"}' : now[name].equals(was[name]), name);
+    // The way out it gives lets the check through.
+    assert.equal(run(["check", voice, "--out", `${at}-other`]).status, 0);
+    assert.deepEqual(files(at), now);
   }
   // The remove branch: a clean into a fit's folder, which would remove the
   // fit's captions and cues.json, with a cuts file of the user's saved over

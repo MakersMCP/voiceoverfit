@@ -628,8 +628,11 @@ function moveError(err, plan, kept) {
   // them: edited into something else, replaced or taken away while this
   // run worked. Refused so too, naming that report, where the run moved
   // aside and replaced every file it had listed, the user's edits with
-  // them, or removed them in the remove branch, with exit 0 (D13).
-  if (err.gone) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${path.join(plan.dir, err.gone)} is no longer the voiceoverfit report it was when this run began. Move that run's files elsewhere first, or give the run another folder with --out. ${after}`);
+  // them, or removed them in the remove branch, with exit 0 (D13). Its way
+  // out is another folder: where the user's own JSON was saved over the
+  // report, moving that run's files elsewhere left it there, and the next
+  // run was refused for it.
+  if (err.gone) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${path.join(plan.dir, err.gone)} is no longer the voiceoverfit report it was when this run began. Give the run another folder with --out. ${after}`);
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
