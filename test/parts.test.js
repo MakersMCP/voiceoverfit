@@ -4149,9 +4149,15 @@ test("the hash a fit and a clean keep of a take, of the file a clean cleaned and
   pair("../elsewhere/voice.wav");
   assert.equal(fitOwnVoice(voice, null, mix, null), null);
   // Beside the mix, as a fit writes it, the same files are a clean of it,
-  // while what the clean wrote holds the same.
+  // while what the clean wrote holds the same, and only where that fit's
+  // cues.json keeps the sum of the voice.wav it wrote, which the clean
+  // cleaned: one that keeps none vouches for no voice.wav (D14).
   fs.copyFileSync(other, path.join(fitDir, "voice.wav"));
   pair("voice.wav");
+  assert.equal(fitOwnVoice(voice, null, mix, null), null);
+  const vouched = JSON.parse(fs.readFileSync(path.join(fitDir, "cues.json"), "utf8"));
+  vouched.source = { job: { outputSum: wholeSumOf(path.join(fitDir, "voice.wav")) } };
+  fs.writeFileSync(path.join(fitDir, "cues.json"), JSON.stringify(vouched));
   assert.equal(fitOwnVoice(voice, null, mix, null), "clean");
   fs.writeFileSync(voice, "a clean of it, edited");
   assert.equal(fitOwnVoice(voice, null, mix, null), null);

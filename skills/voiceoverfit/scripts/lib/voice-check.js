@@ -190,8 +190,10 @@ function keptWhy(tried, after, voice) {
 // while they hold the same, where another recording saved over it, or the
 // file edited in place, was fitted as that fit's own voice with the mix's
 // sound left out and the reports saying the mix held this voice. A
-// cues.json of before it kept that hash, and a mix away from its cues.json,
-// leave it to the name and the marks, which cannot tell.
+// cues.json beside the mix that keeps no such hash, as no release writes,
+// vouches for none (D14): taken at its word, another recording saved over
+// that voice.wav was fitted so. A mix away from its cues.json leaves it to
+// the marks, which cannot tell.
 function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const dir = path.dirname(path.resolve(mixFile));
   let fit = null;
@@ -203,7 +205,7 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const ofMix = Boolean(fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(mixFile));
   const job = ofMix && fit.source && typeof fit.source === "object" && fit.source.job && typeof fit.source.job === "object" ? fit.source.job : null;
   const sum = job && typeof job.outputSum === "string" ? job.outputSum : null;
-  const holds = () => sum === null || sum === wholeSumOf(voiceFile, sum);
+  const holds = () => (sum === null ? !ofMix : sum === wholeSumOf(voiceFile, sum));
   if (ofMix && path.dirname(path.resolve(voiceFile)) === dir && fit.file === path.basename(voiceFile)) return holds();
   const lines = (info) => (info && typeof info.comment === "string" && /^voiceoverfit fit: /.test(info.comment) ? markRead(info.comment).lines : null);
   const a = lines(voiceInfo);
@@ -254,10 +256,11 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   // where its cues.json keeps that (`source.job.outputSum`): a clean of
   // another recording saved over that fit's voice.wav was taken as a clean
   // of its voice, the mix's sound left out, cut.mp4's own sound with it, and
-  // the reports saying the mix held this voice.
+  // the reports saying the mix held this voice. A cues.json that keeps no
+  // such sum vouches for no voice.wav (D14), so no clean is of that fit's.
   const own = typeof fit.file === "string" && plainOf(fit.file) !== null && fit.file !== "." && fit.file !== ".." ? fit.file : null;
   const wrote = job && typeof job === "object" && typeof job.outputSum === "string" ? job.outputSum : null;
-  if (own && c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && c.input === own && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, own)], at) && typeof c.job.inputSum === "string" && (wrote === null || c.job.inputSum === wrote) && typeof c.job.outputSum === "string" && c.job.outputSum === wholeSumOf(voiceFile, c.job.outputSum) && c.job.inputSum === wholeSumOf(path.join(dir, own), c.job.inputSum)) return "clean";
+  if (own && c && c.voiceoverfit && c.kind === "clean" && c.file === path.basename(voiceFile) && c.input === own && c.job && typeof c.job.input === "string" && c.job.input === jobOf([path.join(dir, own)], at) && typeof c.job.inputSum === "string" && wrote !== null && c.job.inputSum === wrote && typeof c.job.outputSum === "string" && c.job.outputSum === wholeSumOf(voiceFile, c.job.outputSum) && c.job.inputSum === wholeSumOf(path.join(dir, own), c.job.inputSum)) return "clean";
   return null;
 }
 

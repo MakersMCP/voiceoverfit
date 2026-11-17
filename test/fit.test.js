@@ -2462,6 +2462,55 @@ test("an earlier fit's own voice.wav is that fit's own voice on its mix.mp4 only
   assert.ok(copyEdited.stderr.includes(refusal), copyEdited.stderr);
 });
 
+test("a fit's cues.json beside its mix.mp4 that keeps no size and hash of the voice.wav it wrote vouches for no voice.wav as that fit's own, on every path: another recording saved over it, a copy known by its mark and a clean of it are refused on that mix as another take is, in the dry run too, where each was fitted with all of the mix's sound left out, while a mix away from its cues.json is known by its marks alone (D14 of the v8 round)", () => {
+  const own = path.join(dir, "fitvoicebare");
+  fs.mkdirSync(own, { recursive: true });
+  const melody = path.join(own, "melody.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "aevalsrc=0.08*sin(2*PI*(440+220*gt(mod(t\\,1)\\,0.5))*t):s=48000:d=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", melody]);
+  const voice = take("take.wav", { seconds: 8, spans: SPANS, at: own });
+  const a = path.join(own, "a");
+  assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
+  const fitted = path.join(a, "voice.wav");
+  const mix = path.join(a, "mix.mp4");
+  // A clean of that voice.wav that keeps its timing and its mark, and a
+  // copy of it elsewhere, known by its mark.
+  const cleaned = path.join(own, "k");
+  assert.equal(run(["clean", fitted, "--max-pause", "0", "--out", cleaned]).status, 0);
+  const copies = path.join(own, "copies");
+  fs.mkdirSync(copies, { recursive: true });
+  const copy = path.join(copies, "vo.wav");
+  fs.copyFileSync(fitted, copy);
+  const again = (given, name, dry = []) => run([given, "--cues", "0,1.5,6.5", "--video", mix, "--out", path.join(own, name), ...dry]);
+  for (const [given, name] of [[fitted, "made"], [copy, "copy"], [path.join(cleaned, "voice.wav"), "clean"]]) assert.equal(again(given, `fit-${name}`, ["--dry-run"]).status, 0, name);
+  // Its cues.json made to keep no sums and no outputSum, as no release
+  // writes it.
+  const report = path.join(a, "cues.json");
+  const c = read(report);
+  delete c.sums;
+  delete c.source.job.outputSum;
+  fs.writeFileSync(report, JSON.stringify(c, null, 2) + "\n");
+  const refusal = "mix.mp4 is a fit's mix of melody.mp4, and its sound holds that fit's voice, which would go under this take's lines: give melody.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone.";
+  const otherTake = take("other-take.wav", { seconds: 8, spans: [[0.3, 2.2], [2.9, 5.1], [5.8, 7.6]], seed: 29, at: own });
+  const was = fs.readFileSync(fitted);
+  for (const [given, name, swap] of [[fitted, "other", true], [fitted, "kept", false], [copy, "copy-bare", false], [path.join(cleaned, "voice.wav"), "clean-bare", false]]) {
+    if (swap) fs.copyFileSync(otherTake, fitted);
+    for (const dry of [["--dry-run"], []]) {
+      const r = again(given, `fit-${name}`, dry);
+      assert.equal(r.status, 2, `${name}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(refusal), r.stderr);
+    }
+    if (swap) fs.writeFileSync(fitted, was);
+  }
+  // Away from that cues.json, the mix and the voice are known by their
+  // marks alone, which cannot tell, as README 40 says.
+  const away = path.join(own, "away");
+  fs.mkdirSync(away, { recursive: true });
+  fs.copyFileSync(mix, path.join(away, "mix.mp4"));
+  const byMarks = run([copy, "--cues", "0,1.5,6.5", "--video", path.join(away, "mix.mp4"), "--out", path.join(own, "fit-away")]);
+  assert.equal(byMarks.status, 0, byMarks.stderr);
+  assert.equal(read(path.join(own, "fit-away", "cues.json")).source.ownVoice, "voice");
+});
+
 test("a new recording saved where an earlier fit's take was, or a clean of that fit's voice.wav once a later fit has replaced it, is another take on that fit's mix.mp4 and refused as one, where it was fitted as that fit's own voice with the reports saying the mix held it; the take and the clean as they were are still that fit's own; the dry run of its own voice gives no --duck and says the mix's sound is left out; and with --music no such warning comes (the seventeenth fix round)", () => {
   const own = path.join(dir, "rerec");
   fs.mkdirSync(own, { recursive: true });
