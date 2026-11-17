@@ -187,6 +187,9 @@ test("line files of text to speech, each silent at both ends, give the fit's voi
   const lines = lineFiles("tts-line-files", [51, 52, 53].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-line-files", "--cues", "0,3,6", "--length", "9");
   assert.match(f.md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  // The sentence a fit of text to speech's line files keeps, which no test
+  // held (v8 round).
+  assert.ok(f.md.includes("Every line file has digital silence for its room, as text to speech leaves it."), f.md);
   const v = check(f.voice, "check-fit-tts-line-files");
   assert.equal(v.row("room").status, "pass", v.row("room").found);
   assert.match(v.row("room").found, /^digital silence, as the fit read it in the line files: /);

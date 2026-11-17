@@ -1599,12 +1599,21 @@ test("line files that hold earlier fits' lines get no more said of their room th
   }
   // Line files of text to speech that are no fit's tracks keep their
   // sentence.
+  // Lines of text to speech, silent at both ends, whose room the fit reads
+  // as digital silence, where this test's speech-like takes gave it no room
+  // at all and the sentence went untested (v8 round).
+  const synth = require("./synth");
   const tts = path.join(dir, "d16-tts");
   fs.mkdirSync(tts, { recursive: true });
-  for (const [i, seed] of [[1, 61], [2, 62]]) take(`0${i}.wav`, { seconds: 6, spans: [[0.4, 2.6], [3.2, 5.6]], seed, at: tts });
+  for (const [i, seed] of [[1, 51], [2, 52], [3, 53]]) synth.wav(path.join(tts, `0${i}.wav`), [synth.ttsLine(2.6, 0.25, 2.35, { seed })]);
   const tl = path.join(dir, "d16-tts-fit");
-  assert.equal(run([tts, "--cues", "0,10", "--length", "20", "--out", tl]).status, 0);
-  if (read(path.join(tl, "cues.json")).before.room === -120) assert.match(fs.readFileSync(path.join(tl, "VOICE.md"), "utf8"), /Every line file has digital silence for its room, as text to speech leaves it\./);
+  assert.equal(run([tts, "--cues", "0,3,6", "--length", "9", "--out", tl]).status, 0);
+  const tb = read(path.join(tl, "cues.json")).before;
+  assert.equal(tb.room, -120, JSON.stringify(tb));
+  assert.equal(tb.fitSilence, undefined);
+  const tmd = fs.readFileSync(path.join(tl, "VOICE.md"), "utf8");
+  assert.ok(tmd.includes("Each line file was brought to the same loudness before the lines were placed. Every line file has digital silence for its room, as text to speech leaves it."), tmd);
+  assert.doesNotMatch(tmd, /earlier voiceoverfit fit/);
 });
 
 test("check's room fix for a fit of line files gives the most the fit's noise reduction took any file's room down, as its VOICE.md's step does, and for a fit of one take, whose VOICE.md gives the room before and after in a row, no number (v7 round, item 5)", () => {
