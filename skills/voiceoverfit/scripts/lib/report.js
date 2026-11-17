@@ -119,10 +119,14 @@ function mp4Peak(lowered, over, of) {
 function fitSilenceSaid({ only = false, of = null, sure = true, files = [], lines = [], lineFiles = false } = {}) {
   if (only) return "The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured.";
   // A fit of line files had no take: its line files held those lines
-  // (`lineFiles`), where the words said the fit's take held them (v8 round).
-  if (of === "fit" && lineFiles) return sure ? "The fit's line files held earlier voiceoverfit fits' lines: the silence between them is those fits', not the line files' room, and the fit can have taken it for the room." : "The fit's line files can have held earlier voiceoverfit fits' lines: the silence between them can be those fits', not the line files' room, and the fit can have taken it for the room.";
+  // (`lineFiles`), where the words said the fit's take held them (v8 round),
+  // one of them or more, in words that hold for one file or all of them,
+  // where they said every line file held an earlier fit's lines, false of a
+  // recording beside one fit's voice.wav, whose room sat 17 dB under the
+  // voice.
+  if (of === "fit" && lineFiles) return sure ? "One or more of the fit's line files held an earlier voiceoverfit fit's lines: the silence between them is such a fit's, not those files' room, and the fit can have taken it for the room." : "One or more of the fit's line files can have held an earlier voiceoverfit fit's lines: the silence between them can be such a fit's, not those files' room, and the fit can have taken it for the room.";
   if (of === "fit") return sure ? "The fit's take held an earlier voiceoverfit fit's lines: the silence between them is that earlier fit's, not the take's room, and the fit can have taken it for the room." : "The fit's take can have held an earlier voiceoverfit fit's lines: the silence between them can be that fit's, not the take's room, and the fit can have taken it for the room.";
-  if (of === "lines" && lineFiles) return sure ? "The fit's line files held earlier voiceoverfit fits' lines: this track's lines can hold the silence those fits laid between them, not the line files' room, and this reading can take it for the room." : "The fit's line files can have held earlier voiceoverfit fits' lines: this track's lines can hold the silence those fits laid between them, not the line files' room, and this reading can take it for the room.";
+  if (of === "lines" && lineFiles) return sure ? "One or more of the fit's line files held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them, not those files' room, and this reading can take it for the room." : "One or more of the fit's line files can have held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them, not those files' room, and this reading can take it for the room.";
   if (of === "lines") return sure ? "The fit's take held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that earlier fit laid between them, not the take's room, and this reading can take it for the room." : "The fit's take can have held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that fit laid between them, not the take's room, and this reading can take it for the room.";
   if (of === "take") return sure ? "The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not the take's room, and this reading can take it for the room." : "The take can hold an earlier voiceoverfit fit's lines: the silence between them can be that fit's, not the take's room, and this reading can take it for the room.";
   if (of === "files") {
@@ -131,6 +135,10 @@ function fitSilenceSaid({ only = false, of = null, sure = true, files = [], line
     const named = lines.length ? `${one ? "The file of line" : "The files of lines"} ${list(lines.map(String))}` : `${one ? "Line file" : "Line files"}${files.length ? ` ${list(files.map(prose))}` : ""}`;
     return `${named} ${one ? (sure ? "holds" : "can hold") : sure ? "hold" : "can hold"} ${one ? "an earlier voiceoverfit fit's lines" : "earlier voiceoverfit fits' lines"}: the silence between them ${sure ? "is" : "can be"} ${one ? "that fit's" : "those fits'"}, not ${one ? "its" : "their"} room, and this reading can take it for the room.`;
   }
+  // What a clean cut in time made of a fit of line files' track, read as a
+  // take (`lineFiles`): that fit had no take, where these words named its
+  // take's room (v8 round).
+  if (lineFiles) return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room.";
   return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the take's room, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, not the take's room, and this reading can take it for the room.";
 }
 

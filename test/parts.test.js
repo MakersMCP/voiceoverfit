@@ -2875,6 +2875,21 @@ test("the note on a split by pauses with no script over a loud room comes where 
   assert.equal(splitShort([9.2, 1.7, 1.84, 4.27, 4.27], 25.5, { near: false }), null);
 });
 
+test("the words on a fit's silence for a fit of line files say one or more of its line files held an earlier fit's lines, as holds of one file and of all, and for what a clean cut in time made of its track name the room of the line files that fit was made of, never a take's (v8 round)", () => {
+  const { fitSilenceSaid } = require(path.join(lib, "report"));
+  for (const sure of [true, false]) {
+    for (const of of ["fit", "lines"]) {
+      const said = fitSilenceSaid({ of, sure, lineFiles: true });
+      assert.match(said, new RegExp(`^One or more of the fit's line files ${sure ? "held" : "can have held"} an earlier voiceoverfit fit's lines: `), said);
+      assert.match(said, /, not those files' room, and /, said);
+      assert.doesNotMatch(said, /take's|fit's take/, said);
+    }
+    const cut = fitSilenceSaid({ sure, lineFiles: true });
+    assert.equal(cut, `The silence between its lines ${sure ? "is" : "can be"} digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room.`);
+    assert.match(fitSilenceSaid({ sure }), /, not the take's room, /);
+  }
+});
+
 test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence, as text to speech leaves them, and those that kept too little (rule 13, H29); where the take or the line files held an earlier fit's lines, no more than that no noise reduction ran (v8 round)", () => {
   const { noPauseInLines } = require(path.join(lib, "clean"));
   assert.equal(noPauseInLines({ fit: { files: 3, taken: -120, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn.");

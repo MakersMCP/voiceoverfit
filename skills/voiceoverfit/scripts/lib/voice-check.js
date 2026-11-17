@@ -1040,7 +1040,10 @@ async function checkVoice(input, options = {}) {
       // A fit of line files, which had no take, as its cues.json, or the
       // clean.json of a clean of its track, says: CHECK.md says its line
       // files held that silence, where it said the fit's take did (v8 round).
-      const fitFiles = Boolean(laidByFit) && Boolean(a.lines) && (takeRoom !== null ? (byFit && byFit.fitSilence ? byFit.files : Boolean(kept) && kept.byFit === "line files") : byFit && byFit.fitSilence ? byFit.files : Boolean(made) && made.by === "clean" && made.fitFiles === true);
+      // So too what a clean that cut such a fit's track in time made, read
+      // as a take, by the clean.json beside it, where CHECK.md named the
+      // take's room of a fit that had none.
+      const fitFiles = Boolean(laidByFit) && (a.lines ? (takeRoom !== null ? (byFit && byFit.fitSilence ? byFit.files : Boolean(kept) && kept.byFit === "line files") : byFit && byFit.fitSilence ? byFit.files : Boolean(made) && made.by === "clean" && made.fitFiles === true) : Boolean(made) && made.by === "clean" && made.fitFiles === true);
       if (laidByFit) status = "info";
       // Whether this ffmpeg's noise reduction takes out less of a steady
       // sound in one run than a newer one's (see clean's floorOffset), which
