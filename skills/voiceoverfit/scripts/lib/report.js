@@ -98,19 +98,31 @@ function mp4Peak(lowered, over, of) {
 // before the first word or after the last of the speech it counts (see
 // clean's edgeRead), the sentence gives none either: no note on it is there.
 // The silence a voiceoverfit fit laid between its lines, read as a take's
-// room, said once, plainly, in VOICE.md and CHECK.md (D11): where the track
-// was read as a take, as one changed since the fit wrote it is, or where a
-// fit took an earlier fit's track for its take; `only` where it is all of
-// the take's pauses, `byFit` where the fit that made the track read it so.
-// `sure` where the track is known to be a fit's by its mark or by that
-// fit's report and what it holds (see voice-check's fromFit); where only
-// that report names it, changed since, it can be another recording saved
-// in its place, whose silence is its own, and that is said as can be.
-function fitSilenceSaid({ only = false, byFit = false, sure = true } = {}) {
-  const what = (fit) => (sure ? `the silence ${fit} laid between the lines, not the take's room` : `the silence ${fit} lays between its lines, not the take's room, as a fit's report names the file it comes from`);
-  if (byFit) return `No pause inside a line here is long enough to hear the room in, and the digital silence the fit read in its take as the room ${sure ? "is" : "can be"} ${what("an earlier voiceoverfit fit")}.`;
-  if (only) return `The take's only pauses ${sure ? "are" : "can be"} ${what("a voiceoverfit fit")}, so its room tone is not measured.`;
-  return `The digital silence between the words ${sure ? "is" : "can be"} ${what("a voiceoverfit fit")}.`;
+// room, said once, plainly, in VOICE.md and CHECK.md (D11), in words that
+// hold by construction: that silence is the fit's and no room, and a
+// reading can take it for the room, whatever the take's own pauses held,
+// where these said the room the reading found was that silence, false for
+// a fit of text to speech, whose own pauses are digital silence too. Of a
+// track read as a take, as one changed since the fit wrote it is (`of`
+// null); `only` where it is all of the take's pauses; of a fit whose take
+// was an earlier fit's track, as its room the fit read (`of` "fit"), or in
+// its lines (`of` "lines"); in the VOICE.md of a fit given such a take
+// (`of` "take") or such line files (`of` "files", by name). `sure` where
+// the track is known to be a fit's by its mark or by that fit's report and
+// what it holds (see voice-check's fromFit); where only that report names
+// it, changed since, it can be another recording saved in its place, whose
+// silence is its own, and that is said as can be.
+function fitSilenceSaid({ only = false, of = null, sure = true, files = [] } = {}) {
+  if (only) return "The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured.";
+  if (of === "fit") return sure ? "The fit read an earlier voiceoverfit fit's track as its take: the silence between that track's lines is the earlier fit's, not the take's room, and the fit can have taken it for the room." : "The fit's take was a file an earlier voiceoverfit fit's report names: the silence between its lines can be that fit's, not the take's room, and the fit can have taken it for the room.";
+  if (of === "lines") return sure ? "The fit read an earlier voiceoverfit fit's track as its take: its lines can hold the silence that earlier fit laid between its own, not the take's room, and this reading can take it for the room." : "The fit's take was a file an earlier voiceoverfit fit's report names: its lines can hold the silence that fit laid between its own, and this reading can take it for the room.";
+  if (of === "take") return sure ? "The take is an earlier voiceoverfit fit's track: the silence between its lines is that fit's, not the take's room, and this reading can take it for the room." : "The take is a file an earlier voiceoverfit fit's report names: the silence between its lines can be that fit's, not the take's room, and this reading can take it for the room.";
+  if (of === "files") {
+    const one = files.length <= 1;
+    const named = files.length ? ` ${list(files.map(prose))}` : "";
+    return `${one ? `Line file${named} is an earlier voiceoverfit fit's track` : `Line files${named} are earlier voiceoverfit fits' tracks`}${sure ? "" : `, as a fit's report names ${one ? "it" : "them"}`}: the silence between ${one ? "its" : "their"} lines ${sure ? "is" : "can be"} ${one ? "that fit's" : "those fits'"}, not ${one ? "its" : "their"} room, and this reading can take it for the room.`;
+  }
+  return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the take's room, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, as a fit's report names the file it comes from, and this reading can take it for the room.";
 }
 
 function roomSentence(where, recorded, notes = []) {
@@ -285,7 +297,7 @@ function cleanMarkdown(given) {
   // The silence a voiceoverfit fit laid between its lines, read as the
   // room, is said so once, plainly, with why the track was read as a take
   // where it changed since (see voice-clean's fitSilence).
-  if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell, so it was cleaned as a take. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), byFit: Boolean(c.room.byFit), sure: c.room.fitSilence === "laid" })} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} ${c.room.keptNoSum ? `is named by a ${c.room.changedSince} that keeps no size and hash of it` : `has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell`}, so it was cleaned as ${c.video && !c.video.still ? "any video's sound is, not by that report" : "a take"}. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), of: c.room.byFit ? "fit" : c.room.inLines ? "lines" : null, sure: c.room.fitSilence === "laid" })} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the ${c.room.byFit}, as text to speech ${c.room.byFit === "take" ? "or a noise gate leaves it" : "leaves it"}, which no gain brings to a level. Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");

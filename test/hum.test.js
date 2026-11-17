@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, run, read, decode, ffmpeg } = require("./helpers");
+const { dir, run, read, decode, ffmpeg, vouched } = require("./helpers");
 const synth = require("./synth");
 
 function check(file, name) {
@@ -206,7 +206,7 @@ test("check reads in a fit's cues.json whether its noise reduction ran and wheth
   fs.mkdirSync(at, { recursive: true });
   const voice = path.join(at, "voice.wav");
   synth.wav(voice, [x]);
-  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: [{ start: 0.5, end: 8.8 }], loudness: { target: -14 }, before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }));
+  fs.writeFileSync(path.join(at, "cues.json"), vouched(at, "cues.json", { voiceoverfit: "0", kind: "fit", file: "voice.wav", lines: [{ start: 0.5, end: 8.8 }], loudness: { target: -14 }, before: {}, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [] } }));
   const k = check(voice, "check-fit-by-hand");
   assert.match(k.md, /and the fit took none of it out/);
   // The notches alone, at the loudness the fit gave the track, so nothing
@@ -268,7 +268,7 @@ test("check's fix for a take whose clean learned nothing, its pauses too uneven 
   const x = synth.voice(9, [[0.5, 2.8], [3.6, 5.8], [6.6, 8.8]], { seed: 77 });
   synth.addNoise(x, { level: 0.01, seed: 78 });
   synth.wav(path.join(at, "voice.wav"), [x]);
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, uneven: true, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", { voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, uneven: true, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
   const m = check(path.join(at, "voice.wav"), "check-made-uneven");
   assert.match(m.md, /took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more\./);
 });
@@ -477,7 +477,7 @@ test("what notches leave of a hum, or a hum 50 dB or more under the voice, passe
   const at = path.join(dir, "made-trace");
   fs.mkdirSync(at, { recursive: true });
   fs.copyFileSync(file, path.join(at, "voice.wav"));
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: { base: 50, notched: [50, 100, 150] }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", { voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: { base: 50, notched: [50, 100, 150] }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
   const m = check(path.join(at, "voice.wav"), "check-made-trace");
   assert.equal(m.row("hum").status, "pass", m.row("hum").found);
   assert.match(m.row("hum").found, /^a trace of the 50 Hz hum after the notches, at -\d+ dBFS, 5\d dB under the voice$/);
@@ -524,7 +524,7 @@ test("a hum a fit left in on tightened lines keeps the fit's fix after a clean t
   const plain = synth.voice(14, spans, { seed: 43 });
   synth.addNoise(plain, { level: 0.0003, seed: 44 });
   synth.wav(path.join(at, "voice.wav"), [plain]);
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: ["hum"], denoise: null, hum: { base: 50, before: -46, notched: [] }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: ["hum"] } }));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", { voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: ["hum"], denoise: null, hum: { base: 50, before: -46, notched: [] }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: ["hum"] } }));
   const m = check(path.join(at, "voice.wav"), "check-made-left");
   assert.equal(m.row("hum").found, "50 Hz hum, as voiceoverfit clean read it in the take (-46 dBFS there), which it left in");
   assert.match(m.md, /\| hum \| warn \| no mains hum \| 50 Hz hum, as voiceoverfit clean read it in the take \(-46 dBFS there\), which it left in \|/);

@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dir, run, read, take, ffmpeg } = require("./helpers");
+const { dir, run, read, take, ffmpeg, vouched } = require("./helpers");
 const synth = require("./synth");
 
 // check of a file into a folder of its own: check.json, and its rows.
@@ -625,7 +625,7 @@ test("check of what clean made of a take it found music under says the room and 
   synth.wav(path.join(at, "voice.wav"), [x, x]);
   const k0 = check(path.join(at, "voice.wav"), "check-made-music-alone");
   assert.match(k0.row("room").found, /^-\d+ dBFS, \d+ dB under the voice$/);
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, room: { recorded: null, before: null, after: null, bed: 11.1 }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", { voiceoverfit: "0", kind: "clean", input: "take.wav", file: "voice.wav", skipped: [], denoise: null, hum: null, room: { recorded: null, before: null, after: null, bed: 11.1 }, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: null, skip: [] } }));
   const k = check(path.join(at, "voice.wav"), "check-made-music");
   assert.equal(k.row("room").found, "not measured: the clean that made it found music or another sound under the voice in the take, its quiet moments between the words 11 dB apart");
   assert.equal(k.row("hum").found, "not measured: none was found, but the clean that made it found music or another sound under the voice in the take, which can hide one");
@@ -973,7 +973,7 @@ test("check of what clean made, whose clean.json says it read the room between t
   const k0 = read(path.join(dir, "check-made-by-runs-bare", "check.json"));
   assert.match(k0.checks.find((c) => c.key === "room").found, /^not measured: the quiet moments between the words are not at one level/);
   const json = (passes) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", skipped: [], denoise: { nr: 20, learnedFrom: [2.1, 2.7], bands: null, passes, roomDown: 15 }, room: { recorded: -50, before: -55, after: -66, where: "between" } });
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(json(2)));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", json(2)));
   run(["check", voice, "--out", path.join(dir, "check-made-by-runs")]);
   const k = read(path.join(dir, "check-made-by-runs", "check.json"));
   const room = k.checks.find((c) => c.key === "room");
@@ -981,11 +981,11 @@ test("check of what clean made, whose clean.json says it read the room between t
   assert.doesNotMatch(k.checks.find((c) => c.key === "hum").found, /music/);
   // A clean that read the room at the edges says nothing of the pauses
   // between the words: they are read as they are.
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify({ ...json(2), room: { ...json(2).room, where: "edges" } }));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", { ...json(2), room: { ...json(2).room, where: "edges" } }));
   run(["check", voice, "--out", path.join(dir, "check-made-by-runs-edges")]);
   assert.doesNotMatch(read(path.join(dir, "check-made-by-runs-edges", "check.json")).checks.find((c) => c.key === "room").found, /^-\d+ dBFS, \d+ dB under the voice$/);
   // One run, as ffmpeg 8 makes: the pauses are read as they are.
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(json(1)));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", json(1)));
   run(["check", voice, "--out", path.join(dir, "check-made-by-one-run")]);
   assert.match(read(path.join(dir, "check-made-by-one-run", "check.json")).checks.find((c) => c.key === "room").found, /^not measured: the quiet moments between the words are not at one level/);
 });

@@ -832,8 +832,13 @@ async function planFit(inputs, options) {
     if (!info.audio) throw new ArgumentError(`${path.basename(files[i])} has no sound`);
   });
   // Each voice file by the sum the report beside it keeps, hashed without
-  // holding the main thread, before anything reads it by that report.
+  // holding the main thread, before anything reads it by that report; and a
+  // single take whole (see voiceSum below), as a fit on an earlier fit's
+  // mix.mp4 reads it to tell that fit's own voice (see voice-check's
+  // fitOwnVoice), where it was read in one go before any work: one the
+  // length its file states refuses below is not read at all.
   for (const f of files) await primeSums(f);
+  if (!folder && files.length === 1 && !(infos[0].duration > MAX_SECONDS + 1)) await writtenSumOf(files[0]);
   // A fit's mix with music or the video's own sound under the voice, as its
   // cues.json or its mark says (see voice-check's timelineOf), given as the
   // voice: a fit takes that sound for the take's own, cleans it as a room,
@@ -1507,7 +1512,10 @@ async function fitVoice(inputs, options) {
       t.st.done = denoised(t.st, drop);
       // The file's loudness as given goes in the report; the cleaned one only
       // sets the gain that evens the lines out.
-      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null, drop, notes: fileNotes };
+      // Whether the file is known to come from a voiceoverfit fit (see
+      // fromFit above), for the silence that fit laid (see laidBy), where it
+      // was left out here and a fit of fits' tracks kept no word of it.
+      lines[i].take = { a: t.a, st: t.st, loudness: t.a.original ? t.a.original.integrated : null, drop, notes: fileNotes, fromFit: t.fromFit };
       at += trimmed.audio.length / RATE + 0.25;
     }
     // Said once, naming the files: over a steady sound that stays under
@@ -1861,8 +1869,11 @@ async function fitVoice(inputs, options) {
     // voice.wav, and a clean of it, pass no such room, where a fit given an
     // earlier fit's voice.wav over a room 26 dB under the voice said "The
     // room tone is the digital silence between the words" (D11).
-    const laidBy = takes.filter((t) => t.fromFit && !t.a.bed && ((t.a.roomKnown && t.a.noise <= -100) || t.a.onlySilence)).map((t) => t.fromFit);
+    const laidOf = (t) => Boolean(t.fromFit) && !t.a.bed && ((t.a.roomKnown && t.a.noise <= -100) || t.a.onlySilence);
+    const laidBy = takes.filter(laidOf).map((t) => t.fromFit);
     const laidByFit = laidBy.length ? (laidBy.every((x) => x === "laid") ? "laid" : "named") : null;
+    // Line files that are such tracks, by name, as VOICE.md names them.
+    const laidFiles = take ? [] : lines.filter((l) => laidOf(l.take) && l.source).map((l) => l.source.file);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -1952,7 +1963,7 @@ async function fitVoice(inputs, options) {
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}) },
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,

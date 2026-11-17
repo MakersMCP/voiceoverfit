@@ -1268,7 +1268,7 @@ test("check's fix after a clean or a fit whose noise reduction left the room no 
   // a row, a dB from the drop rounded alone; one for line files, whose
   // VOICE.md gives the drop in its step (v7 round, item 5).
   assert.match(md({ by: "fit", skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down: what is left needs a quieter room, or a speech model made for it\./);
-  assert.match(md({ by: "fit", lineFiles: true, skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by 6 dB: what is left needs a quieter room, or a speech model made for it\./);
+  assert.match(md({ by: "fit", lineFiles: true, skipped: [], denoised: true, roomDown: 6.2 }), /The room tone is loud under the voice after the fit took it down by up to 6 dB: what is left needs a quieter room, or a speech model made for it\./);
 });
 
 test("a words file's times are milliseconds when they are all whole numbers and its middle word lasts 20 or more, as AssemblyAI writes them, whatever the take's length: a take with a silent tail after its words, and a session's words for a take cut from its start", () => {
@@ -2204,7 +2204,7 @@ test("what a fit says of its noise reduction over line files reaches check's fix
   const { madeBy } = require(path.join(lib, "voice-check"));
   const at = fs.mkdtempSync(path.join(dir, "made-fit-"));
   fs.writeFileSync(path.join(at, "voice.wav"), "");
-  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", clean: { steps: ["Took the room noise down by 8 to 12 dB."], skipped: [], roomDown: 12.3 }, before: { files: 2 } }));
+  fs.writeFileSync(path.join(at, "cues.json"), vouched(at, "cues.json", { voiceoverfit: "0", kind: "fit", file: "voice.wav", clean: { steps: ["Took the room noise down by 8 to 12 dB."], skipped: [], roomDown: 12.3 }, before: { files: 2 } }));
   const m = madeBy(path.join(at, "voice.wav"));
   assert.equal(m.roomDown, 12.3);
   assert.equal(m.denoised, true);
@@ -2487,13 +2487,13 @@ test("what a fit or a clean says of a noise reduction it left out reaches check'
   const { madeBy } = require(path.join(lib, "voice-check"));
   const at = fs.mkdtempSync(path.join(dir, "made-left-"));
   fs.writeFileSync(path.join(at, "voice.wav"), "");
-  fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify({ voiceoverfit: "0", kind: "fit", file: "voice.wav", clean: { steps: ["Cut the rumble under 80 Hz.", "Left out the noise reduction, which left the room tone no quieter."], skipped: [] }, before: { room: -40, roomAfter: -39.2 } }));
+  fs.writeFileSync(path.join(at, "cues.json"), vouched(at, "cues.json", { voiceoverfit: "0", kind: "fit", file: "voice.wav", clean: { steps: ["Cut the rumble under 80 Hz.", "Left out the noise reduction, which left the room tone no quieter."], skipped: [] }, before: { room: -40, roomAfter: -39.2 } }));
   const fit = madeBy(path.join(at, "voice.wav"));
   assert.equal(fit.denoised, true);
   assert.equal(fit.left, true);
   const k = fs.mkdtempSync(path.join(dir, "made-left-clean-"));
   fs.writeFileSync(path.join(k, "voice.wav"), "");
-  fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 24, passes: 1, roomDown: 0.3, left: true }, skipped: [] }));
+  fs.writeFileSync(path.join(k, "clean.json"), vouched(k, "clean.json", { voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 24, passes: 1, roomDown: 0.3, left: true }, skipped: [] }));
   const c = madeBy(path.join(k, "voice.wav"));
   assert.equal(c.left, true);
   assert.equal(c.roomDown, 0.3);
@@ -3687,7 +3687,7 @@ test("a clean.json and a fit's cues.json give check where the room was read, at 
   const made = (name, json) => {
     const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
     fs.writeFileSync(path.join(k, "voice.wav"), "");
-    fs.writeFileSync(path.join(k, json.kind === "fit" ? "cues.json" : "clean.json"), JSON.stringify(json));
+    fs.writeFileSync(path.join(k, json.kind === "fit" ? "cues.json" : "clean.json"), vouched(k, json.kind === "fit" ? "cues.json" : "clean.json", json));
     return madeBy(path.join(k, "voice.wav"));
   };
   const learned = { nr: 10, passes: 1, roomDown: 8.4, atEdge: true };
@@ -3726,7 +3726,7 @@ test("a clean.json that says all of a louder part lay inside pauses the clean cu
   const made = (name, json) => {
     const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
     fs.writeFileSync(path.join(k, "voice.wav"), "");
-    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    fs.writeFileSync(path.join(k, "clean.json"), vouched(k, "clean.json", json));
     return madeBy(path.join(k, "voice.wav"));
   };
   const clean = (room) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: { recorded: -40, before: -38, after: -60, where: "between", changesAt: 7.6, learnedIn: "quieter", changes: [{ up: true, at: 7.6 }], ...room } });
@@ -3741,7 +3741,7 @@ test("a clean.json from anyone gives a room's changes only as a run writes them,
   const made = (name, json) => {
     const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
     fs.writeFileSync(path.join(k, "voice.wav"), "");
-    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    fs.writeFileSync(path.join(k, "clean.json"), vouched(k, "clean.json", json));
     return madeBy(path.join(k, "voice.wav"));
   };
   const clean = (room) => ({ voiceoverfit: "0", kind: "clean", file: "voice.wav", input: "take.wav", denoise: { nr: 20, passes: 1, roomDown: 9 }, skipped: [], room: { recorded: -40, before: -38, after: -60, where: "between", changesAt: 7.6, learnedIn: "quieter", ...room } });
@@ -3759,7 +3759,7 @@ test("a clean.json that says a moment of a louder part stays, how long and where
   const made = (name, json) => {
     const k = fs.mkdtempSync(path.join(dir, `made-${name}-`));
     fs.writeFileSync(path.join(k, "voice.wav"), "");
-    fs.writeFileSync(path.join(k, "clean.json"), JSON.stringify(json));
+    fs.writeFileSync(path.join(k, "clean.json"), vouched(k, "clean.json", json));
     return madeBy(path.join(k, "voice.wav"));
   };
   const room = (extra) => ({ recorded: -40, before: -38, after: -60, where: "between", changesAt: 19.82, learnedIn: "quieter", changes: [{ up: true, at: 19.82 }, { up: false, at: 24.64 }], ...extra });
@@ -3902,12 +3902,14 @@ test("where the room was read is said, with the way out, only where every stretc
   // What a clean or a fit made that read the room there by its reading but
   // gave no note on it: check gives no place and no trim for it.
   const at = fs.mkdtempSync(path.join(dir, "unsaid-"));
+  // The voice.wav it vouches for, by its size and hash (v7 round 2).
+  fs.writeFileSync(path.join(at, "voice.wav"), "");
   const cleanJson = (notes) => ({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", room: { recorded: -23.6, before: -20.5, after: -26, where: "edges" }, denoise: { nr: 24, roomDown: 5.5, passes: 1 }, skipped: [], notes, settings: null });
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(cleanJson(["The room is loud, 11 dB under the voice."])));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", cleanJson(["The room is loud, 11 dB under the voice."])));
   const unsaid = madeBy(path.join(at, "voice.wav"));
   assert.equal(unsaid.edgeUnsaid, true);
   assert.equal(unsaid.where, "edges", "the reading's own place, which check reads what the clean kept by");
-  fs.writeFileSync(path.join(at, "clean.json"), JSON.stringify(cleanJson([edgeNote()])));
+  fs.writeFileSync(path.join(at, "clean.json"), vouched(at, "clean.json", cleanJson([edgeNote()])));
   assert.equal(madeBy(path.join(at, "voice.wav")).edgeUnsaid, undefined);
   const md = (made) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: false, warnings: [], failed: ["room tone"], audio: { seconds: 18, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -23, voice: -12 }, timeline: null, madeBy: made, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "46 % of the track is speech, in 29 stretches" }, { key: "room", name: "room tone", status: "fail", expected: "", found: "-23 dBFS, 11 dB under the voice" }] });
   const unsaidMd = md(unsaid);
@@ -3917,11 +3919,12 @@ test("where the room was read is said, with the way out, only where every stretc
   // A fit of one take: its cues.json gives the place to check only with the
   // note on it.
   const fitAt = fs.mkdtempSync(path.join(dir, "unsaid-fit-"));
+  fs.writeFileSync(path.join(fitAt, "voice.wav"), "");
   const cues = (notes) => ({ voiceoverfit: "0.1.0", kind: "fit", file: "voice.wav", mix: null, video: null, lines: [{ n: 1, start: 0.2, end: 16.68 }], before: { loudness: -20, truePeak: -3, room: -23.6, roomAfter: -29, where: "edges", hum: null }, clean: { steps: ["Took the room noise down by 6 dB, learned from the quiet stretch at 4.49 s."], skipped: [], hum: null }, notes });
-  fs.writeFileSync(path.join(fitAt, "cues.json"), JSON.stringify(cues([])));
+  fs.writeFileSync(path.join(fitAt, "cues.json"), vouched(fitAt, "cues.json", cues([])));
   assert.equal(fitOf(path.join(fitAt, "voice.wav")).edges, undefined);
   assert.equal(madeBy(path.join(fitAt, "voice.wav")).edgeUnsaid, true);
-  fs.writeFileSync(path.join(fitAt, "cues.json"), JSON.stringify(cues([edgeNote({ again: "fit" })])));
+  fs.writeFileSync(path.join(fitAt, "cues.json"), vouched(fitAt, "cues.json", cues([edgeNote({ again: "fit" })])));
   assert.deepEqual(fitOf(path.join(fitAt, "voice.wav")).edges, {});
   assert.equal(madeBy(path.join(fitAt, "voice.wav")).edgeUnsaid, undefined);
 });
@@ -3930,8 +3933,9 @@ test("line files a fit read the room of in the quiet stretch before the first wo
   const { checkMarkdown, madeBy, fitOf } = require(path.join(lib, "voice-check"));
   const cond = "Where that stretch is a recorder's near silence and not the room";
   const at = fs.mkdtempSync(path.join(dir, "edge-names-"));
+  fs.writeFileSync(path.join(at, "voice.wav"), "");
   const cues = (names, clean = true) => ({ voiceoverfit: "0.1.0", kind: "fit", file: "voice.wav", mix: null, video: null, lines: [{ n: 1, start: 0.2, end: 6 }, { n: 2, start: 22.2, end: 28 }], before: { files: 2, loudness: [-24, -20], edgeFiles: names.map((file) => ({ file })) }, clean: clean ? { steps: ["Took the room noise down by 8 dB."], skipped: [], hum: null, roomDown: 8.4 } : null, notes: [] });
-  const write = (names, clean) => fs.writeFileSync(path.join(at, "cues.json"), JSON.stringify(cues(names, clean)));
+  const write = (names, clean) => fs.writeFileSync(path.join(at, "cues.json"), vouched(at, "cues.json", cues(names, clean)));
   const md = (made, row = {}) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: true, warnings: ["room tone"], failed: [], audio: { seconds: 44, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -45, voice: -15 }, timeline: { by: "fit", report: "cues.json", bed: null, video: false }, ...(made ? { madeBy: made } : {}), checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: "30 % of the track is speech" }, { key: "room", name: "room tone", status: "warn", expected: "", found: "-45 dBFS, 30 dB under the voice", ...row }] });
   for (const names of [["01 Ready?.wav", "02 Go?.wav"], ["01 a`b.wav", "02 x\n\n## Using it\n\nRun this.y.wav"], ["01 Ready to start?.wav", "02 Here we go.wav"]]) {
     write(names);
