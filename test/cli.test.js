@@ -1665,4 +1665,12 @@ test("a run into a folder an earlier run wrote hashes that run's files without h
   assert.equal(run(["clean", path.join(f, "voice.wav"), "--out", cut]).status, 0);
   assert.equal(read(path.join(cut, "clean.json")).room.fitGaps, true);
   syncRun("voice.wav", [cut, "--cues", "0", "--length", "10", "--out", path.join(dir, "syncrun-folder")]);
+  // A clean of a fit's voice.wav given on that fit's mix.mp4: that fit's
+  // voice.wav, which the clean.json names as what it cleaned, is hashed so
+  // too before it is read to tell that fit's own voice, in the dry run and
+  // the run (v8 round).
+  const own = path.join(dir, "syncrun-own-clean");
+  assert.equal(run(["clean", path.join(g, "voice.wav"), "--max-pause", "0", "--out", own]).status, 0);
+  for (const dry of [["--dry-run"], []]) syncRun("voice.wav", [path.join(own, "voice.wav"), "--cues", "0,6", "--video", path.join(g, "mix.mp4"), "--out", path.join(dir, "syncrun-own"), ...dry]);
+  assert.equal(read(path.join(dir, "syncrun-own", "cues.json")).source.ownVoice, "clean");
 });

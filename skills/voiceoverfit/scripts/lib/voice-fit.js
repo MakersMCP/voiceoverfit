@@ -24,7 +24,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix, fitOwnVoice, mixBeds, madeOn, fromFit, primeSums, fitAbove } = require("./voice-check");
+const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, primeSums, fitAbove } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -869,6 +869,9 @@ async function planFit(inputs, options) {
   // cues file names, as a fit laid on such a mix's picture does in its
   // cues.json, is refused as one given with --video is, naming where the
   // cues file has it.
+  // That fit's voice.wav, where the voice given is a clean of it, hashed
+  // first without holding the main thread (see voice-check's primeOwnVoice).
+  if (mixOf && files.length === 1 && !options.videoSound && !options.music) await primeOwnVoice(files[0], videoFile);
   const ownVoice = mixOf && files.length === 1 && !options.videoSound && !options.music ? fitOwnVoice(files[0], infos[0], videoFile, videoInfo) : null;
   const keepsSound = Boolean(videoInfo && videoInfo.audio) && (options.videoSound ? options.videoSound !== "drop" : !options.music && !voiceIsVideo && !ownVoice);
   if (mixOf && keepsSound) {

@@ -264,6 +264,28 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   return null;
 }
 
+// The voice.wav of the fit whose mix.mp4 is the video, where the clean.json
+// beside the voice file names it as what that clean cleaned (see
+// fitOwnVoice), hashed without holding the main thread, so fitOwnVoice,
+// which holds it, finds its sum read already (kit-lessons 3.8): read there
+// in one go, up to about 518 MB for a fit of 30 minutes, it held a stop off
+// before any work, in the dry run too (v8 round).
+async function primeOwnVoice(voiceFile, mixFile) {
+  const read = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const dir = path.dirname(path.resolve(mixFile));
+  const fit = read(path.join(dir, "cues.json"));
+  if (!fit || !fit.voiceoverfit || fit.kind !== "fit" || fit.video !== path.basename(mixFile)) return;
+  const c = read(path.join(path.dirname(path.resolve(voiceFile)), "clean.json"));
+  if (!c || !c.voiceoverfit || c.kind !== "clean" || typeof fit.file !== "string" || plainOf(fit.file) === null || c.input !== fit.file || !c.job || typeof c.job.inputSum !== "string") return;
+  await heldSum(path.join(dir, fit.file), c.job.inputSum);
+}
+
 // What an earlier fit's mix put under its voice, by its cues.json beside it,
 // else the mark the fit wrote in it, which a copy keeps: the music, and the
 // video's own sound by that video's name where it is a plain one (see
@@ -1567,4 +1589,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitMix, sameFitVoice, fitOwnVoice, mixBeds, madeBy, fitAbove, fitOf, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, fitAbove, fitOf, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
