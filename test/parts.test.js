@@ -4296,7 +4296,7 @@ test("a run keeps the size and a hash of every file it writes in its report, and
   // at its word and a captions.srt of the user's own under one of its names
   // was replaced with no word of it.
   fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", files: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], job: { outputSum: `1:${"0".repeat(32)}` } }));
-  await assert.rejects(out.claim(folder, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"] }), (err) => err.exitCode === 2 && err.message === `${path.join(folder, "clean.json")} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Move them elsewhere first, or give the run another folder with --out.`);
+  await assert.rejects(out.claim(folder, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"] }), (err) => err.exitCode === 2 && err.message === `${path.join(folder, "clean.json")} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Give the run another folder with --out, or move that run's files elsewhere first, with it.`);
   await assert.rejects(out.claim(folder, { kind: "fit" }), /keeps no size and hash of them/);
 });
 

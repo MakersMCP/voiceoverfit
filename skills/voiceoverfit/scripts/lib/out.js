@@ -22,7 +22,7 @@
 // or mix a check with a fit. The files go in only once what they replace
 // has been moved aside, so a file another program holds open stops the move
 // before anything is changed, and so does a file of the earlier run's that
-// changed while this one worked.
+// changed while this one worked, or whose report no longer vouches for it.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -168,14 +168,15 @@ const WHO = { fit: "a fit", clean: "voiceoverfit clean", check: "voiceoverfit ch
 const familyOf = (kind) => (kind === "check" ? "check" : "voice");
 
 // The names the voiceoverfit reports in `target` of a run of the family
-// `family` list (see listed): what earlier runs of that family wrote there.
+// `family` list (see listed): what earlier runs of that family wrote there,
+// each with the report that lists it.
 function listedIn(target, family) {
-  const names = new Set();
+  const names = new Map();
   for (const [file, of] of Object.entries(REPORTS)) {
     const r = readJson(path.join(target, file));
     // One that keeps no size and hash of them vouches for none (see keptBy).
     if (!r || !r.voiceoverfit || r.kind !== of || familyOf(of) !== family || !keepsSums(r)) continue;
-    for (const n of listed(of, r)) names.add(n);
+    for (const n of listed(of, r)) if (!names.has(n)) names.set(n, file);
   }
   return names;
 }
@@ -398,7 +399,9 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
   const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
   const readIds = new Set(read.filter(Boolean).map(identity).filter(Boolean));
-  const plan = { kind, names, music, dir, target, earlier: new Set(), readIds };
+  // `by` keeps which report listed each earlier name, which the move-in
+  // names where that report no longer vouches for it (see stage's finish).
+  const plan = { kind, names, music, dir, target, earlier: new Set(), by: new Map(), readIds };
   if (!fs.existsSync(target)) return plan;
   const where = (name) => path.join(dir, name);
   const family = familyOf(kind);
@@ -418,9 +421,14 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
     }
     // A report that keeps no size and hash of the files it lists vouches
     // for none of them (see keptBy), where a run took one at its word and
-    // replaced the user's own captions.srt under one of its names.
-    if (!keepsSums(r)) throw new ArgumentError(`${where(file)} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Move them elsewhere first, or give the run another folder with --out.`);
-    for (const n of listed(of, r)) plan.earlier.add(n);
+    // replaced the user's own captions.srt under one of its names. The way
+    // out moves the report with them, as changedSaid's does: moved without
+    // it, they left the report there and the run refused again.
+    if (!keepsSums(r)) throw new ArgumentError(`${where(file)} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Give the run another folder with --out, or move that run's files elsewhere first, with it.`);
+    for (const n of listed(of, r)) {
+      plan.earlier.add(n);
+      if (!plan.by.has(n)) plan.by.set(n, file);
+    }
   }
   // A music/ that is a link points outside this folder: nothing is written
   // through it, and a run without music leaves it as it is.
@@ -616,6 +624,12 @@ function moveError(err, plan, kept) {
   // for it was read as a check that ran and failed, with the user's own
   // CHECK.md taken for its report.
   if (err.changed) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${changedSaid(plan.dir, err.changed)} ${after}`);
+  // The report that listed an earlier run's files no longer vouches for
+  // them: edited into something else, replaced or taken away while this
+  // run worked. Refused so too, naming that report, where the run moved
+  // aside and replaced every file it had listed, the user's edits with
+  // them, or removed them in the remove branch, with exit 0 (D13).
+  if (err.gone) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${path.join(plan.dir, err.gone)} is no longer the voiceoverfit report it was when this run began. Move that run's files elsewhere first, or give the run another folder with --out. ${after}`);
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
@@ -785,8 +799,10 @@ function sweep(folder) {
 // the folder holds it in that moment. A file that turned up under one of
 // its names while it worked and no voiceoverfit report lists, which claim
 // would have refused had it been there before, is no earlier run's, and a
-// file of an earlier run's that changed meanwhile is the user's: finish()
-// stops there and leaves the folder as it was, as a file held open does.
+// file of an earlier run's that changed meanwhile is the user's, and so is
+// one whose report was edited into something else, replaced or taken away
+// meanwhile: finish() stops there and leaves the folder as it was, as a
+// file held open does.
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
@@ -859,16 +875,30 @@ function stage(plan) {
         }
         done.push([from, to]);
       };
-      // An earlier run's file, as the look above found it.
+      // What earlier runs wrote there: what claim found, and what a run that
+      // ended there while this one worked lists, whose files this run's
+      // replace, as when the two run one after the other; each by the report
+      // that lists it, claim's first.
+      const meanwhile = madeHere ? new Map() : listedIn(target, familyOf(plan.kind));
+      const earlier = new Set([...plan.earlier, ...meanwhile.keys()]);
+      const listedBy = new Map([...meanwhile, ...plan.by]);
+      // An earlier run's file, as the look above found it: moved aside or
+      // removed only while the report there now vouches for it and it is
+      // as that look found it. One the look did not vouch for, as its
+      // report was edited into something else, replaced or taken away
+      // meanwhile, is the user's now, unless it is an input the run read
+      // whole: where it was moved aside all the same, the user's edits
+      // with it, and the run ended with exit 0 (D13).
       const still = (name, at) => {
-        if (seen.has(name) && statKey(at) !== seen.get(name)) throw Object.assign(new Error("changed"), { changed: [name] });
+        if (seen.has(name)) {
+          if (statKey(at) !== seen.get(name)) throw Object.assign(new Error("changed"), { changed: [name] });
+          return;
+        }
+        if (plan.readIds.has(identity(at))) return;
+        throw Object.assign(new Error("gone"), { gone: listedBy.get(name.split("/")[0]) });
       };
       const removed = [];
       let emptied = null;
-      // What earlier runs wrote there: what claim found, and what a run that
-      // ended there while this one worked lists, whose files this run's
-      // replace, as when the two run one after the other.
-      const earlier = new Set([...plan.earlier, ...(madeHere ? [] : listedIn(target, familyOf(plan.kind)))]);
       const replaces = whose && !madeHere ? earlierRun(target, whose) : null;
       // What came under a name this run writes while it worked and no
       // voiceoverfit report lists is the user's or another tool's, not this

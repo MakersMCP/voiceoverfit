@@ -901,6 +901,121 @@ test("a file an earlier run wrote that changed since, its report included, is ne
   assert.match(own.stderr, /is a file this run writes in .*edited-fit \(voice\.wav\)\. Move it elsewhere first, or pick another folder with --out\./);
 });
 
+test("a file of an earlier run's whose report no longer vouches for it, as that report was made into text that is no JSON, moved out or saved over while a run works, is neither replaced nor removed: the run stops at the move-in with exit 2 and the folder as it was, naming that report, and the same done before the run keeps its refusal, where the move-in moved aside every file that report had listed and the run ended with exit 0 (D13 of the v8 round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("gone-take.wav");
+  const came = path.join(__dirname, "fixtures", "came.js");
+  const fit = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."];
+  const f = path.join(dir, "gone-fit");
+  assert.equal(run([...fit, "--out", f]).status, 0);
+  const c = path.join(dir, "gone-check");
+  assert.equal(run(["check", voice, "--out", c]).status, 0);
+  // Every file of a folder, by name, as it is now.
+  const files = (at) => Object.fromEntries(fs.readdirSync(at).sort().map((e) => [e, fs.readFileSync(path.join(at, e))]));
+  const gone = (at, report) => `Could not move the new files into ${at}: ${path.join(at, report)} is no longer the voiceoverfit report it was when this run began. Move that run's files elsewhere first, or give the run another folder with --out. ${at} is as it was.`;
+  // The run with the user's change made while it works, as it makes its
+  // .work folder, before it looks at the folder again to move its files in:
+  // exit 2, every file as the user left it, and no work folder left.
+  const racing = (args, from, env, report, n) => {
+    const at = path.join(dir, `gone-${n}`);
+    fs.cpSync(from, at, { recursive: true });
+    const r = spawnSync(process.execPath, ["--require", came, CLI, ...args, "--out", at], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT_AT: "work", ...env(at) } });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(gone(at, report)), r.stderr);
+    return at;
+  };
+  // A report made into text that is no JSON.
+  {
+    const was = files(f);
+    const at = racing(fit, f, () => ({ CAME_EDIT: "cues.json" }), "cues.json", "garbled");
+    const now = files(at);
+    assert.deepEqual(Object.keys(now), Object.keys(was));
+    for (const name of Object.keys(was)) assert.ok(now[name].equals(name === "cues.json" ? Buffer.concat([was[name], Buffer.alloc(1000)]) : was[name]), name);
+  }
+  // A report moved out, with captions.srt edited.
+  {
+    const was = files(f);
+    const aside = path.join(dir, "gone-moved-cues.json");
+    const at = racing(fit, f, () => ({ CAME_MOVE: "cues.json", CAME_MOVE_TO: aside, CAME_EDIT: "captions.srt" }), "cues.json", "moved");
+    const now = files(at);
+    assert.deepEqual(Object.keys(now), Object.keys(was).filter((n) => n !== "cues.json"));
+    for (const name of Object.keys(now)) assert.ok(now[name].equals(name === "captions.srt" ? Buffer.concat([was[name], Buffer.alloc(1000)]) : was[name]), name);
+    assert.ok(fs.readFileSync(aside).equals(was["cues.json"]));
+  }
+  // The user's own JSON saved over a check's check.json.
+  {
+    const was = files(c);
+    const at = racing(["check", voice], c, () => ({ CAME_WRITE: "check.json", CAME_TEXT: '{"my": "notes"}' }), "check.json", "saved-over");
+    const now = files(at);
+    assert.deepEqual(Object.keys(now), Object.keys(was));
+    for (const name of Object.keys(was)) assert.ok(name === "check.json" ? now[name].toString() === '{"my": "notes"}' : now[name].equals(was[name]), name);
+  }
+  // The remove branch: a clean into a fit's folder, which would remove the
+  // fit's captions and cues.json, with a cuts file of the user's saved over
+  // cues.json meanwhile.
+  {
+    const was = files(f);
+    const cuts = '{"fps": 30, "cuts": [96, 225]}';
+    const at = racing(["clean", voice], f, () => ({ CAME_WRITE: "cues.json", CAME_TEXT: cuts }), "cues.json", "removed");
+    const now = files(at);
+    assert.deepEqual(Object.keys(now), Object.keys(was));
+    for (const name of Object.keys(was)) assert.ok(name === "cues.json" ? now[name].toString() === cuts : now[name].equals(was[name]), name);
+  }
+  // The same done before the run: refused before any work, as before.
+  const before = (args, from, change, n, why) => {
+    const at = path.join(dir, `gone-before-${n}`);
+    fs.cpSync(from, at, { recursive: true });
+    change(at);
+    const was = files(at);
+    for (const dry of [["--dry-run"], []]) {
+      const r = run([...args, "--out", at, ...dry]);
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.match(r.stderr, why);
+      assert.doesNotMatch(r.stderr, /Reading/);
+    }
+    assert.deepEqual(files(at), was);
+  };
+  before(fit, f, (at) => fs.appendFileSync(path.join(at, "cues.json"), Buffer.alloc(1000)), "garbled", /cues\.json is not a voiceoverfit report, and this run writes its own cues\.json there\./);
+  before(fit, f, (at) => {
+    fs.renameSync(path.join(at, "cues.json"), path.join(dir, "gone-before-cues.json"));
+    fs.appendFileSync(path.join(at, "captions.srt"), "\n");
+  }, "moved", /which this run would write over, and no voiceoverfit report there lists them/);
+  before(["check", voice], c, (at) => fs.writeFileSync(path.join(at, "check.json"), '{"my": "notes"}'), "saved-over", /check\.json is not a voiceoverfit report, and this run writes its own check\.json there\./);
+  before(["clean", voice], f, (at) => fs.writeFileSync(path.join(at, "cues.json"), '{"fps": 30, "cuts": [96, 225]}'), "removed", /holds voice\.wav, wave\.png and VOICE\.md, which this run would write over, and no voiceoverfit report there lists them/);
+});
+
+test("a report that keeps no size and hash of the files it lists has a run into its folder refused before any work, in the dry run too, and its way out moves that run's files with the report: moved without it, they left it there and the run was refused again with the same words (v8 round)", () => {
+  const voice = take("bare-take.wav");
+  const fit = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."];
+  const f = path.join(dir, "bare-fit");
+  assert.equal(run([...fit, "--out", f]).status, 0);
+  const report = path.join(f, "cues.json");
+  const r0 = read(report);
+  delete r0.sums;
+  fs.writeFileSync(report, JSON.stringify(r0, null, 2) + "\n");
+  const said = `${report} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Give the run another folder with --out, or move that run's files elsewhere first, with it.`;
+  const refused = () => {
+    for (const dry of [["--dry-run"], []]) {
+      const r = run([...fit, "--out", f, ...dry]);
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.ok(r.stderr.includes(said), r.stderr);
+      assert.doesNotMatch(r.stderr, /Reading/);
+    }
+  };
+  refused();
+  // Every file it lists moved out, the report left: refused again.
+  const aside = path.join(dir, "bare-fit-aside");
+  fs.mkdirSync(aside, { recursive: true });
+  for (const name of fs.readdirSync(f).filter((n) => n !== "cues.json")) fs.renameSync(path.join(f, name), path.join(aside, name));
+  refused();
+  // With the report, as the refusal says: the run goes in.
+  fs.renameSync(report, path.join(aside, "cues.json"));
+  const r = run([...fit, "--out", f]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(read(report).sums);
+});
+
 test("on Windows a work folder another program still holds a file in, once the new files are in, is left for a later run to sweep, and the run ends well", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

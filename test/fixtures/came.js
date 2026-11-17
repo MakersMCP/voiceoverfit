@@ -11,7 +11,10 @@
 // the output folder as the run makes the work folder's .old (music/mix.wav
 // makes music/ too). With CAME_EDIT_AT=work, the edit comes as the run
 // makes its .work folder instead, while it works, before it looks at the
-// output folder again to move its files in.
+// output folder again to move its files in. With it, CAME_MOVE moves the
+// file of that name out of the output folder to CAME_MOVE_TO, and
+// CAME_WRITE writes CAME_TEXT over the file of that name, each before
+// CAME_EDIT's edit, which may then be left out.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -26,13 +29,16 @@ if (process.env.CAME_FROM) {
     }
     return real.apply(this, arguments);
   };
-} else if (process.env.CAME_EDIT) {
+} else if (process.env.CAME_EDIT || process.env.CAME_MOVE || process.env.CAME_WRITE) {
   const real = fs.mkdirSync;
   const when = process.env.CAME_EDIT_AT === "work" ? ".work" : ".old";
   fs.mkdirSync = function (at) {
     if (!done && path.basename(String(at)) === when) {
       done = true;
-      fs.appendFileSync(path.join(path.dirname(path.dirname(String(at))), process.env.CAME_EDIT), Buffer.alloc(1000));
+      const target = path.dirname(path.dirname(String(at)));
+      if (process.env.CAME_MOVE) fs.renameSync(path.join(target, process.env.CAME_MOVE), process.env.CAME_MOVE_TO);
+      if (process.env.CAME_WRITE) fs.writeFileSync(path.join(target, process.env.CAME_WRITE), process.env.CAME_TEXT || "");
+      if (process.env.CAME_EDIT) fs.appendFileSync(path.join(target, process.env.CAME_EDIT), Buffer.alloc(1000));
     }
     return real.apply(this, arguments);
   };
