@@ -1520,7 +1520,7 @@ test("--musicfit takes an installed musicfit's package folder, running the scrip
   assert.match(named.stderr, /--musicfit \S+ is a folder that holds no musicfit package/);
 });
 
-test("a run into a folder an earlier run wrote hashes that run's files without holding the main thread, before any work and again at the move-in, and so does the report it writes of its own files, and a fit given a fit's mix.wav hashes it by its cues.json so too, where each read in one go held a stop off (kit-lessons 3.8, v7 round 2)", () => {
+test("a run into a folder an earlier run wrote hashes that run's files without holding the main thread, before any work and again at the move-in, and so does the report it writes of its own files, and a fit given a fit's mix.wav, or line files a clean.json beside them names, hashes them by that report so too, where each read in one go held a stop off (kit-lessons 3.8, v7 round 2)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("syncrun-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
@@ -1543,7 +1543,11 @@ test("a run into a folder an earlier run wrote hashes that run's files without h
   const g = path.join(dir, "syncrun-video");
   assert.equal(run([voice, "--cues", "0,6", "--video", silent, "--out", g]).status, 0);
   syncRun("mix.wav", [path.join(g, "mix.wav"), "--cues", "0,6", "--length", "12", "--out", path.join(dir, "syncrun-again"), "--dry-run"]);
-  // A fit's folder given as a folder of line files: its voice.wav, by the
-  // sum its cues.json keeps, as no single take is hashed whole there.
-  syncRun("voice.wav", [f, "--cues", "0", "--out", path.join(dir, "syncrun-folder"), "--dry-run"]);
+  // A clean's folder given as a folder of line files, its voice.wav cut in
+  // time from a fit's, which carries no fit's mark: the fit reads it by
+  // the sum that clean.json keeps, as no single take is hashed whole there.
+  const cut = path.join(dir, "syncrun-cut");
+  assert.equal(run(["clean", path.join(f, "voice.wav"), "--out", cut]).status, 0);
+  assert.equal(read(path.join(cut, "clean.json")).room.fitGaps, true);
+  syncRun("voice.wav", [cut, "--cues", "0", "--length", "10", "--out", path.join(dir, "syncrun-folder")]);
 });
