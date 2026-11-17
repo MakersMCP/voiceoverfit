@@ -29,7 +29,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list, streamsLine, edgeNote, edgeWay } = require("./report");
+const { r1, r2, r3, list, streamsLine, edgeNote, edgeWay, pausedFor } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -1863,7 +1863,11 @@ async function fitVoice(inputs, options) {
     // Line files whose room is not measured, holding no pause long enough
     // to hear it in, and none whose voice stands out from the sound under
     // it (see analyse's `faint`), digital silence and music aside, by name.
-    const unmeasuredOf = (l) => !l.take.a.roomKnown && !l.take.a.faint && !l.take.a.bed && !l.take.a.onlySilence && !l.take.a.modelRoom;
+    // One that holds a pause of STRETCH seconds or more between its words,
+    // as its reading as recorded gives them, is not named so: the reason
+    // would say it has none (see report's pausedFor, D18 of the v9
+    // decisions).
+    const unmeasuredOf = (l) => !l.take.a.roomKnown && !l.take.a.faint && !l.take.a.bed && !l.take.a.onlySilence && !l.take.a.modelRoom && !(l.take.a.spoken && pausedFor(l.take.a.spoken.pauses));
     const unmeasured = take ? [] : lines.filter(unmeasuredOf).map((l) => l.source.file);
     const faintFiles = take ? [] : lines.filter((l) => l.take.a.faint).map((l) => l.source.file);
     // Line files whose room was read at their edges, every one of them (see
@@ -1895,6 +1899,12 @@ async function fitVoice(inputs, options) {
     // voice.wav" (v8 round).
     const laidFiles = take ? [] : lines.filter((l) => laidOf(l.take) && l.source).map((l) => l.source.file);
     const laidLines = take ? [] : lines.filter((l) => laidOf(l.take) && l.source).map((l) => l.n);
+    // A take whose room is not measured that holds a pause of STRETCH
+    // seconds or more between its words, as its reading as recorded gives
+    // them: VOICE.md says no more than that its room tone is not measured,
+    // where it said the take had no pause long enough to hear the room in
+    // (see report's pausedFor, D18 of the v9 decisions).
+    const longPause = Boolean(take) && roomBefore === null && !take.a.bed && !take.a.onlySilence && !take.a.faint && Boolean(take.a.spoken) && pausedFor(take.a.spoken.pauses);
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -1983,7 +1993,7 @@ async function fitVoice(inputs, options) {
       // A voice under 0.4 s has no integrated loudness: leveled by its power.
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
-        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}) }
+        ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}), ...(longPause ? { longPause: true } : {}) }
         : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...sharedLines, ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles, fitSilenceLines: laidLines } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,

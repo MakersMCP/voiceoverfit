@@ -1952,3 +1952,85 @@ test("line files of one name whose room the fit read at their edges, line.wav in
   assert.ok(n.md.includes(`read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), n.md);
   assert.doesNotMatch(n.md, /line\.wav and line\.wav/);
 });
+
+test("a take whose long pauses hold sparse clicks that the room reading takes for neither a room nor digital silence, as what clean leaves of a take whose pauses held a DC offset alone, has its room tone given as not measured and no more, by check, a clean of it and a fit of it, its line files named nowhere for it, where each said that no pause between the words is long enough to hear the room in beside a pause of 15 s (D18 of the v9 decisions)", () => {
+  const x = synth.voice(30, [[0.5, 4.5], [20.0, 25.5]], { seed: 77, peak: 0.5 });
+  // Clicks of 3e-4 in one sample in a hundred, here and there, as the
+  // pauses of input_assistant.wav cleaned hold stray bits near -93 dBFS.
+  let s = 12345;
+  const rnd = () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+  for (let i = 0; i < x.length; i++) if (rnd() < 0.01) x[i] += rnd() < 0.5 ? 3e-4 : -3e-4;
+  const file = path.join(dir, "clicks-in-pauses.wav");
+  synth.wav(file, [x], { rate: 48000, float: true });
+  const k = check(file, "check-clicks-in-pauses");
+  assert.equal(k.row("room").found, "not measured");
+  assert.equal(k.row("pause").status, "warn", k.row("pause").found);
+  assert.doesNotMatch(k.md, /no pause between the words is long enough/);
+  const c = clean(file, "clean-clicks-in-pauses", "--max-pause", "0");
+  const md = fs.readFileSync(path.join(dir, "clean-clicks-in-pauses", "VOICE.md"), "utf8");
+  assert.ok(c.pauses.longestBefore >= 0.25, JSON.stringify(c.pauses));
+  assert.ok(md.includes("The take's room tone is not measured. Loudness is measured"), md);
+  assert.doesNotMatch(md, /no pause between its words long enough/);
+  const fit = path.join(dir, "fit-clicks-in-pauses");
+  assert.equal(run([file, "--cues", "0,15", "--length", "30", "--out", fit]).status, 0);
+  assert.equal(read(path.join(fit, "cues.json")).before.longPause, true);
+  const fmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
+  assert.ok(fmd.includes("The take's room tone is not measured. The gaps between lines on the timeline are silence."), fmd);
+  assert.doesNotMatch(fmd, /no pause between its words long enough/);
+  const lines = path.join(dir, "clicks-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  for (const n of ["01.wav", "02.wav"]) fs.copyFileSync(file, path.join(lines, n));
+  const lf = path.join(dir, "fit-clicks-lines");
+  assert.equal(run([lines, "--cues", "0,30", "--length", "60", "--out", lf]).status, 0);
+  const lmd = fs.readFileSync(path.join(lf, "VOICE.md"), "utf8");
+  assert.doesNotMatch(lmd, /no pause between their words long enough|no pause between its words long enough/);
+  assert.equal(read(path.join(lf, "cues.json")).before.unmeasured, undefined);
+});
+
+test("a take whose pauses of 0.25 s or more hold a noise that swells and falls nine times a second, in which the room is read nowhere, has the note of its clean and of a fit of it say no more than that its room tone is not measured, as its room sentence does, and a fit of it with a line file that has no pause names that file alone for no pause long enough, where each note said no pause between the words is long enough to hear the room in beside a pause of 0.47 s (D18 of the v9 decisions)", () => {
+  // Three stretches of words 0.4 s apart over a noise swelling from -70 to
+  // -48 dBFS and back nine times a second, under the words and between them.
+  const x = synth.voice(8, [[0.3, 2.4], [2.8, 5.1], [5.5, 7.7]], { seed: 5 });
+  const rnd = synth.random(9);
+  for (let i = 0; i < x.length; i++) {
+    const db = -70 + 22 * (0.5 + 0.5 * Math.sin((2 * Math.PI * 9 * i) / 48000));
+    x[i] += (rnd() * 2 - 1) * Math.pow(10, db / 20) * 1.7;
+  }
+  const file = path.join(dir, "swelling-noise.wav");
+  synth.wav(file, [x], { float: true });
+  const note = "The room tone is not measured, so no noise reduction ran. A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.";
+  const k = check(file, "check-swelling-noise");
+  assert.equal(k.row("room").found, "not measured");
+  const c = clean(file, "clean-swelling-noise");
+  assert.equal(c.room.before, null);
+  assert.ok(c.pauses.longestBefore >= 0.25, JSON.stringify(c.pauses));
+  assert.deepEqual(c.notes, [note]);
+  const md = fs.readFileSync(path.join(dir, "clean-swelling-noise", "VOICE.md"), "utf8");
+  assert.ok(md.includes("The take's room tone is not measured. Loudness is measured"), md);
+  assert.doesNotMatch(md, /long enough to hear the room in/);
+  assert.doesNotMatch(c.stdout, /long enough to hear the room in/);
+  const fit = path.join(dir, "fit-swelling-noise");
+  assert.equal(run([file, "--cues", "0,10", "--length", "20", "--out", fit]).status, 0);
+  const f = read(path.join(fit, "cues.json"));
+  assert.equal(f.before.longPause, true);
+  assert.ok(f.notes.includes(note), JSON.stringify(f.notes));
+  assert.doesNotMatch(fs.readFileSync(path.join(fit, "VOICE.md"), "utf8"), /long enough to hear the room in/);
+  // As a line file beside one with no pause at all, in a noisy room.
+  const lines = path.join(dir, "swelling-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  fs.copyFileSync(file, path.join(lines, "01.wav"));
+  const busy = synth.voice(3, [[0.05, 2.95]], { seed: 4 });
+  synth.addNoise(busy, { level: 0.006, seed: 5 });
+  synth.wav(path.join(lines, "02.wav"), [busy]);
+  const lf = path.join(dir, "fit-swelling-lines");
+  assert.equal(run([lines, "--cues", "0,10", "--length", "20", "--out", lf]).status, 0);
+  const l = read(path.join(lf, "cues.json"));
+  assert.deepEqual(l.before.unmeasured, ["02.wav"]);
+  assert.ok(l.notes.includes(`Line file 01.wav: t${note.slice(1)}`), JSON.stringify(l.notes));
+  assert.ok(l.notes.some((n) => n.startsWith("Line file 02.wav: no pause between the words is long enough to hear the room in")), JSON.stringify(l.notes));
+  assert.ok(!l.notes.some((n) => /^Line files 01\.wav and 02\.wav: no pause between the words/.test(n)), JSON.stringify(l.notes));
+  assert.match(fs.readFileSync(path.join(lf, "VOICE.md"), "utf8"), /Line file 02\.wav has no pause between its words long enough to hear the room in/);
+});

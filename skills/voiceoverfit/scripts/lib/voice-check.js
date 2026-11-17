@@ -17,7 +17,7 @@ const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1004,7 +1004,10 @@ async function checkVoice(input, options = {}) {
     // little past the bound before a take with no pause keeps the second of
     // its room after it from being read (see scan's nearEdges), where it said
     // only that no pause was long enough.
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
+    // That reason only where the longest pause row below holds no pause of
+    // STRETCH seconds or more between the words (see report's pausedFor,
+    // D18 of the v9 decisions).
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
     // A room read far under what sits under the words: that sound is said,
     // and in a fit's track, whose lines leave no rest to read it from, as
     // the fit read it in the take (see the fit's cues.json).

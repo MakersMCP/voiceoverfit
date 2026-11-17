@@ -15,6 +15,7 @@ const { scan, highpass80, voiceBand, channelMap, speech, spansOf, briefMask, own
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
+const { pausedFor } = require("./report");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 
@@ -703,6 +704,13 @@ const UNEVEN = "The room is not quiet, but the take's pauses are too uneven to l
 // and in words that hold whatever lies before the first word and after the
 // last (see report's NOT_READ).
 const NO_PAUSE = `No pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran. ${ROOM_FIRST} can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.`;
+// The same where a pause of 0.25 s or more lies between the words and the
+// room was read in none of them, as under music: no more than that the room
+// tone is not measured, as check's room row and VOICE.md say beside such a
+// pause (v9 round, D18; see report's pausedFor). A fit gives it by the
+// pauses check reads in the take or line file, as its VOICE.md does, and a
+// clean by its own longest pause row (see voice-clean).
+const NO_ROOM_READ = `The room tone is not measured, so no noise reduction ran. ${ROOM_FIRST} can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out.`;
 
 // The same for a take in which no voice stands out from the steady sound
 // under it (see analyse's `faint`).
@@ -842,7 +850,7 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
     else if (a.lines) st.notes.push(noPauseInLines(a));
     else if (a.faint) st.notes.push(FAINT_NOTE);
     else {
-      st.notes.push(NO_PAUSE);
+      st.notes.push(fit && a.spoken && pausedFor(a.spoken.pauses) ? NO_ROOM_READ : NO_PAUSE);
       st.noPause = true;
     }
   }
@@ -1405,4 +1413,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, NO_PAUSE, NO_ROOM_READ, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

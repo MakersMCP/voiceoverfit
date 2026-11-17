@@ -1219,6 +1219,13 @@ test("clean's notes speak of the room check reads: not quiet only under 45 dB fr
   assert.match(settings(base({ noise: -60 })).notes.join(" "), /^The room is not quiet, but no pause in the take is long enough to learn its sound from/);
   // No pause at all: worded for a recording and a line of text to speech alike.
   assert.match(settings(base({ noise: -40, roomKnown: false })).notes.join(" "), /A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it; silence an editor puts there does not help, and a line of text to speech has no room to take out\.$/);
+  // A fit's take or line file whose pauses check reads one of 0.25 s or
+  // more in, the room read in none: no more than that the room tone is not
+  // measured (D18). A clean gives that by its own longest pause row.
+  const swells = base({ noise: -40, roomKnown: false, spoken: { pauses: [{ from: 2.4, to: 2.8 }] } });
+  assert.match(settings(swells, { fit: true }).notes.join(" "), /^The room tone is not measured, so no noise reduction ran\. A recording with any near silence trimmed off/);
+  assert.match(settings(swells).notes.join(" "), /^No pause between the words is long enough to hear the room in or learn its sound from/);
+  assert.match(settings(base({ noise: -40, roomKnown: false, spoken: { pauses: [{ from: 2.4, to: 2.64 }] } }), { fit: true }).notes.join(" "), /^No pause between the words is long enough to hear the room in or learn its sound from/);
   // A fit's track whose lines hold no steady pause.
   assert.deepEqual(settings(base({ noise: -40, roomKnown: false, lines: { known: false }, fit: { files: false, by: "cues.json", taken: -60 } })).notes, ["No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."]);
   // A fit's track whose take had music under the voice.

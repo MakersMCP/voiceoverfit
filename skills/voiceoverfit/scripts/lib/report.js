@@ -291,6 +291,17 @@ function linesSaid(ns) {
 // take with a second of its room before its first word.
 const NOT_READ = "The take has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.";
 
+// How long a quiet stretch the room is read in lasts at the least, s (see
+// scan's quietRuns). Where a pause that long lies between the words, as
+// the run reads them, a room tone not measured is said so alone, with no
+// reason that says no pause is long enough, a consistency gate between two
+// values the run has (D18 of the v9 decisions): over the pauses a clean
+// leaves of a take that held a DC offset alone in them, near -93 dBFS, the
+// reports gave that reason beside a longest pause of 14.08 s.
+const STRETCH = 0.25;
+const pausedFor = (pauses) => Array.isArray(pauses) && pauses.some((p) => p && p.to - p.from >= STRETCH);
+const NOT_MEASURED = "The take's room tone is not measured.";
+
 function cleanMarkdown(given) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
@@ -338,7 +349,7 @@ function cleanMarkdown(given) {
   else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.before <= -100 ? c.room.before : c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
-  else lines.push(`${NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else lines.push(`${c.pauses.longestBefore >= STRETCH ? NOT_MEASURED : NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
 
   lines.push("## What was done", "");
   const steps = [...c.steps];
@@ -396,4 +407,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, pausedFor, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

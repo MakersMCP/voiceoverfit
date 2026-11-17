@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD, NO_PAUSE, NO_ROOM_READ } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
 const { timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitAbove, fitOf, madeBy } = require("./voice-check");
@@ -707,6 +707,12 @@ async function cleanVoice(input, options) {
       return made;
     };
     const notes = [...st.notes];
+    // A take whose room was read nowhere, with a pause of 0.25 s or more in
+    // its longest pause row: the note says no more than that its room tone
+    // is not measured, as its room sentence does beside that row (see
+    // clean's NO_ROOM_READ).
+    const noPause = notes.indexOf(NO_PAUSE);
+    if (noPause >= 0 && r2(longestOf(told.pauses)) >= STRETCH) notes[noPause] = NO_ROOM_READ;
     const warnings = [];
     if (a.map.note) notes.push(a.map.note);
     // A room read at the take's edges, in the quiet stretch before the first
