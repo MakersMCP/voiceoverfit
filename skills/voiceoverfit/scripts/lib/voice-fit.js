@@ -1040,6 +1040,8 @@ async function fitVoice(inputs, options) {
   const log = options.log || (() => {});
   const p = await planFit(inputs, options);
   const { files, folder, videoFile, videoFound, videoInfo, fps, cueSet, picture, length, hit, script, plan, infos, folderPlan, warnings } = p;
+  // How the notes and steps name each line file (see fileLabels).
+  const labels = fileLabels(files);
   // A take that is the video itself (a screen recording with its narration)
   // is not mixed over its own sound again; nor is one that holds the same
   // sound, which is known once it is read; nor is an earlier fit's own voice
@@ -1395,6 +1397,8 @@ async function fitVoice(inputs, options) {
       log(`Reading line ${i + 1}: ${path.basename(files[i])}`);
       reads.push(await readTake(files[i], { log: () => {}, info: infos[i], whole: true }));
     }
+    // Each file as the notes and steps name it (see fileLabels).
+    reads.forEach((a, i) => (a.name = labels[i]));
     const across = await humAcross(reads);
     if (across && across.hum) for (const a of across.short) await humGiven(a, across.hum);
     humTogether = Boolean(across && across.hum && across.together);
@@ -1460,13 +1464,13 @@ async function fitVoice(inputs, options) {
         const said = t.a.spoken && t.a.spoken.spans.length ? t.a.spoken.spans[0].from : null;
         if (said !== null && said > m.from + 0.05 && said < m.to) m = { ...m, from: said, pauses: m.pauses.filter((x) => x.from >= said) };
         if (last > m.to + 0.005) m = { ...m, to: last, soft: last - m.to, kept: true };
-        bySound.push(path.basename(files[i]));
+        bySound.push(labels[i]);
         // Crests of that sound, or softer words, that reach the first word
         // that stands out clearly one from the next carry the line's start
         // back with them: said, where it is over APART seconds before it.
         const clear = firstClear(t.levels, m.sp.voice, m.from);
         if (clear !== null && clear - m.from > APART) {
-          early.push({ name: path.basename(files[i]), n: i + 1, by: r2(clear - m.from) });
+          early.push({ name: path.basename(files[i]), shared: labels[i] !== path.basename(files[i]), n: i + 1, by: r2(clear - m.from) });
           lines[i].early = r2(clear - m.from);
         }
       }
@@ -1528,8 +1532,10 @@ async function fitVoice(inputs, options) {
       // A line that starts well before that word, where crests of the sound
       // or softer words reach it one from the next, is said so: as one
       // stretch, all of them were the line's start.
-      const others = early.slice(1).map((e) => `${e.name}'s ${e.by} s`);
-      const before = early.length ? ` ${one ? "It" : `${early[0].name}'s line`} starts ${early[0].by} s before that word all the same${others.length ? `, and ${list(others)}` : ""}: crests of that sound, or softer words, reach it one from the next there, so listen at ${early.length === 1 ? "its start" : "their starts"} in wave.png.` : "";
+      // A file whose name another line file shares is said by its line
+      // (see fileLabels).
+      const others = early.slice(1).map((e) => `${e.shared ? `line ${e.n}` : e.name}'s ${e.by} s`);
+      const before = early.length ? ` ${one ? "It" : early[0].shared ? `Line ${early[0].n}` : `${early[0].name}'s line`} starts ${early[0].by} s before that word all the same${others.length ? `, and ${list(others)}` : ""}: crests of that sound, or softer words, reach it one from the next there, so listen at ${early.length === 1 ? "its start" : "their starts"} in wave.png.` : "";
       edgesNear = one
         ? `Line file ${bySound[0]}: words within about 4 dB of the steady sound under its voice cannot be told from it. Its line starts at its first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to the file's last sound, which keeps softer words at its end; it gives that stretch up first where it is too long for its time, and its captions end at that last word.${before} A file with more than its words in it can be trimmed to them.`
         : `Line files ${list(bySound)}: words within about 4 dB of the steady sound under their voices cannot be told from it. Each line starts at its file's first word that stands out from that sound, so a softer word before it can be lost, and runs on after the last such word to its file's last sound, which keeps softer words at its end; a line gives that stretch up first where it is too long for its time, and its captions end at that last word.${before} A file with more than its words in it can be trimmed to them.`;
@@ -1547,7 +1553,7 @@ async function fitVoice(inputs, options) {
   }
   // Each take as cleaned, and the name of its file.
   const takes = take ? [take] : lines.map((l) => l.take);
-  const takeNames = files.map((f) => path.basename(f));
+  const takeNames = take ? files.map((f) => path.basename(f)) : labels;
   // A room read at a take's edges, or with its level taken from a stretch
   // there (see clean's edgeRead): said as clean says it, on every fit that
   // read it there, with --no-clean too, its way out a fit again; line files
@@ -1857,7 +1863,8 @@ async function fitVoice(inputs, options) {
     // Line files whose room is not measured, holding no pause long enough
     // to hear it in, and none whose voice stands out from the sound under
     // it (see analyse's `faint`), digital silence and music aside, by name.
-    const unmeasured = take ? [] : lines.filter((l) => !l.take.a.roomKnown && !l.take.a.faint && !l.take.a.bed && !l.take.a.onlySilence && !l.take.a.modelRoom).map((l) => l.source.file);
+    const unmeasuredOf = (l) => !l.take.a.roomKnown && !l.take.a.faint && !l.take.a.bed && !l.take.a.onlySilence && !l.take.a.modelRoom;
+    const unmeasured = take ? [] : lines.filter(unmeasuredOf).map((l) => l.source.file);
     const faintFiles = take ? [] : lines.filter((l) => l.take.a.faint).map((l) => l.source.file);
     // Line files whose room was read at their edges, every one of them (see
     // clean's edgeRead), by name: a note names them, and check of voice.wav
@@ -1865,6 +1872,13 @@ async function fitVoice(inputs, options) {
     // second of the room's own sound before the first word, and named only
     // those whose pauses sat 6 dB or more over that stretch.
     const edgeFiles = take ? [] : lines.filter((l) => l.take.edge && l.source).map((l) => ({ file: l.source.file }));
+    // Where two line files share a name, as two fits' voice.wav do, the
+    // lines of those files too, so VOICE.md and check name them by line
+    // (see fileLabels), where check said a line laid whole of another file
+    // of that name and "Line files line.wav and line.wav" named neither.
+    const shared = !take && labels.some((x, i) => x !== path.basename(files[i]));
+    const linesOf = (keep) => lines.filter((l) => l.source && keep(l)).map((l) => l.n);
+    const sharedLines = shared ? { ...(unmeasured.length ? { unmeasuredLines: linesOf((l) => unmeasuredOf(l)) } : {}), ...(faintFiles.length ? { faintLines: linesOf((l) => l.take.a.faint) } : {}), ...(edgeFiles.length ? { edgeLines: linesOf((l) => l.take.edge) } : {}) } : {};
     // The silence an earlier voiceoverfit fit laid between its lines, read
     // as the room of a take, or a line file, known to come from such a fit
     // (see voice-check's fromFit): VOICE.md says so once, plainly, and
@@ -1970,7 +1984,7 @@ async function fitVoice(inputs, options) {
       loudness: { target: options.lufs, integrated: r1(Number.isFinite(level.after.integrated) || !level.estimated ? level.after.integrated : level.estimated.after), ...(level.estimated ? { estimated: true } : {}), truePeak: r1(level.after.truePeak), range: r1(level.after.range), limited: level.limited, mix: mix ? mix.loudness : null },
       before: take
         ? { loudness: r1(take.a.original.integrated), truePeak: r1(take.a.original.truePeak), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(take.a.faint ? { faint: true } : {}), room: r1(roomBefore), roomAfter: r1(!clean ? roomBefore : roomAfter === null ? null : atGain(roomAfter, level.gain)), ...(roomBefore !== null && take.a.roomWhere ? { where: take.a.roomWhere } : {}), ...(roomBefore !== null && take.a.edgeFloor ? { levelFrom: "edges" } : {}), ...changed, ...(roomBefore !== null && take.a.underWords ? { underWords: r1(atGain(take.a.underWords.level, level.after.integrated - take.a.original.integrated)) } : {}), hum: take.a.hum.found ? { base: take.a.hum.base, level: take.a.hum.level, notched: take.st.notches.length > 0 } : null, ...(take.a.bed ? { bed: take.a.bed.below } : {}), ...(take.a.onlySilence ? { onlySilence: true } : {}), ...(laidByFit ? { fitSilence: laidByFit } : {}) }
-        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles, fitSilenceLines: laidLines } : {}) },
+        : { files: lines.length, loudness: fileLevels.length ? [r1(fileLevels.reduce((m, v) => Math.min(m, v), Infinity)), r1(fileLevels.reduce((m, v) => Math.max(m, v), -Infinity))] : null, ...(roomsSilent(lines) ? { room: -120, roomAfter: -120 } : {}), ...(edgeFiles.length ? { edgeFiles } : {}), ...(edgesNear ? { edgesNear: true } : {}), ...(softDown ? { softDown: true } : {}), ...(unmeasured.length ? { unmeasured } : {}), ...(faintFiles.length ? { faint: faintFiles } : {}), ...sharedLines, ...(laidByFit ? { fitSilence: laidByFit, fitSilenceFiles: laidFiles, fitSilenceLines: laidLines } : {}) },
       clean: clean ? cleanSummary(take ? [take] : lines.map((l) => l.take)) : null,
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,
@@ -1978,7 +1992,7 @@ async function fitVoice(inputs, options) {
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
-      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(edgeFiles.map((e) => e.file))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
+      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result));
@@ -2130,6 +2144,16 @@ function denoiseAcross(drops, passes = 1, edges = []) {
 // take, it said "the take" of a fit that has none.
 function edgeFilesNote(names) {
   return `${names.length === 1 ? `Line file ${names[0]}` : `Line files ${list(names)}`}: the room tone was read in the quiet stretch before the first word or after the last. ${edgeWay({ again: "fit", files: names.length })}`;
+}
+
+// How a fit's notes and steps name each of its line files: by its name,
+// and where two of them share a name, as two fits' voice.wav do, with its
+// line beside it, "line.wav (line 2)", where "Line files line.wav and
+// line.wav" named neither (v8 round). cues.json keeps the plain names, and
+// the lines beside them where names repeat (see the fit's `before`).
+function fileLabels(files) {
+  const names = files.map((f) => path.basename(f));
+  return names.map((n, i) => (names.indexOf(n) !== names.lastIndexOf(n) ? `${n} (line ${i + 1})` : n));
 }
 
 // What each take's reading and cleaning say they left out, and why (see

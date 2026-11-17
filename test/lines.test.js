@@ -167,6 +167,20 @@ test("recorded line files with a room under their words and no pause, padded wit
   const f = fit([lines], "fit-padded-lines", "--cues", "0,5,10,15", "--length", "20");
   assert.ok(f.notes.some((n) => /^Line files 01\.wav, 02\.wav, 03\.wav and 04\.wav: no pause between the words is long enough to hear the room in or learn its sound from, and the stretches before the first word and after the last were not read as its room, so no noise reduction ran\./.test(n)), f.notes.join("\n"));
   assert.doesNotMatch(f.md, /\| Room tone/);
+  // Two of them under one name, line.wav in two folders: named with their
+  // lines, as cues.json keeps them, where "Line files line.wav and
+  // line.wav" said neither which (v8 round).
+  const shared = ["a", "b"].map((k, i) => {
+    fs.mkdirSync(path.join(dir, "padded-shared", k), { recursive: true });
+    fs.copyFileSync(path.join(lines, `0${i + 1}.wav`), path.join(dir, "padded-shared", k, "line.wav"));
+    return path.join(dir, "padded-shared", k, "line.wav");
+  });
+  const s = fit(shared, "fit-padded-shared", "--cues", "0,5", "--length", "10");
+  assert.deepEqual(s.before.unmeasured, ["line.wav", "line.wav"]);
+  assert.deepEqual(s.before.unmeasuredLines, [1, 2]);
+  assert.ok(s.notes.some((n) => n.startsWith("Line files line.wav (line 1) and line.wav (line 2): no pause between the words is long enough to hear the room in")), s.notes.join("\n"));
+  assert.ok(s.md.includes("Line files line.wav (line 1) and line.wav (line 2) have no pause between their words long enough to hear the room in"), s.md);
+  assert.doesNotMatch(s.md, /line\.wav and line\.wav/);
 });
 
 test("line files of text to speech, each silent at both ends, give the fit's voice.wav digital silence for its room, in VOICE.md and in check as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
@@ -1347,7 +1361,7 @@ test("line files with a second and a half of their pink room before and after th
   assert.match(g.md, /Line files 01\.wav and 02\.wav have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured\./);
 });
 
-test("a line file, or a take on one cue, in which no word rises 10 dB over a loud steady sound under it, though its sound rises over that sound in places, is laid whole with the notes that say so, and check and clean say no voice stands out in it; a take to be split shows no pause and is refused, saying so (rule 15, H18, the eighth fix round)", () => {
+test("a line file, or a take on one cue, in which no word rises 10 dB over a loud steady sound under it, though its sound rises over that sound in places, is laid whole with the notes that say so, and check and clean say no voice stands out in it; a take to be split shows no pause and is refused, saying so (rule 15, H18, the eighth fix round); two such files of one name are told apart by their lines, where check said every line of that name was laid whole (v8 round)", () => {
   const v = write("faint-voice.wav", synth.voice(8, [[1.5, 3.4], [3.75, 6.5]], { seed: 1401 }));
   // ffmpeg's brown noise, loud above 80 Hz too: 12 dB under the voice, and
   // 6 dB under it, where nothing rises 10 dB over it.
@@ -1388,6 +1402,36 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   const c = run(["clean", faint, "--out", path.join(dir, "clean-faint")]);
   assert.equal(c.status, 1);
   assert.match(c.stderr, /holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it/);
+  // The same two files under one name, line.wav in two folders: cues.json
+  // keeps the line laid whole by its number, VOICE.md and the notes name
+  // each file with its line, and check names line 2 alone, where it said
+  // lines 1 and 2 were laid whole, line 1 by the name it shares (v8 round).
+  for (const [k, from] of [["a", clear], ["b", faint]]) {
+    fs.mkdirSync(path.join(dir, "faint-shared", k), { recursive: true });
+    fs.copyFileSync(from, path.join(dir, "faint-shared", k, "line.wav"));
+  }
+  const sf = fit(["a", "b"].map((k) => path.join(dir, "faint-shared", k, "line.wav")), "fit-faint-shared", "--cues", "0,9", "--length", "18");
+  assert.deepEqual(sf.before.faint, ["line.wav"]);
+  assert.deepEqual(sf.before.faintLines, [2]);
+  assert.match(sf.md, /Line file line\.wav \(line 2\) has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
+  assert.ok(sf.notes.some((n) => /^Line file line\.wav \(line 2\): no voice in the take rises 10 dB over the steady sound under it/.test(n)), sf.notes.join("\n"));
+  assert.ok(sf.notes.some((n) => /^Line file line\.wav \(line 2\): no pause in it is long enough to look for a hum in/.test(n)), sf.notes.join("\n"));
+  const sc = check(sf.voice, "check-fit-faint-shared");
+  assert.match(sc.row("speech").found, /, but line 2 \(line\.wav\) holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
+  assert.deepEqual(sc.row("speech").faintLines, [{ n: 2, file: "line.wav" }]);
+  assert.match(sc.md, /- Line 2, line\.wav, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  assert.doesNotMatch(sc.md, /[Ll]ines 1 and 2/);
+  // A cues.json that keeps no such lines, as one written before them, gives
+  // no line a name two files share: the line laid whole is counted, as
+  // VOICE.md names its file.
+  const cues = path.join(dir, "fit-faint-shared", "cues.json");
+  const r0 = read(cues);
+  delete r0.before.faintLines;
+  fs.writeFileSync(cues, JSON.stringify(r0, null, 2) + "\n");
+  const sn = check(sf.voice, "check-fit-faint-shared-nolines");
+  assert.match(sn.row("speech").found, /, but a line whose file its VOICE\.md names holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
+  assert.match(sn.md, /- A line whose file its VOICE\.md names holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  assert.doesNotMatch(sn.md, /[Ll]ines? 1/);
 });
 
 test("lines a line that runs over pushes in turn are told of the line that ran over on its own cue, which pushes the lines after it, never of the line just before them, which only that one pushed (the eighth fix round)", () => {
@@ -1581,6 +1625,22 @@ test("a line file over a loud steady sound that stays, kept with --skip denoise,
     assert.match(f.md, new RegExp(`\\| ${l.n} \\|[^\\n]*starts ${l.early.toFixed(2)} s before its first word that stands out clearly`));
     assert.ok(f.notes.some((n) => new RegExp(`starts ${l.early.toFixed(2)} s before that word all the same`).test(n)), f.notes.join("\n"));
   }
+  // The same two files under one name, line.wav in two folders: the note
+  // names each with its line, and a line that starts early by its line
+  // (v8 round).
+  const shared = ["a", "b"].map((k, i) => {
+    fs.mkdirSync(path.join(dir, "crest-shared", k), { recursive: true });
+    fs.copyFileSync(path.join(out, `0${i + 1}.wav`), path.join(dir, "crest-shared", k, "line.wav"));
+    return path.join(dir, "crest-shared", k, "line.wav");
+  });
+  const s = fit(shared, "fit-crest-shared", "--cues", "0,10", "--length", "20", "--skip", "denoise");
+  const near = s.notes.find((n) => /words within about 4 dB of the steady sound/.test(n));
+  assert.ok(near && near.startsWith("Line files line.wav (line 1) and line.wav (line 2): words within about 4 dB of the steady sound under their voices"), s.notes.join("\n"));
+  const sEarly = s.lines.filter((l) => l.early);
+  assert.ok(sEarly.length >= 1, JSON.stringify(s.lines.map((l) => [l.n, l.early])));
+  assert.ok(near.includes(`Line ${sEarly[0].n} starts ${sEarly[0].early.toFixed(2)} s before that word all the same`), near);
+  for (const l of sEarly.slice(1)) assert.ok(near.includes(`line ${l.n}'s ${l.early.toFixed(2)} s`), near);
+  assert.doesNotMatch(near, /line\.wav's|line\.wav and line\.wav/);
 });
 
 test("a take split right by its pauses with no script, a long sentence, an \"Okay.\" and a short sentence cut at pauses far longer than any left inside them, gets no note that the split may be off, even with one line over half of the speech the lines hold beside one under a second (rule 15, the ninth fix round)", () => {

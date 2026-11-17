@@ -172,19 +172,25 @@ function fitMarkdown(fit) {
     // Line files whose room is not measured are named, as one take's room
     // not measured is said.
     const named = (of, one, many) => (of.length === 1 ? `Line file ${prose(of[0])} ${one}` : `Line files ${list(of.map(prose))} ${many}`);
-    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${named(b.unmeasured, "has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.", "have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured.")}` : "";
+    // Where two line files share a name, as two fits' voice.wav do, each
+    // such name with its line beside it, as cues.json keeps the lines (see
+    // the fit's fileLabels), where "Line files line.wav and line.wav"
+    // named neither.
+    const voices = Array.isArray(c.source.voice) ? c.source.voice : [];
+    const labelled = (names, ns) => names.map((n, i) => (voices.indexOf(n) !== voices.lastIndexOf(n) && Array.isArray(ns) && ns.length === names.length && Number.isInteger(ns[i]) && ns[i] > 0 ? `${n} (line ${ns[i]})` : n));
+    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${named(labelled(b.unmeasured, b.unmeasuredLines), "has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.", "have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured.")}` : "";
     // Line files whose room was read at their edges, by name, with the way
     // out off those files, as the note on them says (see the fit's
     // edgeFilesNote).
-    const edgeNames = Array.isArray(b.edgeFiles) ? b.edgeFiles.filter((e) => e && typeof e.file === "string").map((e) => e.file) : [];
+    const edgeList = Array.isArray(b.edgeFiles) ? b.edgeFiles : [];
+    const edgeNames = edgeList.every((e) => e && typeof e.file === "string") ? labelled(edgeList.map((e) => e.file), b.edgeLines) : edgeList.filter((e) => e && typeof e.file === "string").map((e) => e.file);
     const atEdges = edgeNames.length ? ` ${named(edgeNames, "has its room tone read in the quiet stretch before the first word or after the last.", "have their room tone read in the quiet stretch before the first word or after the last.")} ${edgeWay({ again: "fit", files: edgeNames.length })}` : "";
-    const faint = Array.isArray(b.faint) && b.faint.length ? ` ${named(b.faint, "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
+    const faint = Array.isArray(b.faint) && b.faint.length ? ` ${named(labelled(b.faint, b.faintLines), "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
     // Line files that are earlier fits' tracks, by name (D11): their digital
     // silence is that fit's, not text to speech's. Where two of the fit's
     // line files share a name, as two fits' voice.wav do, by their lines,
     // where "Line files voice.wav and voice.wav" named neither (v8 round).
     const fitFiles = Array.isArray(b.fitSilenceFiles) ? b.fitSilenceFiles.filter((f) => typeof f === "string") : [];
-    const voices = Array.isArray(c.source.voice) ? c.source.voice : [];
     const fitLines = new Set(voices).size < voices.length && Array.isArray(b.fitSilenceLines) && b.fitSilenceLines.length && b.fitSilenceLines.every((n) => Number.isInteger(n) && n > 0) ? b.fitSilenceLines : null;
     // Such line files' digital silence is no room the reports can name: it
     // is said once as those fits' silence, where VOICE.md also said every

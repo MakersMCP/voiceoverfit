@@ -367,8 +367,17 @@ function fitOf(file, info = null) {
     const room = fit.clean ? b.roomAfter : b.room;
     // The lines whose file, or the take fitted as one line, held no voice
     // that stands out from the steady sound under it, which the fit laid
-    // whole (its before.faint).
-    const faint = Array.isArray(b.faint) ? fit.lines.filter((l) => l && l.source && b.faint.includes(l.source.file) && Number.isInteger(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) ? l.source.file : null })) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
+    // whole (its before.faint): by their lines where cues.json keeps them,
+    // as it does where two line files share a name (`faintLines`), else by
+    // a name that is the file of one line alone. A name the files of more
+    // than one line share, with no lines kept, gives no line, and the
+    // lines are counted (`n` null), where every line whose file had that
+    // name was said to have been laid whole, one that was not among them.
+    const owned = (l) => l && l.source && Number.isInteger(l.n);
+    const fileOf = (l) => (plainName(l.source.file) ? l.source.file : null);
+    const byLines = Array.isArray(b.faint) && Array.isArray(b.faintLines) && b.faintLines.length === b.faint.length && b.faintLines.every((n) => Number.isInteger(n) && n > 0);
+    const sharing = (name) => fit.lines.filter((l) => owned(l) && l.source.file === name).length;
+    const faint = byLines ? fit.lines.filter((l) => owned(l) && b.faintLines.includes(l.n)).map((l) => ({ n: l.n, file: fileOf(l) })) : Array.isArray(b.faint) ? b.faint.flatMap((name) => (sharing(name) === 1 ? fit.lines.filter((l) => owned(l) && l.source.file === name).map((l) => ({ n: l.n, file: fileOf(l) })) : sharing(name) > 1 ? [{ n: null, file: null }] : [])) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
     // The take's own room as the fit read it, null where it was not measured,
     // and where it changes level part way, when and in which part the fit's
     // noise reduction learned it (see clean's levelChange).
@@ -377,7 +386,7 @@ function fitOf(file, info = null) {
     // first word or after the last, or took its level there, or the line
     // files it read so, by name, with --no-clean too, whose cleaning is no
     // one's to say (see madeBy).
-    const edges = edgeFilesOf(b) || (num(b.room) && (b.where === "edges" || (b.where === "between" && b.levelFrom === "edges")) && saysEdge(fit.notes) ? {} : null);
+    const edges = edgeFilesOf(b, fit.source) || (num(b.room) && (b.where === "edges" || (b.where === "between" && b.levelFrom === "edges")) && saysEdge(fit.notes) ? {} : null);
     // The room the fit read in its take, where that is the silence an
     // earlier voiceoverfit fit laid between its lines, as a take that was
     // such a fit's track holds it (`before.fitSilence`, D11).
@@ -419,12 +428,26 @@ const saysEdge = (notes) => Array.isArray(notes) && notes.length <= 1000 && note
 // here (see sayable), else { count }, as the fit's VOICE.md names them all,
 // where a name with a ? or a backtick in it, or a line break, was left out
 // and with none left the clause and the way out went with it. Null where
-// it names none.
-function edgeFilesOf(b) {
+// it names none. Where two of the fit's line files share a name (its
+// `source.voice`), as two fits' voice.wav do, each such name is said with
+// its line beside it, as cues.json keeps the lines (`before.edgeLines`)
+// and VOICE.md says it, "line.wav (line 2)", and with no lines kept they
+// are counted, where "line files line.wav and line.wav" named neither.
+function edgeFilesOf(b, source = null) {
   const given = Array.isArray(b.edgeFiles) && b.edgeFiles.length <= 1000 ? b.edgeFiles.filter((e) => e && typeof e === "object" && typeof e.file === "string" && e.file.length > 0 && e.file.length <= 4096).map((e) => e.file) : [];
   if (!given.length) return null;
-  return given.every(sayable) ? { files: given } : { count: given.length };
+  const voices = source && Array.isArray(source.voice) && source.voice.length <= 1000 ? source.voice : [];
+  const shared = (n) => voices.indexOf(n) !== voices.lastIndexOf(n);
+  const lines = Array.isArray(b.edgeLines) && b.edgeLines.length === given.length && given.length === b.edgeFiles.length && b.edgeLines.every((n) => Number.isInteger(n) && n > 0) ? b.edgeLines : null;
+  if (given.some(shared) && !lines) return { count: given.length };
+  const said = given.map((n, i) => (shared(n) ? `${n} (line ${lines[i]})` : n));
+  return said.every(sayable) ? { files: said } : { count: given.length };
 }
+
+// A fit's lines laid whole (see fitOf's faint) in a clause: by their
+// lines, else, where a line is not known, as where two line files share a
+// name and cues.json keeps no lines, counted, as VOICE.md names their files.
+const faintSaid = (f) => (f.every((x) => Number.isInteger(x.n)) ? (f.length === 1 ? `line ${f[0].n}${f[0].file ? ` (${f[0].file})` : ""}` : `lines ${list(f.map((x) => String(x.n)))}`) : f.length === 1 ? "a line whose file its VOICE.md names" : `${f.length} lines whose files its VOICE.md names`);
 
 // Those files in a clause: by name, else counted, followed by a comma that
 // closes the clause the count opens.
@@ -669,7 +692,7 @@ function madeBy(file, info = null) {
     const where = ["between", "edges", "ends"].includes(b.where) ? b.where : null;
     const levelFrom = where === "between" && b.levelFrom === "edges";
     const unsaid = (where === "edges" || levelFrom) && !saysEdge(f.notes);
-    const files = edgeFilesOf(b);
+    const files = edgeFilesOf(b, f.source);
     // A fit of line files, whose VOICE.md gives the drop in its step, where
     // that of one take gives the room before and after in a row instead.
     return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
@@ -882,7 +905,7 @@ async function checkVoice(input, options = {}) {
   // A fit's line whose file held no voice that stands out from the steady
   // sound under it was laid whole, that sound with it: the rest of the track
   // can hold a voice that does, which this reading finds.
-  else if (fitFaint) add("speech", "voice", "warn", "a voice in every line", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}, but ${fitFaint.length === 1 ? `line ${fitFaint[0].n}${fitFaint[0].file ? ` (${fitFaint[0].file})` : ""} holds` : `lines ${list(fitFaint.map((x) => String(x.n)))} hold`} no voice that stands out from the steady sound under ${fitFaint.length === 1 ? "it" : "them"}, as the fit read it, and ${fitFaint.length === 1 ? "was" : "were"} laid whole`, { faintLines: fitFaint });
+  else if (fitFaint) add("speech", "voice", "warn", "a voice in every line", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}, but ${faintSaid(fitFaint)} ${fitFaint.length === 1 ? "holds" : "hold"} no voice that stands out from the steady sound under ${fitFaint.length === 1 ? "it" : "them"}, as the fit read it, and ${fitFaint.length === 1 ? "was" : "were"} laid whole`, { faintLines: fitFaint });
   else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
 
   const I = level.integrated;
@@ -1545,7 +1568,8 @@ function checkMarkdown(r) {
   // A fit's line whose file held no voice that stands out, laid whole.
   if (by.speech && by.speech.faintLines) {
     const f = by.speech.faintLines;
-    fixes.push(`${f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${f[0].file},` : ""} holds` : `Lines ${list(f.map((x) => String(x.n)))} hold`} no voice that rises 10 dB over the steady sound under ${f.length === 1 ? "it" : "them"}, so the fit laid all of ${f.length === 1 ? "its" : "their"} sound as ${f.length === 1 ? "the line" : "the lines"}, that sound with the words, as its cues.json says. A quieter room, or a speech model made for it, gives words that stand out.`);
+    const said = f.every((x) => Number.isInteger(x.n)) && f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${f[0].file},` : ""}` : faintSaid(f);
+    fixes.push(`${said[0].toUpperCase()}${said.slice(1)} ${f.length === 1 ? "holds" : "hold"} no voice that rises 10 dB over the steady sound under ${f.length === 1 ? "it" : "them"}, so the fit laid all of ${f.length === 1 ? "its" : "their"} sound as ${f.length === 1 ? "the line" : "the lines"}, that sound with the words, as its cues.json says. A quieter room, or a speech model made for it, gives words that stand out.`);
   }
   if (fixes.length) {
     lines.push("## What to fix", "");

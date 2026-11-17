@@ -1910,3 +1910,38 @@ test("check of a fit's voice.wav made of line files whose room the fit read at t
   assert.equal(kn.row("room").fitEdges, undefined);
   assert.doesNotMatch(kn.md.slice(0, kn.md.indexOf("## How it was measured")), /quiet stretch before the first word/);
 });
+
+test("line files of one name whose room the fit read at their edges, line.wav in three folders, are named with their lines in VOICE.md, the note, the step and check's fix, as cues.json keeps their lines, where \"line files line.wav and line.wav\" said neither which two of the three to trim (v8 round)", () => {
+  const cond = "Where that stretch is a recorder's near silence and not the room";
+  const at = (k) => {
+    fs.mkdirSync(path.join(dir, "edge-shared", k), { recursive: true });
+    return path.join(dir, "edge-shared", k, "line.wav");
+  };
+  // One sentence with a second of the room before and after it, whose room
+  // is read there, and a take with pauses, whose room is read between its
+  // words.
+  const sentence = (seed) => synth.addNoise(synth.voice(5, [[1.0, 4.0]], { seed, peak: 0.5 }), { level: 0.003 });
+  synth.wav(at("a"), [sentence(5)]);
+  take("line.wav", { seconds: 12, noise: 0.003, seed: 7, at: path.dirname(at("b")) });
+  synth.wav(at("c"), [sentence(9)]);
+  const f = path.join(dir, "fit-edge-shared");
+  assert.equal(run([at("a"), at("b"), at("c"), "--cues", "0,8,22", "--length", "30", "--out", f]).status, 0);
+  const cues = read(path.join(f, "cues.json"));
+  assert.deepEqual(cues.before.edgeFiles, [{ file: "line.wav" }, { file: "line.wav" }], JSON.stringify(cues.before));
+  assert.deepEqual(cues.before.edgeLines, [1, 3]);
+  const md = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
+  assert.ok(md.includes("Line files line.wav (line 1) and line.wav (line 3) have their room tone read in the quiet stretch before the first word or after the last."), md);
+  assert.match(md, /: in line files line\.wav \(line 1\) and line\.wav \(line 3\), in the quiet stretch before the first word or after the last/);
+  assert.ok(cues.notes.some((n) => n.startsWith("Line files line.wav (line 1) and line.wav (line 3): the room tone was read in the quiet stretch before the first word or after the last.")), cues.notes.join("\n"));
+  assert.doesNotMatch(md, /line\.wav and line\.wav/);
+  const k = check(path.join(f, "voice.wav"), "check-edge-shared");
+  assert.ok(k.md.includes(`read the room of line files line.wav (line 1) and line.wav (line 3) in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), k.md);
+  // A cues.json that keeps no such lines, as one written before them,
+  // counts those files, as VOICE.md names them.
+  const r0 = read(path.join(f, "cues.json"));
+  delete r0.before.edgeLines;
+  fs.writeFileSync(path.join(f, "cues.json"), JSON.stringify(r0, null, 2) + "\n");
+  const n = check(path.join(f, "voice.wav"), "check-edge-shared-nolines");
+  assert.ok(n.md.includes(`read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), n.md);
+  assert.doesNotMatch(n.md, /line\.wav and line\.wav/);
+});
