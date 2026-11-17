@@ -186,13 +186,16 @@ test("recorded line files with a room under their words and no pause, padded wit
 test("line files of text to speech, each silent at both ends, give the fit's voice.wav digital silence for its room, in VOICE.md and in check as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
   const lines = lineFiles("tts-line-files", [51, 52, 53].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-line-files", "--cues", "0,3,6", "--length", "9");
-  assert.match(f.md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  // Named for where it lies, with nothing after the fit did not read, and
+  // no room tone called digital silence (D17 of the v9 decisions).
+  assert.match(f.md, /\| Quiet stretches \| digital silence \| not measured \|/);
   // The sentence a fit of text to speech's line files keeps, which no test
-  // held (v8 round).
-  assert.ok(f.md.includes("Every line file has digital silence for its room, as text to speech leaves it."), f.md);
+  // held (v8 round), in words that call it no room (D17).
+  assert.ok(f.md.includes("Every line file's words lie on digital silence, as text to speech leaves them, in which no room can be heard."), f.md);
+  assert.doesNotMatch(f.md, /Room tone at the new loudness|for its room/);
   const v = check(f.voice, "check-fit-tts-line-files");
-  assert.equal(v.row("room").status, "pass", v.row("room").found);
-  assert.match(v.row("room").found, /^digital silence, as the fit read it in the line files: /);
+  assert.equal(v.row("room").status, "info", v.row("room").found);
+  assert.match(v.row("room").found, /^digital silence, so no room can be heard in it, as the fit read it in the line files: /);
   const copy = check(copyOf(f.voice, "tts-line-files-copy"), "check-tts-line-files-copy");
   assert.match(copy.row("room").found, /^not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid$/);
   const busy = lineFiles("busy-line-files", [54, 55].map((seed) => synth.addNoise(synth.voice(3, [[0.05, 2.95]], { seed }), { level: 0.006, seed: seed + 1 })));
@@ -226,10 +229,10 @@ test("a text-to-speech take silent between its words, fitted on cues that leave 
   const file = path.join(dir, "tts-no-pause.wav");
   synth.wav(file, [synth.voice(11, spans, { seed: 75 })], { float: true });
   const f = fit([file], "fit-tts-no-pause", "--cues", "0,4,8", "--length", "12");
-  assert.match(f.md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  assert.match(f.md, /\| Quiet stretches \| digital silence \| digital silence \|/);
   const v = check(f.voice, "check-fit-tts-no-pause");
-  assert.equal(v.row("room").status, "pass", v.row("room").found);
-  assert.equal(v.row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
+  assert.equal(v.row("room").status, "info", v.row("room").found);
+  assert.equal(v.row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
   assert.equal(v.row("hum").found, "none");
   const copy = check(copyOf(f.voice, "tts-no-pause-copy"), "check-tts-no-pause-copy");
   assert.equal(copy.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
@@ -993,20 +996,25 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   const f = fit([lines], "fit-tts-lines-cleaned", "--cues", "0,3,6", "--length", "9");
   const c = clean(f.voice, "clean-tts-lines-cleaned", "--max-pause", "0");
   assert.deepEqual(c.room, { recorded: -120, before: -120, after: -120, where: "lines", byFit: "line files" });
-  assert.match(c.stdout, /Room {4}digital silence, before and after/);
+  // This clean read none of it: no Room line, no row and no figure after,
+  // where it gave the fit's reading as the room before and after (D17 of
+  // the v9 decisions); VOICE.md says how the fit read it.
+  assert.doesNotMatch(c.stdout, /\n  Room /);
   const md = fs.readFileSync(path.join(dir, "clean-tts-lines-cleaned", "VOICE.md"), "utf8");
-  assert.match(md, /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
-  assert.match(md, /No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the line files, as text to speech leaves it/);
-  // Check of what that clean made reads its room as that clean gave it.
+  assert.doesNotMatch(md, /Room tone at the new loudness|Quiet stretches|so the room is the digital silence/);
+  assert.ok(md.includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, as text to speech leaves them, in which no room can be heard."), md);
+  // Check of what that clean made reads its room as that fit read it, as
+  // that clean's clean.json keeps it, as info.
   const k = check(c.voice, "check-clean-tts-lines-cleaned");
-  assert.equal(k.row("room").status, "pass", k.row("room").found);
-  assert.equal(k.row("room").found, "digital silence, as the fit read it in the line files: no pause inside a line here is long enough to hear the room in");
+  assert.equal(k.row("room").status, "info", k.row("room").found);
+  assert.equal(k.row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the line files: no pause inside a line here is long enough to hear the room in");
   // A take of text to speech, its words in one line each with no pause.
   const take = write("tts-take-cleaned.wav", Float32Array.from([...synth.ttsLine(2.6, 0.25, 2.35, { seed: 64 }), ...synth.ttsLine(2.6, 0.25, 2.35, { seed: 65 })]));
   const g = fit([take], "fit-tts-take-cleaned", "--cues", "0,3", "--length", "6");
   const t = clean(g.voice, "clean-tts-take-cleaned", "--max-pause", "0");
   assert.equal(t.room.after, -120, JSON.stringify(t.room));
-  assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
+  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-take-cleaned", "VOICE.md"), "utf8").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, as text to speech or a noise gate leaves them, in which no room can be heard."));
+  assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
 
 test("line files over a steady sound that stays, with the near silence a recorder leaves before the room starts or after it stops, a little over digital silence, are laid from their first word to where that sound stops, and check of the fit's voice.wav, and of what a clean of it made, read the room there, never that near silence, with the noise reduction left out and with it run (rule 15, I4's long-lines, the sixth fix round)", () => {

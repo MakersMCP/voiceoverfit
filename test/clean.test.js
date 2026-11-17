@@ -584,13 +584,16 @@ test("a line of text to speech silent at both ends, whose voice fades into that 
   const one = path.join(lines, "1 line.wav");
   const r = run(["clean", one, "--out", path.join(dir, "clean-tts-line")]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Room {4}digital silence, before and after/);
+  assert.match(r.stdout, /Room {4}not heard: digital silence, before and after/);
   assert.doesNotMatch(r.stdout, /Note|second of the room's own sound|No pause between the words/);
+  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-line", "VOICE.md"), "utf8").includes("The voice fades into digital silence at both ends, so no room can be heard there."));
   run(["check", one, "--out", path.join(dir, "check-tts-line")]);
   const k = read(path.join(dir, "check-tts-line", "check.json"));
   const room = k.checks.find((c) => c.key === "room");
-  assert.equal(room.status, "pass", room.found);
-  assert.equal(room.found, "digital silence at both ends, which the voice fades into");
+  // Given as info, never passed as a room (D17 of the v9 decisions).
+  assert.equal(room.status, "info", room.found);
+  assert.equal(room.found, "digital silence at both ends, which the voice fades into, so no room can be heard in it");
+  assert.equal(k.pass, true);
   assert.equal(k.checks.find((c) => c.key === "hum").found, "none");
   const fit = run([lines, "--cues", "0,4,8", "--length", "12", "--out", path.join(dir, "fit-tts-lines")]);
   assert.equal(fit.status, 0, fit.stderr);
@@ -1192,9 +1195,12 @@ test("clean's words: the room in dBFS or as digital silence, \"to fit\" only whe
   // Seven stretches of words with digital silence between them, as a gate
   // or a model leaves it.
   const quiet = take("words-silent-room.wav", { spans: [[0.3, 1.4], [1.9, 3.0], [3.5, 4.6], [5.1, 6.2], [6.7, 7.8], [8.3, 9.4], [9.9, 11.0]] });
-  assert.match(run(["clean", quiet, "--out", path.join(dir, "clean-words-silent")]).stdout, /Room    digital silence, before and after/);
-  // So do the headers of the pictures.
-  assert.match(pngText(path.join(dir, "clean-words-silent", "wave.png")).Description, /ROOM DIGITAL SILENCE, BEFORE AND AFTER/);
+  assert.match(run(["clean", quiet, "--out", path.join(dir, "clean-words-silent")]).stdout, /Room    not heard: digital silence, before and after/);
+  // So do the headers of the pictures, which call no digital silence the
+  // room (D17 of the v9 decisions).
+  assert.match(pngText(path.join(dir, "clean-words-silent", "wave.png")).Description, /ROOM NOT HEARD: DIGITAL SILENCE, BEFORE AND AFTER/);
+  assert.equal(run(["check", quiet, "--out", path.join(dir, "check-words-silent")]).status, 0);
+  assert.match(pngText(path.join(dir, "check-words-silent", "wave.png")).Description, /   ROOM NOT HEARD, DIGITAL SILENCE   PASS$/);
   assert.match(pngText(path.join(dir, "clean-words-longer", "wave.png")).Description, /^-\d+(\.\d)? -> -16 LUFS   ROOM -\d+ DBFS -> -\d+ DBFS AT THE NEW LOUDNESS/);
   // Opus in Matroska starts 7 ms before the picture, by its priming.
   const mkv = path.join(dir, "opus.mkv");

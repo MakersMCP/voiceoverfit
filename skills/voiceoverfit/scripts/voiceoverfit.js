@@ -600,7 +600,11 @@ function cleanSummary({ dir, result: c, folder }) {
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   const { dbfs, roomChange } = require("./lib/report");
-  if (c.room.before !== null) lines.push(c.room.before <= -100 && c.room.after <= -100 ? "  Room    digital silence, before and after" : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness${roomChange(c.room)}`);
+  // Digital silence is no room heard (D17), and the fit's reading of a
+  // take or line files this clean read nothing of (`byFit`) none of its
+  // own, which VOICE.md and the note say: no line, where it gave that
+  // reading as the room before and after.
+  if (c.room.before !== null && !c.room.byFit) lines.push(c.room.before <= -100 ? `  Room    not heard: digital silence${c.room.after === null ? " before" : c.room.after <= -100 ? ", before and after" : ` before, ${dbfs(c.room.after)} after at the new loudness`}` : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness${roomChange(c.room)}`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {

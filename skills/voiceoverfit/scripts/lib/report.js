@@ -139,11 +139,22 @@ function fitSilenceSaid({ only = false, of = null, sure = true, files = [], line
   // take (`lineFiles`): that fit had no take, where these words named its
   // take's room (v8 round).
   if (lineFiles) return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room.";
-  return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the take's room, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, not the take's room, and this reading can take it for the room.";
+  // Any other track read as a take, a fit's track changed since among them,
+  // whose maker this reading does not know to have had a take or line
+  // files: words that hold for both, where "not the take's room" was said
+  // of a fit of line files changed in place, which had no take (item 9 of
+  // the v8 rechecks).
+  return sure ? "The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the take or line files that fit was made of, and this reading can take it for the room." : "The silence between its lines can be digital silence a voiceoverfit fit laid there, not the room of the take or line files that fit was made of, and this reading can take it for the room.";
 }
 
+// Digital silence is no room, whatever made it: the sentence says what the
+// take's quiet stretches hold, and that no room can be heard in them, where
+// it said the room tone was that silence, which a copy of what a clean cut
+// in time made of a fit's track, its pauses the silence that fit laid
+// between its lines over a room 26 dB under the voice, was said to have
+// (D17 of the v9 decisions).
 function roomSentence(where, recorded, notes = []) {
-  if (recorded <= -100) return where === "ends" ? "The room tone is the digital silence at both ends, which the voice fades into." : where === "between" ? "The room tone is the digital silence between the words." : "The room tone is digital silence.";
+  if (recorded <= -100) return where === "ends" ? "The voice fades into digital silence at both ends, so no room can be heard there." : where === "between" || where === "lines" ? "The pauses between the words are digital silence, so no room can be heard in them." : "The take's quiet stretches are digital silence, so no room can be heard in them.";
   if (where === "edges") {
     const note = Array.isArray(notes) ? notes.find((n) => typeof n === "string" && n.startsWith(`${EDGE_READ}. `)) : undefined;
     if (!note) return "The room tone is the level of the take's quiet stretches.";
@@ -298,7 +309,14 @@ function cleanMarkdown(given) {
   const short = "too short to measure";
   lines.push(`| Loudness | ${est && c.loudness.before.integrated === null ? short : lufs(c.loudness.before.integrated)} | ${est ? `about ${Math.round(est.after)} LUFS by its power` : lufs(c.loudness.after.integrated)} |`);
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
-  if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)}${roomChange(c.room)} |`);
+  // Digital silence is no room tone: its row is named for where it lies,
+  // with the After this clean read there, and none where it read nothing,
+  // as of a fit's track whose lines hold no pause, whose digital silence is
+  // the fit's reading of the take or its line files (`byFit`), where the
+  // row gave that reading before and after as the room tone (D17).
+  if (c.room.before !== null && c.room.before <= -100) {
+    if (!c.room.byFit) lines.push(`| Quiet stretches | digital silence | ${c.room.after === null ? "not measured" : dbfs(c.room.after)} |`);
+  } else if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)}${roomChange(c.room)} |`);
   if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
   // No pause between the words, as check says of such a take.
   const pause = (t) => (t > 0 ? sec(t) : "none");
@@ -315,8 +333,9 @@ function cleanMarkdown(given) {
   // room, is said so once, plainly, with why the track was read as a take
   // where it changed since (see voice-clean's fitSilence).
   if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} ${c.room.keptNoSum ? `is named by a ${c.room.changedSince} that keeps no size and hash of it` : `has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell`}, so it was cleaned as ${c.video && !c.video.still ? "any video's sound is, not by that report" : "a take"}. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), of: c.room.byFit ? "fit" : c.room.inLines ? "lines" : null, sure: c.room.fitSilence === "laid", lineFiles: c.room.byFit === "line files" || c.room.fitFiles === true })} Loudness is measured on the voice as it comes out of two speakers.`, "");
-  else if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, so the room is the digital silence the fit read in the ${c.room.byFit}, as text to speech ${c.room.byFit === "take" ? "or a noise gate leaves it" : "leaves it"}, which no gain brings to a level. Loudness is measured on the voice as it comes out of two speakers.`, "");
-  else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)} As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, and the fit read ${c.room.byFit === "take" ? "the take's pauses as digital silence, as text to speech or a noise gate leaves them" : "the line files' words as lying on digital silence, as text to speech leaves them"}, in which no room can be heard. Loudness is measured on the voice as it comes out of two speakers.`, "");
+  // Keyed on the figure the table shows, as its row is, so the two agree.
+  else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.before <= -100 ? c.room.before : c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push(`${NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");

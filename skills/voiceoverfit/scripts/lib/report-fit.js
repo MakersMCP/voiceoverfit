@@ -153,12 +153,18 @@ function fitMarkdown(fit) {
     if (b.files) {
       lines.push(`| Loudness | ${b.loudness ? (b.loudness[0] === b.loudness[1] ? lufs(b.loudness[0]) : `${lufs(b.loudness[0])} to ${lufs(b.loudness[1])}`) : "silent"} | ${lufs(c.loudness.integrated)} |`);
       // Line files whose rooms are all digital silence, as text to speech
-      // leaves them.
-      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${dbfs(b.roomAfter)} |`);
+      // leaves them: no room tone, so the row is named for where it lies,
+      // and the fit read none of it in what it made (D17 of the v9
+      // decisions: it gave digital silence after as the room tone).
+      if (b.room !== null && b.room !== undefined) lines.push("| Quiet stretches | digital silence | not measured |");
     } else {
       lines.push(`| Loudness | ${lufs(b.loudness)} | ${lufs(c.loudness.integrated)} |`);
       lines.push(`| True peak | ${dbtp(b.truePeak)} | ${dbtp(c.loudness.truePeak)} |`);
-      if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : `${dbfs(b.roomAfter)}${roomChange(b)}`} |`);
+      // A take whose quiet stretches are digital silence has no room tone:
+      // the row is named for where it lies, with the After the fit read in
+      // its cleaned take, and none with --no-clean, which read none (D17).
+      if (b.room !== null && b.room !== undefined && b.room <= -100) lines.push(`| Quiet stretches | digital silence | ${c.clean && b.roomAfter !== null && b.roomAfter !== undefined ? dbfs(b.roomAfter) : "not measured"} |`);
+      else if (b.room !== null && b.room !== undefined) lines.push(`| Room tone at the new loudness | ${dbfs(b.room)} | ${b.roomAfter === null || b.roomAfter === undefined ? "not measured" : `${dbfs(b.roomAfter)}${roomChange(b)}`} |`);
       if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${b.hum.notched ? "notched out" : "left in"} |`);
     }
     // Why there is no room tone, when there is none: music or another sound
@@ -167,7 +173,9 @@ function fitMarkdown(fit) {
     // as the take's room, said so once, plainly (D11), and the sentence on
     // the row after it naming the room tone, which "It is shown" after that
     // sentence left to no word before it.
-    const room = b.room !== null && b.room !== undefined ? `${b.fitSilence ? `${fitSilenceSaid({ of: "take", sure: b.fitSilence === "laid" })} The table shows the room tone` : `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, b.room, c.notes)} It is shown`} as it would be at the new loudness had only the level changed, so the two compare.${c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : ""}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? (b.fitSilence ? fitSilenceSaid({ only: true, sure: b.fitSilence === "laid" }) : "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured.") : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : NOT_READ;
+    // Digital silence is no room tone, so nothing is shown as one (D17).
+    const changes = c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : "";
+    const room = b.room !== null && b.room !== undefined && b.room <= -100 ? `${b.fitSilence ? fitSilenceSaid({ of: "take", sure: b.fitSilence === "laid" }) : roomSentence(b.levelFrom === "edges" ? "edges" : b.where, b.room, c.notes)}${changes}` : b.room !== null && b.room !== undefined ? `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, b.room, c.notes)} It is shown as it would be at the new loudness had only the level changed, so the two compare.${changes}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? (b.fitSilence ? fitSilenceSaid({ only: true, sure: b.fitSilence === "laid" }) : "The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured.") : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : NOT_READ;
     const denoised = Boolean(c.clean && ranDenoise(c.clean.steps));
     // Line files whose room is not measured are named, as one take's room
     // not measured is said.
@@ -196,8 +204,9 @@ function fitMarkdown(fit) {
     // is said once as those fits' silence, where VOICE.md also said every
     // line file has digital silence for its room, false where their take's
     // room sat 26 dB under the voice (D16). Text to speech's line files keep
-    // that sentence.
-    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined && !b.fitSilence ? " Every line file has digital silence for its room, as text to speech leaves it." : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitLines ? [] : fitFiles, lines: fitLines || [], sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
+    // a sentence that their words lie on digital silence, which no longer
+    // calls it their room (D17).
+    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined && !b.fitSilence ? " Every line file's words lie on digital silence, as text to speech leaves them, in which no room can be heard." : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitLines ? [] : fitFiles, lines: fitLines || [], sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 

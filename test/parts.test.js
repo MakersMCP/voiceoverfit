@@ -2113,9 +2113,12 @@ test("check's fix for a room it warns of names ffmpeg 6 or newer where this ffmp
 test("VOICE.md says where the room was read, and each of clean's and a fit's reports says what it holds of it (rule 18)", () => {
   const { roomSentence, cleanMarkdown, edgeNote } = require(path.join(lib, "report"));
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
-  assert.match(roomSentence("ends", -120), /digital silence at both ends, which the voice fades into/);
-  assert.match(roomSentence("between", -120), /digital silence between the words/);
-  assert.match(roomSentence(null, -120), /^The room tone is digital silence\.$/);
+  // Digital silence is no room tone, and no sentence calls it one (D17 of
+  // the v9 decisions).
+  assert.equal(roomSentence("ends", -120), "The voice fades into digital silence at both ends, so no room can be heard there.");
+  assert.equal(roomSentence("between", -120), "The pauses between the words are digital silence, so no room can be heard in them.");
+  assert.equal(roomSentence("lines", -120), "The pauses between the words are digital silence, so no room can be heard in them.");
+  assert.equal(roomSentence(null, -120), "The take's quiet stretches are digital silence, so no room can be heard in them.");
   // Where the room was read at the edges, said with the run's note on it;
   // with none, no place (the twentieth fix round).
   assert.match(roomSentence("edges", -60, [edgeNote()]), /before the first word or after the last/);
@@ -2130,6 +2133,18 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   // Whenever noise reduction ran, what it does with a room that changes level.
   assert.match(cleanMarkdown(clean(known, { nr: 12 })), /where a room changes level during the take, the part it was learned in and the other come down by different amounts/);
   assert.doesNotMatch(cleanMarkdown(clean(known)), /changes level/);
+  // A row of digital silence, named for where it lies, its figure after as
+  // read, and a sentence that calls it no room tone, keyed on the figure the
+  // table shows, so a room at -96 dBFS that a lower loudness brings under
+  // -100 is said as the table gives it (D17 of the v9 decisions).
+  const digital = cleanMarkdown(clean({ recorded: -120, before: -120, after: -88, where: "between" }));
+  assert.ok(digital.includes("| Quiet stretches | digital silence | -88 dBFS |"), digital);
+  assert.ok(digital.includes("The pauses between the words are digital silence, so no room can be heard in them. Loudness"), digital);
+  assert.doesNotMatch(digital, /Room tone at the new loudness|The room tone is|As recorded it was/);
+  const lowered = cleanMarkdown(clean({ recorded: -96, before: -102, after: -120, where: "between" }));
+  assert.ok(lowered.includes("| Quiet stretches | digital silence | digital silence |"), lowered);
+  assert.ok(lowered.includes("The pauses between the words are digital silence, so no room can be heard in them."), lowered);
+  assert.doesNotMatch(lowered, /Room tone at the new loudness|The room tone is|As recorded it was/);
   const fit = (before, clean) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "one line", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -60, roomAfter: -60, hum: null };
   assert.match(fitMarkdown({ ...fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null }), notes: [edgeNote({ again: "fit" })] }), /quiet stretch before the first word or after the last/);
@@ -2137,6 +2152,17 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.match(fitMarkdown(fit({ ...b, room: null, roomAfter: null, onlySilence: true }, { steps: [], skipped: [], hum: null })), /The take's only pauses are digital silence/);
   assert.match(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Took the room noise down by 9 dB."], skipped: [], hum: null })), /changes level/);
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null })), /changes level/);
+  // A take of digital silence: its row named for where it lies, with the
+  // figure after the fit read in its cleaned take, and none with --no-clean,
+  // which read none, and no sentence that calls it the room tone or shows it
+  // as one (D17 of the v9 decisions).
+  const silent = { ...b, room: -120, roomAfter: -120, where: "between" };
+  const cleaned = fitMarkdown(fit(silent, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }));
+  assert.ok(cleaned.includes("| Quiet stretches | digital silence | digital silence |"), cleaned);
+  assert.ok(cleaned.includes("The pauses between the words are digital silence, so no room can be heard in them. The gaps between lines on the timeline are silence."), cleaned);
+  const asIs = fitMarkdown(fit(silent, null));
+  assert.ok(asIs.includes("| Quiet stretches | digital silence | not measured |"), asIs);
+  for (const md of [cleaned, asIs]) assert.doesNotMatch(md, /Room tone at the new loudness|The room tone is|It is shown/);
 });
 
 test("the noise reduction step over line files says where ffmpeg 4.4's denoiser ran over its own output, and that each run takes soft words further down, as a take's step does (the ninth fix round)", () => {
@@ -2521,8 +2547,11 @@ test("VOICE.md of a run whose noise reduction was left out says nothing of what 
   // A clean of a fit's track whose room the fit read as digital silence: a
   // take's can be a noise gate's, line files' a model's.
   const silentBy = (byFit) => cleanMarkdown({ ...clean(null), room: { recorded: -120, before: -120, after: -120, where: "lines", byFit } });
-  assert.match(silentBy("take"), /the digital silence the fit read in the take, as text to speech or a noise gate leaves it, which no gain/);
-  assert.match(silentBy("line files"), /the digital silence the fit read in the line files, as text to speech leaves it, which no gain/);
+  // That digital silence is no room heard, and this clean read none of
+  // it: no row and no figure after (D17 of the v9 decisions).
+  assert.ok(silentBy("take").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, as text to speech or a noise gate leaves them, in which no room can be heard."), silentBy("take"));
+  assert.ok(silentBy("line files").includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, as text to speech leaves them, in which no room can be heard."), silentBy("line files"));
+  for (const by of ["take", "line files"]) assert.doesNotMatch(silentBy(by), /Room tone at the new loudness|Quiet stretches|\| digital silence \|/);
   assert.doesNotMatch(cleanMarkdown(clean(null)), /as in the take/);
   const fit = (before, clean, notes = []) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes, music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -40, roomAfter: -39, hum: null, where: "between" };
@@ -2886,7 +2915,11 @@ test("the words on a fit's silence for a fit of line files say one or more of it
     }
     const cut = fitSilenceSaid({ sure, lineFiles: true });
     assert.equal(cut, `The silence between its lines ${sure ? "is" : "can be"} digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room.`);
-    assert.match(fitSilenceSaid({ sure }), /, not the take's room, /);
+    // Of a track read as a take whose fit this reading does not know to
+    // have had a take or line files: words that hold for both (item 9 of
+    // the v8 rechecks: "not the take's room" was said of a fit of line
+    // files changed in place).
+    assert.match(fitSilenceSaid({ sure }), /, not the room of the take or line files that fit was made of, /);
   }
 });
 

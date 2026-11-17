@@ -920,7 +920,14 @@ async function cleanVoice(input, options) {
     // fromFit), where a fit's voice.wav over a room 26 dB under the voice,
     // cleaned with the default --max-pause, passed as digital silence
     // between the words.
-    const fitGaps = Boolean(sat && sat.by === "fit" && !timed);
+    // So too a fit's mix.mp4 of the voice alone read as that fit's track
+    // (its lines, by that fit's cues.json or mark): what this clean makes of
+    // it keeps the video's timeline and a clean's mark, so check of its
+    // clean.mp4 and voice.wav reads it as a video's cleaned sound and knows
+    // no fit's lines, where it passed the silence that fit laid between them
+    // as the room after a check of the mix failed a room 26 dB under the
+    // voice (D20 of the v9 decisions).
+    const fitGaps = Boolean(sat && sat.by === "fit" && !timed) || Boolean(isVideo && a.lines);
     const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     // What it wrote, its size and a hash of all of it (`outputSum`, see
@@ -1130,7 +1137,7 @@ async function cleanVoice(input, options) {
     // The picture's header in the words the summary and VOICE.md use.
     const est = result.loudness.estimated && result.loudness.after.integrated === null ? result.loudness.estimated : null;
     const loudness = `${Number.isFinite(a.original.integrated) ? `${r1(a.original.integrated)}` : est ? "TOO SHORT TO MEASURE" : "SILENT"} -> ${est ? `ABOUT ${Math.round(est.after)} LUFS BY ITS POWER` : `${r1(level.after.integrated)} LUFS`}`;
-    const room = !(measured && roomAfter !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 && roomAfter <= -100 ? "   ROOM DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
+    const room = !(measured && roomAfter !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 ? `   ROOM NOT HEARD: DIGITAL SILENCE${roomAfter <= -100 ? ", BEFORE AND AFTER" : ` BEFORE, ${dbfs(roomAfter).toUpperCase()} AFTER`}` : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
     const info1 = `${loudness}${room}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),

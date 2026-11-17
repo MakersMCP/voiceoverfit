@@ -856,7 +856,7 @@ test("a short gated line holds no room to say none of a hum under its words, as 
     x[i] *= g;
   }
   const k = check(write("gated-short.wav", x), "check-gated-short");
-  assert.equal(k.row("room").found, "digital silence between the words");
+  assert.equal(k.row("room").found, "digital silence between the words, so no room can be heard in it");
   assert.match(k.row("hum").found, /^not measured/, k.row("hum").found);
   // A model's silence around a line of the same length: none.
   const tts = synth.ttsLine(2.6, 0.25, 2.35);

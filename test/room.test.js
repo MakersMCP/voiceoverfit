@@ -1,7 +1,8 @@
 "use strict";
 
 // The room and digital silence in one take: where check reads the room,
-// when digital silence is the room, and what clean does and says of it,
+// when digital silence takes the room's place, given as no room heard,
+// and what clean does and says of it,
 // one test for each shape of take, the row of voiceoverfit's case table it
 // stands for in brackets.
 
@@ -237,7 +238,7 @@ test("a room check passes is not called not quiet by clean: a room 47 dB under t
   assert.ok(notes["40"].notes.some((n) => /^The room is not quiet, but no pause in the take is long enough to learn its sound from/.test(n)), notes["40"].notes.join(" "));
 });
 
-test("a take that text to speech or a noise gate left silent between its words has that silence as its room, checked, cleaned and fitted, and the fit's voice.wav checks as digital silence too (B1, C1)", () => {
+test("a take that text to speech or a noise gate left silent between its words reads as digital silence there, checked, cleaned and fitted, given as info and never passed as a room, and the fit's voice.wav checks as digital silence too, as info (B1, C1; D17 of the v9 decisions)", () => {
   const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6], [10.4, 13.0], [13.8, 16.4], [17.2, 19.6], [20.4, 23.0], [23.8, 26.4]];
   // Text to speech: nothing between the words.
   const tts = write("tts-take.wav", synth.voice(27, spans, { seed: 101 }));
@@ -249,19 +250,24 @@ test("a take that text to speech or a noise gate left silent between its words h
   const gated = write("gated-take.wav", g);
   for (const [name, file] of [["tts", tts], ["gated", gated]]) {
     const k = check(file, `check-${name}-take`);
-    assert.equal(k.row("room").found, "digital silence between the words", name);
+    assert.equal(k.row("room").found, "digital silence between the words, so no room can be heard in it", name);
+    assert.equal(k.row("room").status, "info", name);
     assert.equal(k.row("hum").found, "none", name);
+    assert.equal(k.pass, true, name);
     const c = clean(file, `clean-${name}-take`);
-    assert.match(c.stdout, /Room {4}digital silence, before and after/, name);
+    assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/, name);
     assert.equal(c.denoise, null, name);
     assert.ok(!c.notes.some((n) => /pause/.test(n)), `${name}: ${c.notes.join(" ")}`);
     const fit = path.join(dir, `fit-${name}-take`);
     const f = run([file, "--cues", "0,7,14,21", "--length", "30", "--out", fit]);
     assert.equal(f.status, 0, f.stderr);
-    assert.match(fs.readFileSync(path.join(fit, "VOICE.md"), "utf8"), /\| Room tone at the new loudness \| digital silence \| digital silence \|/, name);
+    const fmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
+    assert.match(fmd, /\| Quiet stretches \| digital silence \| digital silence \|/, name);
+    assert.ok(fmd.includes("The pauses between the words are digital silence, so no room can be heard in them."), fmd);
+    assert.doesNotMatch(fmd, /Room tone at the new loudness|The room tone is/, name);
     const v = check(path.join(fit, "voice.wav"), `check-fit-${name}-take`);
-    assert.equal(v.row("room").status, "pass", `${name}: ${v.row("room").found}`);
-    assert.match(v.row("room").found, /^digital silence/, name);
+    assert.equal(v.row("room").status, "info", `${name}: ${v.row("room").found}`);
+    assert.match(v.row("room").found, /^digital silence[^:]*, so no room can be heard in it/, name);
   }
 });
 
@@ -323,13 +329,13 @@ test("a fit of a recording with one mute reads the room the fit read, never digi
   assert.doesNotMatch(check(path.join(to, "voice.wav"), "check-fit-mute-copy").row("room").found, /digital silence/);
 });
 
-test("a quiet text-to-speech take keeps digital silence as its room at any loudness, in clean's numbers and in its report (B1, the words of digital silence)", () => {
+test("a quiet text-to-speech take keeps digital silence at any loudness, in clean's numbers and in its report, which give it as no room heard (B1, the words of digital silence; D17)", () => {
   const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6], [10.4, 13.0], [13.8, 16.4]];
   const file = write("tts-quiet.wav", synth.voice(17, spans, { seed: 131, peak: 0.003 }));
   const k = check(file, "check-tts-quiet");
   assert.match(k.row("room").found, /^digital silence/);
   const c = clean(file, "clean-tts-quiet");
-  assert.match(c.stdout, /Room {4}digital silence, before and after/);
+  assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/);
   assert.ok(c.room.before <= -100, JSON.stringify(c.room));
 });
 
@@ -474,7 +480,7 @@ test("two or three mutes in a recording that starts with its room are edits: the
     const x = body();
     for (const [a, b] of mutes) x.fill(0, Math.round(a * 48000), Math.round(b * 48000));
     const k = check(write(`lead-${name}.wav`, x), `check-lead-${name}`);
-    assert.notEqual(k.row("room").found, "digital silence between the words", name);
+    assert.doesNotMatch(k.row("room").found, /^digital silence/, name);
     assert.equal(k.row("room").status, "warn", k.row("room").found);
     const c = clean(write(`lead-${name}2.wav`, x), `clean-lead-${name}`);
     assert.ok(c.denoise, name);
@@ -590,7 +596,8 @@ test("digital silence is no level at any gain: a quiet take's fit keeps it, and 
   fs.mkdirSync(copy, { recursive: true });
   fs.copyFileSync(path.join(out, "voice.wav"), path.join(copy, "voice.wav"));
   const k = check(path.join(copy, "voice.wav"), "check-copy-quiet-silence");
-  assert.equal(k.row("room").found, "digital silence between the words");
+  assert.equal(k.row("room").found, "digital silence between the words, so no room can be heard in it");
+  assert.equal(k.row("room").status, "info");
 });
 
 test("a sound under the words is said from 20 dB over the room read, and not under it (rule 5, E11)", () => {
@@ -669,12 +676,12 @@ test("a take of text to speech whose room is digital silence keeps it after the 
   const file = path.join(dir, "tts-floor-105.wav");
   synth.wav(file, [x], { float: true });
   const c = clean(file, "clean-tts-floor-105");
-  assert.match(c.stdout, /Room {4}digital silence, before and after/);
+  assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/);
   assert.equal(c.room.after, -120);
   const out = path.join(dir, "fit-tts-floor-105");
   const r = run([file, "--cues", "0,3,6", "--length", "9", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| Room tone at the new loudness \| digital silence \| digital silence \|/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| Quiet stretches \| digital silence \| digital silence \|/);
 });
 
 // A take of four sentences over a drone, each sentence's last 40 % (or with
