@@ -4365,3 +4365,46 @@ test("what stays of a louder part counts a change the reading gives as a range w
   // A louder part under a line as read is named as before.
   assert.deepEqual(louderLinesFor(lines, step([{ up: true, at: 26, till: 31 }], [[28, 40]])), [2]);
 });
+
+test("a stretch of a file is read as its own samples on every ffmpeg, also just after a seek into an MP4 or M4A whose sound sits behind an edit list, as a cut with -c copy leaves it, where the pinned FFmpeg 9.0.2 gave none of it, so the file was called damaged, or silence in place of its first second, and the first frame after a seek came out inexact; and a stretch that gives no sound is said so, not called a damaged file (v7 round 2)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { decodeAll, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  // The read seeks EARLY seconds before the stretch and cuts it out by its
+  // times, as ffmpeg's own seek does.
+  const plain = soundFrom("take.wav", { seek: 12, length: 1 });
+  assert.deepEqual(plain.input, ["-ss", "7.000000", "-t", "6.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.equal(plain.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
+  assert.equal(soundFrom("take.wav", { seek: 2, length: 1 }).head, "atrim=start=2.000000:end=3.000000,asetpts=PTS-STARTPTS");
+  assert.equal(soundFrom("take.wav", {}).head, "");
+  const at = path.join(dir, "seek-edit");
+  fs.mkdirSync(at, { recursive: true });
+  // A picture every 10 s and a sound at 48 kHz, cut 2 s in with -c copy:
+  // its pictures at 8 s and 18 s, and its sound behind an edit list.
+  const src = path.join(at, "src.mp4");
+  make(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=26", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=26:sample_rate=48000", "-c:v", "libx264", "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", src]);
+  const cut = path.join(at, "cut.mp4");
+  make(["-ss", "2", "-i", src, "-map", "0", "-c", "copy", cut]);
+  // Its sound alone, as copied out of it: an M4A that keeps that list.
+  const m4a = path.join(at, "cut.m4a");
+  make(["-i", cut, "-map", "0:a", "-c", "copy", m4a]);
+  for (const [file, timeline] of [[cut, 0], [m4a, false]]) {
+    const whole = await decodeAll(file, { channels: 1, timeline });
+    for (const t of [3.3, 8.2, 8.6, 18.3]) {
+      const piece = await decodeAll(file, { channels: 1, seek: t, length: 0.6, timeline });
+      assert.equal(piece.length, 28800, `${path.basename(file)} at ${t}`);
+      const from = Math.round(t * 48000);
+      let most = 0;
+      for (let i = 0; i < piece.length; i++) most = Math.max(most, Math.abs(piece[i] - whole[from + i]));
+      assert.ok(most < 1e-6, `${path.basename(file)} at ${t}: ${most}`);
+    }
+  }
+  // Past the end of a video's sound the reading gets none: said so, never
+  // that the file is damaged, whatever its name holds.
+  const named = path.join(at, "End of file.mp4");
+  fs.copyFileSync(cut, named);
+  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it/.test(err.message) && !/damaged/.test(err.message));
+});

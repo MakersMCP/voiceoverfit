@@ -392,15 +392,35 @@ function ffmpegStream(args, { input = null } = {}) {
 // kept to such formats, as a hosted service's guards keep theirs, opens it;
 // NUT is not, and a video's sound went unread there.
 const PIPE = "matroska";
+// How far before a stretch (`seek`) a read of it seeks, seconds: the
+// stretch is then cut out by its times (atrim), as ffmpeg's own seek cuts
+// it. After any seek into an MP4 or M4A whose sound sits behind an edit
+// list, as one cut with -c copy keeps it, the hosted worker's pinned FFmpeg
+// 9.0.2 drops the sound that follows for as long as that list skips at the
+// start, about a second for such a cut: a stretch read with the seek at
+// its start came back empty, the file then called damaged, or began with
+// silence where that sound was. A seek this much earlier leaves that loss
+// before the stretch, on every ffmpeg, and the first frames decoded after
+// it, which a codec's overlap with the frame before leaves inexact, are
+// cut off with it.
+const EARLY = 5;
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
-  const at = [...(seek !== null ? ["-ss", String(seek)] : []), ...(length !== null ? ["-t", String(length)] : [])];
+  const at = seek !== null ? Number(seek) : null;
+  const from = at !== null ? Math.max(0, at - EARLY) : null;
+  const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
+  const input = [...(from !== null ? ["-ss", from.toFixed(6)] : []), ...span];
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
-  if (!onTimeline && !steady) return { input: [...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: "", first: null };
-  const zero = onTimeline ? clock + (seek !== null ? Number(seek) : 0) : 0;
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...at, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(onTimeline ? ["-af", `asetpts=PTS-${zero.toFixed(6)}/TB`] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first };
+  // The stretch by its times: on the file's own clock (-copyts), else from
+  // where the seek landed, which ffmpeg takes for 0.
+  const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
+  const start = onTimeline ? zero : at !== null ? at - from : 0;
+  const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
+  if (!onTimeline && !steady) return { input: [...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
+  const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at };
 }
 
 // What the first of two ffmpegs hands on, for exec(), and how it ended: a
@@ -418,6 +438,21 @@ async function readSound(file, { timeline = false, seek = null, length = null, u
   const from = soundFrom(file, { timeline, seek, length, until, steady });
   try {
     return await ffmpeg([...level, ...from.input, ...rest(from.head)], { ...options, input: from.first ? fed(from.first) : null });
+  } catch (err) {
+    // The second of two ffmpegs that could not open what the first handed
+    // on, where the first read the file and ended without an error: it gave
+    // no sound for that stretch, as FFmpeg 9.0.2 gave none after a seek
+    // into an MP4 cut with -c copy, and the file was called damaged.
+    if (from.first && !err.refused && !err.pipe) {
+      from.first.stop();
+      const read = await from.first.done.then(
+        () => true,
+        () => false,
+      );
+      const said = String(err.stderr || "");
+      if (read && /End of file|Invalid data found|EBML/i.test(said) && !/Format not on whitelist/.test(said)) throw Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
+    }
+    throw err;
   } finally {
     if (from.first) from.first.stop();
   }
@@ -723,7 +758,7 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
   try {
     await readSound(file, { timeline, seek, length, until }, rest, { onData: floatReader(channels, onChunk) });
   } catch (err) {
-    throw readError(file, err.stderr || err.message) || err;
+    throw (!err.pipe && readError(file, err.stderr || err.message)) || err;
   }
 }
 
