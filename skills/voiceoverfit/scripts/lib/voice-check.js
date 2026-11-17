@@ -390,7 +390,7 @@ function fitOf(file, info = null) {
     // The room the fit read in its take, where that is the silence an
     // earlier voiceoverfit fit laid between its lines, as a take that was
     // such a fit's track holds it (`before.fitSilence`, D11).
-    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), ...(["laid", "named"].includes(b.fitSilence) ? { fitSilence: b.fitSilence } : {}), by: "cues.json" };
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), ...(["laid", "named"].includes(b.fitSilence) ? { fitSilence: b.fitSilence } : {}), ...(fit.clean ? {} : { cleaned: false }), by: "cues.json" };
   }
   const comment = info && typeof info.comment === "string" ? info.comment : "";
   if (/^voiceoverfit fit: the voice alone, on the timeline of /.test(comment)) {
@@ -1473,6 +1473,14 @@ function checkMarkdown(r) {
       const unreadFix = unread ? `The room changes level part way (${changesSaid({ changesAt: unread.at, changes: unread.changes })}), and ${by.room.fitChange ? "the fit" : "\`voiceoverfit clean\`"} learned its noise in the quieter part, so ${unread.lines ? `${linesSaid(unread.lines)}, over the louder part, ${unread.lines.length === 1 ? "holds" : "hold"} a louder room, which came down less` : "the louder part came down less"} and this check does not read it: listen ${unread.left ? `at ${list(times(unread.left.at))} of this track, where ${unread.left.upTo ? "up to " : ""}${unread.left.seconds.toFixed(2)} s of it stays${unread.left.more ? ", and after those" : ""}` : "there"}.${by.room.levelPasses ? " A room that holds one level does more, or a speech model made for it." : ""}` : null;
       if (nearPart !== null) fixes.push(`The room changes level part way, and its louder part ${held !== null ? "has its pauses" : "sits"} at about ${dbfs(nearPart)}, ${Math.floor(r.audio.voice - nearPart)} dB under the voice, ${made ? `as ${who} left it: listen there; a room that holds one level does more, or a speech model made for it.` : `where its pauses can read as speech: \`${clean}\` learns the noise in one part of the room and takes the other down by another amount, so listen there to what it makes; a room that holds one level does more.`}`);
       else if (unread && by.room.levelPasses) fixes.push(unreadFix);
+      // A fit that cleaned nothing (--no-clean), whose room this row gives as
+      // that fit read it in its take, its lines holding no pause to hear it
+      // in: a clean of the track cannot learn the noise there either and runs
+      // none, so the way out is the fit run again with its cleaning, which
+      // learns the room in the take before it lays the lines, as the hum's
+      // fix says (D19 of the v9 decisions), where this sent the track to that
+      // clean, whose check then passed with the room not measured.
+      else if (!made && by.room.byFit) fixes.push(`${roomTone}, and the fit cleaned nothing (\`--no-clean\`): run the fit again without that flag.`);
       else if (!made) fixes.push(`${roomTone}. \`${clean}\` takes steady noise down; a quieter room does more.${short ? ` Tried where that clean learns the room, this ffmpeg's noise reduction takes it down by ${Math.max(0, Math.round(by.room.trial.drop))} dB of the ${by.room.trial.nr} it asks for, as 4.4's and 5's take out less than that of ffmpeg 6 or newer: with a newer ffmpeg (\`FFMPEG_PATH\`) the clean takes more of it out.` : ""}${music ? " If it is music or another sound under the voice rather than a room, give that clean `--skip denoise`, or it takes that sound down where it is soft." : ""}`);
       else if (made.skipped.includes("denoise")) fixes.push(`${roomTone}, and ${skippedStep("denoise", "its noise reduction")}${music ? ", unless that sound is music or another sound under the voice, which --skip denoise keeps" : ""}.`);
       else if (made.denoised === false && made.uneven) fixes.push(`${roomTone}, and ${who} took none of it out, since the take's pauses are too uneven to learn its sound from, as under a strong low rumble: a quieter room does more.`);

@@ -1538,6 +1538,35 @@ test("the digital silence an earlier fit laid between its lines is never passed 
   assert.notEqual(room(checked(path.join(lf, "voice.wav"), "fewer-lines-check").c).status, "pass");
 });
 
+test("a fit given --no-clean whose lines hold no pause to hear the room in, its room as the fit read it in the take, is sent to the fit again without that flag, its voice.wav and its mix.mp4 of the voice alone, where both were sent to a clean that runs no noise reduction there; and a clean of that voice.wav says the fit cleaned nothing, where its note said the take, cleaned before the fit, had pauses to learn the room from (D19 of the v9 decisions, item 3 of the v8 rechecks)", () => {
+  const voice = take("nc-take.wav", { seconds: 12, noise: 0.02 });
+  const film = path.join(dir, "nc-film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=26", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const fit = path.join(dir, "nc-fit");
+  const f = run([voice, "--cues", "0,6,12,18", "--video", film, "--no-clean", "--out", fit]);
+  assert.equal(f.status, 0, f.stderr);
+  const checked = (file, name) => {
+    const r = run(["check", file, "--out", path.join(dir, name)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
+  };
+  const room = (c) => c.checks.find((x) => x.key === "room");
+  for (const name of ["voice.wav", "mix.mp4"]) {
+    const k = checked(path.join(fit, name), `nc-check-${name}`);
+    assert.ok(["warn", "fail"].includes(room(k.c).status), JSON.stringify(room(k.c)));
+    assert.equal(room(k.c).byFit, true, JSON.stringify(room(k.c)));
+    assert.ok(k.md.includes(`The room tone is ${room(k.c).status === "fail" ? "loud" : "audible"} under the voice, and the fit cleaned nothing (\`--no-clean\`): run the fit again without that flag.`), k.md);
+    assert.doesNotMatch(k.md, /takes steady noise down/);
+  }
+  // A clean of its voice.wav that keeps its timing learns nothing either,
+  // and says why and what to do.
+  const k = path.join(dir, "nc-voice-clean");
+  const out = run(["clean", path.join(fit, "voice.wav"), "--max-pause", "0", "--out", k]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /Note {4}No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses, and the fit cleaned nothing \(--no-clean\): run the fit again without that flag\.\n/);
+  assert.doesNotMatch(out.stdout, /cleaned before the fit/);
+});
+
 test("a clean of a fit's mix.mp4 of the voice alone, read as that fit's track, keeps the fit's gaps in clean.json, so check of its clean.mp4 and its voice.wav gives the silence that fit laid between its lines as info and says whose it is, where both passed it as the room after a check of the mix failed a room 26 dB under the voice (D20 of the v9 decisions)", () => {
   const voice = take("gaps-take.wav", { seconds: 12, noise: 0.02 });
   const film = path.join(dir, "gaps-film.mp4");

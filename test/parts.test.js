@@ -2512,6 +2512,10 @@ test("the note of a clean of a fit's track with no steady pause in its lines say
   assert.match(of({ by: "cues.json", taken: -120 }), /: the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn\.$/);
   assert.match(of({ by: "cues.json", taken: null }), /: the fit kept too little of the take's pauses, and the take's room was not measured either: no pause between its words was long enough to hear it in, and the stretches before its first word and after its last were not read as its room\.$/);
   assert.match(of({ by: "cues.json", taken: -66 }), /: the fit kept too little of the take's pauses\. The take itself, cleaned before the fit, has them\.$/);
+  // A fit that cleaned nothing had no take cleaned before it: its way out
+  // is the fit again without --no-clean (item 3 of the v8 rechecks, D19 of
+  // the v9 decisions).
+  assert.equal(of({ by: "cues.json", taken: -66, cleaned: false }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses, and the fit cleaned nothing (--no-clean): run the fit again without that flag.");
   assert.match(of({ by: "mark", taken: null }), /: the fit kept too little of the take's pauses\.$/);
   assert.match(of({ by: "cues.json", files: true, taken: null }), /: the fit kept too little of the line files' pauses, or they had none\.$/);
 });
