@@ -165,9 +165,13 @@ musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
 run checks that ffmpeg and ffprobe start and answer as themselves. Where
 VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
 many seconds, as --length is held to the take. A run into a folder an
-earlier run wrote replaces or removes only the files that run wrote, and
-is refused before any work when one of them, or its report, changed since
-it was written: move that file elsewhere, or give another --out.
+earlier run wrote replaces or removes only the files that run's report
+lists with the size and a hash of each, and is refused before any work
+when one of them, or the report, changed since, as that size and hash
+tell (of a file over 8 GiB, its size and its first and last 64 MiB), or
+when the report keeps none: move that file elsewhere, or that run's files
+with the report, or give another --out. An earlier fit's cues.json given
+as --cues is read whole first, and may be replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there or that ffmpeg cannot read,
 an --out it cannot write to, or one that does not suit the run, like

@@ -233,4 +233,24 @@ function pngPixels(file) {
   return { width, height, at: (x, y) => [px[y * stride + x * 3], px[y * stride + x * 3 + 1], px[y * stride + x * 3 + 2]] };
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir };
+// A voiceoverfit report a test writes by hand, as a run writes its own:
+// with the size and a hash of each file of its folder it lists or names
+// (`sums`), and of itself, as JSON text to write as `name` in `at`. One
+// that keeps none vouches for no file: check and clean read the track
+// beside it as a take, and a run into its folder is refused (v7 round 2).
+function vouched(at, name, report) {
+  const { wholeSumOf } = require("../skills/voiceoverfit/scripts/lib/cues");
+  const { sealOf } = require("../skills/voiceoverfit/scripts/lib/out");
+  const named = [...(Array.isArray(report.files) ? report.files : []), report.file, report.mix, report.video && typeof report.video === "object" ? report.video.file : report.video];
+  const sums = {};
+  for (const n of named) {
+    if (typeof n !== "string" || n === name || Object.hasOwn(sums, n)) continue;
+    const sum = wholeSumOf(path.join(at, n));
+    if (sum) sums[n] = sum;
+  }
+  const r = { ...report, sums };
+  r.sums[name] = sealOf(r, name);
+  return JSON.stringify(r, null, 2) + "\n";
+}
+
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };

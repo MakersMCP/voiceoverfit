@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir } = require("./helpers");
+const { dir, vouched } = require("./helpers");
 const lib = path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib");
 const { readWords, isFiller } = require(path.join(lib, "words"));
 const { readCues, readScript, assign } = require(path.join(lib, "cues"));
@@ -4273,10 +4273,27 @@ test("a run keeps the size and a hash of every file it writes in its report, and
   // The report edited counts as changed too.
   fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify({ ...written, input: "other.wav" }, null, 2) + "\n");
   assert.deepEqual(await look(), ["clean.json", "VOICE.md"]);
-  // A report of before it kept every file's sum holds its voice.wav alone,
-  // by the sum it kept of that, and is taken at its word for the rest.
+  // A file the report lists with no size and hash kept of it cannot be told
+  // from one the user put there: changed, as the report is, where it lists
+  // a file it keeps no sum of.
+  fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify(written, null, 2) + "\n");
+  fs.writeFileSync(path.join(folder, "VOICE.md"), "the run's VOICE.md");
+  fs.rmdirSync(path.join(folder, "wave.png"));
+  fs.writeFileSync(path.join(folder, "wave.png"), "the run's wave.png");
+  assert.deepEqual(await look(), []);
+  const fewer = { ...written, sums: { ...written.sums } };
+  delete fewer.sums["wave.png"];
+  fewer.sums["clean.json"] = out.sealOf(fewer, "clean.json");
+  fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify(fewer, null, 2) + "\n");
+  assert.deepEqual(await look(), ["wave.png"]);
+  // A report that keeps no sums vouches for none of its files, as no
+  // report a release of voiceoverfit wrote does: a run into its folder is
+  // refused before any work, naming it, where one that kept none was taken
+  // at its word and a captions.srt of the user's own under one of its names
+  // was replaced with no word of it.
   fs.writeFileSync(path.join(folder, "clean.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "clean", file: "voice.wav", input: "take.wav", files: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], job: { outputSum: `1:${"0".repeat(32)}` } }));
-  assert.deepEqual(await look(), ["voice.wav"]);
+  await assert.rejects(out.claim(folder, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"] }), (err) => err.exitCode === 2 && err.message === `${path.join(folder, "clean.json")} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Move them elsewhere first, or give the run another folder with --out.`);
+  await assert.rejects(out.claim(folder, { kind: "fit" }), /keeps no size and hash of them/);
 });
 
 test("the whole-file hash reads a file once a run, kept by its full path, device, inode, size and times, so a check that reads what made a track more than once reads it once, and a file changed in place or another one put in its place is read again (kit-lessons 3.8, the twentieth fix round)", () => {

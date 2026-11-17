@@ -173,7 +173,8 @@ function listedIn(target, family) {
   const names = new Set();
   for (const [file, of] of Object.entries(REPORTS)) {
     const r = readJson(path.join(target, file));
-    if (!r || !r.voiceoverfit || r.kind !== of || familyOf(of) !== family) continue;
+    // One that keeps no size and hash of them vouches for none (see keptBy).
+    if (!r || !r.voiceoverfit || r.kind !== of || familyOf(of) !== family || !keepsSums(r)) continue;
     for (const n of listed(of, r)) names.add(n);
   }
   return names;
@@ -198,24 +199,22 @@ function sealOf(r, name) {
 // What an earlier voiceoverfit report keeps of the files its run wrote: a
 // Map of each name it lists (see listed), musicfit's files in music/ by
 // music/<name>, to the size and hash it keeps of that file (`sums`, see
-// writeReport), and of itself. A report of before it kept them has the
-// voice.wav its run wrote alone, a fit's source.job.outputSum or a clean's
-// job.outputSum; one of before that, nothing, and is taken at its word.
+// writeReport), and of itself. A report that keeps none (see keepsSums) is
+// refused before any work (see claim): nothing tells its run's files from
+// a file the user put or edited there since, where such a report was taken
+// at its word and a captions.srt of the user's own under one of its names
+// was replaced with no word of it.
+const keepsSums = (r) => Boolean(r.sums && typeof r.sums === "object" && !Array.isArray(r.sums));
 function keptBy(kind, r, file) {
   const kept = new Map();
-  const names = listed(kind, r);
-  const sums = r.sums && typeof r.sums === "object" && !Array.isArray(r.sums) ? r.sums : null;
-  if (sums) {
-    for (const name of names) {
-      if (name === MUSIC) {
-        for (const entry of MUSICFIT) if (Object.hasOwn(sums, `${MUSIC}/${entry}`) && isSum(sums[`${MUSIC}/${entry}`])) kept.set(`${MUSIC}/${entry}`, sums[`${MUSIC}/${entry}`]);
-      } else if (Object.hasOwn(sums, name) && isSum(sums[name])) kept.set(name, sums[name]);
-    }
-    if (Object.hasOwn(sums, file) && isSum(sums[file])) kept.set(file, sums[file]);
-    return kept;
+  if (!keepsSums(r)) return kept;
+  const sums = r.sums;
+  for (const name of listed(kind, r)) {
+    if (name === MUSIC) {
+      for (const entry of MUSICFIT) if (Object.hasOwn(sums, `${MUSIC}/${entry}`) && isSum(sums[`${MUSIC}/${entry}`])) kept.set(`${MUSIC}/${entry}`, sums[`${MUSIC}/${entry}`]);
+    } else if (Object.hasOwn(sums, name) && isSum(sums[name])) kept.set(name, sums[name]);
   }
-  const job = kind === "fit" ? (r.source && typeof r.source === "object" ? r.source.job : null) : r.job;
-  if (r.file === "voice.wav" && names.includes("voice.wav") && job && typeof job === "object" && isSum(job.outputSum)) kept.set("voice.wav", job.outputSum);
+  if (Object.hasOwn(sums, file) && isSum(sums[file])) kept.set(file, sums[file]);
   return kept;
 }
 
@@ -249,6 +248,21 @@ async function changedIn(target, family, { names, music = false, readIds = new S
     const r = readJson(at);
     if (!r || !r.voiceoverfit || r.kind !== of) continue;
     const kept = keptBy(of, r, file);
+    // A file the report lists but keeps no size and hash of cannot be told
+    // from one the user put there: it is not the run's to replace either.
+    // A report that keeps none of them is refused before any work.
+    if (keepsSums(r)) {
+      for (const name of listed(of, r)) {
+        if (name === MUSIC) {
+          const folder = lstat(path.join(target, MUSIC));
+          if (folder && folder.isDirectory() && !folder.isSymbolicLink()) for (const entry of musicfitEntries(path.join(target, MUSIC))) if (!MUSICFIT.some((n) => kept.has(`${MUSIC}/${n}`) && sameName(path.join(target, MUSIC), entry, n))) changed.push(`${MUSIC}/${entry}`);
+          continue;
+        }
+        const there = lstat(path.join(target, name));
+        if (there && !(there.isDirectory() && !there.isSymbolicLink()) && !kept.has(name) && !readIds.has(identity(path.join(target, name)))) changed.push(name);
+      }
+      if (!kept.has(file) && !readIds.has(identity(at))) changed.push(file);
+    }
     for (const [name, sum] of kept) {
       if (name === file) {
         // The report itself, held to its own sum, unless it is an input
@@ -315,10 +329,15 @@ async function writeReport(work, report, result, names) {
 // Files an earlier run wrote that changed since, as a refusal names them,
 // through the folder as it was given: "<dir>/captions.srt and <dir>/mix.mp4
 // changed since voiceoverfit wrote them. Move them elsewhere first, or give
-// the run another folder with --out."
+// the run another folder with --out." Where that run's report is one of
+// them, moved alone it leaves that run's other files with no report to
+// list them, and the next run was refused for every one of them: the way
+// out moves them all, or takes another folder.
 function changedSaid(dir, changed) {
   const one = changed.length === 1;
-  return `${and(changed.map((n) => path.join(dir, ...n.split("/"))))} changed since voiceoverfit wrote ${one ? "it" : "them"}. Move ${one ? "it" : "them"} elsewhere first, or give the run another folder with --out.`;
+  const said = `${and(changed.map((n) => path.join(dir, ...n.split("/"))))} changed since voiceoverfit wrote ${one ? "it" : "them"}.`;
+  if (changed.some((n) => Object.hasOwn(REPORTS, n))) return `${said} Give the run another folder with --out, or move that run's files elsewhere first, with ${one ? "it" : "them"}.`;
+  return `${said} Move ${one ? "it" : "them"} elsewhere first, or give the run another folder with --out.`;
 }
 
 // Whether `entry` in `folder` is the file musicfit writes as `name`: that
@@ -397,6 +416,10 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
     if (familyOf(of) !== family) {
       throw new ArgumentError(`${dir} holds the files of ${WHO[of]} (${file}), and ${WHO[kind]} would replace its wave.png with its own. Give ${kind === "check" ? "the check" : "this run"} a folder of its own with --out.`);
     }
+    // A report that keeps no size and hash of the files it lists vouches
+    // for none of them (see keptBy), where a run took one at its word and
+    // replaced the user's own captions.srt under one of its names.
+    if (!keepsSums(r)) throw new ArgumentError(`${where(file)} lists the files of a voiceoverfit run but keeps no size and hash of them, so this run cannot tell whether they are as that run wrote them. Move them elsewhere first, or give the run another folder with --out.`);
     for (const n of listed(of, r)) plan.earlier.add(n);
   }
   // A music/ that is a link points outside this folder: nothing is written
@@ -588,11 +611,17 @@ function remove(dir) {
 function moveError(err, plan, kept) {
   const after = kept ? `Some of the files it held could not be put back; they are in ${kept}, which no later run removes.` : `${plan.dir} is as it was${["EBUSY", "EPERM", "EACCES"].includes(err.code) ? "; close the file and run again" : ""}.`;
   // A file of an earlier run's that changed while this run worked (see
-  // changedIn): said as the refusal before any work says it.
-  if (err.changed) return new Error(`Could not move the new files into ${plan.dir}: ${changedSaid(plan.dir, err.changed)} ${after}`);
+  // changedIn): said as the refusal before any work says it, and refused
+  // as it is (exit 2), the folder as it was, where a check that exited 1
+  // for it was read as a check that ran and failed, with the user's own
+  // CHECK.md taken for its report.
+  if (err.changed) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${changedSaid(plan.dir, err.changed)} ${after}`);
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
+  // A file of the user's that came under a name the run writes is refused
+  // so too: the folder no longer suits the run.
+  if (err.came) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${why}. ${after}`);
   return Object.assign(new Error(`Could not move the new files into ${plan.dir}: ${why}. ${after}`), { code: err.code });
 }
 
@@ -844,7 +873,7 @@ function stage(plan) {
       // What came under a name this run writes while it worked and no
       // voiceoverfit report lists is the user's or another tool's, not this
       // run's to replace.
-      const came = (file, what = "a file") => Object.assign(new Error(`${what} came there while the run worked`), { file });
+      const came = (file, what = "a file") => Object.assign(new Error(`${what} came there while the run worked`), { file, came: true });
       try {
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {

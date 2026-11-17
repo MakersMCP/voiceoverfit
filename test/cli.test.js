@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read, plainDir } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir, vouched } = require("./helpers");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -61,8 +61,10 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from\./);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
-  // that run's, or its report, changed since (D10 of the v7 round).
-  assert.match(flat, /A run into a folder an earlier run wrote replaces or removes only the files that run wrote, and is refused before any work when one of them, or its report, changed since it was written: move that file elsewhere, or give another --out\./);
+  // that run's, or its report, changed since (D10 of the v7 round), as the
+  // size and hash it keeps tell, or where the report keeps none; and an
+  // earlier fit's cues.json given as --cues may be replaced (v7 round 2).
+  assert.match(flat, /A run into a folder an earlier run wrote replaces or removes only the files that run's report lists with the size and a hash of each, and is refused before any work when one of them, or the report, changed since, as that size and hash tell \(of a file over 8 GiB, its size and its first and last 64 MiB\), or when the report keeps none: move that file elsewhere, or that run's files with the report, or give another --out\. An earlier fit's cues\.json given as --cues is read whole first, and may be replaced\./);
   assert.match(flat, /So is musicfit's music\/fitted\.wav in a fit's folder, the music alone\./);
   assert.match(flat, /Another take's words whose pauses fall where this take pauses can get through, and their fillers are then cut out of this take's words: give its own/);
   assert.match(flat, /Music there that stands only a few dB over the room, as a soft bed does, reads as the room and is cut with it unless this is 0/);
@@ -549,7 +551,7 @@ test("a file held open while the new files go in leaves the folder as it was", a
   fs.mkdirSync(folder, { recursive: true });
   const earlier = { "voice.wav": "old voice", "mix.wav": "old mix", "mix.mp4": "old video", "captions.srt": "old captions", "VOICE.md": "old notes", "wave.png": "old wave" };
   for (const [name, body] of Object.entries(earlier)) fs.writeFileSync(path.join(folder, name), body);
-  fs.writeFileSync(path.join(folder, "cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "captions.srt", "wave.png", "VOICE.md"] }));
+  fs.writeFileSync(path.join(folder, "cues.json"), vouched(folder, "cues.json", { voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "captions.srt", "wave.png", "VOICE.md"] }));
   const listing = () => Object.fromEntries(fs.readdirSync(folder).sort().map((n) => [n, fs.readFileSync(path.join(folder, n), "utf8")]));
   const before = listing();
   const plan = await out.claim(folder, { kind: "fit", writes: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "wave.png", "VOICE.md"] });
@@ -684,7 +686,10 @@ test("a file another program writes into the output folder under a name the run 
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, "notes.txt"), "my notes");
     const r = spawnSync(process.execPath, ["--require", preload, CLI, ...command, "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: name } });
-    assert.equal(r.status, 1, r.stderr);
+    // Refused as the user's file is before any work (exit 2), so a caller
+    // that reads a check's exit 1 as a check that ran never takes the
+    // user's file for its report (v7 round 2).
+    assert.equal(r.status, 2, r.stderr);
     assert.ok(r.stderr.includes(`Could not move the new files into ${folder}: ${path.join(folder, name)}: a file came there while the run worked. ${folder} is as it was.`), r.stderr);
     assert.deepEqual(fs.readdirSync(folder).sort(), [name, "notes.txt"].sort());
     assert.equal(fs.readFileSync(path.join(folder, name), "utf8"), "the user's own file");
@@ -696,7 +701,7 @@ test("a file another program writes into the output folder under a name the run 
   fs.mkdirSync(withMusic, { recursive: true });
   fs.writeFileSync(path.join(withMusic, "notes.txt"), "my notes");
   const m = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"), "--out", withMusic], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: path.join("music", "mix.wav") } });
-  assert.equal(m.status, 1, m.stderr);
+  assert.equal(m.status, 2, m.stderr);
   assert.ok(m.stderr.includes(`${path.join(withMusic, "music")}: musicfit's files came there while the run worked. ${withMusic} is as it was.`), m.stderr);
   assert.deepEqual(fs.readdirSync(path.join(withMusic, "music")), ["mix.wav"]);
   // A folder an earlier run wrote: its files are put back as they were.
@@ -704,7 +709,7 @@ test("a file another program writes into the output folder under a name the run 
   assert.equal(run(["clean", voice, "--out", earlier]).status, 0);
   const before = Object.fromEntries(fs.readdirSync(earlier).map((e) => [e, fs.readFileSync(path.join(earlier, e)).length]));
   const r = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--out", earlier], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: "cues.json" } });
-  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /cues\.json: a file came there while the run worked\./);
   assert.equal(fs.readFileSync(path.join(earlier, "cues.json"), "utf8"), "the user's own file");
   fs.rmSync(path.join(earlier, "cues.json"));
@@ -728,13 +733,29 @@ test("a file another program writes into the output folder under a name the run 
     }
     assert.deepEqual(fs.readdirSync(into).filter((e) => e.startsWith(".")), []);
   }
+  // One whose report keeps no size and hash of its files vouches for none:
+  // its files came there as the user's would, and stay (v7 round 2).
+  const bare = path.join(dir, "came-bare");
+  fs.cpSync(first, bare, { recursive: true });
+  const r0 = read(path.join(bare, "clean.json"));
+  delete r0.sums;
+  fs.writeFileSync(path.join(bare, "clean.json"), JSON.stringify(r0, null, 2) + "\n");
+  fs.writeFileSync(path.join(bare, "VOICE.md"), "my notes on that take");
+  const into = path.join(dir, "came-bare-into");
+  const b = spawnSync(process.execPath, ["--require", preload, CLI, "clean", voice, "--out", into], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_FROM: bare, CAME_INTO: into } });
+  assert.equal(b.status, 2, b.stdout + b.stderr);
+  assert.match(b.stderr, /came there while the run worked/);
+  assert.equal(fs.readFileSync(path.join(into, "VOICE.md"), "utf8"), "my notes on that take");
 });
 
 test("a file an earlier run wrote that changed since, its report included, is neither replaced nor removed: a run into its folder is refused before any work, in the dry run too, naming it, as that run's report keeps the size and a hash of every file it wrote and of itself, and one that changes while a run works, in the remove branch too, stops that run with the folder as it was, where a run replaced every file but voice.wav as it was (D10 of the v7 round; the twenty-first fix round for voice.wav)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("edited-take.wav");
-  const refusal = (...files) => `${files.length === 1 ? files[0] : `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}`} changed since voiceoverfit wrote ${files.length === 1 ? "it" : "them"}. Move ${files.length === 1 ? "it" : "them"} elsewhere first, or give the run another folder with --out.`;
+  // Where that run's report is one of them, the way out moves that run's
+  // files with it, or takes another folder: moved alone, it left the run
+  // refused for every other file of that run's.
+  const refusal = (...files) => `${files.length === 1 ? files[0] : `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}`} changed since voiceoverfit wrote ${files.length === 1 ? "it" : "them"}. ${files.some((x) => /(cues|clean|check)\.json$/.test(x)) ? `Give the run another folder with --out, or move that run's files elsewhere first, with ${files.length === 1 ? "it" : "them"}.` : `Move ${files.length === 1 ? "it" : "them"} elsewhere first, or give the run another folder with --out.`}`;
   const refused = (args, ...files) => {
     for (const dry of [["--dry-run"], []]) {
       const r = run([...args, ...dry]);
@@ -790,16 +811,61 @@ test("a file an earlier run wrote that changed since, its report included, is ne
   const text = fs.readFileSync(report, "utf8");
   fs.writeFileSync(report, JSON.stringify({ ...cues, notes: [...cues.notes, "my note"] }, null, 2) + "\n");
   refused(fit, report);
+  // Given as --cues into its own folder, it is read whole first, and
+  // replaced, as README 165 says: claim and the move-in alike.
+  {
+    const given = [voice, "--cues", report, "--out", f];
+    assert.equal(run([...given, "--dry-run"]).status, 0);
+    const r = run(given);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(fs.readFileSync(report, "utf8"), /my note/);
+    assert.equal(run(fit).status, 0);
+  }
   // Laid out again, with its line ends turned into CR LF, it is the same.
-  fs.writeFileSync(report, JSON.stringify(cues, null, 4).replace(/\n/g, "\r\n"));
-  assert.equal(run([...fit, "--dry-run"]).status, 0);
-  fs.writeFileSync(report, text);
+  {
+    const now = read(report);
+    const nowText = fs.readFileSync(report, "utf8");
+    fs.writeFileSync(report, JSON.stringify(now, null, 4).replace(/\n/g, "\r\n"));
+    assert.equal(run([...fit, "--dry-run"]).status, 0);
+    fs.writeFileSync(report, nowText);
+  }
+  // Moved alone, the report leaves that run's other files listed by no
+  // report, and the run is refused for them; moved with them, it goes in.
+  {
+    const aside = path.join(dir, "edited-fit-aside");
+    const moved = path.join(dir, "edited-fit-moved");
+    fs.cpSync(f, moved, { recursive: true });
+    const mreport = path.join(moved, "cues.json");
+    fs.writeFileSync(mreport, JSON.stringify({ ...read(mreport), notes: [...read(mreport).notes, "my note"] }, null, 2) + "\n");
+    const into = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour.", "--out", moved];
+    refused(into, mreport);
+    fs.mkdirSync(aside, { recursive: true });
+    fs.renameSync(mreport, path.join(aside, "cues.json"));
+    const alone = run([...into, "--dry-run"]);
+    assert.equal(alone.status, 2, alone.stderr);
+    assert.match(alone.stderr, /which this run would write over, and no voiceoverfit report there lists them/);
+    for (const name of fs.readdirSync(moved)) fs.renameSync(path.join(moved, name), path.join(aside, name));
+    assert.equal(run(into).status, 0);
+  }
   // A check's CHECK.md, edited.
   const c = path.join(dir, "edited-check");
   assert.equal(run(["check", voice, "--out", c]).status, 0);
   assert.deepEqual(Object.keys(read(path.join(c, "check.json")).sums), ["CHECK.md", "wave.png", "check.json"]);
   fs.appendFileSync(path.join(c, "CHECK.md"), "My notes.\n");
   refused(["check", voice, "--out", c], path.join(c, "CHECK.md"));
+  // A check whose CHECK.md changes while it runs is refused as the user's
+  // file is, exit 2, the folder as it was: where it exited 1, makersmcp read
+  // it as a check that ran and failed and gave the user's CHECK.md as its
+  // report.
+  {
+    const c2 = path.join(dir, "edited-check-while");
+    assert.equal(run(["check", voice, "--out", c2]).status, 0);
+    const before = fs.readFileSync(path.join(c2, "CHECK.md"));
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "came.js"), CLI, "check", voice, "--out", c2], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT: "CHECK.md", CAME_EDIT_AT: "work" } });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(`Could not move the new files into ${c2}: ${refusal(path.join(c2, "CHECK.md"))} ${c2} is as it was.`), r.stderr);
+    assert.ok(fs.readFileSync(path.join(c2, "CHECK.md")).equals(Buffer.concat([before, Buffer.alloc(1000)])));
+  }
   // musicfit's files in a fit's music/, by music/<name>.
   const track = path.join(dir, "edited-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
@@ -822,7 +888,7 @@ test("a file an earlier run wrote that changed since, its report included, is ne
     const before = fs.readFileSync(at);
     const listing = fs.readdirSync(g).sort();
     const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "came.js"), CLI, ...args, "--out", g], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_EDIT: name, CAME_EDIT_AT: when } });
-    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.ok(r.stderr.includes(`Could not move the new files into ${g}: ${refusal(at)} ${g} is as it was.`), r.stderr);
     assert.ok(fs.readFileSync(at).equals(Buffer.concat([before, Buffer.alloc(1000)])));
     assert.deepEqual(fs.readdirSync(g).sort(), listing);
@@ -1452,4 +1518,32 @@ test("--musicfit takes an installed musicfit's package folder, running the scrip
   const named = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", other, "--dry-run"], { cwd: home });
   assert.equal(named.status, 2, named.stderr);
   assert.match(named.stderr, /--musicfit \S+ is a folder that holds no musicfit package/);
+});
+
+test("a run into a folder an earlier run wrote hashes that run's files without holding the main thread, before any work and again at the move-in, and so does the report it writes of its own files, and a fit given a fit's mix.wav hashes it by its cues.json so too, where each read in one go held a stop off (kit-lessons 3.8, v7 round 2)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("syncrun-take.wav", { seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
+  const syncRun = (name, args) => {
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "syncread.js"), CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SYNC_READ: name } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /on the main thread/, `${name}: ${r.stderr}`);
+  };
+  const k = path.join(dir, "syncrun-clean");
+  assert.equal(run(["clean", voice, "--out", k]).status, 0);
+  // Into that folder again: claim and the move-in hash the earlier
+  // voice.wav, and the report the one this run wrote.
+  syncRun("voice.wav", ["clean", voice, "--out", k, "--lufs", "-18"]);
+  syncRun("VOICE.md", ["clean", voice, "--out", k, "--lufs", "-17"]);
+  // A fit given a fit's mix.wav of the voice alone, its dry run.
+  const f = path.join(dir, "syncrun-fit");
+  assert.equal(run([voice, "--cues", "0,6", "--length", "10", "--out", f]).status, 0);
+  const silent = path.join(dir, "syncrun-silent.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
+  const g = path.join(dir, "syncrun-video");
+  assert.equal(run([voice, "--cues", "0,6", "--video", silent, "--out", g]).status, 0);
+  syncRun("mix.wav", [path.join(g, "mix.wav"), "--cues", "0,6", "--length", "12", "--out", path.join(dir, "syncrun-again"), "--dry-run"]);
+  // A fit's folder given as a folder of line files: its voice.wav, by the
+  // sum its cues.json keeps, as no single take is hashed whole there.
+  syncRun("voice.wav", [f, "--cues", "0", "--out", path.join(dir, "syncrun-folder"), "--dry-run"]);
 });
