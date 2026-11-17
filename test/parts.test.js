@@ -4277,6 +4277,30 @@ test("a run keeps the size and a hash of every file it writes in its report, and
   fs.rmSync(path.join(folder, "wave.png"));
   fs.mkdirSync(path.join(folder, "wave.png"));
   assert.deepEqual(await look(), ["VOICE.md"]);
+  // musicfit's files in a fit's music/, which a report keeps the sum of by
+  // music/<name>: one a report that keeps sums keeps none of cannot be told
+  // from one the user put there, and counts as changed, as claim and the
+  // move-in hold it (v8 round: taking that back passed every test).
+  {
+    const mfolder = path.join(at, "music-run");
+    fs.mkdirSync(path.join(mfolder, "music"), { recursive: true });
+    fs.writeFileSync(path.join(mfolder, "voice.wav"), "the fit's voice.wav");
+    fs.writeFileSync(path.join(mfolder, "music", "mix.wav"), "musicfit's mix.wav");
+    fs.writeFileSync(path.join(mfolder, "music", "cues.json"), JSON.stringify({ musicfit: "0.2.1" }));
+    const fitReport = { voiceoverfit: "0.1.0", kind: "fit", file: "voice.wav", files: ["voice.wav", "cues.json", "music"], music: { dir: "music" }, sums: { "voice.wav": await keptSumOf(path.join(mfolder, "voice.wav")), "music/mix.wav": await keptSumOf(path.join(mfolder, "music", "mix.wav")), "music/cues.json": await keptSumOf(path.join(mfolder, "music", "cues.json")) } };
+    const seal = () => {
+      fitReport.sums["cues.json"] = out.sealOf(fitReport, "cues.json");
+      fs.writeFileSync(path.join(mfolder, "cues.json"), JSON.stringify(fitReport, null, 2) + "\n");
+    };
+    seal();
+    const mlook = () => out.changedIn(path.resolve(mfolder), "voice", { names: out.NAMES.fit, music: true });
+    assert.deepEqual(await mlook(), []);
+    fs.appendFileSync(path.join(mfolder, "music", "mix.wav"), ", edited");
+    assert.deepEqual(await mlook(), ["music/mix.wav"]);
+    delete fitReport.sums["music/mix.wav"];
+    seal();
+    assert.deepEqual(await mlook(), ["music/mix.wav"]);
+  }
   // An input the run reads whole is its to replace.
   const id = out.identity(path.join(folder, "VOICE.md"));
   assert.deepEqual(await look({ readIds: new Set([id]) }), []);

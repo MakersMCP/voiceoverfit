@@ -1410,6 +1410,20 @@ test("the digital silence an earlier fit laid between its lines is never passed 
   assert.equal(n.c.keptNoSum, true);
   assert.equal(n.c.timeline, null);
   assert.ok(n.md.includes("Its cues.json keeps no size and hash of it, so it is read as a take."), n.md);
+  // A clean of it, beside that cues.json, says so too, and keeps it in
+  // clean.json, where it said the file changed since, as the size and hash
+  // that report keeps tell, which it does not keep (v8 round: taking that
+  // back passed every test).
+  {
+    const kn = path.join(dir, "fewer-nosums-clean");
+    assert.equal(run(["clean", path.join(ns, "voice.wav"), "--max-pause", "0", "--out", kn]).status, 0);
+    const kr = read(path.join(kn, "clean.json")).room;
+    assert.equal(kr.changedSince, "cues.json", JSON.stringify(kr));
+    assert.equal(kr.keptNoSum, true, JSON.stringify(kr));
+    const kmd = fs.readFileSync(path.join(kn, "VOICE.md"), "utf8");
+    assert.ok(kmd.includes("voice.wav is named by a cues.json that keeps no size and hash of it, so it was cleaned as a take."), kmd);
+    assert.doesNotMatch(kmd, /has changed since voiceoverfit wrote it/);
+  }
   // A clean.json that keeps none: no take it says the track was cleaned
   // from is cleaned again by a fix.
   fs.rmSync(path.join(ns, "cues.json"));
