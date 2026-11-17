@@ -53,8 +53,11 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
   // An address is refused, as musicfit's help says it is.
   assert.match(flat, /Any file ffmpeg reads works, a video's sound included, but a file, not an address\./);
-  // A program the run cannot use is refused as an argument is (v8 round).
-  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, cannot be run or does not answer as itself\./);
+  // A program the run cannot use is refused as an argument is (v8 round),
+  // and one the system is short of something to start, or that gives no
+  // answer in time, ends the run with 1, which --help says (item 5 of the
+  // v8 rechecks: it said 2 of every program that "cannot be run").
+  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. One the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);

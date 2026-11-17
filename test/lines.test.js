@@ -1455,6 +1455,14 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   assert.match(sn.row("speech").found, /, but a line whose file its VOICE\.md names holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
   assert.match(sn.md, /- A line whose file its VOICE\.md names holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
   assert.doesNotMatch(sn.md, /[Ll]ines? 1/);
+  // Both files of that name laid whole, as such a cues.json keeps them with
+  // no lines: counted, where the count of more than one ran in no test
+  // (item 4 of the v8 rechecks).
+  r0.before.faint = ["line.wav", "line.wav"];
+  fs.writeFileSync(cues, JSON.stringify(r0, null, 2) + "\n");
+  const s2 = check(sf.voice, "check-fit-faint-shared-two");
+  assert.match(s2.row("speech").found, /, but 2 lines whose files its VOICE\.md names hold no voice that stands out from the steady sound under them, as the fit read it, and were laid whole$/);
+  assert.match(s2.md, /- 2 lines whose files its VOICE\.md names hold no voice that rises 10 dB over the steady sound under them, so the fit laid all of their sound as the lines/);
 });
 
 test("lines a line that runs over pushes in turn are told of the line that ran over on its own cue, which pushes the lines after it, never of the line just before them, which only that one pushed (the eighth fix round)", () => {

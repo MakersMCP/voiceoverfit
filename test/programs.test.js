@@ -290,6 +290,20 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
   });
 });
 
+test("an ffmpeg found nowhere on PATH, or an ffprobe found nowhere beside the ffmpeg on it, stops a run before any work with exit 2, as a refusal, saying how to get one (item 4 of the v8 rechecks: no test ran that refusal, and taking its exit code back passed every test)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "PATH is a list of folders here") }, () => {
+  const root = path.join(dir, "nowhere");
+  const voice = take("nowhere.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  const refused = refuser(root, voice);
+  const empty = path.join(root, "empty");
+  fs.mkdirSync(empty, { recursive: true });
+  refused({ PATH: empty }, ["check"], "voiceoverfit needs ffmpeg. Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.");
+  // ffmpeg alone on PATH, a link to it, with no ffprobe beside it.
+  const lone = path.join(root, "lone");
+  fs.mkdirSync(lone, { recursive: true });
+  fs.symlinkSync(fs.realpathSync(real("ffmpeg")), path.join(lone, "ffmpeg"));
+  refused({ PATH: lone }, ["check"], "voiceoverfit needs ffprobe, which comes with ffmpeg. Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it. Set FFPROBE_PATH when it sits somewhere else.");
+});
+
 test("an ffmpeg that gives no answer in time when asked its version is stopped once the time is up, and the run stops saying only that, with no advice to install one", { skip: !posix && "the stand-ins are shell scripts" }, async () => {
   const ffmpeg = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   const file = path.join(dir, "late", "ffmpeg");
