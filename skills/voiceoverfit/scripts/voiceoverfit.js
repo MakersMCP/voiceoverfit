@@ -175,7 +175,8 @@ as --cues is read whole first, and may be replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there or that ffmpeg cannot read,
 an --out it cannot write to, or one that does not suit the run, like
---length next to a video.`;
+--length next to a video, and when the ffmpeg, ffprobe or musicfit it
+would run is not there, cannot be run or does not answer as itself.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);

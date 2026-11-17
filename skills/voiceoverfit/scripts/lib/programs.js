@@ -287,10 +287,15 @@ function placed(place, words) {
   return `the ${place.name} ${place.where}, ${place.file}, ${words}`;
 }
 
-// The error for a program a run cannot use.
+// The error for a program a run cannot use: a refusal before any work,
+// exit code 2, as for an argument the run refuses (kit-lessons 7.23), where
+// it ended with 1, which makersmcp reads as a run that began its work. One
+// the system was short of something to start, or that gave no answer in
+// time, may run on another try, and ends with 1.
+const REFUSED = { unusable: true, exitCode: 2 };
 function unusable(spec, place, words) {
   const advice = place.variable ? spec.advice.variable : place.next ? spec.advice.next : spec.advice.found;
-  return Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${placed(place, words)}. ${advice}`), { unusable: true });
+  return Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${placed(place, words)}. ${advice}`), REFUSED);
 }
 
 // Whether what a program did when asked its version answers as `spec`:
@@ -365,8 +370,8 @@ async function find(spec, limit = LIMIT) {
   const result = await through(onPathPlaces(spec, value));
   if (result.file) return result;
   if (result.passed) throw unusable(spec, result.passed.place, result.passed.words);
-  if (value) throw Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${spec.variable} names ${value}, which is not on PATH. ${spec.advice.variable}`), { unusable: true });
-  throw Object.assign(new Error(spec.none), { unusable: true });
+  if (value) throw Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${spec.variable} names ${value}, which is not on PATH. ${spec.advice.variable}`), REFUSED);
+  throw Object.assign(new Error(spec.none), REFUSED);
 }
 
-module.exports = { exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, firstLine, LIMIT, DEFAULT_PATH };
+module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, firstLine, LIMIT, DEFAULT_PATH };

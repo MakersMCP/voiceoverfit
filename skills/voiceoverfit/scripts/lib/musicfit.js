@@ -296,7 +296,7 @@ async function musicfitReady(given = "", limit = programs.LIMIT) {
   if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
   // Its version is the first line it prints on its output.
   if (r.code === 0 && !r.signal && /^\s*v?\d+\.\d+\.\d+/.test(programs.firstLine(r.stdout) || "")) return;
-  throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), { unusable: true });
+  throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), programs.REFUSED);
 }
 
 module.exports = { runMusicfit, musicfitRuns, musicfitReady, commands, describe, whence, scriptBehind };

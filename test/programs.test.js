@@ -62,13 +62,15 @@ function printed(file, role, env = base) {
 
 const lacking = (role, line) => `did not run as ${role}: the system could not start it, as an interpreter or a loader it needs is not there${line ? `; its first line is ${programs.quoted(line)}` : ""}`;
 
-// A run in a folder of its own, with an empty TMPDIR: it ends with code 1
-// and the message, as JSON on stdout too, and leaves no out folder and
-// nothing in TMPDIR. A message given as a pattern is one whose words the
+// A run in a folder of its own, with an empty TMPDIR: it ends with code 2,
+// as a refusal before any work does (kit-lessons 7.23), where it ended with
+// 1, or with `code` where the system was short of something to start the
+// program, and the message, as JSON on stdout too, and leaves no out folder
+// and nothing in TMPDIR. A message given as a pattern is one whose words the
 // program prints in an order of its own.
 function refuser(root, input) {
   let n = 0;
-  return (env, args, message, { spawn = (a, options) => run(a, options) } = {}) => {
+  return (env, args, message, { spawn = (a, options) => run(a, options), code = 2 } = {}) => {
     const folder = path.join(root, "runs", String(n++));
     const tmp = path.join(folder, "tmp");
     fs.mkdirSync(tmp, { recursive: true });
@@ -81,7 +83,7 @@ function refuser(root, input) {
       assert.equal(r.stderr, `voiceoverfit: ${message}\n`, what);
       assert.deepEqual(JSON.parse(r.stdout), { ok: false, error: message }, what);
     }
-    assert.equal(r.status, 1, what);
+    assert.equal(r.status, code, what);
     assert.deepEqual(fs.readdirSync(folder), ["tmp"], what);
     assert.deepEqual(fs.readdirSync(tmp), [], what);
   };
@@ -102,7 +104,7 @@ test("a line a program printed is quoted as it is, its control characters writte
   assert.equal(said({ code: null, signal: "SIGKILL" }), "it was stopped by SIGKILL");
 });
 
-test("an ffmpeg or ffprobe that cannot be started or does not answer as itself when asked its version stops a run before any work, exit 1, no out folder and nothing in TMPDIR, with its variable or the PATH that gave it, its path, and what the system or the program said", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the files that cannot be run are Linux's") }, async (t) => {
+test("an ffmpeg or ffprobe that cannot be started or does not answer as itself when asked its version stops a run before any work, exit 2 as a refusal (where it exited 1, which makersmcp read as a run that began its work, v8 round), no out folder and nothing in TMPDIR, with its variable or the PATH that gave it, its path, and what the system or the program said", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the files that cannot be run are Linux's") }, async (t) => {
   const root = path.join(dir, "unstarted");
   const { at, put } = cases(root);
   const voice = take("unstarted.wav", { seconds: 4, spans: [[0.5, 3.5]] });
@@ -284,7 +286,7 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
     const hold = at("hold-fds.js");
     fs.writeFileSync(hold, 'const fs = require("node:fs");\nconst held = [];\ntry {\n  for (;;) held.push(fs.openSync(__filename, "r"));\n} catch {}\nfor (let i = 0; i < 3; i++) fs.closeSync(held.pop());\n');
     const limited = (args, options) => spawnSync("sh", ["-c", 'ulimit -n 256 && exec "$@"', "sh", process.execPath, "-r", hold, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
-    refused({}, ["check"], "voiceoverfit could not start ffmpeg: too many open files. Raise the limit on open files (ulimit -n) and run it again.", { spawn: limited });
+    refused({}, ["check"], "voiceoverfit could not start ffmpeg: too many open files. Raise the limit on open files (ulimit -n) and run it again.", { spawn: limited, code: 1 });
   });
 });
 
@@ -297,7 +299,8 @@ test("an ffmpeg that gives no answer in time when asked its version is stopped o
   try {
     process.env.FFMPEG_PATH = file;
     const started = Date.now();
-    await assert.rejects(ffmpeg.ready(500), { message: `voiceoverfit could not check ffmpeg, ${file}: it gave no answer in 0.5 s when asked its version, as on a machine short of memory. Run voiceoverfit again.` });
+    // It may answer on another try: no refusal, so the run ends with 1.
+    await assert.rejects(ffmpeg.ready(500), (err) => err.message === `voiceoverfit could not check ffmpeg, ${file}: it gave no answer in 0.5 s when asked its version, as on a machine short of memory. Run voiceoverfit again.` && err.exitCode === undefined);
     assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
   } finally {
     if (saved === undefined) delete process.env.FFMPEG_PATH;

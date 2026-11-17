@@ -53,6 +53,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
   // An address is refused, as musicfit's help says it is.
   assert.match(flat, /Any file ffmpeg reads works, a video's sound included, but a file, not an address\./);
+  // A program the run cannot use is refused as an argument is (v8 round).
+  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, cannot be run or does not answer as itself\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);
@@ -219,10 +221,10 @@ test("a dry run reads nothing, takes every number at its bounds, and lists what 
   assert.equal(run(["no-voice.wav", "--cues", "0,4", "--lufs", "-41", "--dry-run"]).status, 2);
 });
 
-test("without ffmpeg it says how to get it", () => {
+test("without ffmpeg it says how to get it, and ends with exit code 2, as a refusal before any work does (v8 round)", () => {
   const file = take("plain.wav");
   const r = run(["clean", file], { env: { ...process.env, FFMPEG_PATH: "/nonexistent/ffmpeg" } });
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 2);
   assert.match(r.stderr, /needs (ffmpeg|ffprobe)/);
 });
 
