@@ -430,7 +430,10 @@ function cleanMarkdown(given, { inLine = false } = {}) {
     lines.push("");
   }
   lines.push("## What classic filters cannot remove", "", LIMITS, "");
-  lines.push("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed. `clean.json` has every number here.");
+  // The room tone is dashed only where it is -70 dBFS or louder, the
+  // picture's floor (see draw's levelLine), where this said it was dashed
+  // beside a header that called the room not heard (v9 round).
+  lines.push("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed where it is -70 dBFS or louder. `clean.json` has every number here.");
   return lines.join("\n") + "\n";
 }
 

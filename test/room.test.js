@@ -661,7 +661,7 @@ test("a dense loud narration in a live room, its echoes filling the gaps between
   assert.ok(!c.notes.some((n) => /sits under the words/.test(n)), c.notes.join(" "));
 });
 
-test("a take of text to speech whose room is digital silence keeps it after the clean and the fit, where the gain and the filters lift what lay under -100 dBFS to under -85 (rule 18, B7)", () => {
+test("a take of text to speech whose room is digital silence keeps it after the clean and the fit, where the gain and the filters lift what lay under -100 dBFS to under -85, and VOICE.md and CHECK.md say their pictures dash the room tone only at -70 dBFS or louder (rule 18, B7, v9 round)", () => {
   // Three model lines, quiet, a model's floor at -105 dBFS where they are silent.
   const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];
   const x = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -678,6 +678,13 @@ test("a take of text to speech whose room is digital silence keeps it after the 
   const c = clean(file, "clean-tts-floor-105");
   assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/);
   assert.equal(c.room.after, -120);
+  // The pictures dash no room tone under -70 dBFS, their floor, and VOICE.md
+  // and CHECK.md say so, where they said the picture shows the room tone
+  // beside a header that calls the room not heard (v9 round).
+  const vmd = fs.readFileSync(path.join(dir, "clean-tts-floor-105", "VOICE.md"), "utf8");
+  assert.ok(vmd.includes("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed where it is -70 dBFS or louder."), vmd);
+  const k = check(c.voice, "check-clean-tts-floor-105");
+  assert.ok(k.md.includes("`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone where it is -70 dBFS or louder."), k.md);
   const out = path.join(dir, "fit-tts-floor-105");
   const r = run([file, "--cues", "0,3,6", "--length", "9", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
