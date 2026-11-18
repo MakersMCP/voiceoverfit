@@ -838,7 +838,7 @@ test("the times of a hum under the speech of a long take are walked out from the
   assert.ok(Math.abs(Number(m[1]) - 85) <= 2.5 && Math.abs(Number(m[2]) - 115) <= 2.5, k.row("hum").found);
 });
 
-test("a short gated line holds no room to say none of a hum under its words, as a model's silence does, and nor does a fit of a gated take on one cue, which check of the fit's track cannot tell from a model's (rule 11, G12, G23, v9 round)", () => {
+test("a short gated line, a line of text to speech and what a clean made of a gated take have their hum not measured where no search could run, given as info, whatever this reading takes their silence for, and so does a fit of a gated take on one cue; none is given only where a search ran and heard none (rule 11, G12, G23, the v9 round, D24 of the v10 decisions)", () => {
   // Four words, three silent pauses: under 4 s of speech, a gate's silence.
   // The gate opens in 5 ms where the voice is over a threshold, holds 60 ms
   // and closes in 30 ms, so the voice falls away into its silence, which is
@@ -858,10 +858,16 @@ test("a short gated line holds no room to say none of a hum under its words, as 
   const k = check(write("gated-short.wav", x), "check-gated-short");
   assert.equal(k.row("room").found, "digital silence between the words, so no room can be heard in it");
   assert.match(k.row("hum").found, /^not measured/, k.row("hum").found);
-  // A model's silence around a line of the same length: none.
+  // A model's silence around a line of the same length: not measured too,
+  // as info, since no search ran, whatever this reading takes the silence
+  // for (D24 of the v10 decisions: it passed "none" over a silence it took
+  // for a model's, which a gate's release that lets the voice fade makes as
+  // well, over a mains hum under the words).
   const tts = synth.ttsLine(2.6, 0.25, 2.35);
-  const t = check(write("tts-short.wav", tts), "check-tts-short");
-  assert.equal(t.row("hum").found, "none", t.row("hum").found);
+  const ttsFile = write("tts-short.wav", tts);
+  const t = check(ttsFile, "check-tts-short");
+  assert.equal(t.row("hum").status, "info", t.row("hum").found);
+  assert.match(t.row("hum").found, /^not measured/, t.row("hum").found);
   // Seven short words, a 50 Hz hum and a little noise under them, a gate's
   // digital silence between them, fitted on one cue: the fit's line lies on
   // that silence, which check of the fit's track cannot tell from a
@@ -882,8 +888,27 @@ test("a short gated line holds no room to say none of a hum under its words, as 
   assert.equal(kf.row("room").status, "info", kf.row("room").found);
   assert.equal(kf.row("hum").status, "info", kf.row("hum").found);
   assert.match(kf.row("hum").found, /^not measured/);
+  // What a clean made of the gated take, whose high-pass and compression
+  // soften the gate's cut into a fade: not measured, where it passed "none"
+  // over the 50 Hz hum still under its words (D24 of the v10 decisions,
+  // item 15 of the v9 rechecks).
+  const cg = path.join(dir, "clean-gated-words");
+  assert.equal(run(["clean", gated, "--out", cg]).status, 0);
+  const kc = check(path.join(cg, "voice.wav"), "check-clean-gated-words");
+  assert.equal(kc.row("hum").status, "info", kc.row("hum").found);
+  assert.match(kc.row("hum").found, /^not measured/, kc.row("hum").found);
   // CHECK.md's How it was measured says so.
-  assert.ok(kf.md.includes("and over the digital silence a model leaves around under 4 s of speech it is none, where the voice fades into it or dips toward it between its sounds as a model's does; a gate's may have one under its words, and a fit's lines on digital silence cannot show which it is."), kf.md);
+  for (const md of [kf.md, kc.md, t.md]) {
+    assert.ok(md.includes("None found there, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none."), md);
+    assert.doesNotMatch(md, /a model leaves|as a model's does/);
+  }
+  assert.equal(read(path.join(cg, "clean.json")).room.model, undefined);
+  // Nor does a clean of the line of text to speech, whose silence this
+  // reading takes for a model's: clean.json keeps no such guess, which
+  // check gave "none" by (D24 of the v10 decisions).
+  const ct = path.join(dir, "clean-tts-short");
+  assert.equal(run(["clean", ttsFile, "--out", ct]).status, 0);
+  assert.equal(read(path.join(ct, "clean.json")).room.model, undefined);
 });
 
 test("check's hum row gives as the reason no hum was measured that no pause is long enough to listen for one in and that under 4 s of speech is too little only where its own rows hold both, no pause of 0.25 s or more between the words, or inside a line of a fit's track, and under 4 s of speech as its voice row counts it, and not measured alone elsewhere, as the room row gives a room it does not measure; a fit says no more of line files none was looked for in where one holds such a pause, or where check reads 4 s of speech or more in them together (v9 round: check gave that reason beside a longest pause of 3.07 s, and beside 88 % of 5.02 s of speech)", () => {

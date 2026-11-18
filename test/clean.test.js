@@ -594,7 +594,12 @@ test("a line of text to speech silent at both ends, whose voice fades into that 
   assert.equal(room.status, "info", room.found);
   assert.equal(room.found, "digital silence at both ends, which the voice fades into, so no room can be heard in it");
   assert.equal(k.pass, true);
-  assert.equal(k.checks.find((c) => c.key === "hum").found, "none");
+  // Under 4 s of speech and no pause to listen in: no hum search ran, so
+  // not measured, as info, whatever this reading takes the silence at its
+  // ends for (D24 of the v10 decisions), where it passed "none".
+  const hum = k.checks.find((c) => c.key === "hum");
+  assert.equal(hum.status, "info", hum.found);
+  assert.match(hum.found, /^not measured/);
   const fit = run([lines, "--cues", "0,4,8", "--length", "12", "--out", path.join(dir, "fit-tts-lines")]);
   assert.equal(fit.status, 0, fit.stderr);
   assert.doesNotMatch(fit.stdout, /second of the room's own sound|No pause between the words|no pause between the words/);
