@@ -925,16 +925,20 @@ test("check's hum row gives as the reason no hum was measured that no pause is l
   assert.equal(n.row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
   // 3.5 s of words with no pause, with a recorder's near silence at -85
   // dBFS for 1.5 s before and after them, which is no part of the sound:
-  // the voice row gives 97 % of its 6.6 s as speech, so not measured alone.
+  // the voice row gives 97 % of its sound as speech, the near silence left
+  // out, as the code counts it, and the reason holds, 3.5 s of speech and
+  // no pause (v10 round: the row said 97 % of the track, and the speech was
+  // counted as 97 % of its 6.6 s, which dropped the reason).
   const words = synth.addNoise(synth.voice(3.6, [[0.05, 3.55]], { seed: 251 }), { level: 0.0015, seed: 252 });
   const z = new Float32Array(Math.round(6.6 * 48000));
   const rnd = synth.random(253);
   for (let i = 0; i < z.length; i++) z[i] = 10 ** (-85 / 20) * Math.sqrt(3) * (rnd() * 2 - 1);
   z.set(words, Math.round(1.5 * 48000));
   const e = check(write("short-near-ends.wav", z), "check-short-near-ends");
-  assert.match(e.row("speech").found, /^9\d % of the track is speech, in 1 stretch$/);
+  assert.match(e.row("speech").found, /^9\d % of the track's sound is speech, in 1 stretch; the near silence at its ends is left out$/);
   assert.equal(e.row("pause").found, "no pause between words");
-  assert.equal(e.row("hum").found, "not measured");
+  assert.equal(e.row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
+  assert.match(n.row("speech").found, /^\d+ % of the track is speech, in 1 stretch$/);
   // As line files, under 4 s of speech together: the fit says none was
   // looked for in them, and why only where neither holds such a pause.
   const lines = path.join(dir, "short-paused-lines");
@@ -944,9 +948,10 @@ test("check's hum row gives as the reason no hum was measured that no pause is l
   const f = fit(lines, "fit-short-paused-lines", "--cues", "0,3", "--length", "6");
   assert.ok(f.notes.includes("Line files 01.wav and 02.wav: no hum was looked for in them."), f.notes.join("\n"));
   assert.ok(!f.notes.some((note) => /long enough to look for a hum in/.test(note)), f.notes.join("\n"));
-  // So too where no file holds such a pause but check reads 4 s of speech
-  // or more in them together, as near silence at their ends, which is no
-  // part of their sound, lifts each one's share.
+  // Line files with near silence at their ends, which is no part of their
+  // sound, no pause and 3.8 s of speech together, as check counts it: the
+  // reason holds and is given (v10 round: each one's share was taken of
+  // all of its length, which counted over 4 s and dropped the reason).
   const near = path.join(dir, "short-near-lines");
   fs.mkdirSync(near, { recursive: true });
   for (const [name, seed] of [["01.wav", 261], ["02.wav", 263]]) {
@@ -957,9 +962,11 @@ test("check's hum row gives as the reason no hum was measured that no pause is l
     w.set(words, Math.round(1.0 * 48000));
     synth.wav(path.join(near, name), [w]);
   }
-  assert.match(check(path.join(near, "01.wav"), "check-short-near-01").row("speech").found, /^9\d % of the track is speech/);
+  const k1 = check(path.join(near, "01.wav"), "check-short-near-01");
+  assert.match(k1.row("speech").found, /^9\d % of the track's sound is speech, in 1 stretch; the near silence at its ends is left out$/);
+  assert.match(k1.row("hum").found, /^not measured: no pause is long enough to listen for a hum in/);
   const g = fit(near, "fit-short-near-lines", "--cues", "0,5", "--length", "10");
-  assert.ok(g.notes.includes("Line files 01.wav and 02.wav: no hum was looked for in them."), g.notes.join("\n"));
+  assert.ok(g.notes.includes("Line files 01.wav and 02.wav: none has a pause long enough to look for a hum in, and together they hold under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for."), g.notes.join("\n"));
   // Two lines of text to speech fitted on two cues, no pause inside either
   // and under 4 s of speech: the reason is given, of the pauses inside a
   // line, the gap between them of over 2 s being the fit's.

@@ -13,7 +13,7 @@ const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
 const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
-const { NEAR_VOICE } = require("./scan");
+const { NEAR_VOICE, STEP } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
@@ -955,6 +955,18 @@ async function checkVoice(input, options = {}) {
   const add = (key, label, status, expected, found, extra = {}) => checks.push({ key, name: label, status, expected, found, ...extra });
 
   const fitFaint = !mix && !a.silent && a.lines && a.fit && Array.isArray(a.fit.faint) && a.fit.faint.length ? a.fit.faint : null;
+  // The share of speech is of the sound the track holds, where the reading
+  // left frames out of it, the near silence a recorder leaves at its ends
+  // (see scan's nearEdges) or where a video has no sound, and the row says
+  // so, as the code counts it (v9 round: it said "97 % of the track is
+  // speech" of 3.5 s of words in 6.6 s, 3 s of them near silence). A share
+  // over the words a clean kept is of all of the track.
+  const leftOut = !keptBy && a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0;
+  const nearEnds = leftOut > 0 && a.absent.some((v, i) => v && !(a.scan.absent && a.scan.absent[i]));
+  const noSound = leftOut > 0 && Boolean(a.scan.absent) && a.scan.absent.some(Boolean);
+  const spokenIn = (n) => `${Math.round(sp.share * 100)} % of ${leftOut ? "the track's sound" : "the track"} is speech, in ${plural(n, "stretch", "stretches")}${!leftOut ? "" : nearEnds && noSound ? "; the near silence at its ends and where it has no sound are left out" : nearEnds ? "; the near silence at its ends is left out" : "; where it has no sound is left out"}`;
+  // How many seconds of sound that share is of.
+  const soundSeconds = Math.max(0, a.duration - leftOut * STEP);
   if (mix) add("speech", "voice", "info", "", `a fit's mix: the voice over ${mixOf.bed}`);
   // For a track a run made with its noise reduction, whether this ffmpeg's
   // takes out less of a steady sound in one run than a newer one's (see
@@ -966,8 +978,8 @@ async function checkVoice(input, options = {}) {
   // A fit's line whose file held no voice that stands out from the steady
   // sound under it was laid whole, that sound with it: the rest of the track
   // can hold a voice that does, which this reading finds.
-  else if (fitFaint) add("speech", "voice", "warn", "a voice in every line", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}, but ${faintSaid(fitFaint)} ${fitFaint.length === 1 ? "holds" : "hold"} no voice that stands out from the steady sound under ${fitFaint.length === 1 ? "it" : "them"}, as the fit read it, and ${fitFaint.length === 1 ? "was" : "were"} laid whole`, { faintLines: fitFaint });
-  else add("speech", "voice", "info", "", `${Math.round(sp.share * 100)} % of the track is speech, in ${plural(sp.spans.length, "stretch", "stretches")}`);
+  else if (fitFaint) add("speech", "voice", "warn", "a voice in every line", `${spokenIn(sp.spans.length)}, but ${faintSaid(fitFaint)} ${fitFaint.length === 1 ? "holds" : "hold"} no voice that stands out from the steady sound under ${fitFaint.length === 1 ? "it" : "them"}, as the fit read it, and ${fitFaint.length === 1 ? "was" : "were"} laid whole`, { faintLines: fitFaint });
+  else add("speech", "voice", "info", "", spokenIn(sp.spans.length));
 
   const I = level.integrated;
   // The loudness heard: measured, or for a track too short for that, by its
@@ -1196,7 +1208,7 @@ async function checkVoice(input, options = {}) {
     // (v9 round).
     else if (!a.hum.seconds) {
       const paused = a.lines ? pausedInLines(sp.pauses, a.fit && a.fit.lines) : pausedFor(sp.pauses);
-      const spoken = Math.max(sp.spans.reduce((t, x) => t + x.to - x.from, 0), sp.share * a.duration);
+      const spoken = Math.max(sp.spans.reduce((t, x) => t + x.to - x.from, 0), sp.share * soundSeconds);
       add("hum", "hum", "info", "", paused || spoken >= 4 ? "not measured" : `not measured: no pause ${a.lines ? "inside a line " : ""}is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines`);
     } else add("hum", "hum", "pass", "no mains hum", "none");
     const longest = sp.pauses.reduce((m, p) => (!m || p.to - p.from > m.to - m.from ? p : m), null);

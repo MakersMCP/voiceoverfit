@@ -1413,7 +1413,11 @@ async function fitVoice(inputs, options) {
     // 0.45 s).
     if (across && !across.looked && clean && !skip.includes("hum")) {
       const of = across.short.map((a) => a.name);
-      const spoken = across.short.reduce((t, a) => t + (a.spoken ? Math.max(a.spoken.spans.reduce((u, x) => u + x.to - x.from, 0), a.spoken.share * a.duration) : 0), 0);
+      // Its share of speech is of the sound it holds, the near silence at
+      // its ends left out, as check's voice row counts it (v9 round: it
+      // was taken of all of the file's length).
+      const sound = (a) => Math.max(0, a.duration - (a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0) * STEP);
+      const spoken = across.short.reduce((t, a) => t + (a.spoken ? Math.max(a.spoken.spans.reduce((u, x) => u + x.to - x.from, 0), a.spoken.share * sound(a)) : 0), 0);
       const why = !across.short.some((a) => a.spoken && pausedFor(a.spoken.pauses)) && spoken < 4;
       splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
     }
