@@ -2143,11 +2143,21 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   // A row of digital silence, named for where it lies, its figure after as
   // read, and a sentence that calls it no room tone, keyed on the figure the
   // table shows, so a room at -96 dBFS that a lower loudness brings under
-  // -100 is said as the table gives it (D17 of the v9 decisions).
+  // -100 is said as the table gives it (D17 of the v9 decisions). After, as
+  // check's reading of voice.wav gives it, a level or none, said with what
+  // each was read in (D23 of the v10 decisions).
   const digital = cleanMarkdown(clean({ recorded: -120, before: -120, after: -88, where: "between" }));
   assert.ok(digital.includes("| Quiet stretches | digital silence | -88 dBFS |"), digital);
-  assert.ok(digital.includes("The pauses between the words are digital silence, so no room can be heard in them. Loudness"), digital);
+  assert.ok(digital.includes("As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at -88 dBFS. Loudness"), digital);
   assert.doesNotMatch(digital, /Room tone at the new loudness|The room tone is|As recorded it was/);
+  // A fit says what it read once cleaned, which check of its voice.wav
+  // takes from its cues.json where its lines hold no pause of their own.
+  const { silenceAfter } = require(path.join(lib, "report"));
+  assert.equal(silenceAfter("between", -88, { fit: true }), "As recorded, the pauses between the words are digital silence, so no room can be heard in them. Once cleaned, at the new loudness, the quiet stretches read -88 dBFS.");
+  assert.equal(silenceAfter("between", -120, { fit: true }), "The pauses between the words are digital silence, so no room can be heard in them.");
+  const none = cleanMarkdown(clean({ recorded: -120, before: -120, after: null, where: "ends" }));
+  assert.ok(none.includes("| Quiet stretches | digital silence | not measured |"), none);
+  assert.ok(none.includes("As recorded, the voice fades into digital silence at both ends, so no room can be heard there. In voice.wav its room tone is not measured. Loudness"), none);
   const lowered = cleanMarkdown(clean({ recorded: -96, before: -102, after: -120, where: "between" }));
   assert.ok(lowered.includes("| Quiet stretches | digital silence | digital silence |"), lowered);
   assert.ok(lowered.includes("The pauses between the words are digital silence, so no room can be heard in them."), lowered);

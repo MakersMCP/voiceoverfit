@@ -204,7 +204,9 @@ test("line files of text to speech, each silent at both ends, give the fit's VOI
   const b = fit([busy], "fit-busy-line-files", "--cues", "0,4", "--length", "8");
   const k = check(b.voice, "check-fit-busy-line-files");
   assert.equal(k.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
-  assert.doesNotMatch(k.md, /VOICE\.md gives/);
+  // In its rows and fixes: How it was measured says what clean's VOICE.md
+  // gives after of a gate's silence (D23 of the v10 decisions).
+  assert.doesNotMatch(k.md.split("## How it was measured")[0], /VOICE\.md gives/);
 });
 
 test("line files one of which has music under the voice give that file's note the loud room and the music, and check of the fit's voice.wav reads the room in the other lines (D7)", () => {

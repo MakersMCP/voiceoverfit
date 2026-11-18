@@ -667,7 +667,7 @@ test("a dense loud narration in a live room, its echoes filling the gaps between
   assert.ok(!c.notes.some((n) => /sits under the words/.test(n)), c.notes.join(" "));
 });
 
-test("a take of text to speech whose room is digital silence keeps it after the clean and the fit, where the gain and the filters lift what lay under -100 dBFS to under -85, and VOICE.md and CHECK.md say their pictures dash the room tone only at -70 dBFS or louder (rule 18, B7, v9 round)", () => {
+test("a take of text to speech whose room is digital silence, a model's floor at -105 dBFS in it, has after the clean what check of the voice.wav it wrote reads there, and after the fit what the fit read once cleaned, which check of its voice.wav gives as the fit read it, never a label check contradicts, where a bound of the run's own, -85 dBFS, gave digital silence after beside check of that voice.wav passing a room at -88 dBFS; and VOICE.md and CHECK.md say their pictures dash the room tone only at -70 dBFS or louder (rule 18, B7, v9 round, D23 of the v10 decisions)", () => {
   // Three model lines, quiet, a model's floor at -105 dBFS where they are silent.
   const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];
   const x = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -682,19 +682,77 @@ test("a take of text to speech whose room is digital silence keeps it after the 
   const file = path.join(dir, "tts-floor-105.wav");
   synth.wav(file, [x], { float: true });
   const c = clean(file, "clean-tts-floor-105");
-  assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/);
-  assert.equal(c.room.after, -120);
+  assert.ok(c.room.before <= -100, JSON.stringify(c.room));
+  const vmd = fs.readFileSync(path.join(dir, "clean-tts-floor-105", "VOICE.md"), "utf8");
+  const k = check(c.voice, "check-clean-tts-floor-105");
+  const room = k.row("room");
+  // One reading of one file: digital silence after where check of
+  // voice.wav reads it, else check's level, said with what each was read
+  // in, or none measured where check measures none.
+  if (c.room.after !== null && c.room.after <= -100) {
+    assert.match(room.found, /^digital silence/, room.found);
+    assert.match(c.stdout, /Room {4}not heard: digital silence, before and after/);
+    assert.ok(vmd.includes("| Quiet stretches | digital silence | digital silence |"), vmd);
+  } else if (c.room.after === null) {
+    assert.match(room.found, /^not measured/, room.found);
+    assert.ok(vmd.includes("| Quiet stretches | digital silence | not measured |"), vmd);
+    assert.ok(vmd.includes("In voice.wav its room tone is not measured."), vmd);
+  } else {
+    assert.equal(room.found.replace(/ dBFS,.*/, ""), String(Math.round(c.room.after)), `${room.found} against ${c.room.after}`);
+    assert.match(c.stdout, new RegExp(`Room {4}not heard: digital silence before, ${Math.round(c.room.after)} dBFS after at the new loudness`));
+    assert.ok(vmd.includes(`| Quiet stretches | digital silence | ${Math.round(c.room.after)} dBFS |`), vmd);
+    assert.ok(vmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at ${Math.round(c.room.after)} dBFS.`), vmd);
+  }
   // The pictures dash no room tone under -70 dBFS, their floor, and VOICE.md
   // and CHECK.md say so, where they said the picture shows the room tone
   // beside a header that calls the room not heard (v9 round).
-  const vmd = fs.readFileSync(path.join(dir, "clean-tts-floor-105", "VOICE.md"), "utf8");
   assert.ok(vmd.includes("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed where it is -70 dBFS or louder."), vmd);
-  const k = check(c.voice, "check-clean-tts-floor-105");
   assert.ok(k.md.includes("`wave.png` shows the track in decibels with where it speaks, its longest pause, any clipped places and the room tone where it is -70 dBFS or louder."), k.md);
+  // A fit of it gives what it read once cleaned, the model's floor its gain
+  // lifted, with no bound of its own, which gave digital silence after
+  // where it read up to -85 dBFS; check of its voice.wav, whose lines hold
+  // no pause of their own here, gives the fit's reading from its cues.json,
+  // so the two say the same (D23 of the v10 decisions).
   const out = path.join(dir, "fit-tts-floor-105");
   const r = run([file, "--cues", "0,3,6", "--length", "9", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /\| Quiet stretches \| digital silence \| digital silence \|/);
+  const after = read(path.join(out, "cues.json")).before.roomAfter;
+  assert.ok(after > -100, String(after));
+  const fmd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.ok(fmd.includes(`| Quiet stretches | digital silence | ${Math.round(after)} dBFS |`), fmd);
+  assert.ok(fmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Once cleaned, at the new loudness, the quiet stretches read ${Math.round(after)} dBFS.`), fmd);
+  const f = check(path.join(out, "voice.wav"), "check-fit-tts-floor-105").row("room");
+  assert.match(f.found, new RegExp(`^${Math.round(after)} dBFS, \\d+ dB under the voice, as the fit read it in the take`), f.found);
+});
+
+test("a clean of a take silent between its words but for a faint floor that comes and goes about -100 dBFS gives after what check of the voice.wav it wrote reads, none measured, where its own reading of the same stretches gave digital silence (D23 of the v10 decisions, items 2, 11 and 12 of the v9 rechecks)", () => {
+  // Words with nothing between them but a floor around -100 dBFS that
+  // swings 8 dB either way in blocks of 50 ms.
+  const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6], [10.4, 13.0], [13.8, 16.4], [17.2, 19.6]];
+  const x = synth.voice(20, spans, { seed: 101 });
+  const rnd = synth.random(7);
+  let g = 0;
+  for (let i = 0; i < x.length; i++) {
+    if (i % 2400 === 0) g = 10 ** ((-100 + (rnd() * 2 - 1) * 8) / 20) * Math.sqrt(3);
+    const s = i / 48000;
+    if (!spans.some(([a, b]) => s >= a && s < b)) x[i] = g * (rnd() * 2 - 1);
+  }
+  const file = path.join(dir, "floor-100.wav");
+  synth.wav(file, [x], { float: true });
+  const c = clean(file, "clean-floor-100");
+  const k = check(c.voice, "check-clean-floor-100");
+  const room = k.row("room");
+  const vmd = fs.readFileSync(path.join(dir, "clean-floor-100", "VOICE.md"), "utf8");
+  // One reading of one file, whatever it gives (D23).
+  if (c.room.before !== null && c.room.before <= -100) {
+    if (c.room.after === null) {
+      assert.match(room.found, /^not measured/, room.found);
+      assert.ok(vmd.includes("| Quiet stretches | digital silence | not measured |"), vmd);
+      assert.ok(vmd.includes("In voice.wav its room tone is not measured."), vmd);
+    } else if (c.room.after <= -100) assert.match(room.found, /^digital silence/, room.found);
+    else assert.equal(room.found.replace(/ dBFS,.*/, ""), String(Math.round(c.room.after)), room.found);
+  }
+  assert.ok(c.room.before !== null && c.room.before <= -100, JSON.stringify(c.room));
 });
 
 // A take of four sentences over a drone, each sentence's last 40 % (or with
@@ -2090,12 +2148,14 @@ test("a fit's track whose line holds a pause of 0.25 s or more has no reports sa
   const tf = path.join(dir, "fit-tts-one-cue");
   assert.equal(run([tts, "--cues", "0", "--length", "9", "--out", tf]).status, 0);
   const kt = check(path.join(tf, "voice.wav"), "check-fit-tts-one-cue");
-  assert.equal(kt.row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take");
+  // The fit's reading stands in, what check's reading of its voice.wav
+  // gives of the model's floor its gain lifted, digital silence or a level
+  // (D23 of the v10 decisions), with no reason beside the pause in the line.
+  assert.match(kt.row("room").found, /^(digital silence, so no room can be heard in it|-\d+ dBFS, \d+ dB under the voice), as the fit read it in the take$/);
   const ct = clean(path.join(tf, "voice.wav"), "clean-fit-tts-one-cue", "--max-pause", "0");
-  assert.equal(ct.room.byFit, "take", JSON.stringify(ct.room));
   const md = fs.readFileSync(path.join(dir, "clean-fit-tts-one-cue", "VOICE.md"), "utf8");
-  assert.ok(md.includes("\nThe fit read the take's pauses as digital silence, in which no room can be heard. Loudness"), md);
-  assert.doesNotMatch(md, /long enough to hear the room in/);
+  assert.ok(/\nThe (take's )?room tone is not measured\. Loudness/.test(md), md);
+  assert.doesNotMatch(md, /long enough to hear the room in|the fit read/);
   // A steady room before the first word and after the last, read there,
   // and the noise that swells between the words, fitted with --no-clean on
   // one cue: the fit's reading stands in, beside a pause of about 0.48 s

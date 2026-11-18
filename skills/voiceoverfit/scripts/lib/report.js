@@ -164,6 +164,23 @@ function roomSentence(where, recorded, notes = []) {
   return "The room tone is the level of the quiet stretches between the words.";
 }
 
+// Digital silence as recorded beside what check of voice.wav reads in the
+// voice.wav a clean or a fit wrote (`after`, dB at the new loudness, at most
+// -100 for digital silence, null where check does not measure it), where
+// that is not digital silence: both, each said with what it was read in,
+// and never a label check contradicts (D23 of the v10 decisions), where
+// VOICE.md gave digital silence after by a bound of the run's own while
+// check of that voice.wav read a room at -91 dBFS and passed it.
+// A fit says what it read once cleaned (`fit`), which check of its
+// voice.wav takes from its cues.json where the lines hold no pause of their
+// own (see voice-check's fitOf).
+function silenceAfter(where, after, { fit = false } = {}) {
+  const said = roomSentence(where, -120);
+  if (Number.isFinite(after) && after <= -100) return said;
+  if (fit) return `As recorded, ${said[0].toLowerCase()}${said.slice(1)} Once cleaned, at the new loudness, the quiet stretches read ${dbfs(after)}.`;
+  return `As recorded, ${said[0].toLowerCase()}${said.slice(1)} ${Number.isFinite(after) ? `Check of voice.wav reads its room tone at ${dbfs(after)}.` : "In voice.wav its room tone is not measured."}`;
+}
+
 // The note on a room read at a take's edges, in the quiet stretch before its
 // first word or after its last, or with its level taken from such a stretch
 // (see clean's edgeRead), on every clean and fit that read it there: where
@@ -373,7 +390,7 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   // (see clean's inLinePause).
   else if (c.room.byFit) lines.push(`${inLine ? "The fit read" : "No pause inside a line here is long enough to hear the room in, and the fit read"} ${c.room.byFit === "take" ? "the take's pauses as digital silence" : "the line files' words as lying on digital silence"}, in which no room can be heard. Loudness is measured on the voice as it comes out of two speakers.`, "");
   // Keyed on the figure the table shows, as its row is, so the two agree.
-  else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.before <= -100 ? c.room.before : c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else if (c.room.before !== null) lines.push(`${c.room.before <= -100 ? silenceAfter(c.room.where, c.room.after) : roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push(`${c.pauses.longestBefore >= STRETCH ? NOT_MEASURED : NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
@@ -437,4 +454,4 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

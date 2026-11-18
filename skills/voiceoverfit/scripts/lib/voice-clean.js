@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -20,7 +20,7 @@ const { cleanWave } = require("./draw");
 const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
-const { timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitAbove, fitOf, madeBy } = require("./voice-check");
+const { timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -965,10 +965,11 @@ async function cleanVoice(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters, ...(still ? {} : { start: info.start, pictureAt: info.video.offset }) });
     }
-    // The room tone after, at the level it was brought to. Digital silence
-    // stays that at any loudness, and so does a room of digital silence that
-    // the filters rang into a little (see stillSilent).
-    const roomAfter = roomFloor === null ? null : stillSilent(a, atGain(roomFloor, level.gain));
+    // The room tone after, at the level it was brought to; digital silence
+    // stays that at any loudness. Where the take's room was digital
+    // silence, it is what check's reading of voice.wav gives, once that is
+    // written (see below).
+    let roomAfter = roomFloor === null ? null : atGain(roomFloor, level.gain);
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured, to the tenth
     // clean.json keeps, which check of what it made rounds as this step
@@ -1137,6 +1138,19 @@ async function cleanVoice(input, options) {
       warnings,
       notes,
     };
+    // A take whose room was digital silence: what this clean says of the
+    // quiet stretches of the voice.wav it wrote, in VOICE.md, its summary,
+    // its picture and clean.json, is what check's reading of that voice.wav
+    // gives, by check's own code and bounds, with this clean.json beside it:
+    // digital silence, a level, or not measured (D23 of the v10 decisions).
+    // A bound of its own, -85 dBFS, gave digital silence after where check
+    // of the same voice.wav read a room at -91 dBFS and passed it, or read
+    // none at all.
+    if (measured && a.noise <= -100) {
+      const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(result), fit: fitOf(out.file("voice.wav"), await probe(out.file("voice.wav"))) });
+      roomAfter = said === null ? null : said <= -100 ? -120 : said;
+      result.room.after = roomAfter === null ? null : r1(roomAfter);
+    }
     fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a) }));
     const joints = [];
     let shift = 0;

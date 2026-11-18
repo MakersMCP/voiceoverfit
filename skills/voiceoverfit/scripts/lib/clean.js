@@ -1183,12 +1183,6 @@ async function roomAfter(a, cleaned) {
   return Math.max(-120, floorWith(after, level));
 }
 
-// The room after a clean of a take whose room was digital silence (`a`, see
-// analyse), at the new loudness (`after`, dB): what the filters ring into
-// that silence, or what a codec left in it, under -85 dBFS, is no room, and
-// it stays digital silence.
-const stillSilent = (a, after) => (a.roomKnown && a.noise <= -100 && Number.isFinite(after) && after < -85 ? -120 : after);
-
 // The room's level read in its quiet stretches (`level`, dB), or what the
 // hum search read there instead (`h`, see hum): under a hum, through its
 // notches, when that is lower than the level, or the spectrum's floor of a
@@ -1450,4 +1444,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

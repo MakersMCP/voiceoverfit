@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
+const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -1836,11 +1836,14 @@ async function fitVoice(inputs, options) {
       const trimFirst = l.whole && splitBy === "files" && l.source ? `${l.source.file} was laid whole, the sound before and after its words with them: trim it to its words, or record it where the voice stands out from the sound under it, before shortening the line, or give its ${unitName} more time.` : null;
       warnings.push(`Line ${l.n} needs ${r2(l.end - l.start)} s and has ${r2(Math.max(0, l.room))} s${share}${faster}: it runs ${r2(l.over)} s over. ${trimFirst || (blames(l) ? mayHold("it") : `Shorten the line, or give its ${unitName} more time.`)}`);
     }
-    // The take before and voice.wav after, as clean reports them; a room of
-    // digital silence the filters rang into a little stays that (see
-    // stillSilent).
+    // The take before and voice.wav after, as clean reports them: the room
+    // the fit read in its cleaned take, at the new loudness, digital silence
+    // only where that is no sound at all, as check takes it (at most -100
+    // dB), with no bound of the fit's own, which gave digital silence after
+    // where it read up to -85 dBFS (D23 of the v10 decisions). Check of
+    // voice.wav takes this reading from cues.json where the lines hold no
+    // steady pause of their own (see voice-check's fitOf).
     const roomBefore = take && take.a.roomKnown && !take.a.bed && Number.isFinite(take.a.original.integrated) ? atGain(take.a.noise, level.after.integrated - take.a.original.integrated) : null;
-    if (take && roomAfter !== null && stillSilent(take.a, atGain(roomAfter, level.gain)) <= -100) roomAfter = -120;
     // How far the denoiser took the take's room down, as measured, from the
     // tenths cues.json keeps of the room before and after (before.room and
     // before.roomAfter), as check of voice.wav reads it: from the figures as
