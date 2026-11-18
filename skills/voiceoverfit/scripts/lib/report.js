@@ -298,11 +298,32 @@ const NOT_READ = "The take has no pause between its words long enough to hear th
 // values the run has (D18 of the v9 decisions): over the pauses a clean
 // leaves of a take that held a DC offset alone in them, near -93 dBFS, the
 // reports gave that reason beside a longest pause of 14.08 s.
+// A pause's length is taken to the hundredth, as the longest pause rows give
+// it, so a pause those rows give as 0.25 s is one, where 25 frames of 10 ms
+// came to 0.2499... s and check gave the reason beside its own row of
+// 0.25 s (v9 round).
 const STRETCH = 0.25;
-const pausedFor = (pauses) => Array.isArray(pauses) && pauses.some((p) => p && p.to - p.from >= STRETCH);
+const pausedFor = (pauses) => Array.isArray(pauses) && pauses.some((p) => p && r2(p.to - p.from) >= STRETCH);
+// How far a line's span, as a fit's cues.json or its mark gives the lines,
+// may reach into a pause that is still a gap between lines where the fit
+// placed them, s: a line's margin around its words (see check's longest
+// pause row).
+const GAP_INTO = 0.1;
+// Whether a pause of STRETCH seconds or more lies inside a fit's line, as
+// one a line's span reaches more than GAP_INTO seconds into, which the
+// longest pause row then does not call a gap the fit placed: where one
+// does, no report of that fit's track says no pause inside a line is long
+// enough to hear the room in, nor to learn its sound from, a consistency
+// gate between two values the run has, as D18 of the v9 decisions put on a
+// take (v9 round: check of a fit's track whose one line held a pause of
+// 0.42 s gave that reason beside it, and so did the note of a clean of
+// it, beside its own longest pause of 0.41 s).
+const pausedInLines = (pauses, lines) => Array.isArray(pauses) && Array.isArray(lines) && pauses.some((p) => p && r2(p.to - p.from) >= STRETCH && lines.some((l) => l && Math.min(l.to, p.to) - Math.max(l.from, p.from) > GAP_INTO));
 const NOT_MEASURED = "The take's room tone is not measured.";
 
-function cleanMarkdown(given) {
+// `inLine`: a pause of 0.25 s or more lies inside a line of the fit's track
+// that was cleaned (see clean's inLinePause).
+function cleanMarkdown(given, { inLine = false } = {}) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
   const lines = [];
@@ -344,7 +365,13 @@ function cleanMarkdown(given) {
   // room, is said so once, plainly, with why the track was read as a take
   // where it changed since (see voice-clean's fitSilence).
   if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} ${c.room.keptNoSum ? `is named by a ${c.room.changedSince} that keeps no size and hash of it` : `has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell`}, so it was cleaned as ${c.video && !c.video.still ? "any video's sound is, not by that report" : "a take"}. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), of: c.room.byFit ? "fit" : c.room.inLines ? "lines" : null, sure: c.room.fitSilence === "laid", lineFiles: c.room.byFit === "line files" || c.room.fitFiles === true })} Loudness is measured on the voice as it comes out of two speakers.`, "");
-  else if (c.room.byFit) lines.push(`No pause inside a line here is long enough to hear the room in, and the fit read ${c.room.byFit === "take" ? "the take's pauses as digital silence, as text to speech or a noise gate leaves them" : "the line files' words as lying on digital silence, as text to speech leaves them"}, in which no room can be heard. Loudness is measured on the voice as it comes out of two speakers.`, "");
+  // The fit's reading of digital silence, in words that hold whatever made
+  // it, where they called it text to speech's or a noise gate's, false of a
+  // recorded fit's track whose comment tag an editor dropped and of line
+  // files a gate left silent (v9 round); and no pause inside a line long
+  // enough to hear the room in only where none of 0.25 s or more lies there
+  // (see clean's inLinePause).
+  else if (c.room.byFit) lines.push(`${inLine ? "The fit read" : "No pause inside a line here is long enough to hear the room in, and the fit read"} ${c.room.byFit === "take" ? "the take's pauses as digital silence" : "the line files' words as lying on digital silence"}, in which no room can be heard. Loudness is measured on the voice as it comes out of two speakers.`, "");
   // Keyed on the figure the table shows, as its row is, so the two agree.
   else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.before <= -100 ? c.room.before : c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
@@ -407,4 +434,4 @@ function cleanMarkdown(given) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, pausedFor, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

@@ -2506,11 +2506,14 @@ test("a file of more than two channels with no layout is averaged into two, its 
   assert.equal(toStereo({ channels: 2 }), "");
 });
 
-test("the note of a clean of a fit's track with no steady pause in its lines says what the take had, by the fit's cues.json: digital silence, as text to speech or a noise gate leaves it, no pause long enough, or a room in its pauses (rule 13, the fifth fix round)", () => {
+test("the note of a clean of a fit's track with no steady pause in its lines says what the take had, by the fit's cues.json: digital silence, whoever made it, a room not measured, with no more said of why, or a room in its pauses (rule 13, the fifth fix round, v9 round)", () => {
   const { noPauseInLines } = require(path.join(lib, "clean"));
   const of = (fit) => noPauseInLines({ fit });
-  assert.match(of({ by: "cues.json", taken: -120 }), /: the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn\.$/);
-  assert.match(of({ by: "cues.json", taken: null }), /: the fit kept too little of the take's pauses, and the take's room was not measured either: no pause between its words was long enough to hear it in, and the stretches before its first word and after its last were not read as its room\.$/);
+  assert.match(of({ by: "cues.json", taken: -120 }), /: the take's pauses are digital silence, with no room in them to learn\.$/);
+  // A room the fit did not measure in its take, for whatever reason, where
+  // it said the take had no pause long enough either, beside a take that
+  // paused 14 s between its sentences (v9 round).
+  assert.equal(of({ by: "cues.json", taken: null }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses, and the take's room was not measured either.");
   assert.match(of({ by: "cues.json", taken: -66 }), /: the fit kept too little of the take's pauses\. The take itself, cleaned before the fit, has them\.$/);
   // A fit that cleaned nothing had no take cleaned before it: its way out
   // is the fit again without --no-clean (item 3 of the v8 rechecks, D19 of
@@ -2518,6 +2521,28 @@ test("the note of a clean of a fit's track with no steady pause in its lines say
   assert.equal(of({ by: "cues.json", taken: -66, cleaned: false }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses, and the fit cleaned nothing (--no-clean): run the fit again without that flag.");
   assert.match(of({ by: "mark", taken: null }), /: the fit kept too little of the take's pauses\.$/);
   assert.match(of({ by: "cues.json", files: true, taken: null }), /: the fit kept too little of the line files' pauses, or they had none\.$/);
+});
+
+test("a pause of 0.25 s as the longest pause rows give it counts for the gate on a room tone not measured, where 25 frames of 10 ms came to 0.2499... s and check gave its reason beside its own row of 0.25 s; and a pause lies inside a fit's line where a line's span reaches more than a tenth of a second into it (v9 round)", () => {
+  const { pausedFor, pausedInLines, sec } = require(path.join(lib, "report"));
+  // 0.71 - 0.46 is 0.24999999999999994 in floating point, which the rows
+  // give as 0.25 s.
+  assert.ok(0.71 - 0.46 < 0.25);
+  assert.equal(sec(0.71 - 0.46), "0.25 s");
+  assert.equal(pausedFor([{ from: 0.46, to: 0.71 }]), true);
+  assert.equal(pausedFor([{ from: 0.46, to: 0.7 }]), false);
+  assert.equal(pausedFor([]), false);
+  const lines = [{ from: 0.2, to: 2.23 }, { from: 10.2, to: 14.99 }];
+  // A gap the fit placed, each line reaching 0.05 s into it.
+  assert.equal(pausedInLines([{ from: 2.18, to: 10.25 }], lines), false);
+  // A pause inside line 2, and one that runs from inside line 1 into the
+  // gap after it, half a second of it inside that line.
+  assert.equal(pausedInLines([{ from: 12.25, to: 12.7 }], lines), true);
+  assert.equal(pausedInLines([{ from: 1.73, to: 10.25 }], lines), true);
+  // One inside a line under 0.25 s, and one of 0.25 s as the rows give it.
+  assert.equal(pausedInLines([{ from: 12.25, to: 12.45 }], lines), false);
+  assert.equal(pausedInLines([{ from: 12.46, to: 12.71 }], lines), true);
+  assert.equal(pausedInLines([{ from: 12.25, to: 12.7 }], null), false);
 });
 
 test("what a fit or a clean says of a noise reduction it left out reaches check's fixes, as one that ran and left the room as loud as it was (rule 16, the fifth fix round)", () => {
@@ -2555,13 +2580,19 @@ test("VOICE.md of a run whose noise reduction was left out says nothing of what 
   assert.match(faster, /\| Longest pause \| 1\.28 s \| 1\.20 s, the take's own played 6\.7 % faster \|/);
   assert.match(faster, /\nNo pause was cut, so the longest pause after is the take's own, as check reads the take, played 6\.7 % faster: check of voice\.wav/);
   assert.doesNotMatch(faster, /as in the take/);
-  // A clean of a fit's track whose room the fit read as digital silence: a
-  // take's can be a noise gate's, line files' a model's.
+  // A clean of a fit's track whose room the fit read as digital silence, a
+  // take's and line files' alike, whoever made it (v9 round).
   const silentBy = (byFit) => cleanMarkdown({ ...clean(null), room: { recorded: -120, before: -120, after: -120, where: "lines", byFit } });
   // That digital silence is no room heard, and this clean read none of
   // it: no row and no figure after (D17 of the v9 decisions).
-  assert.ok(silentBy("take").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, as text to speech or a noise gate leaves them, in which no room can be heard."), silentBy("take"));
-  assert.ok(silentBy("line files").includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, as text to speech leaves them, in which no room can be heard."), silentBy("line files"));
+  assert.ok(silentBy("take").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, in which no room can be heard."), silentBy("take"));
+  assert.ok(silentBy("line files").includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, in which no room can be heard."), silentBy("line files"));
+  // Where a pause of 0.25 s or more lies inside a line, no more than how
+  // the fit read it (v9 round).
+  const inLine = cleanMarkdown({ ...clean(null), room: { recorded: -120, before: -120, after: -120, where: "lines", byFit: "take" } }, { inLine: true });
+  assert.ok(inLine.includes("\nThe fit read the take's pauses as digital silence, in which no room can be heard. Loudness"), inLine);
+  assert.doesNotMatch(inLine, /long enough to hear the room in/);
+  for (const by of ["take", "line files"]) assert.doesNotMatch(silentBy(by), /as text to speech|noise gate/);
   for (const by of ["take", "line files"]) assert.doesNotMatch(silentBy(by), /Room tone at the new loudness|Quiet stretches|\| digital silence \|/);
   assert.doesNotMatch(cleanMarkdown(clean(null)), /as in the take/);
   const fit = (before, clean, notes = []) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes, music: null, videoSound: null });
@@ -2934,11 +2965,26 @@ test("the words on a fit's silence for a fit of line files say one or more of it
   }
 });
 
-test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence, as text to speech leaves them, and those that kept too little (rule 13, H29); where the take or the line files held an earlier fit's lines, no more than that no noise reduction ran (v8 round)", () => {
+test("the note of a clean of a fit's track whose lines hold no pause says what the take or the line files had, by the fit's reading: line files whose pauses are digital silence and those that kept too little (rule 13, H29); where the take or the line files held an earlier fit's lines, no more than that no noise reduction ran (v8 round); and no pause inside a line long enough only where none of 0.25 s or more lies there (v9 round)", () => {
   const { noPauseInLines } = require(path.join(lib, "clean"));
-  assert.equal(noPauseInLines({ fit: { files: 3, taken: -120, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn.");
+  assert.equal(noPauseInLines({ fit: { files: 3, taken: -120, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the line files' pauses are digital silence, with no room in them to learn.");
   assert.equal(noPauseInLines({ fit: { files: 3, taken: -60, by: "cues.json" } }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the line files' pauses, or they had none.");
-  assert.match(noPauseInLines({ fit: { by: "cues.json", taken: -120 } }), /the take's pauses are digital silence, as text to speech or a noise gate leaves them/);
+  // Digital silence is said as that alone, whoever made it: a noise gate's,
+  // text to speech's or an earlier fit's track whose mark an editor dropped
+  // (v9 round).
+  assert.match(noPauseInLines({ fit: { by: "cues.json", taken: -120 } }), /: the take's pauses are digital silence, with no room in them to learn\.$/);
+  for (const taken of [-120, null, -60]) assert.doesNotMatch(noPauseInLines({ fit: { by: "cues.json", taken } }), /text to speech|noise gate/);
+  // A pause of 0.25 s or more inside a line, as the reading of the track
+  // gives its pauses and the fit its lines: no claim that none is long
+  // enough (v9 round).
+  const lines = [{ from: 0.2, to: 2.23 }, { from: 10.2, to: 14.99 }];
+  const read = (pauses, fit) => noPauseInLines({ lines: { known: false, hummed: false }, spoken: { pauses }, fit: { lines, by: "cues.json", ...fit } });
+  assert.equal(read([{ from: 2.18, to: 10.25 }, { from: 12.25, to: 12.7 }], { taken: null }), "No noise reduction ran: the fit kept too little of the take's pauses, and the take's room was not measured either.");
+  assert.equal(read([{ from: 12.25, to: 12.7 }], { taken: -66, cleaned: false }), "No noise reduction ran: the fit kept too little of the take's pauses, and the fit cleaned nothing (--no-clean): run the fit again without that flag.");
+  assert.equal(read([{ from: 12.25, to: 12.7 }], { taken: -120, fitSilence: "laid" }), "No noise reduction ran.");
+  // A gap the fit placed, its lines reaching under a tenth of a second
+  // into it, and a pause inside a line under 0.25 s, keep it.
+  assert.equal(read([{ from: 2.18, to: 10.25 }, { from: 12.25, to: 12.45 }], { taken: -66 }), "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them.");
   // Where the fit's take or line files held an earlier fit's lines, that
   // silence is that fit's, as VOICE.md says above the note: the note says
   // no more of it, where it called it text to speech's (v8 round).

@@ -1715,14 +1715,16 @@ test("a room whose level the hum search's floor took from a recorder's near sile
   assert.ok(fs.readFileSync(path.join(f, "VOICE.md"), "utf8").includes(`The room tone is the level of the quiet stretch before the first word or after the last. ${cond}, trim it off and fit again. It is shown`));
   const kf = check(path.join(f, "voice.wav"), "check-floor-head-fit");
   assert.equal(kf.row("room").byFit, true, kf.row("room").found);
-  assert.match(kf.row("room").found, /, as the fit read it in the take: [^;]*; it read it in the quiet stretch before the first word or after the last$/);
+  // Its lines hold the take's pauses of 0.55 s, so no reason that no pause
+  // inside a line is long enough (v9 round).
+  assert.match(kf.row("room").found, /, as the fit read it in the take; it read it in the quiet stretch before the first word or after the last$/);
   assert.ok(kf.md.includes(`${cond}, trim it off the take and fit again`), kf.md);
   // So does check of the voice.wav of a fit given --no-clean, which made
   // nothing that cleaned, by its cues.json.
   const nc = path.join(dir, "fit-floor-head-noclean");
   assert.equal(run([file, "--cues", "0,20,40", "--length", "66", "--no-clean", "--out", nc]).status, 0);
   const kn = check(path.join(nc, "voice.wav"), "check-floor-head-noclean");
-  assert.match(kn.row("room").found, /, as the fit read it in the take: [^;]*; it read it in the quiet stretch before the first word or after the last$/);
+  assert.match(kn.row("room").found, /, as the fit read it in the take; it read it in the quiet stretch before the first word or after the last$/);
   assert.ok(kn.md.includes(`- The fit read the take's room in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and fit again.`), kn.md);
   // 2.6 s of near silence at -78 dBFS after the last word: check of what
   // clean made reads the room in what it kept of that stretch.
@@ -2033,4 +2035,71 @@ test("a take whose pauses of 0.25 s or more hold a noise that swells and falls n
   assert.ok(l.notes.some((n) => n.startsWith("Line file 02.wav: no pause between the words is long enough to hear the room in")), JSON.stringify(l.notes));
   assert.ok(!l.notes.some((n) => /^Line files 01\.wav and 02\.wav: no pause between the words/.test(n)), JSON.stringify(l.notes));
   assert.match(fs.readFileSync(path.join(lf, "VOICE.md"), "utf8"), /Line file 02\.wav has no pause between its words long enough to hear the room in/);
+});
+
+test("a fit's track whose line holds a pause of 0.25 s or more has no reports say that no pause inside a line is long enough to hear the room in: check of the swelling take fitted on two cues gives its room as not measured alone, a clean of that track says no more than that no noise reduction ran and that the take's room was not measured either, three lines of text to speech fitted on one cue have check give the fit's digital silence and that clean's VOICE.md how the fit read it, with no reason, and a take whose room the fit read at its edges, fitted with --no-clean on one cue, has check give that reading with no reason (v9 round: check gave the reason beside a pause of 0.42 s inside a fit's one line, and the note of a clean of such a track beside its own longest pause of 0.41 s)", () => {
+  // Words 0.4 s apart over a noise that swells and falls nine times a
+  // second, as in the test above, the room read nowhere, fitted on two cues:
+  // line 2 holds two pauses of about 0.45 s.
+  const x = synth.voice(8, [[0.3, 2.4], [2.8, 5.1], [5.5, 7.7]], { seed: 5 });
+  const rnd = synth.random(9);
+  for (let i = 0; i < x.length; i++) {
+    const db = -70 + 22 * (0.5 + 0.5 * Math.sin((2 * Math.PI * 9 * i) / 48000));
+    x[i] += (rnd() * 2 - 1) * Math.pow(10, db / 20) * 1.7;
+  }
+  const file = path.join(dir, "swelling-in-lines.wav");
+  synth.wav(file, [x], { float: true });
+  const fit = path.join(dir, "fit-swelling-in-lines");
+  assert.equal(run([file, "--cues", "0,10", "--length", "20", "--out", fit]).status, 0);
+  assert.equal(read(path.join(fit, "cues.json")).before.room, null);
+  const k = check(path.join(fit, "voice.wav"), "check-fit-swelling-in-lines");
+  assert.equal(k.row("room").found, "not measured");
+  assert.match(k.row("pause").found, /, a gap between lines where the fit placed them$/);
+  assert.doesNotMatch(k.md, /no pause inside a line here is long enough/);
+  const c = clean(path.join(fit, "voice.wav"), "clean-fit-swelling-in-lines", "--max-pause", "0");
+  assert.ok(c.notes.includes("No noise reduction ran: the fit kept too little of the take's pauses, and the take's room was not measured either."), JSON.stringify(c.notes));
+  assert.doesNotMatch(c.stdout, /long enough to (hear the room in|learn)/);
+  // Three quiet lines of text to speech, a model's floor at -105 dBFS where
+  // they are silent, as in rule 18's test, fitted on one cue: the line
+  // holds their pauses of digital silence, half a second each.
+  const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];
+  const t = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    t.set(p, at);
+    at += p.length;
+  }
+  const rnd1 = synth.random(5);
+  const floor = 10 ** (-105 / 20) * Math.sqrt(3);
+  for (let i = 0; i < t.length; i++) t[i] = t[i] === 0 ? floor * (rnd1() * 2 - 1) : t[i] * 0.25;
+  const tts = path.join(dir, "tts-one-cue.wav");
+  synth.wav(tts, [t], { float: true });
+  const tf = path.join(dir, "fit-tts-one-cue");
+  assert.equal(run([tts, "--cues", "0", "--length", "9", "--out", tf]).status, 0);
+  const kt = check(path.join(tf, "voice.wav"), "check-fit-tts-one-cue");
+  assert.equal(kt.row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take");
+  const ct = clean(path.join(tf, "voice.wav"), "clean-fit-tts-one-cue", "--max-pause", "0");
+  assert.equal(ct.room.byFit, "take", JSON.stringify(ct.room));
+  const md = fs.readFileSync(path.join(dir, "clean-fit-tts-one-cue", "VOICE.md"), "utf8");
+  assert.ok(md.includes("\nThe fit read the take's pauses as digital silence, in which no room can be heard. Loudness"), md);
+  assert.doesNotMatch(md, /long enough to hear the room in/);
+  // A steady room before the first word and after the last, read there,
+  // and the noise that swells between the words, fitted with --no-clean on
+  // one cue: the fit's reading stands in, beside a pause of about 0.48 s
+  // inside the line.
+  const e = synth.voice(10, [[1.3, 3.4], [3.8, 6.1], [6.5, 8.7]], { seed: 5 });
+  const rnd2 = synth.random(9);
+  for (let i = 0; i < e.length; i++) {
+    const edge = i / 48000 < 1.2 || i / 48000 > 8.8;
+    const db = edge ? -66 : -70 + 22 * (0.5 + 0.5 * Math.sin((2 * Math.PI * 9 * i) / 48000));
+    e[i] += (rnd2() * 2 - 1) * Math.pow(10, db / 20) * 1.7;
+  }
+  const edgy = path.join(dir, "edge-room-swelling.wav");
+  synth.wav(edgy, [e], { float: true });
+  const ef = path.join(dir, "fit-edge-room-swelling");
+  assert.equal(run([edgy, "--cues", "0", "--length", "12", "--no-clean", "--out", ef]).status, 0);
+  assert.equal(read(path.join(ef, "cues.json")).before.where, "edges");
+  const ke = check(path.join(ef, "voice.wav"), "check-fit-edge-room-swelling");
+  assert.match(ke.row("room").found, /^-\d+ dBFS, \d+ dB under the voice, as the fit read it in the take; it read it in the quiet stretch before the first word or after the last$/);
+  assert.doesNotMatch(ke.md, /no pause inside a line here is long enough/);
 });

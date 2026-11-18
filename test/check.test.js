@@ -1681,8 +1681,13 @@ test("line files that hold earlier fits' lines get no more said of their room th
     const r = run(["clean", path.join(from, "voice.wav"), "--max-pause", "0", "--out", out]);
     assert.equal(r.status, 0, r.stderr);
     const vmd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-    assert.ok(vmd.includes("- No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.\n"), vmd);
-    assert.ok(r.stdout.includes("Note    No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.\n"), r.stdout);
+    // Each line holds two of the earlier fit's lines and the silence it
+    // laid between them, a pause of 0.25 s or more inside a line: no more
+    // than that no noise reduction ran (v9 round: it said no pause inside a
+    // line was long enough to learn the room's sound from).
+    assert.ok(vmd.includes("- No noise reduction ran.\n"), vmd);
+    assert.ok(r.stdout.includes("Note    No noise reduction ran.\n"), r.stdout);
+    assert.doesNotMatch(vmd, /long enough to learn the room's sound from/);
     for (const said of [vmd, r.stdout]) assert.doesNotMatch(said, /as text to speech|a noise gate leaves/);
   }
   // Line files of text to speech that are no fit's tracks keep their
@@ -1700,7 +1705,7 @@ test("line files that hold earlier fits' lines get no more said of their room th
   assert.equal(tb.room, -120, JSON.stringify(tb));
   assert.equal(tb.fitSilence, undefined);
   const tmd = fs.readFileSync(path.join(tl, "VOICE.md"), "utf8");
-  assert.ok(tmd.includes("Each line file was brought to the same loudness before the lines were placed. Every line file's words lie on digital silence, as text to speech leaves them, in which no room can be heard."), tmd);
+  assert.ok(tmd.includes("Each line file was brought to the same loudness before the lines were placed. Every line file's words lie on digital silence, in which no room can be heard."), tmd);
   assert.ok(tmd.includes("| Quiet stretches | digital silence | not measured |"), tmd);
   assert.doesNotMatch(tmd, /earlier voiceoverfit fit/);
 });

@@ -183,15 +183,17 @@ test("recorded line files with a room under their words and no pause, padded wit
   assert.doesNotMatch(s.md, /line\.wav and line\.wav/);
 });
 
-test("line files of text to speech, each silent at both ends, give the fit's voice.wav digital silence for its room, in VOICE.md and in check as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
+test("line files of text to speech, each silent at both ends, give the fit's VOICE.md a Quiet stretches row of digital silence, not measured after, and a sentence that their words lie on digital silence, whoever made it, and check of its voice.wav that silence as info, as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
   const lines = lineFiles("tts-line-files", [51, 52, 53].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-line-files", "--cues", "0,3,6", "--length", "9");
   // Named for where it lies, with nothing after the fit did not read, and
   // no room tone called digital silence (D17 of the v9 decisions).
   assert.match(f.md, /\| Quiet stretches \| digital silence \| not measured \|/);
   // The sentence a fit of text to speech's line files keeps, which no test
-  // held (v8 round), in words that call it no room (D17).
-  assert.ok(f.md.includes("Every line file's words lie on digital silence, as text to speech leaves them, in which no room can be heard."), f.md);
+  // held (v8 round), in words that call it no room (D17), nor text to
+  // speech's, which a noise gate's reads as (v9 round).
+  assert.ok(f.md.includes("Every line file's words lie on digital silence, in which no room can be heard."), f.md);
+  assert.doesNotMatch(f.md, /as text to speech leaves/);
   assert.doesNotMatch(f.md, /Room tone at the new loudness|for its room/);
   const v = check(f.voice, "check-fit-tts-line-files");
   assert.equal(v.row("room").status, "info", v.row("room").found);
@@ -1002,7 +1004,7 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   assert.doesNotMatch(c.stdout, /\n  Room /);
   const md = fs.readFileSync(path.join(dir, "clean-tts-lines-cleaned", "VOICE.md"), "utf8");
   assert.doesNotMatch(md, /Room tone at the new loudness|Quiet stretches|so the room is the digital silence/);
-  assert.ok(md.includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, as text to speech leaves them, in which no room can be heard."), md);
+  assert.ok(md.includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, in which no room can be heard."), md);
   // Check of what that clean made reads its room as that fit read it, as
   // that clean's clean.json keeps it, as info.
   const k = check(c.voice, "check-clean-tts-lines-cleaned");
@@ -1013,7 +1015,7 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   const g = fit([take], "fit-tts-take-cleaned", "--cues", "0,3", "--length", "6");
   const t = clean(g.voice, "clean-tts-take-cleaned", "--max-pause", "0");
   assert.equal(t.room.after, -120, JSON.stringify(t.room));
-  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-take-cleaned", "VOICE.md"), "utf8").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, as text to speech or a noise gate leaves them, in which no room can be heard."));
+  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-take-cleaned", "VOICE.md"), "utf8").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, in which no room can be heard."));
   assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
 

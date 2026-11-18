@@ -15,7 +15,7 @@ const { scan, highpass80, voiceBand, channelMap, speech, spansOf, briefMask, own
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
 const { ArgumentError } = require("./errors");
-const { pausedFor } = require("./report");
+const { pausedFor, pausedInLines } = require("./report");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 
@@ -722,9 +722,16 @@ const ONLY_SILENCE = `The take's only pauses are digital silence, as an edit lea
 
 // The same for a fit's track whose lines hold no steady pause, by what the
 // fit's cues.json says of the take's own room (`taken`): digital silence,
-// as text to speech or a noise gate leaves it, which holds no room to learn;
-// none measured, the take having no pause long enough either; or a level,
-// read in the take's pauses.
+// which holds no room to learn; none measured, as for a take the fit did
+// not measure the room of for any reason, its pauses too short, digital
+// silence or a DC offset alone, or its voice too near the sound under it,
+// where the note said the take had no pause long enough either, beside a
+// take that paused 14 s between its sentences (v9 round); or a level, read
+// in the take's pauses. Of digital silence it says no more than that, as a
+// noise gate's, text to speech's or an earlier fit's alike, where it said
+// text to speech's or a noise gate's of a recorded fit's track whose
+// comment tag an editor dropped, its room 26 dB under the voice, and text
+// to speech's of line files a gate had left silent (v9 round).
 // Known by its mark alone, what the take had is not known. Where the fit's
 // take or line files held an earlier voiceoverfit fit's lines (its
 // cues.json's `before.fitSilence`), the digital silence the fit read is
@@ -736,12 +743,24 @@ const ONLY_SILENCE = `The take's only pauses are digital silence, as an edit lea
 // run again without the flag, as check's fix gives it (D19 of the v9
 // decisions), where the note said the take, cleaned before the fit, had
 // those pauses.
+// It says no pause inside a line is long enough to learn the room's sound
+// from only where no pause of 0.25 s or more lies inside a line, as check
+// of the track reads its pauses and its longest pause row its lines (see
+// inLinePause), and elsewhere that no noise reduction ran, where it said
+// that beside a pause of 0.41 s inside the fit's one line (v9 round).
 function noPauseInLines(a) {
   const f = a.fit || {};
-  if (["laid", "named"].includes(f.fitSilence)) return "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.";
-  const why = f.files ? (f.taken !== null && f.taken !== undefined && f.taken <= -100 ? "the line files' pauses are digital silence, as text to speech leaves them, with no room in them to learn" : "the fit kept too little of the line files' pauses, or they had none") : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take's room was not measured either: no pause between its words was long enough to hear it in, and the stretches before its first word and after its last were not read as its room" : f.taken <= -100 ? "the take's pauses are digital silence, as text to speech or a noise gate leaves them, with no room in them to learn" : f.cleaned === false ? "the fit kept too little of the take's pauses, and the fit cleaned nothing (--no-clean): run the fit again without that flag" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
-  return `No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: ${why}.`;
+  const opening = inLinePause(a) ? "No noise reduction ran" : "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran";
+  if (["laid", "named"].includes(f.fitSilence)) return `${opening}.`;
+  const why = f.files ? (f.taken !== null && f.taken !== undefined && f.taken <= -100 ? "the line files' pauses are digital silence, with no room in them to learn" : "the fit kept too little of the line files' pauses, or they had none") : f.by !== "cues.json" ? "the fit kept too little of the take's pauses" : f.taken === null || f.taken === undefined ? "the fit kept too little of the take's pauses, and the take's room was not measured either" : f.taken <= -100 ? "the take's pauses are digital silence, with no room in them to learn" : f.cleaned === false ? "the fit kept too little of the take's pauses, and the fit cleaned nothing (--no-clean): run the fit again without that flag" : "the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them";
+  return `${opening}: ${why}.`;
 }
+
+// Whether a pause of 0.25 s or more lies inside a line of a fit's track, as
+// the reading of its speech gives its pauses and the fit's cues.json or its
+// mark its lines (see report's pausedInLines): what this run and check of
+// the track read alike.
+const inLinePause = (a) => Boolean(a.lines) && Boolean(a.spoken) && pausedInLines(a.spoken.pauses, a.fit && a.fit.lines);
 
 // What to do to this take, and why, in words for the report. `fit` when
 // the take is a fit's, whose lines are cut out of it.
@@ -1418,4 +1437,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, NO_PAUSE, NO_ROOM_READ, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

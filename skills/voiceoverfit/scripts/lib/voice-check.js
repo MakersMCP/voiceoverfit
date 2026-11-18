@@ -17,7 +17,7 @@ const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -34,13 +34,6 @@ const AFTER_GAP = 6;
 // in, in words that hold whatever lies before its first word and after its
 // last (see report's NOT_READ).
 const NO_STRETCH = "no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room";
-
-// How far a line of a fit, as its cues.json or its mark gives the line, may
-// reach into the longest pause of the fit's track for that pause to be
-// called a gap between lines where the fit placed them, seconds: a line
-// starts a little before its first word and ends a little past its last,
-// as check reads them (see checkVoice).
-const GAP_INTO = 0.1;
 
 const RULES = {
   lufs: 1, // LU either side of the loudness asked for
@@ -964,8 +957,13 @@ async function checkVoice(input, options = {}) {
     const gap = Math.floor(sp.voice - room);
     const digital = room !== null && room <= -100;
     // Why a fit's lines tell no room: a hum fills them, or they hold no
-    // steady pause.
-    const why = a.lines && a.lines.hummed ? "a hum fills the quiet moments in the lines here, and no pause in them is long enough to hear the room apart from it" : "no pause inside a line here is long enough to hear the room in";
+    // steady pause. Said only where no pause of STRETCH seconds or more lies
+    // inside a line, as the longest pause row below reads the lines (see
+    // report's pausedInLines), as D18 of the v9 decisions has it of a take:
+    // elsewhere the row says no more than that the fit read the room in the
+    // take, or that it is not measured, where it gave that reason beside a
+    // pause of 0.42 s inside the fit's one line.
+    const why = a.lines && pausedInLines(sp.pauses, a.fit && a.fit.lines) ? null : a.lines && a.lines.hummed ? "a hum fills the quiet moments in the lines here, and no pause in them is long enough to hear the room apart from it" : "no pause inside a line here is long enough to hear the room in";
     const of = (byFit && byFit.files) || (kept && kept.byFit === "line files") ? "line files" : "take";
     // That reading taken at the take's edges, or from a stretch there, or
     // of line files read so, as the fit's cues.json says (see madeBy): said,
@@ -973,7 +971,7 @@ async function checkVoice(input, options = {}) {
     // word of it.
     const edgesByFit = takeRoom !== null && byFit && byFit.edges ? byFit.edges : null;
     const fitEdge = !edgesByFit ? "" : edgesByFit.files || edgesByFit.count ? `; it read the room of ${edgeFilesSaid(edgesByFit)} in the quiet stretch before the first word or after the last` : "; it read it in the quiet stretch before the first word or after the last";
-    const asRead = takeRoom !== null ? `, as the fit read it in the ${of}: ${why}${fitEdge}` : "";
+    const asRead = takeRoom !== null ? `, as the fit read it in the ${of}${why ? `: ${why}` : ""}${fitEdge}` : "";
     // Where the reading found digital silence for the room: between the
     // words, or at both ends of a line that fades into it (see silenceIn).
     // The fit's reading says no more than that it was digital silence. No
@@ -1007,7 +1005,7 @@ async function checkVoice(input, options = {}) {
     // That reason only where the longest pause row below holds no pause of
     // STRETCH seconds or more between the words (see report's pausedFor,
     // D18 of the v9 decisions).
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? (why ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : "not measured") : a.onlySilence ? "not measured: the track's only pauses are digital silence, as an edit leaves it or text to speech" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
     // A room read far under what sits under the words: that sound is said,
     // and in a fit's track, whose lines leave no rest to read it from, as
     // the fit read it in the take (see the fit's cues.json).

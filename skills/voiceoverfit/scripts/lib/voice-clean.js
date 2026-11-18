@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, UNHEARD, NO_PAUSE, NO_ROOM_READ } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -1133,7 +1133,7 @@ async function cleanVoice(input, options) {
       warnings,
       notes,
     };
-    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result));
+    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a) }));
     const joints = [];
     let shift = 0;
     for (const c of cuts) {

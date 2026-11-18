@@ -152,8 +152,8 @@ function fitMarkdown(fit) {
     lines.push("## Before and after", "", `| | ${b.files ? `The ${b.files} line files` : "The take"} | voice.wav |`, "| --- | --- | --- |");
     if (b.files) {
       lines.push(`| Loudness | ${b.loudness ? (b.loudness[0] === b.loudness[1] ? lufs(b.loudness[0]) : `${lufs(b.loudness[0])} to ${lufs(b.loudness[1])}`) : "silent"} | ${lufs(c.loudness.integrated)} |`);
-      // Line files whose rooms are all digital silence, as text to speech
-      // leaves them: no room tone, so the row is named for where it lies,
+      // Line files whose rooms are all digital silence, as text to speech or
+      // a noise gate leaves them: no room tone, so the row is named for where it lies,
       // and the fit read none of it in what it made (D17 of the v9
       // decisions: it gave digital silence after as the room tone).
       if (b.room !== null && b.room !== undefined) lines.push("| Quiet stretches | digital silence | not measured |");
@@ -203,10 +203,12 @@ function fitMarkdown(fit) {
     // Such line files' digital silence is no room the reports can name: it
     // is said once as those fits' silence, where VOICE.md also said every
     // line file has digital silence for its room, false where their take's
-    // room sat 26 dB under the voice (D16). Text to speech's line files keep
-    // a sentence that their words lie on digital silence, which no longer
-    // calls it their room (D17).
-    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined && !b.fitSilence ? " Every line file's words lie on digital silence, as text to speech leaves them, in which no room can be heard." : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitLines ? [] : fitFiles, lines: fitLines || [], sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
+    // room sat 26 dB under the voice (D16). Other line files whose rooms are
+    // all digital silence keep a sentence that their words lie on it, which
+    // no longer calls it their room (D17), nor text to speech's, which the
+    // reading cannot tell from a noise gate's (v9 round: it was said of
+    // recorded line files a gate left silent between their words).
+    const files = `Each line file was brought to the same loudness before the lines were placed.${b.room !== null && b.room !== undefined && !b.fitSilence ? " Every line file's words lie on digital silence, in which no room can be heard." : ""}${b.fitSilence ? ` ${fitSilenceSaid({ of: "files", files: fitLines ? [] : fitFiles, lines: fitLines || [], sure: b.fitSilence === "laid" })}` : ""}${unmeasured}${faint}${atEdges}${denoised ? ` ${ROOM_CHANGES_FILES}` : ""}`;
     lines.push("", b.files ? files : `${room} The gaps between lines on the timeline are silence.`, "");
   }
 
