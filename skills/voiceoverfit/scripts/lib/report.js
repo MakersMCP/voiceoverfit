@@ -375,7 +375,7 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   // Keyed on the figure the table shows, as its row is, so the two agree.
   else if (c.room.before !== null) lines.push(`${roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.before <= -100 ? c.room.before : c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
-  else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, as an edit leaves it or text to speech does, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
+  else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push(`${c.pauses.longestBefore >= STRETCH ? NOT_MEASURED : NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
 
   lines.push("## What was done", "");

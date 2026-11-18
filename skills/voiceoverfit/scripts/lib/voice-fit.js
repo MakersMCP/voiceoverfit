@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
+const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, stillSilent, cleanRun, denoised, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -2180,10 +2180,16 @@ function fileLabels(files) {
 // says of a line file itself (`notes`): once for one take, and for line
 // files each note once, naming the files it is about. A fit given
 // --no-clean cleaned nothing, and says nothing of its cleaning.
+// A take or a line file whose only pauses are digital silence, known to
+// hold an earlier fit's lines (see voice-check's fromFit), has that said in
+// place of the note on digital silence and its advice for a recording (D22
+// of the v10 decisions): in the summary that note was the only word of such
+// a line file, and it said an edit or text to speech had made its silence.
 function takeNotes(takes, names, clean) {
   const by = new Map();
   takes.forEach((t, i) => {
-    for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes : []), ...(t.notes || [])]) by.set(n, [...(by.get(n) || []), names[i]]);
+    const own = (n) => (n === ONLY_SILENCE && t.fromFit ? fitLinesNote(takes.length === 1 ? "The take" : "It", t.fromFit === "laid") : n);
+    for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes.map(own) : []), ...(t.notes || [])]) by.set(n, [...(by.get(n) || []), names[i]]);
   });
   if (takes.length === 1) return [...by.keys()];
   return [...by].map(([n, of]) => `${of.length === 1 ? `Line file ${of[0]}` : `Line files ${list(of)}`}: ${n[0].toLowerCase()}${n.slice(1)}`);

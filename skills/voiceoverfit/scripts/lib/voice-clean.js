@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, stillSilent, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
 const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -706,7 +706,11 @@ async function cleanVoice(input, options) {
       if (from && from.file && made !== from && made.file !== from.file) fs.rmSync(from.file, { force: true });
       return made;
     };
-    const notes = [...st.notes];
+    // A take known to hold an earlier fit's lines whose only pauses are
+    // digital silence has that said in place of the note on digital silence
+    // and its advice for a recording, as a report or mark the kit wrote says
+    // so and the take does not (D22 of the v10 decisions; see fromFit).
+    const notes = st.notes.map((n) => (n === ONLY_SILENCE && a.onlySilence && fitSilence ? fitLinesNote("The take", fitSilence === "laid") : n));
     // A take whose room was read nowhere, with a pause of 0.25 s or more in
     // its longest pause row: the note says no more than that its room tone
     // is not measured, as its room sentence does beside that row (see

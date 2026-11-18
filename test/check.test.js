@@ -2194,6 +2194,10 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "On ffmpeg 4.4, what clean made of a recording with an edit's mutes between its words, whose room that clean read before the first word, can have those mutes read as digital silence between the words, given as info, and the row gives the room that clean read beside it.",
     "is read as digital silence between the words, and under twenty such stretches only where the voice falls away toward them",
     "is read as digital silence at both ends. No room can be heard in digital silence, so the row gives it as info, whatever made the track, and never passes it.",
+    // Nothing named as what made a digital silence (D22 of the v10
+    // decisions).
+    "Digital silence, 0.15 s or more of it, is no room before the first word or after the last, or in a track whose pauses or edges hold a room;",
+    "With no quiet stretch of sound at all, six such stretches or more are read so whatever the voice does at them, and fewer take three that the voice falls away toward, or a voice that fades into it or dips toward it between its sounds;",
     "digital silence among a line's words is read as a take's would be, and never where its cues.json gives the room in dBFS.",
     "A voice 45 dB or more over it passes, digital silence aside; under 30 dB fails.",
     // A louder part inside pauses a clean cut (the sixteenth fix round), and
@@ -2205,5 +2209,5 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     "What clean made of a take whose room changes level is read so too, by the clean.json beside it",
     "and is named so as a louder part in check of the take, and in what clean made where it stays more than a few dB under the voice, or else by the clean.json beside it",
   ]) assert.ok(how.includes(said), said);
-  assert.doesNotMatch(how, /how far those pauses sit over it|reading them through a hum's notches|as it says where the clean or the fit that made the track read it|nor speech: the track is read as it would be without it|as its clean\.json or cues\.json says, the row or its fix says so|says in its VOICE\.md that it read the room there|has that silence as its room|is the room as a take's would be|read as its room, digital silence/);
+  assert.doesNotMatch(how, /are a gate's whatever|as a gate leaves them|where an edit left it in a track|how far those pauses sit over it|reading them through a hum's notches|as it says where the clean or the fit that made the track read it|nor speech: the track is read as it would be without it|as its clean\.json or cues\.json says, the row or its fix says so|says in its VOICE\.md that it read the room there|has that silence as its room|is the room as a take's would be|read as its room, digital silence/);
 });

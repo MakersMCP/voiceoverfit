@@ -2157,6 +2157,10 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.match(fitMarkdown({ ...fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null }), notes: [edgeNote({ again: "fit" })] }), /quiet stretch before the first word or after the last/);
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null })), /quiet stretch before the first word or after the last/);
   assert.match(fitMarkdown(fit({ ...b, room: null, roomAfter: null, onlySilence: true }, { steps: [], skipped: [], hum: null })), /The take's only pauses are digital silence/);
+  // Digital silence said as that alone, with nothing named as what made it
+  // (D22 of the v10 decisions: "as an edit leaves it or text to speech
+  // does").
+  for (const md of [fitMarkdown(fit({ ...b, room: null, roomAfter: null, onlySilence: true }, { steps: [], skipped: [], hum: null })), cleanMarkdown(clean({ recorded: null, before: null, after: null, onlySilence: true }))]) assert.ok(md.includes("The take's only pauses are digital silence, so its room tone is not measured."), md);
   assert.match(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Took the room noise down by 9 dB."], skipped: [], hum: null })), /changes level/);
   assert.doesNotMatch(fitMarkdown(fit({ ...b, where: "between" }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null })), /changes level/);
   // A take of digital silence: its row named for where it lies, with the

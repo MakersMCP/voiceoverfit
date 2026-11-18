@@ -716,9 +716,22 @@ const NO_ROOM_READ = `The room tone is not measured, so no noise reduction ran. 
 // under it (see analyse's `faint`).
 const FAINT_NOTE = "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and no noise reduction ran. A quieter room, or a speech model made for it, gives words that stand out.";
 
-// The same for a take whose only pauses are digital silence, which an edit
-// leaves as well as text to speech.
-const ONLY_SILENCE = `The take's only pauses are digital silence, as an edit leaves it or text to speech does, so the room is not known and no noise reduction ran. ${ROOM_FIRST} can be cleaned of it, and a line of text to speech has no room to take out.`;
+// The same for a take whose only pauses are digital silence, in words that
+// name nothing as what made it, an edit, text to speech, a noise gate or a
+// fit, which the take does not show, where it said "as an edit leaves it or
+// text to speech does" of a gate's take and of a fit's track (D22 of the
+// v10 decisions); the way out is said as conditions that hold whatever
+// made it.
+const ONLY_SILENCE = `The take's only pauses are digital silence, so the room is not known and no noise reduction ran. ${ROOM_FIRST} can be cleaned of it, and a line of text to speech has no room to take out.`;
+// The same for a take, or a line file, that a voiceoverfit fit's mark, or
+// the cues.json or clean.json beside it, says holds an earlier fit's lines
+// (see voice-check's fromFit): that, which a report or mark the kit wrote
+// states, and no advice for a recording (D22 of the v10 decisions), where
+// a fit's note on such a line file, the only word of it in the summary,
+// said an edit or text to speech made its silence. `sure` where that report
+// still vouches for it or the mark says so, else it can be another
+// recording saved in its place; `subject` is how the note names it.
+const fitLinesNote = (subject, sure = true) => `${subject} ${sure ? "holds" : "can hold"} an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran.`;
 
 // The same for a fit's track whose lines hold no steady pause, by what the
 // fit's cues.json says of the take's own room (`taken`): digital silence,
@@ -1437,4 +1450,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, stillSilent, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
