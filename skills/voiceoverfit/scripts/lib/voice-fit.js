@@ -817,7 +817,7 @@ async function planFit(inputs, options) {
   const hit = options.hit !== undefined ? toSeconds("--hit", options.hit, fps) : undefined;
   if (hit !== undefined && length && hit > length - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end (${r2(length)} s)`);
   const script = options.script ? readScript(options.script) : null;
-  const plan = assign(script, cueSet, { voices: files.length > 1 ? files.length : null });
+  const plan = assign(script, cueSet, { voices: files.length > 1 ? files.length : null, names: files.map((f) => path.basename(f)) });
   // A rate frames do not count at, and the one they count at instead.
   const bounds = `the ${FPS_LOW} to ${FPS_HIGH} fps voiceoverfit counts frames at`;
   const counted = `so the frame numbers in cues.json${plan.lines.some((l) => l.text) ? " and phrases.json" : ""} count at ${fps} fps. The seconds are exact.`;
@@ -844,9 +844,12 @@ async function planFit(inputs, options) {
   // voice: a fit takes that sound for the take's own, cleans it as a room,
   // splits by the pauses it leaves and keeps it in each line, under which a
   // mix puts the video's sound again. Clean refuses the same file.
+  // In a folder of line files it is said so, with the way out a folder
+  // has, where it asked for the take that fit was made from of a folder a
+  // fit with a video had written its files into (v9 round).
   infos.forEach((info, i) => {
     const sat = madeOn(files[i], info);
-    if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(`${path.basename(files[i])} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`);
+    if (sat && sat.by === "fit" && sat.bed) throw new ArgumentError(folder ? `${path.basename(files[i])} in ${path.basename(folder)} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: move it out of ${path.basename(folder)}, and the other files that fit wrote there, or give the line files a folder of their own.` : `${path.basename(files[i])} is a fit's mix, the voice over ${sat.bed}, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`);
   });
   // musicfit's fit of the music in a fit's music/, the music alone, as
   // check refuses it (see voice-check's fitAbove): a fit would split it at

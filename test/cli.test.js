@@ -54,8 +54,10 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // An address is refused, as musicfit's help says it is.
   assert.match(flat, /Any file ffmpeg reads works given by its name, a video's sound included, but a file, not an address\./);
   // A folder of line files gives its files by their endings, which it
-  // did not say (v9 round).
-  assert.match(flat, /or a folder of them in name order, its files whose names end in \.wav, \.wave, \.mp3, \.m4a, \.aac, \.flac, \.ogg, \.oga, \.opus, \.webm, \.aif, \.aiff, \.caf, \.wma, \.mp4, \.mov or \.mkv, a fit's voice\.wav among them where a fit was written into it\)/);
+  // did not say (v9 round), and what a fit or a clean wrote there among
+  // them, where it named a fit's voice.wav alone, and a name of those that
+  // is no file is refused (v10 round).
+  assert.match(flat, /or a folder of them in name order: its files whose names end in \.wav, \.wave, \.mp3, \.m4a, \.aac, \.flac, \.ogg, \.oga, \.opus, \.webm, \.aif, \.aiff, \.caf, \.wma, \.mp4, \.mov or \.mkv, what a fit or a clean wrote there among them, a fit's voice\.wav, mix\.wav and mix\.mp4 and a clean's voice\.wav and clean\.mp4, so give such a run another --out; one of those names that is no file, as a folder or a named pipe, is refused\)/);
   // A program the run cannot use is refused as an argument is (v8 round),
   // and one the system is short of something to start, or that gives no
   // answer in time, ends the run with 1, which --help says (item 5 of the
@@ -68,7 +70,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);
   // What the fit refuses of an earlier fit's mix, and what clean's words and
   // max pause let through (the fourteenth fix round).
-  assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from\./);
+  assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from, or move it out of a folder of line files\./);
   // A named pipe is refused as no file (item 9 of the v9 rechecks).
   assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffmpeg cannot read,/);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);

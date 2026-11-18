@@ -12,18 +12,21 @@ const USAGE = `Usage: voiceoverfit <voice> --cues <cues> [options]
 
 Fits a voice to a video. The voice is one take, split at its pauses into
 the script's lines, or one file per line (several files, or a folder of
-them in name order, its files whose names end in .wav, .wave, .mp3,
+them in name order: its files whose names end in .wav, .wave, .mp3,
 .m4a, .aac, .flac, .ogg, .oga, .opus, .webm, .aif, .aiff, .caf, .wma,
-.mp4, .mov or .mkv, a fit's voice.wav among them where a fit was written
-into it); a fit's mix.wav or mix.mp4 with music or the video's
-own sound under the voice is refused as the voice, as that sound would go
-into the lines: give the take that fit was made from. So is musicfit's
-music/fitted.wav in a fit's folder, the music alone. Each line is
-cleaned, placed on its step or scene so it ends before the next one,
-tightened at its pauses or sped up a little when it is too long, and the
-voice is written on the video's timeline as voice.wav, with cues.json
-(where each line landed, in seconds and frames), wave.png and VOICE.md,
-and with a script or step notes captions.srt, captions.vtt and
+.mp4, .mov or .mkv, what a fit or a clean wrote there among them, a
+fit's voice.wav, mix.wav and mix.mp4 and a clean's voice.wav and
+clean.mp4, so give such a run another --out; one of those names that is
+no file, as a folder or a named pipe, is refused); a fit's mix.wav or
+mix.mp4 with music or the video's own sound under the voice is refused
+as the voice, as that sound would go into the lines: give the take that
+fit was made from, or move it out of a folder of line files. So is
+musicfit's music/fitted.wav in a fit's folder, the music alone. Each
+line is cleaned, placed on its step or scene so it ends before the next
+one, tightened at its pauses or sped up a little when it is too long,
+and the voice is written on the video's timeline as voice.wav, with
+cues.json (where each line landed, in seconds and frames), wave.png and
+VOICE.md, and with a script or step notes captions.srt, captions.vtt and
 phrases.json. With a video it also writes mix.wav and mix.mp4; with
 music, mix.wav and music/.
 

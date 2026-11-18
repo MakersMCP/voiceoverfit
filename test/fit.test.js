@@ -512,7 +512,34 @@ test("a folder of line files is read in name order, each brought to the same lou
   assert.ok(Math.max(...levels) - Math.min(...levels) < 3, `levels ${levels.map((v) => v.toFixed(1))}`);
   const wrong = run([path.join(folder, "1.wav"), path.join(folder, "2.wav"), "--cues", "0,3,6", "--out", path.join(dir, "fit-wrong")]);
   assert.equal(wrong.status, 2);
-  assert.match(wrong.stderr, /2 voice files, and --cues has 3 cues/);
+  // The files by name, and with fewer files than cues a script that puts
+  // each on its cue, which can work (v9 round: they were not named).
+  assert.match(wrong.stderr, /2 voice files \(1\.wav and 2\.wav\), and --cues has 3 cues\. Give one file per cue, or a script of one line per file that starts each line with \[n\] to put it on cue n/);
+  // More files than cues: no script can place them, and none is asked for,
+  // a folder a fit with a video wrote its files into among them, its
+  // mix.wav and mix.mp4 taken with its voice.wav (v9 round).
+  const more = run([folder, "--cues", "0,3", "--out", path.join(dir, "fit-more")]);
+  assert.equal(more.status, 2);
+  assert.match(more.stderr, /3 voice files \(1\.wav, 2\.wav and 10\.wav\), and --cues has 2 cues\. Give one file per cue\n/);
+  assert.doesNotMatch(more.stderr, /script/);
+  const silent = path.join(dir, "fit-folder-silent.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
+  const into = path.join(dir, "fit-into");
+  fs.cpSync(folder, into, { recursive: true });
+  assert.equal(run([into, "--cues", "0,3,6", "--video", silent, "--out", into]).status, 0);
+  const again = run([into, "--cues", "0,3,6", "--out", path.join(dir, "fit-into-again")]);
+  assert.equal(again.status, 2);
+  assert.match(again.stderr, /6 voice files \(1\.wav, 2\.wav, 10\.wav, mix\.mp4, mix\.wav and voice\.wav\), and --cues has 3 cues\. Give one file per cue\n/);
+  // A folder that holds a fit's mix over the video's own sound: the folder
+  // and its way out, where it asked for the take that fit was made from.
+  const sounding = path.join(dir, "fit-folder-sounding.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sounding]);
+  const loud = path.join(dir, "fit-into-sound");
+  fs.cpSync(folder, loud, { recursive: true });
+  assert.equal(run([loud, "--cues", "0,3,6", "--video", sounding, "--out", loud]).status, 0);
+  const mixed = run([loud, "--cues", "0,1,2,3,4,5", "--length", "9", "--out", path.join(dir, "fit-into-sound-again")]);
+  assert.equal(mixed.status, 2);
+  assert.match(mixed.stderr, /mix\.mp4 in fit-into-sound is a fit's mix, the voice over fit-folder-sounding\.mp4's own sound, which a fit of it would take for the take's own sound and keep in its lines: move it out of fit-into-sound, and the other files that fit wrote there, or give the line files a folder of their own\./);
 });
 
 test("a slide show slower than a frame a second counts its frames at 30, which musicfit takes and a new take on its cues.json reads back, a cues file whose rate is past --fps's bounds counts at the video's or 30 but a file of cuts is refused, and a timeline under a second gets a second of music", () => {
