@@ -305,7 +305,8 @@ test("a fit of a dense take over a steady bed, its lines tightened until their p
   // nothing learned from a line's soft words.
   const c = clean(f.voice, "clean-dense-bed", "--max-pause", "0");
   assert.equal(c.denoise, null, JSON.stringify(c.denoise));
-  assert.ok(c.notes.includes("No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran: the fit kept too little of the take's pauses. The take itself, cleaned before the fit, has them."), c.notes.join(" "));
+  assert.ok(c.notes.includes("No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran."), c.notes.join(" "));
+  assert.doesNotMatch(c.notes.join(" "), /kept too little|cleaned before the fit/);
   // The fit read the take's room in dBFS: the clean gives no digital
   // silence for it, as it does for a fit of text to speech (H29).
   assert.ok(!(c.room && (c.room.byFit || c.room.after === -120)), JSON.stringify(c.room));
@@ -1002,11 +1003,13 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   assert.deepEqual(c.room, { recorded: -120, before: -120, after: -120, where: "lines", byFit: "line files" });
   // This clean read none of it: no Room line, no row and no figure after,
   // where it gave the fit's reading as the room before and after (D17 of
-  // the v9 decisions); VOICE.md says how the fit read it.
+  // the v9 decisions); VOICE.md says what this clean read, and not how the
+  // fit read the line files (D21 of the v10 decisions).
   assert.doesNotMatch(c.stdout, /\n  Room /);
   const md = fs.readFileSync(path.join(dir, "clean-tts-lines-cleaned", "VOICE.md"), "utf8");
   assert.doesNotMatch(md, /Room tone at the new loudness|Quiet stretches|so the room is the digital silence/);
-  assert.ok(md.includes("No pause inside a line here is long enough to hear the room in, and the fit read the line files' words as lying on digital silence, in which no room can be heard."), md);
+  assert.ok(md.includes("No pause inside a line here is long enough to hear the room in, so the room tone is not measured."), md);
+  assert.doesNotMatch(md, /the fit read/);
   // Check of what that clean made reads its room as that fit read it, as
   // that clean's clean.json keeps it, as info.
   const k = check(c.voice, "check-clean-tts-lines-cleaned");
@@ -1017,7 +1020,7 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   const g = fit([take], "fit-tts-take-cleaned", "--cues", "0,3", "--length", "6");
   const t = clean(g.voice, "clean-tts-take-cleaned", "--max-pause", "0");
   assert.equal(t.room.after, -120, JSON.stringify(t.room));
-  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-take-cleaned", "VOICE.md"), "utf8").includes("No pause inside a line here is long enough to hear the room in, and the fit read the take's pauses as digital silence, in which no room can be heard."));
+  assert.ok(fs.readFileSync(path.join(dir, "clean-tts-take-cleaned", "VOICE.md"), "utf8").includes("No pause inside a line here is long enough to hear the room in, so the room tone is not measured."));
   assert.equal(check(t.voice, "check-clean-tts-take-cleaned").row("room").found, "digital silence, so no room can be heard in it, as the fit read it in the take: no pause inside a line here is long enough to hear the room in");
 });
 

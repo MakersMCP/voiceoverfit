@@ -2108,7 +2108,7 @@ test("a take whose pauses of 0.25 s or more hold a noise that swells and falls n
   assert.match(fs.readFileSync(path.join(lf, "VOICE.md"), "utf8"), /Line file 02\.wav has no pause between its words long enough to hear the room in/);
 });
 
-test("a fit's track whose line holds a pause of 0.25 s or more has no reports say that no pause inside a line is long enough to hear the room in: check of the swelling take fitted on two cues gives its room as not measured alone, a clean of that track says no more than that no noise reduction ran and that the take's room was not measured either, three lines of text to speech fitted on one cue have check give the fit's digital silence and that clean's VOICE.md how the fit read it, with no reason, and a take whose room the fit read at its edges, fitted with --no-clean on one cue, has check give that reading with no reason (v9 round: check gave the reason beside a pause of 0.42 s inside a fit's one line, and the note of a clean of such a track beside its own longest pause of 0.41 s)", () => {
+test("a fit's track whose line holds a pause of 0.25 s or more has no reports say that no pause inside a line is long enough to hear the room in: check of the swelling take fitted on two cues gives its room as not measured alone, a clean of that track says no more than that the room's sound was not learned and no noise reduction ran, with no word of how the fit read the take (v10 round), three lines of text to speech fitted on one cue have check give the fit's reading and that clean's VOICE.md that the room tone is not measured, with no reason, and a take whose room the fit read at its edges, fitted with --no-clean on one cue, has check give that reading with no reason (v9 round: check gave the reason beside a pause of 0.42 s inside a fit's one line, and the note of a clean of such a track beside its own longest pause of 0.41 s)", () => {
   // Words 0.4 s apart over a noise that swells and falls nine times a
   // second, as in the test above, the room read nowhere, fitted on two cues:
   // line 2 holds two pauses of about 0.45 s.
@@ -2128,7 +2128,8 @@ test("a fit's track whose line holds a pause of 0.25 s or more has no reports sa
   assert.match(k.row("pause").found, /, a gap between lines where the fit placed them$/);
   assert.doesNotMatch(k.md, /no pause inside a line here is long enough/);
   const c = clean(path.join(fit, "voice.wav"), "clean-fit-swelling-in-lines", "--max-pause", "0");
-  assert.ok(c.notes.includes("No noise reduction ran: the fit kept too little of the take's pauses, and the take's room was not measured either."), JSON.stringify(c.notes));
+  assert.ok(c.notes.includes("The room's sound was not learned here, so no noise reduction ran."), JSON.stringify(c.notes));
+  assert.doesNotMatch(c.stdout, /kept too little|not measured either/);
   assert.doesNotMatch(c.stdout, /long enough to (hear the room in|learn)/);
   // Three quiet lines of text to speech, a model's floor at -105 dBFS where
   // they are silent, as in rule 18's test, fitted on one cue: the line
