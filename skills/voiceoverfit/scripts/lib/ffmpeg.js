@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track } = require("./children");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, notFile } = require("./errors");
 const programs = require("./programs");
 
 const RATE = 48000;
@@ -539,7 +539,15 @@ async function probe(file) {
   // Every file probed is one the command line named: one that is not
   // there is a wrong argument.
   if (!fs.existsSync(file)) throw new ArgumentError(`Cannot read ${file}: no such file`);
-  if (fs.statSync(file).isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
+  const stat = fs.statSync(file);
+  if (stat.isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
+  // A named pipe, a socket or a device is refused before ffprobe opens it,
+  // which would wait on a pipe with nothing writing to it for good, with no
+  // bound of this run's own (kit-lessons 3.2; v9 round: a voice given as a
+  // named pipe, or one named 03.wav in a folder of line files, held the run
+  // until it was stopped).
+  const kind = notFile(stat);
+  if (kind) throw new ArgumentError(`${file} is ${kind}, not a file`);
   // ffprobe takes its input as a bare argument, and a name that starts with
   // a dash as one of its options (-report writes a log file): it is given
   // the whole path, which never does.

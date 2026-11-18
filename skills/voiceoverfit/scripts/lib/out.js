@@ -27,7 +27,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, readRegular } = require("./errors");
 const children = require("./children");
 const { keptSumOf, heldSum } = require("./cues");
 
@@ -141,7 +141,7 @@ function isInside(file, folder) {
 
 function readJson(file) {
   try {
-    const json = JSON.parse(fs.readFileSync(file, "utf8"));
+    const json = JSON.parse(readRegular(file));
     return json && typeof json === "object" && !Array.isArray(json) ? json : null;
   } catch {
     return null;

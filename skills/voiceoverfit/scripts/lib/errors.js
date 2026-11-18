@@ -32,4 +32,54 @@ function refuseLarge(file, { most, kind, what }) {
   if (size > most) throw new ArgumentError(`${path.basename(file)} is ${Math.round(size / 1048576)} MB, far more than ${kind} holds; ${what}`);
 }
 
-module.exports = { ArgumentError, refuseLarge };
+// What a file is that is no regular file, in words: a named pipe, a
+// socket or a device. null for a regular file or a folder.
+function notFile(stat) {
+  if (stat.isFile() || stat.isDirectory()) return null;
+  return stat.isFIFO() ? "a named pipe" : stat.isSocket() ? "a socket" : stat.isCharacterDevice() || stat.isBlockDevice() ? "a device" : "no regular file";
+}
+
+// A file a run reads whole by its name, the user's (the cues, a script, a
+// words file), a report's beside a track or in a folder, or a setting's,
+// read as text only as a regular file of `most` bytes at the most: opened
+// without waiting, as a named pipe with nothing writing to it would have
+// it wait, known for what it is, and read no further than its size, so a
+// named pipe, a socket or a device is refused before any read (kit-lessons
+// 3.2), where a --cues, --script or --words file, a cues.json beside a
+// checked track or a check.json in its folder that was a named pipe held
+// the run, Ctrl-C and SIGTERM unheard, until it was killed (v9 round).
+// Throws with `code` ENOENT or another the system gave, EISDIR for a
+// folder, ENOTREG for no regular file (`kind` says what it is) and EFBIG
+// for one over `most`.
+function readRegular(file, { most = 64 * 1048576 } = {}) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    if (stat.isDirectory()) throw Object.assign(new Error("it is a folder"), { code: "EISDIR" });
+    const kind = notFile(stat);
+    if (kind) throw Object.assign(new Error(`it is ${kind}, not a file`), { code: "ENOTREG", kind });
+    if (stat.size > most) throw Object.assign(new Error(`it is ${Math.round(stat.size / 1048576)} MB`), { code: "EFBIG" });
+    const buf = Buffer.alloc(stat.size);
+    let got = 0;
+    while (got < buf.length) {
+      const n = fs.readSync(fd, buf, got, buf.length - got, got);
+      if (!n) break;
+      got += n;
+    }
+    return buf.subarray(0, got).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// A report beside a track or in a folder, as JSON, or null where there is
+// none to read as a regular file (see readRegular).
+function readReport(file) {
+  try {
+    return JSON.parse(readRegular(file));
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { ArgumentError, refuseLarge, readRegular, readReport, notFile };

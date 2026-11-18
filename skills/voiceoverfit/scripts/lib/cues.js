@@ -12,7 +12,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { ArgumentError, refuseLarge } = require("./errors");
+const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -45,9 +45,9 @@ function readJson(file, what) {
   refuseLarge(file, { most: 16 * 1048576, kind: "a cues file", what });
   let text;
   try {
-    text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
+    text = readRegular(file, { most: 16 * 1048576 }).replace(/^﻿/, "");
   } catch (err) {
-    const missing = err.code === "ENOENT" || err.code === "EISDIR";
+    const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
     throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   try {
@@ -580,9 +580,9 @@ function readScript(value) {
     file = path.resolve(text);
     refuseLarge(file, { most: 4 * 1048576, kind: "a script", what: "--script takes the words, one line per cue, in a text file or as text with a line break in it" });
     try {
-      text = fs.readFileSync(file, "utf8");
+      text = readRegular(file, { most: 4 * 1048576 });
     } catch (err) {
-      const missing = err.code === "ENOENT" || err.code === "EISDIR";
+      const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
       throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file (a script given as text needs a line break in it)" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
     }
   }

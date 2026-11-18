@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { ArgumentError, refuseLarge } = require("./errors");
+const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 
 const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
@@ -193,9 +193,9 @@ function readWords(file, { fillers = false } = {}) {
   refuseLarge(file, { most: 64 * 1048576, kind: "a words file", what: `--words takes ${takes}` });
   let text;
   try {
-    text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
+    text = readRegular(file, { most: 64 * 1048576 }).replace(/^﻿/, "");
   } catch (err) {
-    const missing = err.code === "ENOENT" || err.code === "EISDIR";
+    const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
     throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   const name = path.basename(file);

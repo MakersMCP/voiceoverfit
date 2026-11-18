@@ -69,6 +69,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // What the fit refuses of an earlier fit's mix, and what clean's words and
   // max pause let through (the fourteenth fix round).
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from\./);
+  // A named pipe is refused as no file (item 9 of the v9 rechecks).
+  assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffmpeg cannot read,/);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
   // that run's, or its report, changed since (D10 of the v7 round), as the
@@ -1690,4 +1692,58 @@ test("a run into a folder an earlier run wrote hashes that run's files without h
   assert.equal(run(["clean", path.join(g, "voice.wav"), "--max-pause", "0", "--out", own]).status, 0);
   for (const dry of [["--dry-run"], []]) syncRun("voice.wav", [path.join(own, "voice.wav"), "--cues", "0,6", "--video", path.join(g, "mix.mp4"), "--out", path.join(dir, "syncrun-own"), ...dry]);
   assert.equal(read(path.join(dir, "syncrun-own", "cues.json")).source.ownVoice, "clean");
+});
+
+test("a named pipe where a run reads a file is refused before any read, with exit 2 and the file named, as a voice, a line file of a folder, the cues, a script, a words file, a video and music, and is no report beside a checked track or in its folder, where each held the run, Ctrl-C and SIGTERM unheard, until it was killed (kit-lessons 3.2, item 9 of the v9 rechecks)", { skip: process.platform === "win32" }, () => {
+  const at = path.join(dir, "pipes");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("pipes-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.001, at });
+  const pipe = (file) => {
+    const r = require("node:child_process").spawnSync("mkfifo", [file], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return file;
+  };
+  const p = pipe(path.join(at, "pipe"));
+  // Each refused at once: no run waits on a pipe nothing writes to.
+  const refused = (args, said) => {
+    const r = run(args, { timeout: 30000 });
+    assert.equal(r.signal, null, `${args.join(" ")}: killed`);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);
+  };
+  const cannot = `Cannot read ${p}: it is a named pipe, not a file`;
+  refused([voice, "--cues", p, "--length", "8", "--out", path.join(at, "o1")], cannot);
+  refused([voice, "--cues", "0", "--script", p, "--length", "8", "--out", path.join(at, "o2")], "it is a named pipe, not a file");
+  refused([voice, "--cues", "0", "--words", p, "--length", "8", "--out", path.join(at, "o3")], cannot);
+  refused(["clean", voice, "--words", p, "--out", path.join(at, "o4")], cannot);
+  refused(["check", p, "--out", path.join(at, "o5")], `${p} is a named pipe, not a file`);
+  refused([voice, "--cues", "0", "--video", p, "--out", path.join(at, "o6")], `${p} is a named pipe, not a file`);
+  refused([voice, "--cues", "0", "--music", p, "--musicfit", FAKE_MUSICFIT, "--length", "8", "--out", path.join(at, "o10")], `${p} is a named pipe, not a file`);
+  // A musicfit package folder whose package.json is a named pipe holds no
+  // musicfit package to run.
+  const folder = path.join(at, "musicfit-folder");
+  fs.mkdirSync(folder, { recursive: true });
+  pipe(path.join(folder, "package.json"));
+  refused([voice, "--cues", "0", "--music", voice, "--musicfit", folder, "--length", "8", "--out", path.join(at, "o11")], `--musicfit ${folder} is a folder that holds no musicfit package`);
+  // A folder of line files whose 03.wav is a named pipe, the dry run too.
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  fs.copyFileSync(voice, path.join(lines, "01.wav"));
+  fs.copyFileSync(voice, path.join(lines, "02.wav"));
+  const third = pipe(path.join(lines, "03.wav"));
+  for (const dry of [["--dry-run"], []]) refused([lines, "--cues", "0,7,14", "--length", "21", "--out", path.join(at, "o7"), ...dry], `${third} is a named pipe, not a file`);
+  // A cues.json beside a checked track, and a check.json in its folder,
+  // that are named pipes are no reports: the check runs, and is refused
+  // where it would write over the second.
+  const beside = path.join(at, "beside");
+  fs.mkdirSync(beside, { recursive: true });
+  fs.copyFileSync(voice, path.join(beside, "voice.wav"));
+  pipe(path.join(beside, "cues.json"));
+  const k = run(["check", path.join(beside, "voice.wav"), "--out", path.join(at, "o8")], { timeout: 60000 });
+  assert.equal(k.signal, null, "killed");
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const o9 = path.join(at, "o9");
+  fs.mkdirSync(o9, { recursive: true });
+  pipe(path.join(o9, "check.json"));
+  refused(["check", voice, "--out", o9], "check.json is not a voiceoverfit report");
 });

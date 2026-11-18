@@ -15,7 +15,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, readRegular } = require("./errors");
 
 const WINDOWS = process.platform === "win32";
 const SCRIPT = /\.(c?js|mjs)$/i;
@@ -64,7 +64,7 @@ function scriptAt(file) {
 function packageScript(folder) {
   let meta = null;
   try {
-    meta = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+    meta = JSON.parse(readRegular(path.join(folder, "package.json")));
   } catch {
     return null;
   }

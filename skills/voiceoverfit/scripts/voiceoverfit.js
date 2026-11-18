@@ -177,14 +177,15 @@ when the report keeps none: move that file elsewhere, or that run's files
 with the report, or give another --out. An earlier fit's cues.json given
 as --cues is read whole first, and may be replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
-argument is wrong: a file that is not there or that ffmpeg cannot read,
-an --out it cannot write to, or one that does not suit the run, like
---length next to a video, and when the ffmpeg, ffprobe or musicfit it
-would run is not there, is no program this machine can start or does
-not answer as itself. One the system has too few open files, processes
-or memory to start, or that gives no answer in time, ends the run with
-1, as another try can work, and so does an environment too large to
-start one with, which needs fewer or shorter environment variables.`;
+argument is wrong: a file that is not there, or that is no file, as a
+named pipe, or that ffmpeg cannot read, an --out it cannot write to, or
+one that does not suit the run, like --length next to a video, and when
+the ffmpeg, ffprobe or musicfit it would run is not there, is no program
+this machine can start or does not answer as itself. One the system has
+too few open files, processes or memory to start, or that gives no
+answer in time, ends the run with 1, as another try can work, and so
+does an environment too large to start one with, which needs fewer or
+shorter environment variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);

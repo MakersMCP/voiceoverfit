@@ -11,7 +11,7 @@ const path = require("node:path");
 const { probe, loudness, decodeAll, MARK, markRead, toStereo } = require("./ffmpeg");
 const { powerLoudness } = require("./level");
 const { Raw } = require("./raw");
-const { ArgumentError } = require("./errors");
+const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
@@ -78,7 +78,7 @@ function madeOn(file, info = null) {
   const name = path.basename(file);
   const read = (n) => {
     try {
-      return JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+      return JSON.parse(readRegular(path.join(dir, n)));
     } catch {
       return null;
     }
@@ -123,7 +123,7 @@ function fitMix(file, info) {
   let video = null;
   let read = false;
   try {
-    const fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+    const fit = JSON.parse(readRegular(path.join(path.dirname(file), "cues.json")));
     if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file)) {
       read = true;
       const mixed = fit.videoSound && typeof fit.videoSound === "object" && fit.videoSound.fitMix && typeof fit.videoSound.fitMix === "object" ? fit.videoSound.fitMix : null;
@@ -191,7 +191,7 @@ function sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   const dir = path.dirname(path.resolve(mixFile));
   let fit = null;
   try {
-    fit = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));
+    fit = JSON.parse(readRegular(path.join(dir, "cues.json")));
   } catch {
     // No cues.json there: the marks say.
   }
@@ -229,7 +229,7 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
   if (sameFitVoice(voiceFile, voiceInfo, mixFile, mixInfo)) return "voice";
   const read = (file) => {
     try {
-      return JSON.parse(fs.readFileSync(file, "utf8"));
+      return JSON.parse(readRegular(file));
     } catch {
       return null;
     }
@@ -266,7 +266,7 @@ function fitOwnVoice(voiceFile, voiceInfo, mixFile, mixInfo) {
 async function primeOwnVoice(voiceFile, mixFile) {
   const read = (file) => {
     try {
-      return JSON.parse(fs.readFileSync(file, "utf8"));
+      return JSON.parse(readRegular(file));
     } catch {
       return null;
     }
@@ -285,7 +285,7 @@ async function primeOwnVoice(voiceFile, mixFile) {
 // sayable), else "the video's own sound". Empty where the voice was alone.
 function mixBeds(file, info) {
   try {
-    const fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+    const fit = JSON.parse(readRegular(path.join(path.dirname(file), "cues.json")));
     if (fit && fit.voiceoverfit && fit.kind === "fit" && fit.video === path.basename(file)) {
       const named = fit.source && typeof fit.source.videoFile === "string" ? path.basename(fit.source.videoFile) : null;
       return [...(fit.music ? ["the music"] : []), ...(fit.videoSound && typeof fit.videoSound === "object" && !fit.videoSound.left ? [named && sayable(named) ? `${named}'s own sound` : "the video's own sound"] : [])];
@@ -342,7 +342,7 @@ function fitOf(file, info = null) {
   if (changedSince(file)) return null;
   let fit = null;
   try {
-    fit = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "cues.json"), "utf8"));
+    fit = JSON.parse(readRegular(path.join(path.dirname(file), "cues.json")));
   } catch {
     fit = null;
   }
@@ -491,7 +491,7 @@ function sumsOf(file) {
   for (const [report, kind] of [["cues.json", "fit"], ["clean.json", "clean"]]) {
     let r = null;
     try {
-      r = JSON.parse(fs.readFileSync(path.join(dir, report), "utf8"));
+      r = JSON.parse(readRegular(path.join(dir, report)));
     } catch {
       continue;
     }
@@ -562,7 +562,7 @@ function fromFit(file, info = null) {
   const name = path.basename(file);
   const read = (n) => {
     try {
-      return JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+      return JSON.parse(readRegular(path.join(dir, n)));
     } catch {
       return null;
     }
@@ -590,7 +590,7 @@ function fromFit(file, info = null) {
 // of it is its voice.wav under that picture.
 function cleanedFrom(file) {
   try {
-    const c = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "clean.json"), "utf8"));
+    const c = JSON.parse(readRegular(path.join(path.dirname(file), "clean.json")));
     const still = Boolean(c && c.video && c.video.still);
     return c && c.voiceoverfit && c.kind === "clean" && (!c.video || still) && [c.file, still ? c.video.file : null].includes(path.basename(file)) && wroteIt(c, file) && sayable(c.input) ? c.input : null;
   } catch {
@@ -668,7 +668,7 @@ function madeBy(file, info = null) {
   const name = path.basename(file);
   const read = (n) => {
     try {
-      return JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
+      return JSON.parse(readRegular(path.join(dir, n)));
     } catch {
       return null;
     }
@@ -721,7 +721,7 @@ function fitAbove(file) {
   if (path.basename(dir) !== "music") return null;
   const read = (at) => {
     try {
-      return JSON.parse(fs.readFileSync(at, "utf8"));
+      return JSON.parse(readRegular(at));
     } catch {
       return null;
     }
@@ -743,7 +743,7 @@ function checkDir(file) {
   const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
   let earlier = null;
   try {
-    earlier = JSON.parse(fs.readFileSync(path.join(base, "check.json"), "utf8"));
+    earlier = JSON.parse(readRegular(path.join(base, "check.json")));
   } catch {
     return base;
   }
@@ -897,7 +897,7 @@ async function checkVoice(input, options = {}) {
   // The check of another file there, which this one replaces, is named.
   let replacesCheckOf = null;
   try {
-    const earlier = JSON.parse(fs.readFileSync(path.join(dir, "check.json"), "utf8"));
+    const earlier = JSON.parse(readRegular(path.join(dir, "check.json")));
     if (earlier && earlier.voiceoverfit && earlier.kind === "check" && earlier.file !== name) replacesCheckOf = plainOf(earlier.file) || "another file";
   } catch {
     // No earlier check there.
