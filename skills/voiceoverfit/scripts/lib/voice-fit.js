@@ -1402,10 +1402,17 @@ async function fitVoice(inputs, options) {
     const across = await humAcross(reads);
     if (across && across.hum) for (const a of across.short) await humGiven(a, across.hum);
     humTogether = Boolean(across && across.hum && across.together);
-    // None looked for at all: said, naming the files.
+    // None looked for at all: said, naming the files. Why only where it
+    // holds of each file as check reads it: no pause of STRETCH seconds or
+    // more between its words, and under 4 s of speech in them all; else no
+    // more than that none was looked for, as check's hum row has it (v9
+    // round: it said no pause in a file was long enough beside one of
+    // 0.45 s).
     if (across && !across.looked && clean && !skip.includes("hum")) {
       const of = across.short.map((a) => a.name);
-      splitNotes.push(`${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
+      const spoken = across.short.reduce((t, a) => t + (a.spoken ? Math.max(a.spoken.spans.reduce((u, x) => u + x.to - x.from, 0), a.spoken.share * a.duration) : 0), 0);
+      const why = !across.short.some((a) => a.spoken && pausedFor(a.spoken.pauses)) && spoken < 4;
+      splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
     }
     let at = 0;
     // The files whose lines run on to their last sound, over a steady sound

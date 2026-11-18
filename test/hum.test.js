@@ -838,7 +838,7 @@ test("the times of a hum under the speech of a long take are walked out from the
   assert.ok(Math.abs(Number(m[1]) - 85) <= 2.5 && Math.abs(Number(m[2]) - 115) <= 2.5, k.row("hum").found);
 });
 
-test("a short gated line holds no room to say none of a hum under its words, as a model's silence does (rule 11, G12, G23)", () => {
+test("a short gated line holds no room to say none of a hum under its words, as a model's silence does, and nor does a fit of a gated take on one cue, which check of the fit's track cannot tell from a model's (rule 11, G12, G23, v9 round)", () => {
   // Four words, three silent pauses: under 4 s of speech, a gate's silence.
   // The gate opens in 5 ms where the voice is over a threshold, holds 60 ms
   // and closes in 30 ms, so the voice falls away into its silence, which is
@@ -862,6 +862,90 @@ test("a short gated line holds no room to say none of a hum under its words, as 
   const tts = synth.ttsLine(2.6, 0.25, 2.35);
   const t = check(write("tts-short.wav", tts), "check-tts-short");
   assert.equal(t.row("hum").found, "none", t.row("hum").found);
+  // Seven short words, a 50 Hz hum and a little noise under them, a gate's
+  // digital silence between them, fitted on one cue: the fit's line lies on
+  // that silence, which check of the fit's track cannot tell from a
+  // model's, and its search finds no hum under under 2 s of speech: not
+  // measured, as for the take, where it gave none (v9 round).
+  const words = [];
+  for (let at = 0.2; at + 0.3 <= 3.4; at += 0.55) words.push([at, at + 0.3]);
+  const z = synth.voice(3.6, words, { seed: 73 });
+  synth.addNoise(z, { level: 0.002, seed: 74 });
+  synth.addHum(z, { base: 50, level: 0.008, lines: [1, 2, 3] });
+  for (let i = 0; i < z.length; i++) if (!words.some(([a, b]) => i / 48000 >= a - 0.003 && i / 48000 < b + 0.04)) z[i] = 0;
+  const gated = write("gated-words.wav", z);
+  const kg = check(gated, "check-gated-words");
+  assert.equal(kg.row("room").found, "digital silence between the words, so no room can be heard in it");
+  assert.match(kg.row("hum").found, /^not measured/, kg.row("hum").found);
+  const f = fit(gated, "fit-gated-words", "--cues", "0", "--length", "4");
+  const kf = check(f.voice, "check-fit-gated-words");
+  assert.equal(kf.row("room").status, "info", kf.row("room").found);
+  assert.equal(kf.row("hum").status, "info", kf.row("hum").found);
+  assert.match(kf.row("hum").found, /^not measured/);
+  // CHECK.md's How it was measured says so.
+  assert.ok(kf.md.includes("and over the digital silence a model leaves around under 4 s of speech it is none, where the voice fades into it or dips toward it between its sounds as a model's does; a gate's may have one under its words, and a fit's lines on digital silence cannot show which it is."), kf.md);
+});
+
+test("check's hum row gives as the reason no hum was measured that no pause is long enough to listen for one in and that under 4 s of speech is too little only where its own rows hold both, no pause of 0.25 s or more between the words, or inside a line of a fit's track, and under 4 s of speech as its voice row counts it, and not measured alone elsewhere, as the room row gives a room it does not measure; a fit says no more of line files none was looked for in where one holds such a pause, or where check reads 4 s of speech or more in them together (v9 round: check gave that reason beside a longest pause of 3.07 s, and beside 88 % of 5.02 s of speech)", () => {
+  // Two sentences 0.4 s apart over a quiet room, 2.4 s of speech: the
+  // room is read in that pause, too short a piece to listen for a hum in.
+  const x = synth.addNoise(synth.voice(3.4, [[0.3, 1.5], [1.9, 3.1]], { seed: 223 }), { level: 0.0008, seed: 224 });
+  const k = check(write("short-paused.wav", x), "check-short-paused");
+  assert.match(k.row("pause").found, /^0\.(2[5-9]|[3-9]\d) s at /);
+  assert.equal(k.row("hum").status, "info", k.row("hum").found);
+  assert.equal(k.row("hum").found, "not measured");
+  // Words with no pause between them: the reason holds, and is given.
+  const y = synth.addNoise(synth.voice(2.6, [[0.1, 2.5]], { seed: 225 }), { level: 0.0008, seed: 226 });
+  const n = check(write("short-unpaused.wav", y), "check-short-unpaused");
+  assert.equal(n.row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
+  // 3.5 s of words with no pause, with a recorder's near silence at -85
+  // dBFS for 1.5 s before and after them, which is no part of the sound:
+  // the voice row gives 97 % of its 6.6 s as speech, so not measured alone.
+  const words = synth.addNoise(synth.voice(3.6, [[0.05, 3.55]], { seed: 251 }), { level: 0.0015, seed: 252 });
+  const z = new Float32Array(Math.round(6.6 * 48000));
+  const rnd = synth.random(253);
+  for (let i = 0; i < z.length; i++) z[i] = 10 ** (-85 / 20) * Math.sqrt(3) * (rnd() * 2 - 1);
+  z.set(words, Math.round(1.5 * 48000));
+  const e = check(write("short-near-ends.wav", z), "check-short-near-ends");
+  assert.match(e.row("speech").found, /^9\d % of the track is speech, in 1 stretch$/);
+  assert.equal(e.row("pause").found, "no pause between words");
+  assert.equal(e.row("hum").found, "not measured");
+  // As line files, under 4 s of speech together: the fit says none was
+  // looked for in them, and why only where neither holds such a pause.
+  const lines = path.join(dir, "short-paused-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  synth.wav(path.join(lines, "01.wav"), [synth.addNoise(synth.voice(1.6, [[0.05, 0.6], [1.0, 1.55]], { seed: 227 }), { level: 0.0008, seed: 228 })]);
+  synth.wav(path.join(lines, "02.wav"), [synth.addNoise(synth.voice(1.6, [[0.05, 1.55]], { seed: 229 }), { level: 0.0008, seed: 230 })]);
+  const f = fit(lines, "fit-short-paused-lines", "--cues", "0,3", "--length", "6");
+  assert.ok(f.notes.includes("Line files 01.wav and 02.wav: no hum was looked for in them."), f.notes.join("\n"));
+  assert.ok(!f.notes.some((note) => /long enough to look for a hum in/.test(note)), f.notes.join("\n"));
+  // So too where no file holds such a pause but check reads 4 s of speech
+  // or more in them together, as near silence at their ends, which is no
+  // part of their sound, lifts each one's share.
+  const near = path.join(dir, "short-near-lines");
+  fs.mkdirSync(near, { recursive: true });
+  for (const [name, seed] of [["01.wav", 261], ["02.wav", 263]]) {
+    const words = synth.addNoise(synth.voice(2.0, [[0.05, 1.95]], { seed }), { level: 0.0015, seed: seed + 1 });
+    const w = new Float32Array(Math.round(4.0 * 48000));
+    const noise = synth.random(seed + 2);
+    for (let i = 0; i < w.length; i++) w[i] = 10 ** (-85 / 20) * Math.sqrt(3) * (noise() * 2 - 1);
+    w.set(words, Math.round(1.0 * 48000));
+    synth.wav(path.join(near, name), [w]);
+  }
+  assert.match(check(path.join(near, "01.wav"), "check-short-near-01").row("speech").found, /^9\d % of the track is speech/);
+  const g = fit(near, "fit-short-near-lines", "--cues", "0,5", "--length", "10");
+  assert.ok(g.notes.includes("Line files 01.wav and 02.wav: no hum was looked for in them."), g.notes.join("\n"));
+  // Two lines of text to speech fitted on two cues, no pause inside either
+  // and under 4 s of speech: the reason is given, of the pauses inside a
+  // line, the gap between them of over 2 s being the fit's.
+  const tts = path.join(dir, "short-tts-lines");
+  fs.mkdirSync(tts, { recursive: true });
+  synth.wav(path.join(tts, "01.wav"), [synth.ttsLine(2.2, 0.25, 1.95, { seed: 31 })]);
+  synth.wav(path.join(tts, "02.wav"), [synth.ttsLine(2.2, 0.25, 1.95, { seed: 32 })]);
+  const t = fit(tts, "fit-short-tts-lines", "--cues", "0,4", "--length", "8");
+  const kt = check(t.voice, "check-fit-short-tts-lines");
+  assert.match(kt.row("pause").found, /, a gap between lines where the fit placed them$/);
+  assert.equal(kt.row("hum").found, "not measured: no pause inside a line is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
 });
 
 test("a hum the search under the speech in blocks finds, in a dense take where it comes on part way, is notched on its first three lines whether each stood out or not, as one found under the speech at once is (rule 10, G25 through the blocks)", () => {
