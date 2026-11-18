@@ -574,7 +574,7 @@ test("a silent take is refused, and --skip leaves steps out", () => {
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "fit-skip-quiet", "VOICE.md"), "utf8"), /left out on request/);
 });
 
-test("a line of text to speech silent at both ends, whose voice fades into that silence and dips toward it between its sounds, keeps that silence as its room, and the same line with no fade, over a room 33 dB under it, has its room not measured: clean and a fit of such lines of text to speech ask for no room recorded before the first word (B3, A13)", () => {
+test("a line of text to speech silent at both ends, whose voice fades into that silence and dips toward it between its sounds, is read as digital silence at both ends, given as info and as no room tone, and the same line with no fade, over a room 33 dB under it, has its room not measured: clean and a fit of such lines of text to speech ask for no room recorded before the first word (B3, A13)", () => {
   const synth = require("./synth");
   // 2.1 s of words from 0.25 s on, a model's floor under them faded in and
   // out, and digital silence before and after, as a model's line has it.
