@@ -2202,7 +2202,10 @@ function takeNotes(takes, names, clean) {
     for (const n of [...(t.a.map.note ? [t.a.map.note] : []), ...(clean ? t.st.notes.map(own) : []), ...(t.notes || [])]) by.set(n, [...(by.get(n) || []), names[i]]);
   });
   if (takes.length === 1) return [...by.keys()];
-  return [...by].map(([n, of]) => `${of.length === 1 ? `Line file ${of[0]}` : `Line files ${list(of)}`}: ${n[0].toLowerCase()}${n.slice(1)}`);
+  // A note that says of one file that it holds an earlier fit's lines says
+  // of several that share it that each does, where it said "Line files
+  // mix.mp4, mix.wav and voice.wav: it holds ..." (v10 round).
+  return [...by].map(([n, of]) => `${of.length === 1 ? `Line file ${of[0]}` : `Line files ${list(of)}`}: ${of.length > 1 && /^It (holds|can hold) /.test(n) ? `each ${n.slice(3)}` : `${n[0].toLowerCase()}${n.slice(1)}`}`);
 }
 
 // A take with music or another sound under the voice (see analyse): the
