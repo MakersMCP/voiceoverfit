@@ -288,6 +288,17 @@ test("an ffmpeg or ffprobe that cannot be started or does not answer as itself w
     const limited = (args, options) => spawnSync("sh", ["-c", 'ulimit -n 256 && exec "$@"', "sh", process.execPath, "-r", hold, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
     refused({}, ["check"], "voiceoverfit could not start ffmpeg: too many open files. Raise the limit on open files (ulimit -n) and run it again.", { spawn: limited, code: 1 });
   });
+  // An environment too large to start a program with: one variable of
+  // 140,000 bytes, set inside the run, as a node given it whole would not
+  // start. It ends with 1, as --help and the README say (v9 round: they
+  // named none but a system short of open files, processes or memory, or
+  // a program that does not answer in time).
+  await t.test("an environment too large to start a program with", () => {
+    const big = at("big-env.js");
+    fs.writeFileSync(big, 'process.env.VOICEOVERFIT_TEST_BIG = "x".repeat(140000);\n');
+    const sized = (args, options) => spawnSync(process.execPath, ["-r", big, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
+    refused({}, ["check"], "voiceoverfit could not start ffmpeg: its environment is too large. Run it with fewer or shorter environment variables.", { spawn: sized, code: 1 });
+  });
 });
 
 test("an ffmpeg found nowhere on PATH, or an ffprobe found nowhere beside the ffmpeg on it, stops a run before any work with exit 2, as a refusal, saying how to get one (item 4 of the v8 rechecks: no test ran that refusal, and taking its exit code back passed every test)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "PATH is a list of folders here") }, () => {

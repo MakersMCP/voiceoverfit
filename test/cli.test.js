@@ -52,12 +52,17 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that many seconds, as --length is held to the take\./);
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
   // An address is refused, as musicfit's help says it is.
-  assert.match(flat, /Any file ffmpeg reads works, a video's sound included, but a file, not an address\./);
+  assert.match(flat, /Any file ffmpeg reads works given by its name, a video's sound included, but a file, not an address\./);
+  // A folder of line files gives its files by their endings, which it
+  // did not say (v9 round).
+  assert.match(flat, /or a folder of them in name order, its files whose names end in \.wav, \.wave, \.mp3, \.m4a, \.aac, \.flac, \.ogg, \.oga, \.opus, \.webm, \.aif, \.aiff, \.caf, \.wma, \.mp4, \.mov or \.mkv, a fit's voice\.wav among them where a fit was written into it\)/);
   // A program the run cannot use is refused as an argument is (v8 round),
   // and one the system is short of something to start, or that gives no
   // answer in time, ends the run with 1, which --help says (item 5 of the
   // v8 rechecks: it said 2 of every program that "cannot be run").
-  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. One the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work\./);
+  // So does an environment too large to start one with, which it named
+  // nowhere (v9 round).
+  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. One the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work, and so does an environment too large to start one with, which needs fewer or shorter environment variables\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);

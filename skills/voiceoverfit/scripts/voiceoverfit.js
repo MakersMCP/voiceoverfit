@@ -12,7 +12,10 @@ const USAGE = `Usage: voiceoverfit <voice> --cues <cues> [options]
 
 Fits a voice to a video. The voice is one take, split at its pauses into
 the script's lines, or one file per line (several files, or a folder of
-them in name order); a fit's mix.wav or mix.mp4 with music or the video's
+them in name order, its files whose names end in .wav, .wave, .mp3,
+.m4a, .aac, .flac, .ogg, .oga, .opus, .webm, .aif, .aiff, .caf, .wma,
+.mp4, .mov or .mkv, a fit's voice.wav among them where a fit was written
+into it); a fit's mix.wav or mix.mp4 with music or the video's
 own sound under the voice is refused as the voice, as that sound would go
 into the lines: give the take that fit was made from. So is musicfit's
 music/fitted.wav in a fit's folder, the music alone. Each line is
@@ -159,7 +162,8 @@ exits with 1 when a check fails:
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
-reads works, a video's sound included, but a file, not an address. Needs
+reads works given by its name, a video's sound included, but a file, not
+an address. Needs
 Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
 musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
 run checks that ffmpeg and ffprobe start and answer as themselves. Where
@@ -179,7 +183,8 @@ an --out it cannot write to, or one that does not suit the run, like
 would run is not there, is no program this machine can start or does
 not answer as itself. One the system has too few open files, processes
 or memory to start, or that gives no answer in time, ends the run with
-1, as another try can work.`;
+1, as another try can work, and so does an environment too large to
+start one with, which needs fewer or shorter environment variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
