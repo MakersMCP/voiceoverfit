@@ -2559,6 +2559,11 @@ test("a pause of 0.25 s as the longest pause rows give it counts for the gate on
   // One inside a line under 0.25 s, and one of 0.25 s as the rows give it.
   assert.equal(pausedInLines([{ from: 12.25, to: 12.45 }], lines), false);
   assert.equal(pausedInLines([{ from: 12.46, to: 12.71 }], lines), true);
+  // 0.71 - 0.46, inside line 1, as the rows give it: 0.25 s, which only the
+  // rounding counts (item 8 of the v9 rechecks: 12.71 - 12.46 is exactly
+  // 0.25 in floating point, so the test above held without it).
+  assert.equal(pausedInLines([{ from: 0.46, to: 0.71 }], lines), true);
+  assert.equal(pausedInLines([{ from: 0.46, to: 0.7 }], lines), false);
   assert.equal(pausedInLines([{ from: 12.25, to: 12.7 }], null), false);
 });
 

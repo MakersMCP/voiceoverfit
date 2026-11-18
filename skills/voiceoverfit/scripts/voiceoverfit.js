@@ -166,19 +166,19 @@ exits with 1 when a check fails:
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
 reads works given by its name, a video's sound included, but a file, not
-an address. Needs
-Node 22 or newer and ffmpeg 4.4 or newer (6 or newer for --music with
-musicfit 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a
-run checks that ffmpeg and ffprobe start and answer as themselves. Where
-VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
-many seconds, as --length is held to the take. A run into a folder an
-earlier run wrote replaces or removes only the files that run's report
-lists with the size and a hash of each, and is refused before any work
-when one of them, or the report, changed since, as that size and hash
-tell (of a file over 8 GiB, its size and its first and last 64 MiB), or
-when the report keeps none: move that file elsewhere, or that run's files
-with the report, or give another --out. An earlier fit's cues.json given
-as --cues is read whole first, and may be replaced.
+an address. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or newer
+for --music with musicfit 0.1.2 or older); set FFMPEG_PATH to pick it.
+Before any work a run checks that ffmpeg and ffprobe start and answer as
+themselves. Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take
+longer than that many seconds, as --length is held to the take. A run
+into a folder an earlier run wrote replaces or removes only the files
+that run's report lists with the size and a hash of each, and is refused
+before any work when one of them, or the report, changed since, as that
+size and hash tell (of a file over 8 GiB, its size and its first and
+last 64 MiB), or when the report keeps none: move that file elsewhere,
+or that run's files with the report, or give another --out. An earlier
+fit's cues.json given as --cues is read whole first, and may be
+replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there, or that is no file, as a
 named pipe, or that ffmpeg cannot read, an --out it cannot write to, or
@@ -644,6 +644,12 @@ function checkSummary({ dir, result: r, folder }) {
 // The report as JSON, with what was found in a folder that was there.
 const asJson = (r) => JSON.stringify(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
 
+// An error as the terminal shows it: after the kit's name, which a message
+// that names the kit itself first, as "voiceoverfit needs ffmpeg" does,
+// already has, where it printed "voiceoverfit: voiceoverfit could not
+// start ffmpeg" (v9 round). --json gives the message as it is.
+const stated = (message) => (/^voiceoverfit /.test(message) ? terminal(message) : `voiceoverfit: ${terminal(message)}`);
+
 async function main() {
   let options;
   try {
@@ -652,7 +658,7 @@ async function main() {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure; the usage stays on stderr.
     if (process.argv.slice(2).includes("--json")) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`voiceoverfit: ${terminal(err.message)}\n\n${USAGE}\n`);
+    process.stderr.write(`${stated(err.message)}\n\n${USAGE}\n`);
     process.exit(2);
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
@@ -715,7 +721,7 @@ async function main() {
   } catch (err) {
     const code = err.exitCode === 2 ? 2 : 1;
     if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`voiceoverfit: ${terminal(err.message)}\n`);
+    process.stderr.write(`${stated(err.message)}\n`);
     process.exit(code);
   }
 }

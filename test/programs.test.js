@@ -76,13 +76,18 @@ function refuser(root, input) {
     fs.mkdirSync(tmp, { recursive: true });
     const r = spawn([...args, input, "--out", path.join(folder, "out"), "--json"], { env: { ...base, ...env, TMPDIR: tmp } });
     const what = `${JSON.stringify(env)} ${args.join(" ")}`;
+    // On the terminal after the kit's name, which a message that names the
+    // kit first already has: "voiceoverfit needs ffmpeg" is not printed as
+    // "voiceoverfit: voiceoverfit needs ffmpeg" (v9 round).
     if (message instanceof RegExp) {
-      assert.match(r.stderr, new RegExp(`^voiceoverfit: ${message.source.replace(/^\^|\$$/g, "")}\n$`), what);
+      const source = message.source.replace(/^\^|\$$/g, "");
+      assert.match(r.stderr, new RegExp(`^${/^voiceoverfit /.test(source) ? "" : "voiceoverfit: "}${source}\n$`), what);
       assert.match(JSON.parse(r.stdout).error, message, what);
     } else {
-      assert.equal(r.stderr, `voiceoverfit: ${message}\n`, what);
+      assert.equal(r.stderr, `${message.startsWith("voiceoverfit ") ? "" : "voiceoverfit: "}${message}\n`, what);
       assert.deepEqual(JSON.parse(r.stdout), { ok: false, error: message }, what);
     }
+    assert.doesNotMatch(r.stderr, /^voiceoverfit: voiceoverfit /, what);
     assert.equal(r.status, code, what);
     assert.deepEqual(fs.readdirSync(folder), ["tmp"], what);
     assert.deepEqual(fs.readdirSync(tmp), [], what);

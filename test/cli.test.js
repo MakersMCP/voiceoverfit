@@ -58,6 +58,9 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // them, where it named a fit's voice.wav alone, and a name of those that
   // is no file is refused (v10 round).
   assert.match(flat, /or a folder of them in name order: its files whose names end in \.wav, \.wave, \.mp3, \.m4a, \.aac, \.flac, \.ogg, \.oga, \.opus, \.webm, \.aif, \.aiff, \.caf, \.wma, \.mp4, \.mov or \.mkv, what a fit or a clean wrote there among them, a fit's voice\.wav, mix\.wav and mix\.mp4 and a clean's voice\.wav and clean\.mp4, so give such a run another --out; one of those names that is no file, as a folder or a named pipe, is refused\)/);
+  // A paragraph's lines are filled, none of them a word or two long in its
+  // middle, as "an address. Needs" stood alone (v9 round).
+  for (const line of help.stdout.split("\n")) assert.ok(!(line.length > 0 && line.length < 40 && /\.\s+\S+$/.test(line)), `a short line in a paragraph: ${line}`);
   // A program the run cannot use is refused as an argument is (v8 round),
   // and one the system is short of something to start, or that gives no
   // answer in time, ends the run with 1, which --help says (item 5 of the
