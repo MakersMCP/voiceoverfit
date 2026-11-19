@@ -697,7 +697,7 @@ function hook({ json = false } = {}) {
     const said = dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : filled.size ? [...filled].map((d) => `stopped, with the run's files in ${d}`) : ["stopped"];
     for (const message of said) {
       if (json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
-      say(2, `voiceoverfit: ${require("./report").terminal(message)}\n`);
+      say(2, `voiceoverfit: ${require("./report").oneLine(message)}\n`);
     }
     process.exit(code);
   };

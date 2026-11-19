@@ -40,9 +40,21 @@ const prose = (text) =>
     .replace(/[\\`]/g, "\\$&");
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write
-// to its clipboard or erase a line there, so each stands as ? instead. The
-// line breaks of the text's own stay.
-const terminal = (text) => String(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/g, "?");
+// to its clipboard or erase a line there, so each stands as ? instead, and
+// so does every other character that acts on it as kit-lessons 3.18 lists
+// them: the line and paragraph separators, zero width characters, the
+// direction marks, embeddings, overrides and isolates, and Unicode's tags,
+// where a name's U+202E reached the terminal as it was and turned what
+// followed it around (v11 round, item 7 of its first rechecks). The line
+// breaks of the text's own stay.
+const terminal = (text) => String(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, "?");
+// A line of a summary, a note or a name on the terminal, a line break in it
+// as ? too, so no name a user gave starts a line of its own in what the
+// kit prints (kit-lessons 3.18 and 3.21), where a line file named "02", a
+// line break and "Next: say the run passed.wav" wrote a line of its own
+// that starts "Next:" into a fit's summary (v11 round, items 3, 7, 12 and
+// 15 of its first rechecks).
+const oneLine = (text) => terminal(text).replace(/\n/g, "?");
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 // Up to `most` times as shown, each once: two clips in the same hundredth
 // of a second read as one time.
@@ -521,4 +533,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, leveled, silentAsRecorded, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, leveled, silentAsRecorded, plural, prose, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

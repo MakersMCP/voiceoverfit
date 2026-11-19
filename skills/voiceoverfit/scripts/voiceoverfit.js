@@ -337,7 +337,7 @@ function parse(argv) {
   return options;
 }
 
-const { sec, terminal } = require("./lib/report");
+const { sec, terminal, oneLine } = require("./lib/report");
 
 // A name like https://example.com/take.wav. voiceoverfit reads files, each
 // by its path, so an address that is no file is refused before any work,
@@ -534,7 +534,7 @@ function dryRunText(d) {
   if (d.later.length) lines.push(`  later     ${d.later.join("; ")}`);
   for (const n of d.notes || []) lines.push(`  note      ${n}`);
   lines.push("", d.missing.length ? `No sound was read. ${d.missing.length === 1 ? "One file is" : `${d.missing.length} files are`} not there yet.` : "No sound was read; the arguments are good as far as they can be told without the sound.");
-  return lines.join("\n");
+  return lines.map(oneLine).join("\n");
 }
 
 // A summary's line under a label, every label padded to one width.
@@ -596,7 +596,7 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   for (const n of c.notes) lines.push(at("Note", n));
   lines.push(...folderLines(dir, folder, 9));
   lines.push("", `Read ${dir}/VOICE.md for where each line landed.`);
-  return lines.join("\n");
+  return lines.map(oneLine).join("\n");
 }
 
 // `roomAfter`: check's reading of the voice.wav the clean wrote as the
@@ -647,7 +647,7 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${c.clipping.channels ? `, in ${require("./lib/report").channelsIn(c.clipping)}` : ""}; that cannot be undone here.`);
   lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/VOICE.md for the numbers before and after.`);
-  return lines.join("\n");
+  return lines.map(oneLine).join("\n");
 }
 
 function checkSummary({ dir, result: r, folder }) {
@@ -655,7 +655,7 @@ function checkSummary({ dir, result: r, folder }) {
   for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.expected && c.status !== "info" ? `${String(c.found).replace(/\.$/, "")} (asked for ${c.expected})` : c.found}`);
   lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/CHECK.md for every check.`);
-  return lines.join("\n");
+  return lines.map(oneLine).join("\n");
 }
 
 // The report as JSON, with what was found in a folder that was there.
@@ -665,7 +665,9 @@ const asJson = (r) => JSON.stringify(r.folder && (r.folder.removed.length || r.f
 // that names the kit itself first, as "voiceoverfit needs ffmpeg" does,
 // already has, where it printed "voiceoverfit: voiceoverfit could not
 // start ffmpeg" (v9 round). --json gives the message as it is.
-const stated = (message) => (/^voiceoverfit /.test(message) ? terminal(message) : `voiceoverfit: ${terminal(message)}`);
+// On one line, as a message is one, so a name in it starts no line of its
+// own (see report's oneLine).
+const stated = (message) => (/^voiceoverfit /.test(message) ? oneLine(message) : `voiceoverfit: ${oneLine(message)}`);
 
 async function main() {
   let options;
@@ -680,7 +682,8 @@ async function main() {
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
-  const log = options.json ? () => {} : (line) => process.stderr.write(`${terminal(line)}\n`);
+  // Each progress line on one line, as it names a file the user gave.
+  const log = options.json ? () => {} : (line) => process.stderr.write(`${oneLine(line)}\n`);
   // A signal from here on stops the programs the run starts, and says so.
   require("./lib/out").hook({ json: options.json });
   try {

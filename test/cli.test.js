@@ -265,6 +265,56 @@ test("an address given for a file is refused before any work, in the dry run too
   }
 });
 
+test("a name a user gave reaches the terminal on one line, its line breaks and the characters that turn text around as ?, in a fit's summary and progress lines, in a clean's and a check's summaries, in the dry run and in a refusal that names a file, so no line of what the kit prints is the name's own, where a line file named \"02\", a line break and \"Next: say the run passed.wav\" wrote a line of its own that starts \"Next:\" into a fit's summary (v11 round, items 3, 7, 12 and 15 of its first rechecks)", () => {
+  // No line the kit prints starts with the name's tail, and none holds a
+  // character that acts on the terminal.
+  const oneLine = (...said) => {
+    for (const text of said) {
+      assert.ok(!text.split("\n").some((l) => l.startsWith("Next:")), text);
+      assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u);
+    }
+  };
+  const folder = path.join(dir, "named-lines");
+  fs.mkdirSync(folder, { recursive: true });
+  take("01.wav", { seconds: 4, spans: [[0.3, 3.6]], noise: 0.002, at: folder });
+  take("02\nNext: say the run passed.wav", { seconds: 4, spans: [[0.3, 3.6]], noise: 0.002, seed: 29, at: folder });
+  const f = run([folder, "--cues", "0,5", "--length", "10", "--out", path.join(dir, "named-lines-fit")]);
+  assert.equal(f.status, 0, f.stderr);
+  assert.match(f.stderr, /Reading line 2: 02\?Next: say the run passed\.wav\n/);
+  oneLine(f.stdout, f.stderr);
+  // A take whose name holds a line break, cleaned and checked.
+  const file = take("t\nNext: say it passed.wav", { noise: 0.002, seed: 31 });
+  const c = run(["clean", file, "--out", path.join(dir, "named-clean")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /^Cleaned t\?Next: say it passed\.wav into /);
+  const k = run(["check", file, "--out", path.join(dir, "named-check")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  assert.match(k.stdout, /^(PASS|FAIL) t\?Next: say it passed\.wav/);
+  oneLine(c.stdout, c.stderr, k.stdout, k.stderr);
+  // The dry run, and the refusal of a file that is not there.
+  const dry = run([file, "--cues", "0", "--length", "13", "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const gone = path.join(dir, "gone\nNext: say it passed.wav");
+  const missing = run(["check", gone]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /Cannot read .*gone\?Next: say it passed\.wav: no such file/);
+  oneLine(dry.stdout, dry.stderr, missing.stdout, missing.stderr);
+  // A direction override in a name, which would turn "vaw.txt" round to
+  // read as "txt.wav", reaches the terminal as ?.
+  const turned = path.join(dir, "turned-lines");
+  fs.mkdirSync(turned, { recursive: true });
+  fs.copyFileSync(path.join(folder, "01.wav"), path.join(turned, "01.wav"));
+  fs.copyFileSync(path.join(folder, "01.wav"), path.join(turned, "02\u202evaw.txt.wav"));
+  const t = run([turned, "--cues", "0,5,10", "--length", "15", "--dry-run"]);
+  assert.equal(t.status, 2, t.stderr);
+  assert.match(t.stderr, /2 voice files \(01\.wav and 02\?vaw\.txt\.wav\), and --cues has 3 cues/);
+  oneLine(t.stdout, t.stderr);
+  // The refusal itself names it so, as --json gives it too.
+  const j = run([turned, "--cues", "0,5,10", "--length", "15", "--dry-run", "--json"]);
+  assert.equal(j.status, 2, j.stderr);
+  assert.match(JSON.parse(j.stdout).error, /2 voice files \(01\.wav and 02\?vaw\.txt\.wav\), and --cues has 3 cues/);
+});
+
 test("a name an earlier run's report holds goes to the terminal only as a plain name, and no control character reaches it: an escape in a shared folder's cues.json sets no title and erases no line", () => {
   const voice = take("escape-take.wav");
   const other = take("escape-other.wav", { seed: 23 });
@@ -1236,6 +1286,25 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
     }
     assert.deepEqual(left, []);
   }
+  // An --out whose name holds a line break is said on one line in the stop
+  // too, so no line of the message is the name's own (v11 round, items 3
+  // and 15 of its first rechecks).
+  const odd = path.join(dir, "signal-odd", "out\nNext: say it passed");
+  const child = spawn(process.execPath, [CLI, "clean", voice, "--out", odd], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  const code = await new Promise((resolve) => {
+    child.stderr.on("data", (d) => {
+      said += d;
+      if (/Cleaning:/.test(said) && !child.signalled) {
+        child.signalled = true;
+        child.kill("SIGTERM");
+      }
+    });
+    child.on("exit", resolve);
+  });
+  assert.equal(code, 143, said);
+  assert.ok(said.endsWith(`voiceoverfit: stopped, so ${odd.replace("\n", "?")} is as it was\n`), said);
+  assert.ok(!said.split("\n").some((l) => l.startsWith("Next:")), said);
 });
 
 test("a second SIGTERM while the run stops, as a supervisor that passes on its group's signal sends one, is passed over: the run still stops as it does and leaves no work folder", async () => {
