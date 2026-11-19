@@ -1304,7 +1304,10 @@ test("the hum a clean or a fit gives of what it wrote, in VOICE.md, its summary 
   const unmeasured = /^not measured/.test(kf.row("hum").found);
   assert.equal(f.hum.after, heard, JSON.stringify([f.hum, kf.audio.hum, kf.row("hum").found]));
   assert.equal(Boolean(f.hum.afterNotMeasured), heard === null && unmeasured, JSON.stringify([f.hum, kf.row("hum").found]));
-  const after = heard !== null ? `${Math.round(heard)} dBFS` : unmeasured ? "not measured" : "not found";
+  // Shown as check's row shows it, rounded once from its own reading, as
+  // cues.json keeps it to the tenth (v11 round, item 2 of its first
+  // rechecks).
+  const after = heard !== null ? `${Math.round(kf.audio.hum.level)} dBFS` : unmeasured ? "not measured" : "not found";
   assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${after} \\|`));
   assert.match(f.stdout, new RegExp(`Hum {6}50 Hz, ${heard === null && !unmeasured ? "notched out" : `notched, ${after} after`}\n`));
   assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum/);

@@ -599,7 +599,10 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   return lines.join("\n");
 }
 
-function cleanSummary({ dir, result: c, folder }) {
+// `roomAfter`: check's reading of the voice.wav the clean wrote as the
+// clean read it, which clean.json keeps to the tenth, shown rounded once,
+// as check's row and VOICE.md show it (see cleanMarkdown).
+function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
   // What made it that long: the cuts, and with --length the tempo, the
   // silence added and what was cut from its end.
@@ -622,7 +625,7 @@ function cleanSummary({ dir, result: c, folder }) {
   // the figure it is said of (see report's roomPartAfter). Before is digital
   // silence only where the take's own reading took its pauses for no sound
   // (see report's leveled, D25 of the v11 decisions).
-  const after = c.room.after;
+  const after = roomAfter;
   const before = leveled(c.room.before, c.room.recorded);
   const change = roomChange(c.room);
   const changeAfter = roomPartAfter(c.room);
@@ -705,7 +708,7 @@ async function main() {
       const { cleanVoice } = require("./lib/voice-clean");
       const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder })) + "\n");
+      process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder, roomAfter: r.roomAfter })) + "\n");
       return;
     }
     const { fitVoice } = require("./lib/voice-fit");

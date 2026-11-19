@@ -1172,7 +1172,11 @@ async function cleanVoice(input, options) {
       result.hum.after = said.hum.found ? said.hum.level : null;
       if (!said.hum.found && !said.hum.measured) result.hum.afterNotMeasured = true;
     }
-    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a) }));
+    // VOICE.md and the summary show check's reading of the room rounded
+    // once, as check's row shows it, clean.json keeping it to the tenth:
+    // rounded from that tenth, a room check read at -58.53 dBFS read -58
+    // there beside check's -59 (v11 round, item 2 of its first rechecks).
+    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a), after: roomRead }));
     const joints = [];
     let shift = 0;
     for (const c of cuts) {
@@ -1206,7 +1210,7 @@ async function cleanVoice(input, options) {
     // Whose fit or clean this one replaces is told as the files go in, so
     // one that ended there while this clean worked is named too.
     const folder = await out.finish({ kind: "clean", job, names: { input: name } });
-    return { dir: out.dir, result, folder };
+    return { dir: out.dir, result, folder, roomAfter: roomRead };
   } catch (err) {
     out.abort();
     throw err;

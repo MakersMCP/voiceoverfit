@@ -2093,7 +2093,11 @@ async function fitVoice(inputs, options) {
     const notchedOf = takes.filter((t) => t.st.notches.length);
     const fitBases = humBases(notchedOf.length ? notchedOf : takes.filter((t) => t.a.hum.found));
     if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(read.hum.found && !(fitBases.length === 1 && fitBases[0] === read.hum.base) ? { afterBase: read.hum.base } : {}), ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
-    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { roomDigital: read.digital }));
+    // VOICE.md shows check's own readings rounded once, as check's rows show
+    // them, cues.json keeping them to the tenth: rounded from that tenth, a
+    // room check read at -58.53 dBFS read -58 here beside check's -59 (v11
+    // round, item 2 of its first rechecks).
+    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
     const voicePeaks = peaksOf(voiceOut);
@@ -2134,11 +2138,12 @@ async function fitVoice(inputs, options) {
     // and the one check hears after said with it where the line names
     // another or two (`afterBase`), where the line gave the first line
     // file's 50 Hz beside check's trace of the 60 Hz hum another file held
-    // (v11 round, item 0 of its first rechecks).
+    // (v11 round, item 0 of its first rechecks). The figure is check's own
+    // reading, rounded once, as its row shows it (item 2).
     const bases = humBases(notchedTakes.length ? notchedTakes : takes.filter((t) => t.a.hum.found));
     const hz = `${list(bases.map(String))} Hz`;
     const which = result.hum && Number.isFinite(result.hum.afterBase) ? `the ${result.hum.afterBase} Hz hum at ` : "";
-    const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${which}${dbfs(result.hum.after)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
+    const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${which}${dbfs(read.hum.level)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
     const humLine = !heardHum ? null : !notchedTakes.length ? `${hz}, left in on request` : someNotched ? `${hz}, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${hz}, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {

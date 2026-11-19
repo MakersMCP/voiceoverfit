@@ -1458,3 +1458,49 @@ test("where every encode of clean.mp4's and mix.mp4's sound stays over -1 dBTP, 
   assert.ok(cues.mp4TruePeak > -1, JSON.stringify(cues));
   assert.match(fr.stdout, /Mix +mix\.mp4's sound \d+\.\d dB lower than mix\.wav's, and its AAC's true peak still -?\d+\.\d dBTP, over -1 dBTP/);
 });
+
+test("what a clean and a fit show of check's reading of the voice.wav they wrote, the room tone and the hum after, is that reading rounded once, as check's rows show it, in VOICE.md, the summary and the clean's picture, their reports keeping it to the tenth, where the tenth rounded again read a dB apart from check's figure, -58 dBFS beside check's -59 of one voice.wav (v11 round, item 2 of its first rechecks)", () => {
+  // check's reading as the runs take it, moved to land between a tenth that
+  // rounds one way and the reading that rounds the other: -58.53 dBFS for
+  // the room and -62.53 for the hum, kept as -58.5 and -62.5 by the
+  // fit, which rounded again read -58 and -62, where check shows -59 and
+  // -63. The stub is loaded before the kit, so each run takes it.
+  const stub = path.join(dir, "shown-stub.js");
+  fs.writeFileSync(stub, `const vc = require(${JSON.stringify(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/voice-check.js"))});\nconst real = vc.roomReadOf;\nvc.roomReadOf = async (...args) => {\n  const r = await real(...args);\n  return { ...r, room: r.room === null || r.room <= -100 ? r.room : -58.53, hum: r.hum.found ? { ...r.hum, level: -62.53 } : r.hum };\n};\n`);
+  const { CLI } = require("./helpers");
+  const { spawnSync } = require("node:child_process");
+  const stubbed = (args) => spawnSync(process.execPath, ["--require", stub, CLI, ...args], { encoding: "utf8", cwd: dir, timeout: 300000 });
+  // A hum whose notches leave its upper lines, which check of what the
+  // clean and the fit wrote hears, over a room check reads at a level.
+  const x = synth.voice(12, [[0.5, 3.6], [4.5, 7.4], [8.4, 11.6]], { seed: 91 });
+  synth.addNoise(x, { level: 0.0005, seed: 92 });
+  synth.addHum(x, { base: 50, level: 0.05, lines: [1, 2, 3, 5, 7, 9] });
+  const file = path.join(dir, "shown-hum.wav");
+  synth.wav(file, [x]);
+  const out = path.join(dir, "clean-shown");
+  const r = stubbed(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "clean.json"));
+  assert.equal(c.room.after, -58.5, JSON.stringify(c.room));
+  assert.ok(c.hum && c.hum.notched.length && c.hum.after === -62.53, JSON.stringify(c.hum));
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.match(md, /\| Room tone at the new loudness \| -?\d+ dBFS[^|]*\| -59 dBFS/);
+  assert.match(md, /\| 50 Hz hum \| -?\d+ dBFS \| -63 dBFS \|/);
+  assert.match(r.stdout, /Room {4}-?\d+ dBFS (to -59 dBFS|before[^\n]*; -59 dBFS after)/);
+  assert.match(r.stdout, /Hum {5}50 Hz, notched, -63 dBFS after\n/);
+  assert.match(pngText(path.join(out, "wave.png")).Description, /-> -59 DBFS AT THE NEW LOUDNESS/);
+  for (const said of [md, r.stdout]) assert.doesNotMatch(said, /-58 dBFS|-62 dBFS/);
+  // A fit of it on one cue, whose lines hold pauses that check reads the
+  // room in.
+  const fout = path.join(dir, "fit-shown");
+  const f = stubbed([file, "--cues", "0", "--length", "13", "--out", fout]);
+  assert.equal(f.status, 0, f.stderr);
+  const cues = read(path.join(fout, "cues.json"));
+  assert.equal(cues.room, -58.5, JSON.stringify(cues.room));
+  assert.equal(cues.hum.after, -62.5, JSON.stringify(cues.hum));
+  const fmd = fs.readFileSync(path.join(fout, "VOICE.md"), "utf8");
+  assert.match(fmd, /\| Room tone at the new loudness \| -?\d+ dBFS[^|]*\| -59 dBFS/);
+  assert.match(fmd, /\| 50 Hz hum \| -?\d+ dBFS \| -63 dBFS \|/);
+  assert.match(f.stdout, /Hum {6}50 Hz, notched, -63 dBFS after\n/);
+  for (const said of [fmd, f.stdout]) assert.doesNotMatch(said, /-58 dBFS|-62 dBFS/);
+});
