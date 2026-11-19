@@ -51,7 +51,12 @@ function notFile(stat) {
 // Throws with `code` ENOENT or another the system gave, EISDIR for a
 // folder, ENOTREG for no regular file (`kind` says what it is) and EFBIG
 // for one over `most`.
+// It is looked at before it is opened, as a socket cannot be opened at all
+// and its open gave the system's ENXIO, which the run gave as a failure
+// with exit 1 (v10 round); what the open meets is looked at again.
 function readRegular(file, { most = 64 * 1048576 } = {}) {
+  const was = notFile(fs.statSync(file));
+  if (was) throw Object.assign(new Error(`it is ${was}, not a file`), { code: "ENOTREG", kind: was });
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
   try {
     const stat = fs.fstatSync(fd);

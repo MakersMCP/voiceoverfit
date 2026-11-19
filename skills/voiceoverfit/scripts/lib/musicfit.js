@@ -15,7 +15,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
-const { ArgumentError, readRegular } = require("./errors");
+const { ArgumentError, readRegular, notFile } = require("./errors");
 
 const WINDOWS = process.platform === "win32";
 const SCRIPT = /\.(c?js|mjs)$/i;
@@ -105,6 +105,10 @@ function commands(given = "") {
       throw new ArgumentError(`${from} ${raw} is a folder that holds no musicfit package; give the path of its skills/musicfit/scripts/musicfit.js`);
     }
     const file = Boolean(stat && stat.isFile());
+    // What is there and is no file, a named pipe say, is named as what it
+    // is, as every other file a run reads by its name is, where it was
+    // called no such file (v10 round).
+    if (stat && !file) throw new ArgumentError(`${from} ${raw} is ${notFile(stat)}, not a file`);
     if (!file) throw new ArgumentError(`${from} ${raw}: no such file${/\s/.test(raw) && !fs.existsSync(raw) ? `; it ${takes}, not a command` : ""}`);
     const script = scriptAt(raw);
     if (!script) throw new ArgumentError(`${from} ${raw}: no script of musicfit's; it ${takes}`);

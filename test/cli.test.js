@@ -1752,3 +1752,43 @@ test("a named pipe where a run reads a file is refused before any read, with exi
   pipe(path.join(o9, "check.json"));
   refused(["check", voice, "--out", o9], "check.json is not a voiceoverfit report");
 });
+
+test("a socket where a run reads a file is refused before any read, with exit 2 and the file named, as the cues, a script and a words file, where its open failed with the system's ENXIO and exit 1, and so is a named pipe given as --musicfit, named as one where it was called no such file (kit-lessons 3.2, v10 round)", { skip: process.platform === "win32" }, async () => {
+  const at = path.join(dir, "sockets");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("sockets-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.001, at });
+  const net = require("node:net");
+  const sock = path.join(at, "sock");
+  // Bound by its name in its folder, as a socket's path has room for about
+  // 100 bytes and a test's folder can be longer (kit-lessons 8.4).
+  const server = net.createServer();
+  const cwd = process.cwd();
+  process.chdir(at);
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen("sock", resolve);
+    });
+  } finally {
+    process.chdir(cwd);
+  }
+  assert.ok(fs.statSync(sock).isSocket(), sock);
+  const refused = (args, said) => {
+    const r = run(args, { timeout: 30000 });
+    assert.equal(r.signal, null, `${args.join(" ")}: killed`);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);
+  };
+  try {
+    refused([voice, "--cues", sock, "--length", "8", "--dry-run"], `Cannot read ${sock}: it is a socket, not a file`);
+    refused([voice, "--cues", "0", "--script", sock, "--length", "8", "--dry-run"], "it is a socket, not a file");
+    refused([voice, "--cues", "0", "--words", sock, "--length", "8", "--dry-run"], `Cannot read ${sock}: it is a socket, not a file`);
+    refused(["clean", voice, "--words", sock, "--dry-run"], `Cannot read ${sock}: it is a socket, not a file`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  const p = path.join(at, "musicfit.js");
+  const r = require("node:child_process").spawnSync("mkfifo", [p], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  refused([voice, "--cues", "0", "--length", "8", "--music", voice, "--musicfit", p, "--out", path.join(at, "m1")], `--musicfit ${p} is a named pipe, not a file`);
+});
