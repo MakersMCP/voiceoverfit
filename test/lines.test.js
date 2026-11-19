@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dir, run, read, decode, rms, ffmpeg } = require("./helpers");
+const { dir, run, read, decode, rms, ffmpeg, pngPixels } = require("./helpers");
 const synth = require("./synth");
 
 const write = (name, x) => {
@@ -1892,6 +1892,23 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   const vmd = fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8");
   assert.ok(vmd.includes(same ? `| Room tone at the new loudness | ${before} dBFS | ${after} dBFS${said} |` : `| Room tone at the new loudness | ${before} dBFS${said} | ${after} dBFS |`), vmd);
   assert.ok(c.stdout.includes(same ? `Room    ${before} dBFS to ${after} dBFS at the new loudness${said}` : `Room    ${before} dBFS before at the new loudness${said}; ${after} dBFS after`), c.stdout);
+  // wave.png dashes the room after at that After, not at the clean's own
+  // reading of the cleaned take (v11 round, item 9 of the v10 second
+  // rechecks: no test read the line's place). The after strip's dashes, at
+  // their 0.9 blend, read where the room line sits for a level from -70 to
+  // 0 dBFS, 32 to 332 px in from the left, away from its label.
+  const png = pngPixels(path.join(dir, "clean-kept-up10", "wave.png"));
+  const rowOf = (db) => 310 + 75 - Math.round(((db + 70) / 70) * 65);
+  const dashes = (y) => {
+    let n = 0;
+    for (let x = 32; x < 332; x++) {
+      const [r, g, b] = png.at(x, y);
+      if (r < 110 && g > 170 && b > 200) n++;
+    }
+    return n;
+  };
+  if (c.room.after >= -70) assert.ok(dashes(rowOf(c.room.after)) >= 20, `${c.room.after}: ${dashes(rowOf(c.room.after))}`);
+  if (Math.abs(rowOf(c.room.after) - rowOf(c.room.cleanedTake)) >= 3) assert.equal(dashes(rowOf(c.room.cleanedTake)), 0, JSON.stringify(c.room));
   const script = path.join(dir, "kept-up10.md");
   fs.writeFileSync(script, "The board shows every card.\nEach card moves along.\nThe team sees the work.\nA chart shows the week.\nThe lead plans the next.\nAnd the loop goes on.\n");
   const f = fit([path.join(dir, "kept-up10.wav")], "fit-kept-up10", "--cues", "0,7,14,21,28,35", "--length", "42", "--script", script);

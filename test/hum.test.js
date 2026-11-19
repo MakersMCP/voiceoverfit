@@ -580,6 +580,12 @@ test("a mains hum 12 to 15 dB under the voice of a take with no pause, under a g
     assert.ok(k.audio.voice - k.audio.hum.level < 16, `${k.audio.voice} and ${k.audio.hum.level}`);
     const c = clean(file, `clean-loud-hum-nopause-${level}`);
     assert.ok(c.stdout.includes(humLine(c)), c.stdout);
+    // One reading of the voice.wav it wrote: its hum after is what check of
+    // that voice.wav hears, where the clean's own search of it can hear none
+    // in a take with no pause (v11 round, item 9 of the v10 second
+    // rechecks: no test held that of a clean whose own search differs).
+    const kc = check(c.voice, `check-clean-loud-hum-nopause-${level}`);
+    assert.equal(c.hum.after, kc.audio.hum && !kc.audio.hum.byClean ? kc.audio.hum.level : null, JSON.stringify([c.hum, kc.audio.hum, kc.row("hum").found]));
   }
   // A gate: digital silence between the words, the hum under them alone.
   const spans = [[0.3, 3.1], [3.8, 6.9], [7.6, 10.2], [10.9, 14.0], [14.7, 17.5], [18.2, 21.6]];
