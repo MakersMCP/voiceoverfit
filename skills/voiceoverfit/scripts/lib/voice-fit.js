@@ -1428,7 +1428,12 @@ async function fitVoice(inputs, options) {
       const sound = (a) => Math.max(0, a.duration - (a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0) * STEP);
       const spoken = unheard.reduce((t, a) => t + (a.spoken ? Math.max(a.spoken.spans.reduce((u, x) => u + x.to - x.from, 0), a.spoken.share * sound(a)) : 0), 0);
       const why = !unheard.some((a) => a.spoken && pausedFor(a.spoken.pauses)) && spoken < 4;
-      splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for.`);
+      // A hum found in the others, over them together or in one of them, is
+      // not notched out of these, which it was not given to: said so, where
+      // the note said only that none was looked for and the summary that the
+      // hum was notched out (D28 of the v11 decisions).
+      const kept = across && across.hum ? `, and the hum found in the others was not notched out of ${of.length === 1 ? "it" : "them"}` : "";
+      splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}${kept}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for${kept}.`);
     }
     let at = 0;
     // The files whose lines run on to their last sound, over a steady sound
@@ -2098,10 +2103,15 @@ async function fitVoice(inputs, options) {
     // files whether it was found over them together, and what check of
     // voice.wav reads after (D27 of the v11 decisions), "notched out" only
     // where it reads none there, where the line opened "notched out" of a
-    // voice.wav whose check found the hum at -62 dBFS.
+    // voice.wav whose check found the hum at -62 dBFS; a hum notched out of
+    // only some line files names them (D28), where the line said it was
+    // notched out, naming no file, beside a line laid from a file the
+    // search left out that kept it.
     const notchedTakes = takes.filter((t) => t.st.notches.length);
+    const someNotched = !take && notchedTakes.length > 0 && notchedTakes.length < takes.length;
+    const named = `${notchedTakes.length === 1 ? "line file" : "line files"} ${list(notchedTakes.map((t) => t.a.name))}`;
     const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${dbfs(result.hum.after)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
-    const humLine = !heardHum ? null : !notchedTakes.length ? `${heardHum.a.hum.base} Hz, left in on request` : `${heardHum.a.hum.base} Hz, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
+    const humLine = !heardHum ? null : !notchedTakes.length ? `${heardHum.a.hum.base} Hz, left in on request` : someNotched ? `${heardHum.a.hum.base} Hz, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${heardHum.a.hum.base} Hz, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
     out.abort();
@@ -2168,6 +2178,19 @@ function cleanSummary(takes) {
     for (const k of t.st.skipped) skipped.add(k);
     if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
+  // A hum notched out of only some line files, as a hum found over them
+  // together is not out of one whose silence the reading takes for a
+  // model's, which that search leaves out: the step names those it was
+  // notched out of, and cues.json keeps their lines (`humLines`), by which
+  // check of the fit's track names the others (D28 of the v11 decisions),
+  // where the step said the hum was notched out, naming no file.
+  const notched = takes.map((t, i) => (t.a.hum.found && t.st.notches.length ? i + 1 : 0)).filter(Boolean);
+  const some = takes.length > 1 && hum !== null && notched.length < takes.length;
+  if (some) {
+    const at = steps.findIndex((d) => /^Notched out the (50|60) Hz hum\.$/.test(d));
+    const names = notched.map((n) => takes[n - 1].a.name);
+    if (at >= 0) steps[at] = `Notched out the ${hum} hum in ${names.length === 1 ? "line file" : "line files"} ${list(names)}.`;
+  }
   // Line files each have their own figure: one step gives them over all,
   // and those whose noise reduction was left out for leaving a loud room as
   // it was (see cleanRun) are counted in the step after it.
@@ -2189,7 +2212,7 @@ function cleanSummary(takes) {
       steps.splice(steps.findIndex((d) => ran.test(d)) + 1, 0, `Left the noise reduction out of ${left === 1 ? "one line file" : `${left} line files`}, where it left the room tone no quieter.`);
     }
   }
-  return { steps, skipped: [...skipped], hum, room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null, ...(roomDown !== undefined ? { roomDown } : {}), ...(takes.length === 1 && takes[0].edge && takes[0].edge.reduced ? { atEdge: true } : {}), ...(takes.some((t) => t.st.uneven) && !takes.some((t) => t.st.noPause) ? { uneven: true } : {}) };
+  return { steps, skipped: [...skipped], hum, ...(some ? { humLines: notched } : {}), room: takes.length === 1 && takes[0].a.roomKnown && !takes[0].a.bed ? r1(takes[0].a.noise) : null, ...(roomDown !== undefined ? { roomDown } : {}), ...(takes.length === 1 && takes[0].edge && takes[0].edge.reduced ? { atEdge: true } : {}), ...(takes.some((t) => t.st.uneven) && !takes.some((t) => t.st.noPause) ? { uneven: true } : {}) };
 }
 
 // The noise reduction over line files, each with its own drop (dB, or null
