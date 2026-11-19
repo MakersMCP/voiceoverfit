@@ -96,7 +96,9 @@ test("a noisy take fitted on cues that keep its pauses checks in VOICE.md's band
   assert.ok(c.denoise && c.denoise.roomDown >= 2, JSON.stringify(c.denoise));
   const after = check(c.voice, "check-clean-noisy-wide-sd");
   assert.notEqual(after.audio.room, null, after.row("room").found);
-  assert.ok(Math.abs(after.audio.room - c.room.after) <= 2, `${after.audio.room} against ${c.room.after}`);
+  // One reading of one file: the clean's After is check's (D23 of the v10
+  // decisions).
+  assert.equal(after.audio.room, c.room.after);
 });
 
 test("line files too short to look for a hum in alone, with no pause, have their hum looked for over all of them together and notched out of every line, which VOICE.md, the summary and cues.json say, and check of the fit's voice.wav says the fit notched it out; with --skip hum it is warned of and the fit runs again without it; files with too little speech together say none was looked for (D2, D3)", () => {
@@ -183,12 +185,14 @@ test("recorded line files with a room under their words and no pause, padded wit
   assert.doesNotMatch(s.md, /line\.wav and line\.wav/);
 });
 
-test("line files of text to speech, each silent at both ends, give the fit's VOICE.md a Quiet stretches row of digital silence, not measured after, and a sentence that their words lie on digital silence, whoever made it, and check of its voice.wav that silence as info, as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6)", () => {
+test("line files of text to speech, each silent at both ends, give the fit's VOICE.md a Quiet stretches row of digital silence, with what check of voice.wav reads after, and a sentence that their words lie on digital silence, whoever made it, and check of its voice.wav that silence as info, as the fit read it in the line files, a copy not measured; recorded line files with no pause have it not measured, with no word of a room VOICE.md does not give (D6, D23 of the v10 decisions)", () => {
   const lines = lineFiles("tts-line-files", [51, 52, 53].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-line-files", "--cues", "0,3,6", "--length", "9");
-  // Named for where it lies, with nothing after the fit did not read, and
-  // no room tone called digital silence (D17 of the v9 decisions).
-  assert.match(f.md, /\| Quiet stretches \| digital silence \| not measured \|/);
+  // Named for where it lies, with what check of voice.wav reads after, and
+  // no room tone called digital silence (D17 of the v9 decisions, D23 of
+  // the v10: it gave none measured where check gave digital silence).
+  assert.match(f.md, /\| Quiet stretches \| digital silence \| digital silence \|/);
+  assert.equal(f.room, -120);
   // The sentence a fit of text to speech's line files keeps, which no test
   // held (v8 round), in words that call it no room (D17), nor text to
   // speech's, which a noise gate's reads as (v9 round).
@@ -198,6 +202,7 @@ test("line files of text to speech, each silent at both ends, give the fit's VOI
   const v = check(f.voice, "check-fit-tts-line-files");
   assert.equal(v.row("room").status, "info", v.row("room").found);
   assert.match(v.row("room").found, /^digital silence, so no room can be heard in it, as the fit read it in the line files: /);
+  assert.equal(v.audio.room, f.room);
   const copy = check(copyOf(f.voice, "tts-line-files-copy"), "check-tts-line-files-copy");
   assert.match(copy.row("room").found, /^not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid$/);
   const busy = lineFiles("busy-line-files", [54, 55].map((seed) => synth.addNoise(synth.voice(3, [[0.05, 2.95]], { seed }), { level: 0.006, seed: seed + 1 })));
@@ -300,6 +305,8 @@ test("a fit of a dense take over a steady bed, its lines tightened until their p
   for (const [name, k] of [["beside", beside], ["copy", copy]]) assert.ok(Math.abs(k.audio.speechShare - placed) <= 0.05, `${name}: ${k.audio.speechShare} against ${placed.toFixed(2)}`);
   const room = beside.row("room");
   assert.ok(room.byFit || Math.abs(beside.audio.room - f.before.roomAfter) <= 3, `${room.found} against ${f.before.roomAfter}`);
+  // VOICE.md's figure for voice.wav is check's (D23 of the v10 decisions).
+  assert.equal(f.room, beside.audio.room);
   if (room.byFit) assert.match(room.found, /, as the fit read it in the take: no pause inside a line here is long enough to hear the room in$/);
   // The lines hold no steady pause: nothing to learn the noise from, and
   // nothing learned from a line's soft words.
@@ -1000,7 +1007,7 @@ test("a clean of the voice.wav of a fit of text-to-speech line files, whose line
   const lines = lineFiles("tts-lines-cleaned", [61, 62, 63].map((seed) => synth.ttsLine(2.6, 0.25, 2.35, { seed })));
   const f = fit([lines], "fit-tts-lines-cleaned", "--cues", "0,3,6", "--length", "9");
   const c = clean(f.voice, "clean-tts-lines-cleaned", "--max-pause", "0");
-  assert.deepEqual(c.room, { recorded: -120, before: -120, after: -120, where: "lines", byFit: "line files" });
+  assert.deepEqual(c.room, { recorded: -120, before: -120, cleanedTake: -120, after: -120, where: "lines", byFit: "line files" });
   // This clean read none of it: no Room line, no row and no figure after,
   // where it gave the fit's reading as the room before and after (D17 of
   // the v9 decisions); VOICE.md says what this clean read, and not how the
@@ -1063,7 +1070,7 @@ test("line files over a steady sound that stays, with the near silence a recorde
   const c = clean(f.voice, "clean-near-silent-edges", "--max-pause", "0", "--skip", "denoise");
   const kc = check(c.voice, "check-clean-near-silent-edges");
   assert.equal(kc.row("room").status, "fail", JSON.stringify(kc.row("room")));
-  assert.ok(Number.isFinite(c.room.after) && Math.abs(kc.audio.room - c.room.after) <= 6, `${kc.audio.room} against ${JSON.stringify(c.room)}`);
+  assert.ok(Number.isFinite(c.room.after) && kc.audio.room === c.room.after, `${kc.audio.room} against ${JSON.stringify(c.room)}`);
   // With the noise reduction run, which takes that near silence under
   // digital silence's -90 and the drone down within 30 dB of the voice on
   // ffmpeg 8 (on 4.4 it is left out, as above): the room as it left it,
@@ -1839,11 +1846,11 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   const k = check(c.voice, "check-kept-up10-clean");
   assert.match(k.md, /^- The room tone is loud under the voice after `voiceoverfit clean` took it down where it learned it, in one part of a room that changes level part way, and the other part by another amount: /m);
   // Read over the louder part, more than 3 dB over the room clean read
-  // after its cleaning, the row says the clean read the room changing
-  // level, and never that it gives the quieter part's (the fifteenth fix
-  // round).
+  // after its cleaning, in the take it cleaned (`cleanedTake`), the row
+  // says the clean read the room changing level, and never that it gives
+  // the quieter part's (the fifteenth fix round).
   const rk = k.row("room");
-  if (k.audio.room > c.room.after + 3) assert.ok(rk.found.includes(`; the clean read the take's room changing level: it gets louder at ${c.room.changesAt.toFixed(2)} s of the take, its louder part coming down less`) && !rk.found.includes("quieter part:") && rk.louderUnread === undefined, rk.found);
+  if (k.audio.room > c.room.cleanedTake + 3) assert.ok(rk.found.includes(`; the clean read the take's room changing level: it gets louder at ${c.room.changesAt.toFixed(2)} s of the take, its louder part coming down less`) && !rk.found.includes("quieter part:") && rk.louderUnread === undefined, rk.found);
   else assert.ok(rk.found.includes("; that is the take's quieter part:") && rk.louderUnread === true, rk.found);
   // VOICE.md's Room tone row and the summary give the part the noise was
   // learned in, when the room changes level and that its louder part came
@@ -1859,8 +1866,18 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   const left = c.room.louderLeft;
   assert.ok(left && left.seconds > 20 && left.at.length === 1 && left.at[0] < c.room.changesAt - 0.5, JSON.stringify(c.room));
   const said = `, where it is quieter; it gets louder at ${at} s of the take, and its louder part came down less; ${left.seconds.toFixed(2)} s of it stays, at ${left.at[0].toFixed(2)} s of voice.wav`;
-  assert.ok(fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8").includes(`| Room tone at the new loudness | ${Math.round(c.room.before)} dBFS | ${Math.round(c.room.after)} dBFS${said} |`), fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8"));
-  assert.ok(c.stdout.includes(`Room    ${Math.round(c.room.before)} dBFS to ${Math.round(c.room.after)} dBFS at the new loudness${said}`), c.stdout);
+  // After is what check of voice.wav reads, one reading of one file, and
+  // what the row says of the part the noise was learned in goes beside the
+  // figure of that part, After where check reads within 3 dB of it, else
+  // Before (D23 of the v10 decisions: it gave -56 dBFS after "where it is
+  // quieter" beside check failing -31 dBFS in the louder part).
+  assert.equal(c.room.after, k.audio.room, JSON.stringify(c.room));
+  const before = Math.round(c.room.before);
+  const after = Math.round(c.room.after);
+  const same = Math.abs(c.room.after - c.room.cleanedTake) <= 3;
+  const vmd = fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8");
+  assert.ok(vmd.includes(same ? `| Room tone at the new loudness | ${before} dBFS | ${after} dBFS${said} |` : `| Room tone at the new loudness | ${before} dBFS${said} | ${after} dBFS |`), vmd);
+  assert.ok(c.stdout.includes(same ? `Room    ${before} dBFS to ${after} dBFS at the new loudness${said}` : `Room    ${before} dBFS before at the new loudness${said}; ${after} dBFS after`), c.stdout);
   const script = path.join(dir, "kept-up10.md");
   fs.writeFileSync(script, "The board shows every card.\nEach card moves along.\nThe team sees the work.\nA chart shows the week.\nThe lead plans the next.\nAnd the loop goes on.\n");
   const f = fit([path.join(dir, "kept-up10.wav")], "fit-kept-up10", "--cues", "0,7,14,21,28,35", "--length", "42", "--script", script);
@@ -1921,7 +1938,7 @@ test("check of what clean made of a take whose room is 10 dB louder until its fi
   fs.mkdirSync(runs, { recursive: true });
   fs.copyFileSync(c.voice, path.join(runs, "voice.wav"));
   const after = Math.round(k.audio.room) + 9;
-  fs.writeFileSync(path.join(runs, "clean.json"), JSON.stringify({ ...c, denoise: { ...c.denoise, passes: 2 }, room: { ...c.room, after } }));
+  fs.writeFileSync(path.join(runs, "clean.json"), JSON.stringify({ ...c, denoise: { ...c.denoise, passes: 2 }, room: { ...c.room, cleanedTake: after } }));
   const kr = check(path.join(runs, "voice.wav"), "check-down10-runs");
   assert.equal(kr.row("room").byClean, true, kr.row("room").found);
   assert.match(kr.row("room").found, new RegExp(`^${after} dBFS, \\d+ dB under the voice, as the clean that made it read it after its runs of ffmpeg 4\\.4's noise reduction, which leave it uneven: read here it is -\\d+ dBFS; that is the take's quieter part: its room gets quieter at ${at.replace(".", "\\.")} s of the take`));

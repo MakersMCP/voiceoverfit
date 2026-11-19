@@ -611,12 +611,19 @@ function cleanSummary({ dir, result: c, folder }) {
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  const { dbfs, roomChange } = require("./lib/report");
+  const { dbfs, roomChange, roomPartAfter } = require("./lib/report");
   // Digital silence is no room heard (D17), and the fit's reading of a
   // take or line files this clean read nothing of (`byFit`) none of its
   // own, which VOICE.md and the note say: no line, where it gave that
-  // reading as the room before and after.
-  if (c.room.before !== null && !c.room.byFit) lines.push(c.room.before <= -100 ? `  Room    not heard: digital silence${c.room.after === null ? " before" : c.room.after <= -100 ? ", before and after" : ` before, ${dbfs(c.room.after)} after at the new loudness`}` : `  Room    ${dbfs(c.room.before)} to ${dbfs(c.room.after)} at the new loudness${roomChange(c.room)}`);
+  // reading as the room before and after. After is what check of voice.wav
+  // reads, as VOICE.md gives it (D23), "not heard" only where no room is
+  // heard after either, where it opened a line whose after check passed as
+  // a room; and what the row says of a room that changes level goes beside
+  // the figure it is said of (see report's roomPartAfter).
+  const after = c.room.after;
+  const change = roomChange(c.room);
+  const changeAfter = roomPartAfter(c.room);
+  if (c.room.before !== null && !c.room.byFit) lines.push(c.room.before <= -100 ? (after === null ? "  Room    not heard: digital silence before, not measured after" : after <= -100 ? "  Room    not heard: digital silence, before and after" : `  Room    digital silence before, ${dbfs(after)} after at the new loudness`) : after === null ? `  Room    ${dbfs(c.room.before)} before at the new loudness${change}; not measured after` : after <= -100 ? `  Room    ${dbfs(c.room.before)} before at the new loudness${change}; digital silence after` : changeAfter || !change ? `  Room    ${dbfs(c.room.before)} to ${dbfs(after)} at the new loudness${change}` : `  Room    ${dbfs(c.room.before)} before at the new loudness${change}; ${dbfs(after)} after`);
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {

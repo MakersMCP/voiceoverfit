@@ -24,7 +24,7 @@ const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, 
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
-const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, primeSums, fitAbove } = require("./voice-check");
+const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
@@ -2024,6 +2024,16 @@ async function fitVoice(inputs, options) {
       notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
+    // The room tone of the voice.wav this fit wrote, as check's reading of it
+    // gives it, by check's own code and bounds with this cues.json beside it
+    // (`room`, dB, at most -100 for digital silence, null where check does
+    // not measure it), beside the take's (`before.room`), as `loudness` is
+    // beside `before.loudness`: what VOICE.md gives of it (D23 of the v10
+    // decisions), where it gave the fit's reading of its cleaned take, -66
+    // dBFS beside check's -71. That reading stays as `before.roomAfter`,
+    // which check gives as the fit read it where the lines hold no pause.
+    const read = await roomReadOf(out.file("voice.wav"), { fit: fitFromCues(JSON.parse(JSON.stringify(result)), "voice.wav") });
+    result.room = read.room === null ? null : read.room <= -100 ? -120 : r1(read.room);
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.

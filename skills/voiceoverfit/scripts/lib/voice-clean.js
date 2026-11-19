@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
 const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
-const { speech, nearRoom, spansOf, quietRuns, fitRoom, hum, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
+const { speech, nearRoom, spansOf, fitRoom, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
 const { Sink } = require("./raw");
@@ -965,11 +965,12 @@ async function cleanVoice(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(file, out.file("voice.wav"), out.file("clean.mp4"), { seconds: still ? raw.frames / RATE : pictureEnd, comment: mark, ceiling: -1, chapters, ...(still ? {} : { start: info.start, pictureAt: info.video.offset }) });
     }
-    // The room tone after, at the level it was brought to; digital silence
-    // stays that at any loudness. Where the take's room was digital
-    // silence, it is what check's reading of voice.wav gives, once that is
+    // The room tone after, at the level it was brought to, as this clean
+    // reads it in the same stretches of the cleaned take, before any cut;
+    // digital silence stays that at any loudness. Its denoise step goes by
+    // it; what it gives of voice.wav is check's reading of it, once that is
     // written (see below).
-    let roomAfter = roomFloor === null ? null : atGain(roomFloor, level.gain);
+    const roomAfter = roomFloor === null ? null : atGain(roomFloor, level.gain);
     // The room as recorded, at the new loudness, to compare with after; the
     // denoise step says how far it came down, as measured, to the tenth
     // clean.json keeps, which check of what it made rounds as this step
@@ -1040,7 +1041,6 @@ async function cleanVoice(input, options) {
     // read in the shorter stretches of that sound the cuts left around it,
     // and a reader's soft words there could pass for pause.
     const left = between.map((p) => ({ from: 0, to: (p.to - p.from - cuts.reduce((t, c) => t + Math.max(0, Math.min(c.to, p.to) - Math.max(c.from, p.from)), 0)) / tempoFactor }));
-    const humAfter = a.hum.found ? await hum(out.file("voice.wav"), { kind: "mono", pan: "pan=mono|c0=c0" }, quietRuns(after.levels, spAfter.room, { absent: isVideo ? absent : null, silent: silentAfter }), raw.frames / RATE, { under: spAfter.spans }) : null;
     const removed = cuts.reduce((s, c) => s + (c.to - c.from), 0);
     // Where clean read the take's words as recorded (see asRecordedWords),
     // where they are in voice.wav, after the cuts and at its tempo, so check
@@ -1091,9 +1091,9 @@ async function cleanVoice(input, options) {
       // Read between the words with its level taken from a stretch before
       // the first word or after the last, `levelFrom` says so (see clean's
       // edgeFloor).
-      room: { ...(measured ? { recorded: r1(a.noise), before: r1(roomBefore), after: r1(roomAfter), where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changedLevel, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}), ...laid } : silentByFit ? { recorded: -120, before: -120, after: -120, where: "lines", byFit: a.fit.files ? "line files" : "take", ...laid } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}), ...laid }), ...(fitGaps ? { fitGaps: true } : {}) },
+      room: { ...(measured ? { recorded: r1(a.noise), before: r1(roomBefore), cleanedTake: roomAfter === null ? null : r1(roomAfter), after: null, where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changedLevel, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}), ...laid } : silentByFit ? { recorded: -120, before: -120, cleanedTake: -120, after: null, where: "lines", byFit: a.fit.files ? "line files" : "take", ...laid } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}), ...laid }), ...(fitGaps ? { fitGaps: true } : {}) },
       voiceLevel: r1(a.speech.voice),
-      hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: humAfter && humAfter.found ? humAfter.level : null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
+      hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,
       clipping: { ...clippingOf(a.scan.clips, a.info.audio.channels), first: a.scan.clips.slice(0, 5).map((c) => r3(c.time)) },
       steps: st.done,
@@ -1138,18 +1138,25 @@ async function cleanVoice(input, options) {
       warnings,
       notes,
     };
-    // A take whose room was digital silence: what this clean says of the
-    // quiet stretches of the voice.wav it wrote, in VOICE.md, its summary,
-    // its picture and clean.json, is what check's reading of that voice.wav
-    // gives, by check's own code and bounds, with this clean.json beside it:
-    // digital silence, a level, or not measured (D23 of the v10 decisions).
-    // A bound of its own, -85 dBFS, gave digital silence after where check
-    // of the same voice.wav read a room at -91 dBFS and passed it, or read
-    // none at all.
-    if (measured && a.noise <= -100) {
-      const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(result), fit: fitOf(out.file("voice.wav"), await probe(out.file("voice.wav"))) });
-      roomAfter = said === null ? null : said <= -100 ? -120 : said;
-      result.room.after = roomAfter === null ? null : r1(roomAfter);
+    // What this clean says of the voice.wav it wrote, its room tone and its
+    // hum after, in VOICE.md, its summary, its picture and clean.json, is
+    // what check's reading of that voice.wav gives, by check's own code and
+    // bounds, with this clean.json beside it: digital silence, a level, or
+    // not measured (D23 of the v10 decisions). Its own reading of the same
+    // stretches of the cleaned take, before any cut, which its denoise step
+    // goes by, stays in clean.json for check's reading to go by
+    // (`cleanedTake`, see voice-check's readOptions and roomOf), but is
+    // given nowhere as the room of voice.wav: a take with a hum under its
+    // room had -71 dBFS after there while check of the same voice.wav,
+    // nothing cut from it, read -89 dBFS, and a bound of its own, -85 dBFS,
+    // gave digital silence after where check read a room at -91 dBFS and
+    // passed it.
+    const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(JSON.parse(JSON.stringify(result))), fit: fitOf(out.file("voice.wav"), await probe(out.file("voice.wav"))) });
+    const roomRead = said.room === null ? null : said.room <= -100 ? -120 : said.room;
+    result.room.after = roomRead === null ? null : r1(roomRead);
+    if (result.hum) {
+      result.hum.after = said.hum.found ? said.hum.level : null;
+      if (!said.hum.found && !said.hum.measured) result.hum.afterNotMeasured = true;
     }
     fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a) }));
     const joints = [];
@@ -1161,7 +1168,9 @@ async function cleanVoice(input, options) {
     // The picture's header in the words the summary and VOICE.md use.
     const est = result.loudness.estimated && result.loudness.after.integrated === null ? result.loudness.estimated : null;
     const loudness = `${Number.isFinite(a.original.integrated) ? `${r1(a.original.integrated)}` : est ? "TOO SHORT TO MEASURE" : "SILENT"} -> ${est ? `ABOUT ${Math.round(est.after)} LUFS BY ITS POWER` : `${r1(level.after.integrated)} LUFS`}`;
-    const room = !(measured && roomAfter !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 ? `   ROOM NOT HEARD: DIGITAL SILENCE${roomAfter <= -100 ? ", BEFORE AND AFTER" : ` BEFORE, ${dbfs(roomAfter).toUpperCase()} AFTER`}` : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomAfter)} AT THE NEW LOUDNESS`;
+    // "Not heard" only where no room is heard after either, where it opened a
+    // header whose after check of the same voice.wav passed as a room (D23).
+    const room = !(measured && roomRead !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 ? (roomRead <= -100 ? "   ROOM NOT HEARD: DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM DIGITAL SILENCE BEFORE, ${dbfs(roomRead).toUpperCase()} AFTER`) : roomRead <= -100 ? `   ROOM ${dbfs(result.room.before)} BEFORE, DIGITAL SILENCE AFTER` : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomRead)} AT THE NEW LOUDNESS`;
     const info1 = `${loudness}${room}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),
@@ -1170,7 +1179,7 @@ async function cleanVoice(input, options) {
         title: isVideo ? "SOUND CLEANED" : "CLEANED",
         info: info1,
         before: { peaks: a.scan.peak, seconds: a.duration, room: measured ? result.room.recorded : null },
-        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: measured ? roomAfter : null, joints },
+        after: { peaks: after.peaks, seconds: raw.frames / RATE, room: measured ? roomRead : null, joints },
         cuts,
       }),
     );

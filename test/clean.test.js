@@ -1111,14 +1111,18 @@ test("the noise is taken out through the hosted worker's ffmpeg guard, which ope
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "clean.json"));
   // About 19 dB down with ffmpeg 8 in one run of the denoiser; ffmpeg 4.4's
-  // takes 9 dB in one, and runs again over its own output to near that.
-  assert.ok(c.denoise && c.room.after < c.room.before - 12, JSON.stringify(c.room));
+  // takes 9 dB in one, and runs again over its own output to near that. The
+  // denoiser's own drop is read in the cleaned take before any cut
+  // (`room.cleanedTake`), as After is check's reading of voice.wav (D23 of
+  // the v10 decisions), 28.3 dB under Before where the step's drop was 22.8
+  // on ffmpeg 4.4.
+  assert.ok(c.denoise && c.room.cleanedTake < c.room.before - 12, JSON.stringify(c.room));
   assert.ok(c.denoise.passes >= 1 && c.denoise.passes <= 3, JSON.stringify(c.denoise));
   // The measured drop, not the setting, in clean.json; VOICE.md's Room tone
   // row gives the room before and after, and its step no number of its own.
   const step = c.steps.find((s) => /room noise down/.test(s));
   assert.match(step, /^Took the room noise down, learned from the quiet stretch at/);
-  assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.after) * 10) / 10);
+  assert.equal(c.denoise.roomDown, Math.round((c.room.before - c.room.cleanedTake) * 10) / 10);
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /Took the room noise down, learned from the quiet stretch at/);
   // More than one run is said, and why.
   if (c.denoise.passes > 1) assert.match(step, /running (twice|3 times) over its own output \(ffmpeg 4\.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down\)/);

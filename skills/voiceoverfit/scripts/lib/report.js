@@ -170,15 +170,32 @@ function roomSentence(where, recorded, notes = []) {
 // that is not digital silence: both, each said with what it was read in,
 // and never a label check contradicts (D23 of the v10 decisions), where
 // VOICE.md gave digital silence after by a bound of the run's own while
-// check of that voice.wav read a room at -91 dBFS and passed it.
-// A fit says what it read once cleaned (`fit`), which check of its
-// voice.wav takes from its cues.json where the lines hold no pause of their
-// own (see voice-check's fitOf).
-function silenceAfter(where, after, { fit = false } = {}) {
+// check of that voice.wav read a room at -91 dBFS and passed it, and a fit
+// gave what it read in its cleaned take.
+function silenceAfter(where, after) {
   const said = roomSentence(where, -120);
   if (Number.isFinite(after) && after <= -100) return said;
-  if (fit) return `As recorded, ${said[0].toLowerCase()}${said.slice(1)} Once cleaned, at the new loudness, the quiet stretches read ${dbfs(after)}.`;
   return `As recorded, ${said[0].toLowerCase()}${said.slice(1)} ${Number.isFinite(after) ? `Check of voice.wav reads its room tone at ${dbfs(after)}.` : "In voice.wav its room tone is not measured."}`;
+}
+
+// The After of a room tone row, what check of the voice.wav a clean or a fit
+// wrote reads there (D23 of the v10 decisions): a level, digital silence,
+// or none measured.
+const afterCell = (after) => (Number.isFinite(after) ? dbfs(after) : "not measured");
+
+// What After is beside the take's room tone, in the sentence under the
+// table, as check of voice.wav reads it (D23).
+const checkedAfter = (after) => (!Number.isFinite(after) ? "and check of voice.wav does not measure the room tone" : after <= -100 ? "and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard" : "beside the room tone check of voice.wav reads");
+
+// Whether what a clean's or a fit's Room tone row says of a room that changes
+// level (see roomChange) goes after After: where check of voice.wav reads it
+// within 3 dB of the part the run read it in once cleaned (`cleanedTake`,
+// a fit's `roomAfter`), as check's own row holds it to that part; else it
+// goes after Before, which is that part's, where it was said after a
+// figure check read in the other part (D23 of the v10 decisions: -41 dBFS
+// after "where it is quieter", the quieter part reading -65 once cleaned).
+function roomPartAfter(room, own = room && room.cleanedTake) {
+  return Boolean(room) && Number.isFinite(room.after) && room.after > -100 && Number.isFinite(own) && own > -100 && Math.abs(room.after - own) <= 3;
 }
 
 // The note on a room read at a take's edges, in the quiet stretch before its
@@ -358,15 +375,26 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   const short = "too short to measure";
   lines.push(`| Loudness | ${est && c.loudness.before.integrated === null ? short : lufs(c.loudness.before.integrated)} | ${est ? `about ${Math.round(est.after)} LUFS by its power` : lufs(c.loudness.after.integrated)} |`);
   lines.push(`| True peak | ${dbtp(c.loudness.before.truePeak)} | ${dbtp(c.loudness.after.truePeak)} |`);
-  // Digital silence is no room tone: its row is named for where it lies,
-  // with the After this clean read there, and none where it read nothing,
-  // as of a fit's track whose lines hold no pause, whose digital silence is
-  // the fit's reading of the take or its line files (`byFit`), where the
-  // row gave that reading before and after as the room tone (D17).
+  // After is what check of voice.wav reads there, a level, digital silence
+  // or none measured, by check's own code with this clean.json beside it
+  // (D23 of the v10 decisions), where it was this clean's reading of the
+  // same stretches of the cleaned take, -71 dBFS beside check's -89 of a
+  // voice.wav nothing was cut from. Digital silence is no room tone: its
+  // row is named for where it lies, and none is given where this clean
+  // read nothing, as of a fit's track whose lines hold no pause, whose
+  // digital silence is the fit's reading of the take or its line files
+  // (`byFit`), where the row gave that reading before and after as the
+  // room tone (D17). Where the room changes level, what the row says of it
+  // goes beside the figure it is said of (see roomPartAfter).
+  const change = roomChange(c.room);
+  const changeAfter = roomPartAfter(c.room);
   if (c.room.before !== null && c.room.before <= -100) {
-    if (!c.room.byFit) lines.push(`| Quiet stretches | digital silence | ${c.room.after === null ? "not measured" : dbfs(c.room.after)} |`);
-  } else if (c.room.before !== null) lines.push(`| Room tone at the new loudness | ${dbfs(c.room.before)} | ${dbfs(c.room.after)}${roomChange(c.room)} |`);
-  if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${c.hum.after === null ? (c.hum.notched.length ? "not found" : "left in") : dbfs(c.hum.after)} |`);
+    if (!c.room.byFit) lines.push(`| Quiet stretches | digital silence | ${afterCell(c.room.after)} |`);
+  } else if (c.room.before !== null) lines.push(`| ${Number.isFinite(c.room.after) && c.room.after <= -100 ? "Quiet stretches" : "Room tone at the new loudness"} | ${dbfs(c.room.before)}${changeAfter ? "" : change} | ${afterCell(c.room.after)}${changeAfter ? change : ""} |`);
+  // The hum after as check of voice.wav hears it: its level, none found by
+  // a search that counts, not measured where none could, or, where this
+  // clean notched none of it, left in.
+  if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${Number.isFinite(c.hum.after) ? dbfs(c.hum.after) : !c.hum.notched.length ? "left in" : c.hum.afterNotMeasured ? "not measured" : "not found"} |`);
   // No pause between the words, as check says of such a take.
   const pause = (t) => (t > 0 ? sec(t) : "none");
   // Where no pause could be told from the steady sound under the words, the
@@ -391,7 +419,7 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   // cues.json says and the track does not show.
   else if (c.room.byFit) lines.push(`${inLine ? "The room tone is not measured." : "No pause inside a line here is long enough to hear the room in, so the room tone is not measured."} Loudness is measured on the voice as it comes out of two speakers.`, "");
   // Keyed on the figure the table shows, as its row is, so the two agree.
-  else if (c.room.before !== null) lines.push(`${c.room.before <= -100 ? silenceAfter(c.room.where, c.room.after) : roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, so the two compare.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else if (c.room.before !== null) lines.push(`${c.room.before <= -100 ? silenceAfter(c.room.where, c.room.after) : roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)}${c.room.before <= -100 ? "" : ` As recorded it was ${dbfs(c.room.recorded)}; the table shows it as it would be at the new loudness had only the level changed, ${checkedAfter(c.room.after)}.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push(`${c.pauses.longestBefore >= STRETCH ? NOT_MEASURED : NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
@@ -455,4 +483,4 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, plural, prose, terminal, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

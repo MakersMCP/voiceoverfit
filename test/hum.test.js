@@ -1027,3 +1027,19 @@ test("a hum that comes on part way over a room whose noise is taken down, which 
   assert.ok(c.denoise, JSON.stringify(c.steps));
   assert.equal(c.room.changesAt, undefined, JSON.stringify(c.room));
 });
+
+test("the hum a clean gives after, in VOICE.md and clean.json, is what check of the voice.wav it wrote hears, not measured where that check can listen nowhere, where the clean's own search of what it made gave not found (D23 of the v10 decisions, v10 round)", () => {
+  // Two short sentences 1.5 s apart over a 50 Hz hum, found in that pause
+  // and notched; cut to 0.3 s, the pause and 3.2 s of speech leave a check
+  // of the voice.wav nothing to listen in.
+  const x = synth.voice(5.2, [[0.3, 1.9], [3.4, 5.0]], { seed: 79 });
+  synth.addNoise(x, { level: 0.0005, seed: 80 });
+  synth.addHum(x, { base: 50, level: 0.01, lines: [1, 2, 3] });
+  const c = clean(write("hum-pause-cut.wav", x), "clean-hum-pause-cut", "--max-pause", "0.3");
+  assert.equal(c.hum.notched.length, 3, JSON.stringify(c.hum));
+  const k = check(c.voice, "check-clean-hum-pause-cut");
+  assert.equal(k.row("hum").found, "not measured");
+  assert.equal(c.hum.after, null, JSON.stringify(c.hum));
+  assert.equal(c.hum.afterNotMeasured, true, JSON.stringify(c.hum));
+  assert.ok(fs.readFileSync(path.join(dir, "clean-hum-pause-cut", "VOICE.md"), "utf8").includes(`| 50 Hz hum | ${Math.round(c.hum.before)} dBFS | not measured |`));
+});
