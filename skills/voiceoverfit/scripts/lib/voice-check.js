@@ -1024,8 +1024,12 @@ async function checkVoice(input, options = {}) {
   // (see scan's nearEdges) or where a video has no sound, and the row says
   // so, as the code counts it (v9 round: it said "97 % of the track is
   // speech" of 3.5 s of words in 6.6 s, 3 s of them near silence). A share
-  // over the words a clean kept is of all of the track.
-  const leftOut = !keptBy && a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0;
+  // over the words a clean kept is of all of the track, and so is one the
+  // reading with one room at the ends gives (see clean's oneRoomAtEnds),
+  // which counts every frame, where the row called 37 % of all of the
+  // track 37 % of its sound, with the near silence left out (v10 round).
+  const rebuilt = !keptBy && Boolean(ends) && Boolean(ends.head || ends.tail);
+  const leftOut = !keptBy && !rebuilt && a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0;
   const nearEnds = leftOut > 0 && a.absent.some((v, i) => v && !(a.scan.absent && a.scan.absent[i]));
   const noSound = leftOut > 0 && Boolean(a.scan.absent) && a.scan.absent.some(Boolean);
   const spokenIn = (n) => `${Math.round(sp.share * 100)} % of ${leftOut ? "the track's sound" : "the track"} is speech, in ${plural(n, "stretch", "stretches")}${!leftOut ? "" : nearEnds && noSound ? "; the near silence at its ends and where it has no sound are left out" : nearEnds ? "; the near silence at its ends is left out" : "; where it has no sound is left out"}`;

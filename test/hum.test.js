@@ -937,6 +937,21 @@ test("check's hum row gives as the reason no hum was measured that no pause is l
   z.set(words, Math.round(1.5 * 48000));
   const e = check(write("short-near-ends.wav", z), "check-short-near-ends");
   assert.match(e.row("speech").found, /^9\d % of the track's sound is speech, in 1 stretch; the near silence at its ends is left out$/);
+  // A room 15 dB louder before the first word, the reading with one room
+  // there giving the speech: that share counts every frame, near silence
+  // too, and is of all of the track, where the row called 67 % of it 67 %
+  // of its sound with the near silence left out (v10 round).
+  const body = synth.voice(30, [[6, 11], [13, 17.4], [19.4, 24], [26, 29.2]], { seed: 291 });
+  synth.addPink(body, { level: 0.001, seed: 292 });
+  const fan = synth.addPink(new Float32Array(5 * 48000), { level: 0.006, seed: 293 });
+  for (let i = 0; i < fan.length; i++) body[i] += fan[i];
+  const ends = new Float32Array(body.length + 3 * 48000);
+  const hiss = synth.random(294);
+  for (let i = 0; i < ends.length; i++) ends[i] = 10 ** (-85 / 20) * Math.sqrt(3) * (hiss() * 2 - 1);
+  ends.set(body, 1.5 * 48000);
+  const louder = check(write("louder-start-near-ends.wav", ends), "check-louder-start-near-ends");
+  assert.match(louder.row("speech").found, /^\d+ % of the track is speech, in \d+ stretch(es)?$/, louder.row("speech").found);
+  assert.ok(Math.abs(louder.audio.speechShare * 100 - Number(louder.row("speech").found.split(" ")[0])) <= 1, louder.row("speech").found);
   assert.equal(e.row("pause").found, "no pause between words");
   assert.equal(e.row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
   assert.match(n.row("speech").found, /^\d+ % of the track is speech, in 1 stretch$/);
