@@ -2199,7 +2199,7 @@ test("a fit's track whose line holds a pause of 0.25 s or more has no reports sa
   assert.doesNotMatch(ke.md, /no pause inside a line here is long enough/);
 });
 
-test("a take, or a line file, that holds an earlier fit's lines and whose only pauses are digital silence has that said in its note, several such line files each said to hold them, as the fit's mark or the cues.json beside it says, never an edit or text to speech, nor the advice for a recording, where a fit's note on such a line file, its only word in the summary, said an edit or text to speech made that silence (D22 of the v10 decisions, item 1 of the v9 rechecks)", () => {
+test("a take, or a line file, that holds an earlier fit's lines and whose only pauses are digital silence has that said in its note, the mark or report first and then what the reading read, several such line files each said to hold them, as the fit's mark or the cues.json beside it says, never an edit or text to speech, nor the advice for a recording, where a fit's note on such a line file, its only word in the summary, said an edit or text to speech made that silence (D22 of the v10 decisions, item 1 of the v9 rechecks), and where it gave holding a fit's lines as the reason the room is not known (v11 round, items 10 and 12 of the v10 second rechecks)", () => {
   // A dense take over a room under its words, with one mute: its only
   // pauses are digital silence (A19), fitted with --no-clean on one cue.
   const y = synth.voice(9, [[0.05, 8.95]], { seed: 123 });
@@ -2208,7 +2208,7 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   const dense = write("d22-dense.wav", y);
   const fitted = path.join(dir, "d22-fit");
   assert.equal(run([dense, "--cues", "0", "--length", "10", "--no-clean", "--out", fitted]).status, 0);
-  const own = (said) => said.split("\n").filter((l) => /holds? an earlier voiceoverfit fit's lines, so its room is not known|only pauses are digital silence/.test(l));
+  const own = (said) => said.split("\n").filter((l) => /holds? an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known|only pauses are digital silence/.test(l));
   // As a line file beside another, known by the fit's mark its copy keeps.
   const lines = path.join(dir, "d22-lines");
   fs.mkdirSync(lines, { recursive: true });
@@ -2216,8 +2216,8 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   fs.copyFileSync(path.join(fitted, "voice.wav"), path.join(lines, "02.wav"));
   const lf = run([lines, "--cues", "0,12", "--length", "24", "--out", path.join(dir, "d22-lines-fit")]);
   assert.equal(lf.status, 0, lf.stderr);
-  assert.deepEqual(own(lf.stdout), ["  Note     Line file 02.wav: it holds an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."], lf.stdout);
-  assert.ok(fs.readFileSync(path.join(dir, "d22-lines-fit", "VOICE.md"), "utf8").includes("- Line file 02.wav: it holds an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."));
+  assert.deepEqual(own(lf.stdout), ["  Note     Line file 02.wav: it holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."], lf.stdout);
+  assert.ok(fs.readFileSync(path.join(dir, "d22-lines-fit", "VOICE.md"), "utf8").includes("- Line file 02.wav: it holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."));
   // Two such line files share the note, each named, and each holds those
   // lines (v10 round: "Line files mix.mp4, mix.wav and voice.wav: it holds
   // ...").
@@ -2227,17 +2227,17 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   for (const n of ["02.wav", "03.wav"]) fs.copyFileSync(path.join(fitted, "voice.wav"), path.join(two, n));
   const lf2 = run([two, "--cues", "0,12,24", "--length", "36", "--out", path.join(dir, "d22-two-fit")]);
   assert.equal(lf2.status, 0, lf2.stderr);
-  assert.deepEqual(own(lf2.stdout), ["  Note     Line files 02.wav and 03.wav: each holds an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."], lf2.stdout);
+  assert.deepEqual(own(lf2.stdout), ["  Note     Line files 02.wav and 03.wav: each holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."], lf2.stdout);
   // As a fit's take.
   const again = run([path.join(fitted, "voice.wav"), "--cues", "0", "--length", "10", "--out", path.join(dir, "d22-again")]);
   assert.equal(again.status, 0, again.stderr);
-  assert.deepEqual(own(again.stdout), ["  Note     The take holds an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."], again.stdout);
+  assert.deepEqual(own(again.stdout), ["  Note     The take holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."], again.stdout);
   // As a clean's take, changed in place since the fit wrote it, which its
   // cues.json names but no longer vouches for: it can hold them.
   ffmpeg(["-i", path.join(fitted, "voice.wav"), "-map_metadata", "-1", "-af", "volume=0.5dB", "-c:a", "pcm_s24le", path.join(dir, "d22-up.wav")]);
   fs.copyFileSync(path.join(dir, "d22-up.wav"), path.join(fitted, "voice.wav"));
   const c = clean(path.join(fitted, "voice.wav"), "d22-clean");
-  assert.deepEqual(own(c.stdout), ["  Note    The take can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."], c.stdout);
+  assert.deepEqual(own(c.stdout), ["  Note    The take can hold an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."], c.stdout);
   for (const said of [lf.stdout, again.stdout, c.stdout]) assert.doesNotMatch(said, /as an edit leaves|text to speech does|A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it, and a line of text to speech/);
 });
 
@@ -2349,10 +2349,10 @@ test("a take, a fit's track or a line file known to hold an earlier fit's lines 
   fs.copyFileSync(other, path.join(folders[0], "01.wav"));
   const a = run([folders[0], "--cues", "0,12", "--length", "24", "--out", path.join(dir, "d22n-named")]);
   assert.equal(a.status, 0, a.stderr);
-  assert.ok(a.stdout.includes("  Note     Line file voice.wav: it can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."), a.stdout);
+  assert.ok(a.stdout.includes("  Note     Line file voice.wav: it can hold an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."), a.stdout);
   const b = run([path.join(folders[0], "voice.wav"), path.join(folders[1], "voice.wav"), other, "--cues", "0,12,24", "--length", "36", "--out", path.join(dir, "d22n-named2")]);
   assert.equal(b.status, 0, b.stderr);
-  assert.ok(b.stdout.includes("  Note     Line files voice.wav (line 1) and voice.wav (line 2): each can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."), b.stdout);
+  assert.ok(b.stdout.includes("  Note     Line files voice.wav (line 1) and voice.wav (line 2): each can hold an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."), b.stdout);
 });
 
 test("a quiet room that the loudness asked for brings under -100 dBFS is given as the take's own reading gave it, a level before, in a clean's VOICE.md, its summary and its picture, and in a fit's VOICE.md; where the fit's reading stands in for the room of its voice.wav, check gives it as that level too, and the fit's VOICE.md as check reads it; digital silence after only where check of voice.wav reads it so (D25 of the v11 decisions, where all of them called that room digital silence)", () => {

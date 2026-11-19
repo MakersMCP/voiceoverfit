@@ -730,8 +730,13 @@ const ONLY_SILENCE = `The take's only pauses are digital silence, so the room is
 // a fit's note on such a line file, the only word of it in the summary,
 // said an edit or text to speech made its silence. `sure` where that report
 // still vouches for it or the mark says so, else it can be another
-// recording saved in its place; `subject` is how the note names it.
-const fitLinesNote = (subject, sure = true) => `${subject} ${sure ? "holds" : "can hold"} an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran.`;
+// recording saved in its place; `subject` is how the note names it. The
+// mark or report first, then what the reading read, so the note gives the
+// reason the run has, its only pauses digital silence, where it gave
+// holding a fit's lines as the reason, of a fit on one cue whose only
+// pause was a mute inside its one line, beside a VOICE.md that gave the
+// reading's (v11 round, items 10 and 12 of the v10 second rechecks).
+const fitLinesNote = (subject, sure = true) => `${subject} ${sure ? "holds" : "can hold"} an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran.`;
 
 // The same for a fit's track whose lines hold no steady pause: what this
 // clean read in the track and no more, no pause inside a line long enough
