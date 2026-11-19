@@ -1156,6 +1156,15 @@ test("a hum found over line files together is said as what the fit did: notched 
   assert.equal(k.row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the line files, but not out of line file 03.wav");
   assert.deepEqual(k.row("hum").unnotched, [3]);
   assert.equal(f.hum.afterNotMeasured, true, JSON.stringify(f.hum));
+  // A line file left out whose name check will not write as it is, as a |
+  // would end a cell of CHECK.md's table, is named by its line (v11 round,
+  // item 6 of its first rechecks: no test held that guard).
+  const odd = path.join(dir, "d28-odd");
+  fs.mkdirSync(odd, { recursive: true });
+  for (const [from, to] of [["01.wav", "01.wav"], ["02.wav", "02.wav"], ["03.wav", "03 | pass | x.wav"]]) fs.copyFileSync(path.join(files, from), path.join(odd, to));
+  const fo = fit(odd, "fit-d28-odd", "--cues", "0,4,8", "--length", "12");
+  assert.deepEqual(fo.clean.humLines, [1, 2], JSON.stringify(fo.clean));
+  assert.equal(check(fo.voice, "check-fit-d28-odd").row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the line files, but not out of the file of line 3");
   // Notched out of every line file, the step, the summary and check say no
   // more than before, and cues.json keeps no lines.
   const all = path.join(dir, "d28-all");

@@ -2294,6 +2294,17 @@ test("a take, a fit's track or a line file known to hold an earlier fit's lines 
   const whole = fitted(path.join(four, "voice.wav"), "d22n-g4-again", "--cues", "0", "--length", "30");
   assert.equal(read(path.join(whole, "cues.json")).before.laidLines, 4);
   assert.ok(md(whole).includes("The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not the take's room, and this reading can take it for the room."), md(whole));
+  // A clean of that fit's track keeps the count of lines laid in its
+  // clean.json; trimmed in place, that report no longer vouches for what it
+  // made, so check of it says no more than that the take holds that fit's
+  // lines, as the clean's mark of the fit cannot tell the edit (D26 of the
+  // v11 decisions; v11 round, item 6 of its first rechecks: no test held
+  // the gate on the count clean.json keeps).
+  const cw = clean(path.join(whole, "voice.wav"), "d22n-g4-again-clean", "--max-pause", "0");
+  assert.equal(cw.room.laidLines, 4, JSON.stringify(cw.room));
+  const kcw = check(trimmed(path.join(dir, "d22n-g4-again-clean")), "check-d22n-g4-again-clean");
+  assert.ok(kcw.md.includes("so it is read as a take. The take holds an earlier voiceoverfit fit's lines.\n"), kcw.md);
+  assert.doesNotMatch(kcw.md, /The silence between its lines/);
   const copied = path.join(dir, "d22n-g4-copy.wav");
   fs.copyFileSync(path.join(four, "voice.wav"), copied);
   const away = fitted(copied, "d22n-g4-copy", "--cues", "0", "--length", "30");
@@ -2400,6 +2411,9 @@ test("a quiet room that the loudness asked for brings under -100 dBFS is given a
   assert.equal(row.byFit, true, JSON.stringify(row));
   assert.match(row.found, new RegExp(`^${Math.round(dense.before.roomAfter)} dBFS, \\d+ dB under the voice, as the fit read it in the take`), row.found);
   assert.equal(row.status, "pass", row.found);
+  // Its picture's header gives that level too (v11 round, item 6 of its
+  // first rechecks: no test held it).
+  assert.match(pngText(path.join(dir, "check-d25-dense", "wave.png")).Description, new RegExp(`ROOM ${Math.round(dense.before.roomAfter)} DBFS`));
   assert.equal(dense.room, dense.before.roomAfter, JSON.stringify(dense.room));
   const dmd = fs.readFileSync(path.join(dir, "d25-dense", "VOICE.md"), "utf8");
   assert.ok(dmd.includes(`| Room tone at the new loudness | ${Math.round(dense.before.room)} dBFS | ${Math.round(dense.before.roomAfter)} dBFS |`), dmd);
