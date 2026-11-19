@@ -116,25 +116,41 @@ function mp4Peak(lowered, over, of) {
 // carries no fit's mark, it can be another recording saved in its place,
 // whose silence is its own, and that is said as can be, naming no report,
 // as a clean's clean.json can be the one that names it.
-function fitSilenceSaid({ only = false, of = null, sure = true, files = [], lines = [], lineFiles = false } = {}) {
-  if (only) return "The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured.";
+function fitSilenceSaid({ only = false, of = null, sure = true, files = [], lines = [], lineFiles = false, many = false } = {}) {
+  // What the report or mark says, and no more where that fit laid no
+  // silence between lines: a fit that laid one line, as its cues.json or
+  // mark gives the lines (`many` false where it laid more than one or that
+  // is not known), where these named a fit as what laid the silence the
+  // reading found, a mute inside that fit's one line (D22 of the v10
+  // decisions, v10 round). Where they are all of the take's pauses, the
+  // reading says that, whatever made them (`only`), where it said a fit
+  // lays them between its lines.
+  const take = sure ? "The take holds an earlier voiceoverfit fit's lines" : "The take can hold an earlier voiceoverfit fit's lines";
+  if (only) return `${take}, and its only pauses are digital silence, so its room tone is not measured.`;
   // A fit of line files had no take: its line files held those lines
   // (`lineFiles`), where the words said the fit's take held them (v8 round),
   // one of them or more, in words that hold for one file or all of them,
   // where they said every line file held an earlier fit's lines, false of a
   // recording beside one fit's voice.wav, whose room sat 17 dB under the
   // voice.
+  const heldFiles = sure ? "One or more of the fit's line files held an earlier voiceoverfit fit's lines" : "One or more of the fit's line files can have held an earlier voiceoverfit fit's lines";
+  const heldTake = sure ? "The fit's take held an earlier voiceoverfit fit's lines" : "The fit's take can have held an earlier voiceoverfit fit's lines";
+  if ((of === "fit" || of === "lines") && !many) return `${lineFiles ? heldFiles : heldTake}.`;
   if (of === "fit" && lineFiles) return sure ? "One or more of the fit's line files held an earlier voiceoverfit fit's lines: the silence between them is such a fit's, not those files' room, and the fit can have taken it for the room." : "One or more of the fit's line files can have held an earlier voiceoverfit fit's lines: the silence between them can be such a fit's, not those files' room, and the fit can have taken it for the room.";
   if (of === "fit") return sure ? "The fit's take held an earlier voiceoverfit fit's lines: the silence between them is that earlier fit's, not the take's room, and the fit can have taken it for the room." : "The fit's take can have held an earlier voiceoverfit fit's lines: the silence between them can be that fit's, not the take's room, and the fit can have taken it for the room.";
   if (of === "lines" && lineFiles) return sure ? "One or more of the fit's line files held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them, not those files' room, and this reading can take it for the room." : "One or more of the fit's line files can have held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them, not those files' room, and this reading can take it for the room.";
   if (of === "lines") return sure ? "The fit's take held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that earlier fit laid between them, not the take's room, and this reading can take it for the room." : "The fit's take can have held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that fit laid between them, not the take's room, and this reading can take it for the room.";
-  if (of === "take") return sure ? "The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not the take's room, and this reading can take it for the room." : "The take can hold an earlier voiceoverfit fit's lines: the silence between them can be that fit's, not the take's room, and this reading can take it for the room.";
+  if (of === "take") return !many ? `${take}.` : sure ? "The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not the take's room, and this reading can take it for the room." : "The take can hold an earlier voiceoverfit fit's lines: the silence between them can be that fit's, not the take's room, and this reading can take it for the room.";
   if (of === "files") {
     // By line where the files share a name (see fitMarkdown).
     const one = (lines.length ? lines.length : files.length) <= 1;
     const named = lines.length ? `${one ? "The file of line" : "The files of lines"} ${list(lines.map(String))}` : `${one ? "Line file" : "Line files"}${files.length ? ` ${list(files.map(prose))}` : ""}`;
-    return `${named} ${one ? (sure ? "holds" : "can hold") : sure ? "hold" : "can hold"} ${one ? "an earlier voiceoverfit fit's lines" : "earlier voiceoverfit fits' lines"}: the silence between them ${sure ? "is" : "can be"} ${one ? "that fit's" : "those fits'"}, not ${one ? "its" : "their"} room, and this reading can take it for the room.`;
+    const held = `${named} ${one ? (sure ? "holds" : "can hold") : sure ? "hold" : "can hold"} ${one ? "an earlier voiceoverfit fit's lines" : "earlier voiceoverfit fits' lines"}`;
+    return !many ? `${held}.` : `${held}: the silence between them ${sure ? "is" : "can be"} ${one ? "that fit's" : "those fits'"}, not ${one ? "its" : "their"} room, and this reading can take it for the room.`;
   }
+  // A track read as a take, known to come from a fit: where that fit laid
+  // one line, no more than that it holds that fit's lines.
+  if (!many) return `${take}.`;
   // What a clean cut in time made of a fit of line files' track, read as a
   // take (`lineFiles`): that fit had no take, where these words named its
   // take's room (v8 round).
@@ -409,7 +425,7 @@ function cleanMarkdown(given, { inLine = false } = {}) {
   // The silence a voiceoverfit fit laid between its lines, read as the
   // room, is said so once, plainly, with why the track was read as a take
   // where it changed since (see voice-clean's fitSilence).
-  if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} ${c.room.keptNoSum ? `is named by a ${c.room.changedSince} that keeps no size and hash of it` : `has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell`}, so it was cleaned as ${c.video && !c.video.still ? "any video's sound is, not by that report" : "a take"}. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), of: c.room.byFit ? "fit" : c.room.inLines ? "lines" : null, sure: c.room.fitSilence === "laid", lineFiles: c.room.byFit === "line files" || c.room.fitFiles === true })} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  if (c.room.fitSilence) lines.push(`${c.room.changedSince ? `${c.input} ${c.room.keptNoSum ? `is named by a ${c.room.changedSince} that keeps no size and hash of it` : `has changed since voiceoverfit wrote it, as the size and hash its ${c.room.changedSince} keeps tell`}, so it was cleaned as ${c.video && !c.video.still ? "any video's sound is, not by that report" : "a take"}. ` : ""}${fitSilenceSaid({ only: Boolean(c.room.onlySilence), of: c.room.byFit ? "fit" : c.room.inLines ? "lines" : null, sure: c.room.fitSilence === "laid", lineFiles: c.room.byFit === "line files" || c.room.fitFiles === true, many: c.room.laidLines > 1 })} Loudness is measured on the voice as it comes out of two speakers.`, "");
   // A fit's track whose lines hold no pause this clean read the room in:
   // what it read and no more, no pause inside a line long enough to hear
   // the room in only where none of 0.25 s or more lies there (see clean's

@@ -2240,3 +2240,88 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   assert.deepEqual(own(c.stdout), ["  Note    The take can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."], c.stdout);
   for (const said of [lf.stdout, again.stdout, c.stdout]) assert.doesNotMatch(said, /as an edit leaves|text to speech does|A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it, and a line of text to speech/);
 });
+
+test("a take, a fit's track or a line file known to hold an earlier fit's lines has the silence between them called that fit's only where that fit laid more than one line, as its mark or cues.json gives them, and a take whose only pauses are digital silence has that said with no fit named as what laid them; a line file the cues.json beside it names but no longer vouches for can hold them, each of two such (D22 of the v10 decisions, v10 round: VOICE.md said a fit lays its only pauses between its lines, of a fit on one cue whose only pause was a mute inside its line, and CHECK.md and the fit of a gated take's one-line fit called the silence between its lines that fit's)", () => {
+  const md = (out) => fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  const fitted = (file, name, ...flags) => {
+    const out = path.join(dir, name);
+    const r = run([file, ...flags, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    return out;
+  };
+  // A dense take over a room under its words with one mute, its only
+  // pauses digital silence, fitted with --no-clean on one cue, and that
+  // fit's voice.wav fitted as a take.
+  const y = synth.voice(9, [[0.05, 8.95]], { seed: 123 });
+  synth.addNoise(y, { level: 0.004, seed: 124 });
+  y.fill(0, Math.round(5.0 * 48000), Math.round(5.4 * 48000));
+  const one = fitted(write("d22n-dense.wav", y), "d22n-one", "--cues", "0", "--length", "10", "--no-clean");
+  const again = fitted(path.join(one, "voice.wav"), "d22n-again", "--cues", "0", "--length", "10");
+  assert.ok(md(again).includes("The take holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured."), md(again));
+  assert.doesNotMatch(md(again), /which a voiceoverfit fit lays between its lines|silence between (its lines|them)/);
+  // A gated take whose voice falls away into the gate's digital silence
+  // between its words, fitted on one cue and on four; each fit's voice.wav
+  // trimmed in place and checked, read as a take; the one-cue track fitted
+  // as a take.
+  const spans = [[0.4, 3.0], [3.8, 6.4], [7.2, 9.6], [10.4, 13.0], [13.8, 16.4], [17.2, 19.6], [20.4, 23.0], [23.8, 26.4]];
+  const g = synth.voice(27, spans, { seed: 127 });
+  const key = Float32Array.from(g);
+  synth.addNoise(g, { level: 0.002, seed: 128 });
+  const open = Array.from({ length: Math.floor(g.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((t, v) => t + v * v, 0) / 480) > 0.01);
+  const held = open.map((_, k) => open.slice(Math.max(0, k - 5), k + 1).some(Boolean));
+  let gain = 0;
+  for (let i = 0; i < g.length; i++) {
+    gain = held[Math.min(held.length - 1, Math.floor(i / 480))] ? Math.min(1, gain + 1 / 240) : Math.max(0, gain - 1 / 1440);
+    g[i] *= gain;
+  }
+  const gated = write("d22n-gated.wav", g);
+  const trimmed = (out) => {
+    const file = path.join(out, "voice.wav");
+    ffmpeg(["-i", file, "-t", "29", "-map_metadata", "0", "-c:a", "pcm_s24le", path.join(out, "cut.wav")]);
+    fs.renameSync(path.join(out, "cut.wav"), file);
+    return file;
+  };
+  const single = fitted(gated, "d22n-g1", "--cues", "0", "--length", "30");
+  const four = fitted(gated, "d22n-g4", "--cues", "0,7,14,21", "--length", "30");
+  assert.equal(read(path.join(single, "cues.json")).lines.length, 1);
+  assert.equal(read(path.join(four, "cues.json")).lines.length, 4);
+  const k1 = check(trimmed(single), "check-d22n-g1");
+  const k4 = check(trimmed(four), "check-d22n-g4");
+  assert.equal(k1.row("room").fitSilence, "laid", JSON.stringify(k1.row("room")));
+  assert.equal(k4.row("room").fitSilence, "laid", JSON.stringify(k4.row("room")));
+  assert.ok(k1.md.includes("so it is read as a take. The take holds an earlier voiceoverfit fit's lines.\n"), k1.md);
+  assert.doesNotMatch(k1.md, /The silence between its lines/);
+  assert.ok(k4.md.includes("The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the take or line files that fit was made of, and this reading can take it for the room."), k4.md);
+  const again1 = fitted(path.join(single, "voice.wav"), "d22n-g1-again", "--cues", "0", "--length", "30");
+  assert.equal(read(path.join(again1, "cues.json")).before.laidLines, 1);
+  assert.ok(md(again1).includes("The take holds an earlier voiceoverfit fit's lines. "), md(again1));
+  assert.doesNotMatch(md(again1), /silence between them/);
+  // A clean of the trimmed one-line track keeps how many lines that fit
+  // laid, as check of what it made reads it, and neither names the
+  // silence between its lines that fit's.
+  const c1 = clean(path.join(single, "voice.wav"), "d22n-g1-clean");
+  assert.equal(c1.room.fitSilence, "laid", JSON.stringify(c1.room));
+  assert.equal(c1.room.laidLines, 1, JSON.stringify(c1.room));
+  assert.ok(md(path.join(dir, "d22n-g1-clean")).includes("The take holds an earlier voiceoverfit fit's lines."), md(path.join(dir, "d22n-g1-clean")));
+  const kc1 = check(c1.voice, "check-d22n-g1-clean");
+  assert.equal(kc1.row("room").laidLines, 1, JSON.stringify(kc1.row("room")));
+  assert.ok(kc1.md.includes("The take holds an earlier voiceoverfit fit's lines."), kc1.md);
+  for (const said of [md(path.join(dir, "d22n-g1-clean")), kc1.md]) assert.doesNotMatch(said, /silence between (its lines|them)/);
+  // Fits' voice.wav changed in place since, each beside its cues.json,
+  // which names it and no longer vouches for it, given as line files: each
+  // can hold such lines, where the fit's note said it holds them.
+  const folders = ["d22n-l1", "d22n-l2"].map((name) => {
+    const out = fitted(write(`${name}.wav`, y), name, "--cues", "0", "--length", "10", "--no-clean");
+    ffmpeg(["-i", path.join(out, "voice.wav"), "-map_metadata", "-1", "-af", "volume=0.5dB", "-c:a", "pcm_s24le", path.join(out, "up.wav")]);
+    fs.renameSync(path.join(out, "up.wav"), path.join(out, "voice.wav"));
+    return out;
+  });
+  const other = take("d22n-other.wav", { seconds: 6, noise: 0.002 });
+  fs.copyFileSync(other, path.join(folders[0], "01.wav"));
+  const a = run([folders[0], "--cues", "0,12", "--length", "24", "--out", path.join(dir, "d22n-named")]);
+  assert.equal(a.status, 0, a.stderr);
+  assert.ok(a.stdout.includes("  Note     Line file voice.wav: it can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."), a.stdout);
+  const b = run([path.join(folders[0], "voice.wav"), path.join(folders[1], "voice.wav"), other, "--cues", "0,12,24", "--length", "36", "--out", path.join(dir, "d22n-named2")]);
+  assert.equal(b.status, 0, b.stderr);
+  assert.ok(b.stdout.includes("  Note     Line files voice.wav (line 1) and voice.wav (line 2): each can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."), b.stdout);
+});

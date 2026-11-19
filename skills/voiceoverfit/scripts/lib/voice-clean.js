@@ -20,7 +20,7 @@ const { cleanWave } = require("./draw");
 const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
-const { timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
+const { timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.clean;
@@ -695,10 +695,19 @@ async function cleanVoice(input, options) {
     // silence in them can be the one the earlier fit laid, where a fit on
     // fewer cues laid two of its lines and the silence between them in one.
     const laidInLines = Boolean(a.lines) && measured && a.noise <= -100 && Boolean(a.fit) && ["laid", "named"].includes(a.fit.fitSilence);
-    const fitSilence = (!a.lines && !a.bed && ((measured && a.noise <= -100) || a.onlySilence) ? fromFit(file, info) : null) || (silentByFit && a.fit.fitSilence) || (laidInLines ? a.fit.fitSilence : null) || null;
+    const fitOwn = !a.lines && !a.bed && ((measured && a.noise <= -100) || a.onlySilence) ? fromFit(file, info) : null;
+    const fitSilence = fitOwn || (silentByFit && a.fit.fitSilence) || (laidInLines ? a.fit.fitSilence : null) || null;
+    // How many lines the fit that laid that silence laid, as its mark or
+    // cues.json gives them (see voice-check's laidLinesOf): of the take's
+    // own fit, or of the earlier fit the fit that made the take read it of,
+    // from its cues.json (`before.laidLines`). The reports say the silence
+    // between its lines is that fit's only where it laid more than one
+    // (D22 of the v10 decisions), and check of what this clean made reads
+    // it here (`room.laidLines`).
+    const laidLines = fitOwn ? laidLinesOf(file, info) : fitSilence ? a.fit.laidLines || null : null;
     // Of a fit of line files, which had no take: its VOICE.md, and check of
     // what this clean made, say its line files held that silence (v8 round).
-    const laid = fitSilence ? { fitSilence, ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}), ...(laidInLines && !silentByFit ? { inLines: true, ...(a.fit.files ? { fitFiles: true } : {}) } : {}) } : {};
+    const laid = fitSilence ? { fitSilence, ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}), ...(laidInLines && !silentByFit ? { inLines: true, ...(a.fit.files ? { fitFiles: true } : {}) } : {}), ...(Number.isInteger(laidLines) ? { laidLines } : {}) } : {};
     const roomFloor = measured ? cleaned.roomFloor : null;
     // Each step's sound in the work folder goes once the next one is
     // written, so a long take is on the disk at most twice over.
@@ -1091,7 +1100,7 @@ async function cleanVoice(input, options) {
       // Read between the words with its level taken from a stretch before
       // the first word or after the last, `levelFrom` says so (see clean's
       // edgeFloor).
-      room: { ...(measured ? { recorded: r1(a.noise), before: r1(roomBefore), cleanedTake: roomAfter === null ? null : r1(roomAfter), after: null, where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changedLevel, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}), ...laid } : silentByFit ? { recorded: -120, before: -120, cleanedTake: -120, after: null, where: "lines", byFit: a.fit.files ? "line files" : "take", ...laid } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}), ...laid }), ...(fitGaps ? { fitGaps: true } : {}) },
+      room: { ...(measured ? { recorded: r1(a.noise), before: r1(roomBefore), cleanedTake: roomAfter === null ? null : r1(roomAfter), after: null, where: a.roomWhere, ...(a.edgeFloor ? { levelFrom: "edges" } : {}), ...changedLevel, ...(a.underWords ? { underWords: a.underWords.level } : {}), ...(nearRoom(a) ? { near: true } : {}), ...(sp.held && sp.rise > 4.05 ? { rise: r1(sp.rise) } : {}), ...laid } : silentByFit ? { recorded: -120, before: -120, cleanedTake: -120, after: null, where: "lines", byFit: a.fit.files ? "line files" : "take", ...laid } : { recorded: null, before: null, after: null, ...(a.bed ? { bed: a.bed.below } : {}), ...(a.onlySilence ? { onlySilence: true } : {}), ...laid }), ...(fitGaps ? { fitGaps: true, ...(!fitSilence && Number.isInteger(laidLinesOf(file, info)) ? { laidLines: laidLinesOf(file, info) } : {}) } : {}) },
       voiceLevel: r1(a.speech.voice),
       hum: a.hum.found ? { hz: a.hum.hz, base: a.hum.base, lines: a.hum.harmonics, before: a.hum.level, after: null, notched: st.notches, ...(a.hum.part ? { part: a.hum.part } : {}) } : null,
       sibilance: a.sibilance,

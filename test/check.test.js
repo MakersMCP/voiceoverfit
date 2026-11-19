@@ -1323,8 +1323,12 @@ test("where a fit's track read as a take, as one changed since is, holds the fit
   assert.equal(room(ot.c).status, "info", JSON.stringify(room(ot.c)));
   assert.equal(room(ot.c).fitSilence, "named");
   // Its only pauses digital silence: said so in words that hold whoever
-  // laid it, as a fit does and text to speech can.
-  assert.ok(ot.md.includes("The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured."), ot.md);
+  // laid it, the report's word that it can hold a fit's lines and the
+  // reading's that its only pauses are digital silence, naming no fit as
+  // what laid them (D22 of the v10 decisions, v10 round).
+  const can = "The take can hold an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured.";
+  assert.ok(ot.md.includes(can), ot.md);
+  assert.doesNotMatch(ot.md, /which a voiceoverfit fit lays between its lines/);
   assert.doesNotMatch(ot.md, /fit laid there, not the take's room/);
   // A clean of it, and a fit given it, keep that in clean.json and cues.json
   // and say it in VOICE.md.
@@ -1333,13 +1337,13 @@ test("where a fit's track read as a take, as one changed since is, holds the fit
   const otr = read(path.join(otk, "clean.json")).room;
   assert.equal(otr.fitSilence, "named", JSON.stringify(otr));
   assert.equal(otr.onlySilence, true, JSON.stringify(otr));
-  assert.ok(fs.readFileSync(path.join(otk, "VOICE.md"), "utf8").includes("The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured."));
+  assert.ok(fs.readFileSync(path.join(otk, "VOICE.md"), "utf8").includes(can));
   const otf = path.join(dir, "laid-other-fit");
   assert.equal(run([fitted, "--cues", "0,6,12,18", "--length", "26", "--out", otf]).status, 0);
   const otb = read(path.join(otf, "cues.json")).before;
   assert.equal(otb.fitSilence, "named", JSON.stringify(otb));
   assert.equal(otb.onlySilence, true, JSON.stringify(otb));
-  assert.ok(fs.readFileSync(path.join(otf, "VOICE.md"), "utf8").includes("The take's only pauses are digital silence, which a voiceoverfit fit lays between its lines, so its room tone is not measured."));
+  assert.ok(fs.readFileSync(path.join(otf, "VOICE.md"), "utf8").includes(can));
   // That voice.wav turned up with its mark dropped, as an editor that drops
   // the comment tag writes it: its cues.json names it, changed since, so it
   // can be another recording saved in its place, and the reports say so as

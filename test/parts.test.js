@@ -2993,20 +2993,23 @@ test("the note on a split by pauses with no script over a loud room comes where 
 
 test("the words on a fit's silence for a fit of line files say one or more of its line files held an earlier fit's lines, as holds of one file and of all, and for what a clean cut in time made of its track name the room of the line files that fit was made of, never a take's (v8 round)", () => {
   const { fitSilenceSaid } = require(path.join(lib, "report"));
+  // Of a fit that laid more than one line (`many`); where it laid one,
+  // the words say no more than that the lines are held (D22 of the v10
+  // decisions, the test of fitSilenceSaid's `many` below).
   for (const sure of [true, false]) {
     for (const of of ["fit", "lines"]) {
-      const said = fitSilenceSaid({ of, sure, lineFiles: true });
+      const said = fitSilenceSaid({ of, sure, lineFiles: true, many: true });
       assert.match(said, new RegExp(`^One or more of the fit's line files ${sure ? "held" : "can have held"} an earlier voiceoverfit fit's lines: `), said);
       assert.match(said, /, not those files' room, and /, said);
       assert.doesNotMatch(said, /take's|fit's take/, said);
     }
-    const cut = fitSilenceSaid({ sure, lineFiles: true });
+    const cut = fitSilenceSaid({ sure, lineFiles: true, many: true });
     assert.equal(cut, `The silence between its lines ${sure ? "is" : "can be"} digital silence a voiceoverfit fit laid there, not the room of the line files that fit was made of, and this reading can take it for the room.`);
     // Of a track read as a take whose fit this reading does not know to
     // have had a take or line files: words that hold for both (item 9 of
     // the v8 rechecks: "not the take's room" was said of a fit of line
     // files changed in place).
-    assert.match(fitSilenceSaid({ sure }), /, not the room of the take or line files that fit was made of, /);
+    assert.match(fitSilenceSaid({ sure, many: true }), /, not the room of the take or line files that fit was made of, /);
   }
 });
 
@@ -4614,4 +4617,31 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   const named = path.join(at, "End of file.mp4");
   fs.copyFileSync(cut, named);
   await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it/.test(err.message) && !/damaged/.test(err.message));
+});
+
+test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {
+  const { fitSilenceSaid } = require(path.join(lib, "report"));
+  assert.equal(fitSilenceSaid({ only: true }), "The take holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured.");
+  assert.equal(fitSilenceSaid({ only: true, sure: false, many: true }), "The take can hold an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured.");
+  // One line: what the report or mark says, and no silence between lines.
+  assert.equal(fitSilenceSaid({}), "The take holds an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ sure: false, lineFiles: true }), "The take can hold an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ of: "take" }), "The take holds an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ of: "fit" }), "The fit's take held an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ of: "lines", sure: false }), "The fit's take can have held an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ of: "fit", lineFiles: true }), "One or more of the fit's line files held an earlier voiceoverfit fit's lines.");
+  assert.equal(fitSilenceSaid({ of: "files", files: ["a.wav", "b.wav"] }), "Line files a.wav and b.wav hold earlier voiceoverfit fits' lines.");
+  // More than one: the silence between them is that fit's.
+  for (const [o, said] of [
+    [{}, /^The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the take or line files/],
+    [{ lineFiles: true }, /^The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the line files/],
+    [{ of: "take" }, /^The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's/],
+    [{ of: "fit" }, /^The fit's take held an earlier voiceoverfit fit's lines: the silence between them is that earlier fit's/],
+    [{ of: "lines" }, /^The fit's take held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that earlier fit laid between them/],
+    [{ of: "fit", lineFiles: true }, /^One or more of the fit's line files held an earlier voiceoverfit fit's lines: the silence between them is such a fit's/],
+    [{ of: "lines", lineFiles: true }, /^One or more of the fit's line files held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them/],
+    [{ of: "files", files: ["a.wav"] }, /^Line file a\.wav holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not its room/],
+  ]) assert.match(fitSilenceSaid({ ...o, many: true }), said);
+  for (const o of [{}, { of: "take" }, { of: "fit" }, { of: "lines" }, { of: "files", files: ["a.wav"] }, { lineFiles: true }]) assert.doesNotMatch(fitSilenceSaid(o), /between/);
+  for (const o of [{ only: true }, { only: true, many: true }]) assert.doesNotMatch(fitSilenceSaid(o), /lays|laid|between/);
 });

@@ -399,7 +399,7 @@ function fitFromCues(fit, name) {
     // The room the fit read in its take, where that is the silence an
     // earlier voiceoverfit fit laid between its lines, as a take that was
     // such a fit's track holds it (`before.fitSilence`, D11).
-    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), ...(["laid", "named"].includes(b.fitSilence) ? { fitSilence: b.fitSilence } : {}), ...(fit.clean ? {} : { cleaned: false }), by: "cues.json" };
+    return { lines, room: num(room) ? room : null, taken: num(b.room) ? b.room : null, hum, bed: num(b.bed) ? b.bed : null, files: Boolean(b.files), ...(num(b.underWords) ? { underWords: b.underWords } : {}), ...(faint.length ? { faint } : {}), ...(change ? { change } : {}), ...(edges ? { edges } : {}), ...(["laid", "named"].includes(b.fitSilence) ? { fitSilence: b.fitSilence, ...(Number.isInteger(b.laidLines) && b.laidLines > 0 ? { laidLines: b.laidLines } : {}) } : {}), ...(fit.clean ? {} : { cleaned: false }), by: "cues.json" };
   }
   return undefined;
 }
@@ -595,6 +595,38 @@ function fromFit(file, info = null) {
   return null;
 }
 
+// How many lines the voiceoverfit fit whose silence a track known to come
+// from a fit (see fromFit) can hold laid, as fromFit knows that fit: by
+// the fit's mark on the file, which gives where each line is, the fit's
+// cues.json beside it that names it, or the clean.json beside it, which
+// keeps that count of the file it cleaned (`room.laidLines`); null where
+// none says. A fit that laid one line laid no silence between its lines:
+// the reports say the silence between them is that fit's only where it
+// laid more (see report's fitSilenceSaid), where they said so of a fit on
+// one cue whose only pauses were a mute inside its line (v10 round).
+function laidLinesOf(file, info = null) {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  const read = (n) => {
+    try {
+      return JSON.parse(readRegular(path.join(dir, n)));
+    } catch {
+      return null;
+    }
+  };
+  const m = info && typeof info.comment === "string" ? MARK.exec(info.comment) : null;
+  if (m && m[1] === "fit") {
+    const said = markRead(info.comment);
+    return Array.isArray(said.lines) ? said.lines.length : null;
+  }
+  const fit = read("cues.json");
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) return Array.isArray(fit.lines) ? fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end)).length : null;
+  const c = read("clean.json");
+  const own = Boolean(c) && (c.file === name || Boolean(c.video && typeof c.video === "object" && c.video.file === name));
+  if (c && c.voiceoverfit && c.kind === "clean" && own && c.room && (["laid", "named"].includes(c.room.fitSilence) || c.room.fitGaps === true)) return Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? c.room.laidLines : null;
+  return null;
+}
+
 // The take a voice.wav was cleaned from, when clean.json next to it says
 // so: the fixes then clean that take again, not the voice cleaned once. A
 // still picture over a recording is such a take too, and the clean.mp4 made
@@ -658,7 +690,7 @@ function cleanMade(c) {
   // stretch it read the room in lay before the first word or after the
   // last of the speech it counts (see saysEdge).
   const unsaid = (where === "edges" || levelFrom) && !saysEdge(c.notes);
-  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
 }
 
 // What made a track, when a voiceoverfit run did and cleaned it, and what
@@ -1090,7 +1122,7 @@ async function checkVoice(input, options = {}) {
     // That reason only where the longest pause row below holds no pause of
     // STRETCH seconds or more between the words (see report's pausedFor,
     // D18 of the v9 decisions).
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? (why ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : "not measured") : a.onlySilence ? "not measured: the track's only pauses are digital silence" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true } : {});
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? (why ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : "not measured") : a.onlySilence ? "not measured: the track's only pauses are digital silence" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true, ...(Number.isInteger(laidLinesOf(file, info)) ? { laidLines: laidLinesOf(file, info) } : {}) } : {});
     // A room read far under what sits under the words: that sound is said,
     // and in a fit's track, whose lines leave no rest to read it from, as
     // the fit read it in the take (see the fit's cues.json).
@@ -1139,6 +1171,10 @@ async function checkVoice(input, options = {}) {
       // as a take, by the clean.json beside it, where CHECK.md named the
       // take's room of a fit that had none.
       const fitFiles = Boolean(laidByFit) && (a.lines ? (takeRoom !== null ? (byFit && byFit.fitSilence ? byFit.files : Boolean(kept) && kept.byFit === "line files") : byFit && byFit.fitSilence ? byFit.files : Boolean(made) && made.by === "clean" && made.fitFiles === true) : Boolean(made) && made.by === "clean" && made.fitFiles === true);
+      // How many lines the fit that laid it laid, by the report or mark that
+      // says whose it is (see laidLinesOf): one line has no silence between
+      // lines, which CHECK.md then does not name as that fit's.
+      const laidLines = !laidByFit ? null : takeRoom !== null ? (byFit && byFit.fitSilence ? byFit.laidLines : kept && kept.laidLines) || null : !a.lines ? laidLinesOf(file, info) : (byFit && byFit.fitSilence ? byFit.laidLines : made && made.by === "clean" && made.laidLines) || null;
       if (laidByFit) status = "info";
       // Whether this ffmpeg's noise reduction takes out less of a steady
       // sound in one run than a newer one's (see clean's floorOffset), which
@@ -1199,7 +1235,7 @@ async function checkVoice(input, options = {}) {
       if (named) status = "warn";
       // Digital silence is given as info, whatever made the track (D17).
       if (digital) status = "info";
-      add("room", "room tone", status, digital ? "" : `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${edgeSaid}${fitChange}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(laidByFit ? { fitSilence: laidByFit, ...(inLines ? { inLines: true } : {}), ...(fitFiles ? { fitFiles: true } : {}) } : {}), ...(run ? { [run.by === "the fit" ? "fitChange" : "cleanChange"]: { at: run.at, learnedIn: run.learnedIn, ...(run.changes ? { changes: run.changes } : {}), ...(Number.isFinite(run.louder) ? { louder: run.louder } : {}), ...(run.lines ? { lines: run.lines } : {}), ...(run.left ? { left: run.left } : {}) } } : {}), ...(unread ? { louderUnread: true, ...(gap >= RULES.gapPass ? { levelPasses: true } : {}) } : {}), ...(named ? { louderNamed: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}), ...(edge ? { edges: true } : {}), ...(edgesByFit ? { fitEdges: edgesByFit.files ? { files: edgesByFit.files } : edgesByFit.count ? { count: edgesByFit.count } : {} } : {}) });
+      add("room", "room tone", status, digital ? "" : `${RULES.gapPass} dB or more under the voice`, `${digital ? silence : `${dbfs(room)}, ${gap} dB under the voice`}${asRead}${afterRuns}${edgeSaid}${fitChange}${under !== null ? `; a sound sits under the words at about ${dbfs(under)}${underBy ? ", as the fit read it in the take" : ""}` : ""}${changed}`, { ...(takeRoom !== null ? { byFit: true } : {}), ...(laidByFit ? { fitSilence: laidByFit, ...(inLines ? { inLines: true } : {}), ...(fitFiles ? { fitFiles: true } : {}), ...(Number.isInteger(laidLines) ? { laidLines } : {}) } : {}), ...(run ? { [run.by === "the fit" ? "fitChange" : "cleanChange"]: { at: run.at, learnedIn: run.learnedIn, ...(run.changes ? { changes: run.changes } : {}), ...(Number.isFinite(run.louder) ? { louder: run.louder } : {}), ...(run.lines ? { lines: run.lines } : {}), ...(run.left ? { left: run.left } : {}) } } : {}), ...(unread ? { louderUnread: true, ...(gap >= RULES.gapPass ? { levelPasses: true } : {}) } : {}), ...(named ? { louderNamed: true } : {}), ...(fitAfter !== null ? { fitAfter } : {}), ...(under !== null ? { underWords: under, ...(underBy ? { underWordsByFit: true } : {}) } : {}), ...(older ? { olderDenoiser: true } : {}), ...(trial ? { trial } : {}), ...(cleanAfter !== null ? { byClean: true, readHere: r1(readHere) } : {}), ...(louder ? { louder: r1(louder.louder) } : {}), ...(edge ? { edges: true } : {}), ...(edgesByFit ? { fitEdges: edgesByFit.files ? { files: edgesByFit.files } : edgesByFit.count ? { count: edgesByFit.count } : {} } : {}) });
     }
     // How far under the voice a hum is: as far as the room's own bound
     // holds it to the voice, it is no fault, and what notches left of one
@@ -1397,7 +1433,7 @@ function checkMarkdown(r) {
   // neither was said and the room passed.
   const laid = r.checks.find((c) => c.key === "room" && c.fitSilence);
   const changed = sinceSaid && !m ? `${sinceSaid[0].toUpperCase()}${sinceSaid.slice(1)}, so it is read ${t && t.by === "video" ? "as any video's own sound is, not by that report" : "as a take"}.` : "";
-  if (changed || laid) lines.push([changed, laid ? fitSilenceSaid({ only: Boolean(laid.onlySilence), of: laid.byFit ? "fit" : laid.inLines ? "lines" : null, sure: laid.fitSilence === "laid", lineFiles: laid.fitFiles === true }) : ""].filter(Boolean).join(" "), "");
+  if (changed || laid) lines.push([changed, laid ? fitSilenceSaid({ only: Boolean(laid.onlySilence), of: laid.byFit ? "fit" : laid.inLines ? "lines" : null, sure: laid.fitSilence === "laid", lineFiles: laid.fitFiles === true, many: laid.laidLines > 1 }) : ""].filter(Boolean).join(" "), "");
   const table = lines.length;
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found).replace(/\|/g, "\\|")} |`);
@@ -1739,4 +1775,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
