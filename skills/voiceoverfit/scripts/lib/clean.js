@@ -754,8 +754,12 @@ function humUnlooked(a) {
   return why ? "No hum was looked for in the take: it has no pause long enough to look for one in, and under 4 s of speech is too little to tell one from the voice's own lines." : "No hum was looked for in the take.";
 }
 // Whether that note is the take's: a voice, no hum found and no search run,
-// the hum step not left out, and no fit's reading standing for the hum.
-const humUnheard = (a, skip = []) => !a.silent && !a.lines && !a.hum.found && !a.hum.seconds && !skip.includes("hum");
+// the hum step not left out, and no fit's reading standing for the hum, as
+// it does where the fit whose track this is read one (`a.fit.hum`), where
+// a clean of a fit's track that read none said nothing of a hum no search
+// listened for, beside check's not measured (v11 round, item 5 of its
+// first rechecks: the guard was that the track was a fit's at all).
+const humUnheard = (a, skip = []) => !a.silent && !(a.fit && a.fit.hum) && !a.hum.found && !a.hum.seconds && !skip.includes("hum");
 
 // The same for a fit's track whose lines hold no steady pause: what this
 // clean read in the track and no more, no pause inside a line long enough

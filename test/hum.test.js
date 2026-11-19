@@ -1265,6 +1265,14 @@ test("a take no hum search listened in, a gate's four words over a 50 Hz hum or 
   const c = clean(gated, "clean-d19-gated");
   assert.ok(c.notes.includes(plain), c.notes.join("\n"));
   assert.ok(fs.readFileSync(path.join(dir, "clean-d19-gated", "VOICE.md"), "utf8").includes(`- ${plain}`));
+  // A clean of that fit's track, whose fit read no hum, says so too, as no
+  // search listened there either, where it said nothing of a hum beside
+  // check's not measured of what it made (v11 round, item 5 of its first
+  // rechecks: the note was left out of every fit's track).
+  assert.equal(f.before.hum, null, JSON.stringify(f.before));
+  const kf = clean(f.voice, "clean-d19-gated-fit", "--max-pause", "0");
+  assert.ok(kf.notes.includes(plain), kf.notes.join("\n"));
+  assert.match(check(kf.voice, "check-clean-d19-gated-fit").row("hum").found, /^not measured/);
   // No pause, and under 4 s of speech: why, as check's hum row gives it.
   const y = synth.voice(3.2, [[0.1, 3.1]], { seed: 263 });
   synth.addNoise(y, { level: 0.001, seed: 264 });
