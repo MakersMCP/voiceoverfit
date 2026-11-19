@@ -756,7 +756,9 @@ const fitLinesNote = (subject, sure = true) => `${subject} ${sure ? "holds" : "c
 function noPauseInLines(a) {
   const f = a.fit || {};
   const said = inLinePause(a) ? "The room's sound was not learned here, so no noise reduction ran." : "No pause inside a line here is long enough to learn the room's sound from, so no noise reduction ran.";
-  const noClean = f.by === "cues.json" && !f.files && f.cleaned === false && !["laid", "named"].includes(f.fitSilence) && Number.isFinite(f.taken) && f.taken > -100;
+  // The take's room a level by the fit's reading as recorded, where its
+  // cues.json keeps that (D25 of the v11 decisions), else by its figure.
+  const noClean = f.by === "cues.json" && !f.files && f.cleaned === false && !["laid", "named"].includes(f.fitSilence) && (Number.isFinite(f.recorded) ? f.recorded > -100 : Number.isFinite(f.taken) && f.taken > -100);
   return noClean ? `${said} The fit cleaned nothing (--no-clean): run the fit again without that flag.` : said;
 }
 

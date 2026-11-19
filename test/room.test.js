@@ -2325,3 +2325,69 @@ test("a take, a fit's track or a line file known to hold an earlier fit's lines 
   assert.equal(b.status, 0, b.stderr);
   assert.ok(b.stdout.includes("  Note     Line files voice.wav (line 1) and voice.wav (line 2): each can hold an earlier voiceoverfit fit's lines, so its room is not known and no noise reduction ran."), b.stdout);
 });
+
+test("a quiet room that the loudness asked for brings under -100 dBFS is given as the take's own reading gave it, a level before, in a clean's VOICE.md, its summary and its picture, and in a fit's VOICE.md; where the fit's reading stands in for the room of its voice.wav, check gives it as that level too, and the fit's VOICE.md as check reads it; digital silence after only where check of voice.wav reads it so (D25 of the v11 decisions, where all of them called that room digital silence)", () => {
+  // A room at about -92 dBFS under a voice at about -20 LUFS.
+  const x = synth.voice(12, [[0.5, 3.6], [4.5, 7.4], [8.4, 11.6]], { seed: 131 });
+  synth.addNoise(x, { level: 0.00004, seed: 132 });
+  const file = write("d25-quiet.wav", x);
+  const c = clean(file, "d25-clean", "--lufs", "-30");
+  assert.ok(c.room.recorded > -100 && c.room.before <= -100, JSON.stringify(c.room));
+  const vmd = fs.readFileSync(path.join(dir, "d25-clean", "VOICE.md"), "utf8");
+  const before = `${Math.round(c.room.before)} dBFS`;
+  assert.match(vmd, new RegExp(`\\| (Quiet stretches|Room tone at the new loudness) \\| ${before} \\| `), vmd);
+  assert.ok(vmd.includes(`As recorded it was ${Math.round(c.room.recorded)} dBFS; the table shows it as it would be at the new loudness had only the level changed, `), vmd);
+  assert.doesNotMatch(vmd, /The pauses between the words are digital silence|\| digital silence \| (digital silence|-?\d+ dBFS|not measured) \|/);
+  // The summary gives After as check reads it, the line opened by the
+  // level before (v11 round, item 9 of the v10 second rechecks: no test
+  // held its "digital silence after" and "not measured after").
+  assert.ok(c.stdout.includes(c.room.after === null ? `Room    ${before} before at the new loudness; not measured after\n` : c.room.after <= -100 ? `Room    ${before} before at the new loudness; digital silence after\n` : `Room    ${before} to ${Math.round(c.room.after)} dBFS at the new loudness\n`), c.stdout);
+  assert.doesNotMatch(c.stdout, /not heard/);
+  assert.match(pngText(path.join(dir, "d25-clean", "wave.png")).Description, new RegExp(`ROOM ${before.toUpperCase()} (BEFORE|->)`));
+  // After as check of that voice.wav reads it.
+  const k = check(c.voice, "check-d25-clean");
+  if (c.room.after !== null && c.room.after <= -100) {
+    assert.match(k.row("room").found, /^digital silence/, k.row("room").found);
+    assert.ok(vmd.includes(`| Quiet stretches | ${before} | digital silence |`), vmd);
+  } else if (c.room.after !== null) assert.ok(vmd.includes(`| Room tone at the new loudness | ${before} | ${Math.round(c.room.after)} dBFS |`), vmd);
+  // A fit of the take at that loudness keeps the take's reading as recorded
+  // beside its room at the new loudness, and gives that room as a level.
+  const f = run([file, "--cues", "0,4,8", "--length", "12", "--lufs", "-30", "--out", path.join(dir, "d25-fit")]);
+  assert.equal(f.status, 0, f.stderr);
+  const cues = read(path.join(dir, "d25-fit", "cues.json"));
+  assert.ok(cues.before.roomRecorded > -100 && cues.before.room <= -100, JSON.stringify(cues.before));
+  const fmd = fs.readFileSync(path.join(dir, "d25-fit", "VOICE.md"), "utf8");
+  assert.match(fmd, new RegExp(`\\| (Quiet stretches|Room tone at the new loudness) \\| ${Math.round(cues.before.room)} dBFS \\| `), fmd);
+  assert.doesNotMatch(fmd, /The pauses between the words are digital silence/);
+  // The take fitted as one line played faster, its pauses tightened under
+  // a quarter of a second: check of its voice.wav gives the fit's reading
+  // of the take as the level it is, as its VOICE.md does.
+  const g = run([file, "--cues", "0", "--length", "9", "--lufs", "-30", "--out", path.join(dir, "d25-dense")]);
+  assert.equal(g.status, 0, g.stderr);
+  const dense = read(path.join(dir, "d25-dense", "cues.json"));
+  assert.ok(dense.before.roomRecorded > -100 && dense.before.roomAfter <= -100, JSON.stringify(dense.before));
+  const kd = check(path.join(dir, "d25-dense", "voice.wav"), "check-d25-dense");
+  const row = kd.row("room");
+  assert.equal(row.byFit, true, JSON.stringify(row));
+  assert.match(row.found, new RegExp(`^${Math.round(dense.before.roomAfter)} dBFS, \\d+ dB under the voice, as the fit read it in the take`), row.found);
+  assert.equal(row.status, "pass", row.found);
+  assert.equal(dense.room, dense.before.roomAfter, JSON.stringify(dense.room));
+  const dmd = fs.readFileSync(path.join(dir, "d25-dense", "VOICE.md"), "utf8");
+  assert.ok(dmd.includes(`| Room tone at the new loudness | ${Math.round(dense.before.room)} dBFS | ${Math.round(dense.before.roomAfter)} dBFS |`), dmd);
+  assert.ok(dmd.includes("beside the room tone check of voice.wav reads."), dmd);
+  assert.ok(kd.md.includes("as digital silence only where the fit's reading of the take as recorded took its pauses for no sound, else at the level the fit read at the new loudness, however far down,"), kd.md);
+  // A clean of that track keeps no digital silence by the fit, whose
+  // reading of the take was a level.
+  const kc2 = clean(path.join(dir, "d25-dense", "voice.wav"), "d25-dense-clean", "--max-pause", "0");
+  assert.equal(kc2.room.byFit, undefined, JSON.stringify(kc2.room));
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "d25-dense-clean", "VOICE.md"), "utf8"), /fit read the take's pauses as digital silence|\| Quiet stretches \| digital silence \|/);
+  // With --no-clean the fit's reading of that take as recorded, a level,
+  // is what the note of a clean of its track goes by: the fit cleaned
+  // nothing and is run again without that flag, as for any room it read at
+  // a level.
+  const nc = run([file, "--cues", "0", "--length", "9", "--lufs", "-30", "--no-clean", "--out", path.join(dir, "d25-noclean")]);
+  assert.equal(nc.status, 0, nc.stderr);
+  assert.ok(read(path.join(dir, "d25-noclean", "cues.json")).before.room <= -100);
+  const kn = clean(path.join(dir, "d25-noclean", "voice.wav"), "d25-noclean-clean", "--max-pause", "0");
+  assert.ok(kn.notes.some((n) => / The fit cleaned nothing \(--no-clean\): run the fit again without that flag\.$/.test(n)), kn.notes.join("\n"));
+});

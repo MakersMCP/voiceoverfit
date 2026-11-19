@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, list, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
 const { timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
@@ -678,7 +678,10 @@ async function cleanVoice(input, options) {
     const measured = a.roomKnown && !a.bed;
     // A fit's track whose lines hold no pause to read the room in, where
     // the fit read it as digital silence in its take or its line files.
-    const silentByFit = !measured && !a.bed && Boolean(a.lines) && Boolean(a.fit) && a.fit.by === "cues.json" && Number.isFinite(a.fit.room) && a.fit.room <= -100;
+    // Digital silence by the take's own reading, as the fit's cues.json keeps
+    // it (`before.roomRecorded`), not a quiet room the loudness asked for
+    // brought under -100 dBFS (D25 of the v11 decisions).
+    const silentByFit = !measured && !a.bed && Boolean(a.lines) && Boolean(a.fit) && a.fit.by === "cues.json" && Number.isFinite(a.fit.room) && a.fit.room <= -100 && !(Number.isFinite(a.fit.recorded) && a.fit.recorded > -100);
     // The silence a voiceoverfit fit laid between its lines, read as the
     // room: of a track known to come from a fit (see voice-check's
     // fromFit), read as a take, as one changed since is, where its room
@@ -1179,7 +1182,10 @@ async function cleanVoice(input, options) {
     const loudness = `${Number.isFinite(a.original.integrated) ? `${r1(a.original.integrated)}` : est ? "TOO SHORT TO MEASURE" : "SILENT"} -> ${est ? `ABOUT ${Math.round(est.after)} LUFS BY ITS POWER` : `${r1(level.after.integrated)} LUFS`}`;
     // "Not heard" only where no room is heard after either, where it opened a
     // header whose after check of the same voice.wav passed as a room (D23).
-    const room = !(measured && roomRead !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : result.room.before <= -100 ? (roomRead <= -100 ? "   ROOM NOT HEARD: DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM DIGITAL SILENCE BEFORE, ${dbfs(roomRead).toUpperCase()} AFTER`) : roomRead <= -100 ? `   ROOM ${dbfs(result.room.before)} BEFORE, DIGITAL SILENCE AFTER` : `   ROOM ${dbfs(result.room.before)} -> ${dbfs(roomRead)} AT THE NEW LOUDNESS`;
+    // Before as the take's own reading gave it (see report's leveled, D25 of
+    // the v11 decisions).
+    const before = leveled(result.room.before, result.room.recorded).toUpperCase();
+    const room = !(measured && roomRead !== null) ? (a.bed ? "   ROOM NOT MEASURED, A SOUND UNDER THE VOICE" : "") : silentAsRecorded(result.room.before, result.room.recorded) ? (roomRead <= -100 ? "   ROOM NOT HEARD: DIGITAL SILENCE, BEFORE AND AFTER" : `   ROOM DIGITAL SILENCE BEFORE, ${dbfs(roomRead).toUpperCase()} AFTER`) : roomRead <= -100 ? `   ROOM ${before} BEFORE, DIGITAL SILENCE AFTER` : `   ROOM ${before} -> ${dbfs(roomRead).toUpperCase()} AT THE NEW LOUDNESS`;
     const info1 = `${loudness}${room}${a.hum.found && st.notches.length ? `   ${a.hum.base} HZ HUM NOTCHED` : ""}${cuts.length ? `   ${r2(removed)} S CUT` : ""}`;
     fs.writeFileSync(
       out.file("wave.png"),

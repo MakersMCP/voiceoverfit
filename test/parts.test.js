@@ -2153,11 +2153,13 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.match(cleanMarkdown(clean(known, { nr: 12 })), /where a room changes level during the take, the part it was learned in and the other come down by different amounts/);
   assert.doesNotMatch(cleanMarkdown(clean(known)), /changes level/);
   // A row of digital silence, named for where it lies, its figure after as
-  // read, and a sentence that calls it no room tone, keyed on the figure the
-  // table shows, so a room at -96 dBFS that a lower loudness brings under
-  // -100 is said as the table gives it (D17 of the v9 decisions). After, as
-  // check's reading of voice.wav gives it, a level or none, said with what
-  // each was read in (D23 of the v10 decisions).
+  // read, and a sentence that calls it no room tone (D17 of the v9
+  // decisions), keyed on the take's own reading, so a room it read at -96
+  // dBFS that a lower loudness brings under -100 is given as that level
+  // (D25 of the v11 decisions, where it was said as digital silence, keyed
+  // on the figure the table shows). After, as check's reading of voice.wav
+  // gives it, a level or none, said with what each was read in (D23 of the
+  // v10 decisions).
   const digital = cleanMarkdown(clean({ recorded: -120, before: -120, after: -88, where: "between" }));
   assert.ok(digital.includes("| Quiet stretches | digital silence | -88 dBFS |"), digital);
   assert.ok(digital.includes("As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at -88 dBFS. Loudness"), digital);
@@ -2172,9 +2174,11 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.ok(none.includes("| Quiet stretches | digital silence | not measured |"), none);
   assert.ok(none.includes("As recorded, the voice fades into digital silence at both ends, so no room can be heard there. In voice.wav its room tone is not measured. Loudness"), none);
   const lowered = cleanMarkdown(clean({ recorded: -96, before: -102, after: -120, where: "between" }));
-  assert.ok(lowered.includes("| Quiet stretches | digital silence | digital silence |"), lowered);
-  assert.ok(lowered.includes("The pauses between the words are digital silence, so no room can be heard in them."), lowered);
-  assert.doesNotMatch(lowered, /Room tone at the new loudness|The room tone is|As recorded it was/);
+  assert.ok(lowered.includes("| Quiet stretches | -102 dBFS | digital silence |"), lowered);
+  assert.ok(lowered.includes("The room tone is the level of the quiet stretches between the words. As recorded it was -96 dBFS; the table shows it as it would be at the new loudness had only the level changed, and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard."), lowered);
+  assert.doesNotMatch(lowered, /The pauses between the words are digital silence|\| digital silence \| digital silence \|/);
+  const leveledAfter = cleanMarkdown(clean({ recorded: -96, before: -102, after: -88, where: "between" }));
+  assert.ok(leveledAfter.includes("| Room tone at the new loudness | -102 dBFS | -88 dBFS |"), leveledAfter);
   const fit = (before, clean) => ({ source: { videoFile: null, voice: "a.wav", cues: "--cues", cueKind: "cues", split: "one line", lines: "cues", script: null }, length: 5, frames: 150, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: null }, mix: null, video: null, captions: null, lines: [], before, clean, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music: null, videoSound: null });
   const b = { loudness: -20, truePeak: -3, room: -60, roomAfter: -60, hum: null };
   assert.match(fitMarkdown({ ...fit({ ...b, where: "edges" }, { steps: [], skipped: [], hum: null }), notes: [edgeNote({ again: "fit" })] }), /quiet stretch before the first word or after the last/);
@@ -2198,6 +2202,20 @@ test("VOICE.md says where the room was read, and each of clean's and a fit's rep
   assert.ok(asIs.includes("| Quiet stretches | digital silence | not measured |"), asIs);
   assert.ok(asIs.includes("As recorded, the pauses between the words are digital silence, so no room can be heard in them. In voice.wav its room tone is not measured."), asIs);
   for (const md of [cleaned, asIs]) assert.doesNotMatch(md, /Room tone at the new loudness|The room tone is|It is shown/);
+  // A take whose room the fit read at -94 dBFS as recorded, which the
+  // loudness asked for brings to -104 at the new loudness: that level
+  // before, and voice.wav's as check of it reads it, digital silence where
+  // check calls it so, the level where it gives the fit's reading of that
+  // take as one (`roomDigital`), however far under -100 (D25 of the v11
+  // decisions, where both said digital silence).
+  const low = { ...b, room: -104.1, roomRecorded: -94.3, roomAfter: -105.2, where: "between" };
+  const lowDigital = fitMarkdown({ ...fit(low, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }), room: -120 });
+  assert.ok(lowDigital.includes("| Quiet stretches | -104 dBFS | digital silence |"), lowDigital);
+  assert.ok(lowDigital.includes("The room tone is the level of the quiet stretches between the words. It is shown as it would be at the new loudness had only the level changed, and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard."), lowDigital);
+  const lowLevel = fitMarkdown({ ...fit(low, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }), room: -105.2 }, { roomDigital: false });
+  assert.ok(lowLevel.includes("| Room tone at the new loudness | -104 dBFS | -105 dBFS |"), lowLevel);
+  assert.ok(lowLevel.includes("It is shown as it would be at the new loudness had only the level changed, beside the room tone check of voice.wav reads."), lowLevel);
+  for (const md of [lowDigital, lowLevel]) assert.doesNotMatch(md, /The pauses between the words are digital silence/);
   const lifted = fitMarkdown({ ...fit({ ...silent, roomAfter: -84 }, { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }), room: -91 });
   assert.ok(lifted.includes("| Quiet stretches | digital silence | -91 dBFS |"), lifted);
   assert.ok(lifted.includes("As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at -91 dBFS."), lifted);
