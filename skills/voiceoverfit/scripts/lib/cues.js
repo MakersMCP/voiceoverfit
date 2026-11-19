@@ -624,6 +624,10 @@ function readScript(value) {
 function assign(script, cues, { voices = null, names = null } = {}) {
   const where = cues.file ? path.basename(cues.file) : "--cues";
   const unit = cues.kind === "steps" ? "step" : cues.kind === "timeline" ? "clip" : "cue";
+  // The voice files by name in every refusal of a count that differs, as a
+  // folder can hold files a fit or a clean wrote there (v10 round: against
+  // a script or step notes the refusal counted them and named none).
+  const shown = (count) => (Array.isArray(names) && names.length === count && count > 1 ? ` (${names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`})` : "");
   let lines = script ? script.lines.map((l) => ({ ...l })) : null;
   let from = script ? "script" : null;
   if (!lines) {
@@ -654,7 +658,7 @@ function assign(script, cues, { voices = null, names = null } = {}) {
       if (out[i].cue === out[i - 1].cue) throw new ArgumentError(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
       if (out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
-    if (voices !== null && voices !== out.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")} for ${counted(out.length, "line", "lines")}; give one file per line, or one take to split`);
+    if (voices !== null && voices !== out.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")}${shown(voices)} for ${counted(out.length, "line", "lines")}; give one file per line, or one take to split`);
     return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
   }
   const count = lines ? lines.length : voices;
@@ -663,7 +667,7 @@ function assign(script, cues, { voices = null, names = null } = {}) {
     const moments = joined(cues.cues);
     return { lines: pick(moments).map((p) => ({ ...p, text: null })), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
   }
-  if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")} for ${counted(lines.length, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
+  if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")}${shown(voices)} for ${counted(lines.length, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
   const options = [];
   const noted = cues.cues.filter((c) => c.note);
   if (noted.length) options.push(["the steps with notes", noted, `${noted.length} ${noted.length === 1 ? "step" : "steps"} with notes`]);
@@ -677,15 +681,17 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   if (!fits) {
     const counts = [...new Set(options.map(([, , said]) => said))];
     const said = counts.length > 1 ? `${counts.slice(0, -1).join(", ")} and ${counts[counts.length - 1]}` : counts[0];
-    if (lines) throw new ArgumentError(`${counted(count, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}, and ${where} has ${said}. Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s`);
+    // Lines starting with [n] go on cues n, each its own: with fewer lines
+    // than cues they can say which, and with more they cannot, as two lines
+    // cannot share a cue (see above), where the refusal asked for them.
+    if (lines) throw new ArgumentError(`${counted(count, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}, and ${where} has ${said}. ${count < cues.cues.length ? `Start a script line with [n] to put it on ${unit} n, or give as many lines as ${unit}s` : `Put the lines that go on one ${unit} on one line, or give as many ${unit}s as lines`}`);
     // Line files and cues that differ in count, the files by name: with as
     // many files as cues or fewer, a script of one line per file starting
     // with [n] puts each on its own cue, and with more, no script can, as
     // two lines cannot share a cue (see above), where the refusal asked
     // for one.
-    const shown = Array.isArray(names) && names.length === count ? ` (${names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`})` : "";
     const fewer = options.some(([, list]) => list.length > count);
-    throw new ArgumentError(`${counted(count, "voice file", "voice files")}${shown}, and ${where} has ${said}. Give one file per ${unit}${fewer ? `, or a script of one line per file that starts each line with [n] to put it on ${unit} n` : ""}`);
+    throw new ArgumentError(`${counted(count, "voice file", "voice files")}${shown(count)}, and ${where} has ${said}. Give one file per ${unit}${fewer ? `, or a script of one line per file that starts each line with [n] to put it on ${unit} n` : ""}`);
   }
   const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));
   return { lines: placed, from, by: fits[0] };

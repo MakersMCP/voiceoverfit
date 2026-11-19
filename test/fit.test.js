@@ -522,6 +522,18 @@ test("a folder of line files is read in name order, each brought to the same lou
   assert.equal(more.status, 2);
   assert.match(more.stderr, /3 voice files \(1\.wav, 2\.wav and 10\.wav\), and --cues has 2 cues\. Give one file per cue\n/);
   assert.doesNotMatch(more.stderr, /script/);
+  // Against a script's lines, and with lines that start with [n], the files
+  // are named too, where they were counted alone (v10 round).
+  const two = path.join(dir, "fit-folder-two.txt");
+  fs.writeFileSync(two, "The board shows every card.\nEach card moves along.\n");
+  const scripted = run([folder, "--cues", "0,3,6", "--script", two, "--dry-run"]);
+  assert.equal(scripted.status, 2);
+  assert.match(scripted.stderr, /3 voice files \(1\.wav, 2\.wav and 10\.wav\) for 2 lines in the script; give one file per line, or one take to split\n/);
+  const tags = path.join(dir, "fit-folder-tags.txt");
+  fs.writeFileSync(tags, "[1] The board shows every card.\n[3] Each card moves along.\n");
+  const tagged = run([folder, "--cues", "0,3,6", "--script", tags, "--dry-run"]);
+  assert.equal(tagged.status, 2);
+  assert.match(tagged.stderr, /3 voice files \(1\.wav, 2\.wav and 10\.wav\) for 2 lines; give one file per line, or one take to split\n/);
   const silent = path.join(dir, "fit-folder-silent.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
   const into = path.join(dir, "fit-into");

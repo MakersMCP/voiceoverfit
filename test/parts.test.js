@@ -123,7 +123,11 @@ test("lines go to steps with notes, to steps as moments, or to cues, and a count
   assert.deepEqual(three.lines.map((l) => l.time), [0, 2.5, 5]);
   const two = assign({ lines: [{ text: "a", cue: null }, { text: "b", cue: null }] }, cues);
   assert.equal(two.by, "the pages");
-  assert.throws(() => assign({ lines: [1, 2, 3, 4, 5].map((n) => ({ text: `${n}`, cue: null })) }, cues), /5 lines in the script, and cue-steps\.json has 3 moments \(a step and the wait after it count once\), 2 pages and 4 steps\. Start a script line with \[n\]/);
+  // More lines than steps: [n] cannot put two lines on one step, and the
+  // way out joins lines (v10 round: it asked for lines starting with [n]);
+  // with fewer, [n] says which step each goes on.
+  assert.throws(() => assign({ lines: [1, 2, 3, 4, 5].map((n) => ({ text: `${n}`, cue: null })) }, cues), /^ArgumentError: 5 lines in the script, and cue-steps\.json has 3 moments \(a step and the wait after it count once\), 2 pages and 4 steps\. Put the lines that go on one step on one line, or give as many steps as lines$/);
+  assert.throws(() => assign({ lines: [{ text: "a", cue: null }] }, cues), /^ArgumentError: 1 line in the script, and cue-steps\.json has 3 moments \(a step and the wait after it count once\), 2 pages and 4 steps\. Start a script line with \[n\] to put it on step n, or give as many lines as steps$/);
   const tagged = assign({ lines: [{ text: "a", cue: 3 }, { text: "b", cue: null }] }, cues);
   assert.deepEqual(tagged.lines.map((l) => l.cue), [3, 4]);
   assert.throws(() => assign({ lines: [{ text: "a", cue: 3 }, { text: "b", cue: 2 }] }, cues), /comes before step 3/);
