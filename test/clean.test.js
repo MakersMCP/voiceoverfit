@@ -585,7 +585,10 @@ test("a line of text to speech silent at both ends, whose voice fades into that 
   const r = run(["clean", one, "--out", path.join(dir, "clean-tts-line")]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Room {4}not heard: digital silence, before and after/);
-  assert.doesNotMatch(r.stdout, /Note|second of the room's own sound|No pause between the words/);
+  // No note asks for a room recorded; the one note says no hum search
+  // listened in it (v11 round, item 19 of the v10 second rechecks).
+  assert.deepEqual(r.stdout.split("\n").filter((l) => /Note/.test(l)), ["  Note    No hum was looked for in the take: it has no pause long enough to look for one in, and under 4 s of speech is too little to tell one from the voice's own lines."], r.stdout);
+  assert.doesNotMatch(r.stdout, /second of the room's own sound|No pause between the words/);
   assert.ok(fs.readFileSync(path.join(dir, "clean-tts-line", "VOICE.md"), "utf8").includes("The voice fades into digital silence at both ends, so no room can be heard there."));
   run(["check", one, "--out", path.join(dir, "check-tts-line")]);
   const k = read(path.join(dir, "check-tts-line", "check.json"));

@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
-const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
+const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
@@ -1112,6 +1112,9 @@ async function fitVoice(inputs, options) {
     // room (see laidByFit).
     take.fromFit = fromFit(files[0], infos[0]);
     take.laidLines = take.fromFit ? laidLinesOf(files[0], infos[0]) : null;
+    // A take no hum search listened in: said, as of line files (see clean's
+    // humUnlooked).
+    if (clean && humUnheard(take.a, skip)) splitNotes.push(humUnlooked(take.a));
     // The room after cleaning, measured before the lines are cut from the
     // take and faded at their edges in place.
     if (clean) roomAfter = take.roomFloor;

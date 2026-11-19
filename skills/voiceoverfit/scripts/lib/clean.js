@@ -738,6 +738,25 @@ const ONLY_SILENCE = `The take's only pauses are digital silence, so the room is
 // reading's (v11 round, items 10 and 12 of the v10 second rechecks).
 const fitLinesNote = (subject, sure = true) => `${subject} ${sure ? "holds" : "can hold"} an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran.`;
 
+// The note on a take no hum search listened in, its hum step not left out
+// (`a.hum.seconds` none and no hum found, see hum): that none was looked
+// for, as a fit says it of line files, where a clean's and a fit's reports
+// said nothing of a hum, as where a search ran and heard none, beside
+// check's hum row of not measured (v11 round, item 19 of the v10 second
+// rechecks). Why, only where it holds of the take as check reads it: no
+// pause of STRETCH seconds or more between its words, and under 4 s of
+// speech in the sound it holds (v9 round, as the fit's note on line files
+// has it).
+function humUnlooked(a) {
+  const sound = Math.max(0, a.duration - (a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0) * STEP);
+  const spoken = a.spoken ? Math.max(a.spoken.spans.reduce((t, x) => t + x.to - x.from, 0), a.spoken.share * sound) : 0;
+  const why = !(a.spoken && pausedFor(a.spoken.pauses)) && spoken < 4;
+  return why ? "No hum was looked for in the take: it has no pause long enough to look for one in, and under 4 s of speech is too little to tell one from the voice's own lines." : "No hum was looked for in the take.";
+}
+// Whether that note is the take's: a voice, no hum found and no search run,
+// the hum step not left out, and no fit's reading standing for the hum.
+const humUnheard = (a, skip = []) => !a.silent && !a.lines && !a.hum.found && !a.hum.seconds && !skip.includes("hum");
+
 // The same for a fit's track whose lines hold no steady pause: what this
 // clean read in the track and no more, no pause inside a line long enough
 // to learn the room's sound from where none of 0.25 s or more lies inside
@@ -1442,4 +1461,4 @@ async function cleanRun(a, st, { file = null, runChain = run } = {}) {
   return { ...cleaned, roomFloor: floor };
 }
 
-module.exports = { STEPS, EDGE_DROP, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };
+module.exports = { STEPS, EDGE_DROP, humUnlooked, humUnheard, analyse, edgeRead, levelFromEdge, calledFor, UNHEARD, raisedBetween, levelChange, changeBetween, louderEnds, oneRoomAtEnds, settings, heldPitch, soundUnder, holdsAt, underWordsAt, humOverRoom, heldPauses, chain, run, cleanRun, dropOf, roomAfter, floorWith, delayOf, denoised, ranDenoise, noPauseInLines, inLinePause, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, bandProfile, floorOffset, passesFor, denoiseTrial, BAND_EDGES, PAST_NR };

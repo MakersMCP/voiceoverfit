@@ -1161,6 +1161,39 @@ test("a hum found over line files together is said as what the fit did: notched 
   assert.doesNotMatch(a.md, /notched out the 50 Hz hum in line/);
 });
 
+test("a take no hum search listened in, a gate's four words over a 50 Hz hum or 3 s of words with no pause, has that said in the note of a fit of it and of a clean of it, as a fit says it of line files, with why only where no pause of 0.25 s or more lies between its words, and with --skip hum nothing, where both said nothing of a hum beside check's not measured (v11 round, item 19 of the v10 second rechecks)", () => {
+  const gate = (x, key) => {
+    const open = Array.from({ length: Math.floor(x.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((t, v) => t + v * v, 0) / 480) > 0.01);
+    const held = open.map((_, k) => open.slice(Math.max(0, k - 5), k + 1).some(Boolean));
+    for (let i = 0; i < x.length; i++) if (!held[Math.min(held.length - 1, Math.floor(i / 480))]) x[i] = 0;
+    return x;
+  };
+  const g = synth.voice(3.5, [[0.2, 0.75], [1.1, 1.6], [1.95, 2.5], [2.85, 3.3]], { seed: 261 });
+  const key = Float32Array.from(g);
+  synth.addNoise(g, { level: 0.001, seed: 262 });
+  synth.addHum(g, { base: 50, level: 0.004, lines: [1, 2, 3] });
+  const gated = write("d19-gated.wav", gate(g, key));
+  const k = check(gated, "check-d19-gated");
+  assert.match(k.row("hum").found, /^not measured/, k.row("hum").found);
+  const plain = "No hum was looked for in the take.";
+  const f = fit(gated, "fit-d19-gated", "--cues", "0", "--length", "5");
+  assert.ok(f.notes.includes(plain), f.notes.join("\n"));
+  assert.match(f.stdout, /Note {5}No hum was looked for in the take\.\n/);
+  const c = clean(gated, "clean-d19-gated");
+  assert.ok(c.notes.includes(plain), c.notes.join("\n"));
+  assert.ok(fs.readFileSync(path.join(dir, "clean-d19-gated", "VOICE.md"), "utf8").includes(`- ${plain}`));
+  // No pause, and under 4 s of speech: why, as check's hum row gives it.
+  const y = synth.voice(3.2, [[0.1, 3.1]], { seed: 263 });
+  synth.addNoise(y, { level: 0.001, seed: 264 });
+  const dense = write("d19-dense.wav", y);
+  const why = "No hum was looked for in the take: it has no pause long enough to look for one in, and under 4 s of speech is too little to tell one from the voice's own lines.";
+  assert.equal(check(dense, "check-d19-dense").row("hum").found, "not measured: no pause is long enough to listen for a hum in, and under 4 s of speech is too little to tell one from the voice's own lines");
+  assert.ok(clean(dense, "clean-d19-dense").notes.includes(why));
+  assert.ok(fit(dense, "fit-d19-dense", "--cues", "0", "--length", "4").notes.includes(why));
+  // Its hum step left out, nothing is said of a search.
+  for (const said of [clean(gated, "clean-d19-skip", "--skip", "hum").notes, fit(gated, "fit-d19-skip", "--cues", "0", "--length", "5", "--skip", "hum").notes]) assert.ok(!said.some((n) => /No hum was looked for/.test(n)), said.join("\n"));
+});
+
 test("the hum a clean or a fit gives of what it wrote, in VOICE.md, its summary and its report, is check's hum row for that file by check's own gate: the level the notches left of a loud hum, not measured under music, the notch a step; check of a fit's track whose take had music under it gives what the fit's notches left as not measured too (D27 of the v11 decisions: a fit's hum row and both summaries said notched out of a voice.wav whose check found the hum at -62 dBFS, a clean gave not found beside check's not measured, and check passed none under music)", () => {
   // A hum whose notches leave its upper lines, as a loud hum's do: check of
   // what the clean and the fit made finds it, at its level.

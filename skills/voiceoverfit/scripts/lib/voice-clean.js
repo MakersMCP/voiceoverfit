@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, humUnlooked, humUnheard, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
 const { speech, nearRoom, spansOf, fitRoom, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -741,6 +741,8 @@ async function cleanVoice(input, options) {
     // would move against the picture.
     const edge = measured ? edgeRead(a, st) : null;
     if (edge) notes.push(edgeNote({ video: isVideo }));
+    // A take no hum search listened in: said (see clean's humUnlooked).
+    if (humUnheard(a, skip)) notes.push(humUnlooked(a));
 
     // Cuts in time, never in a video's sound.
     let cuts = [];
