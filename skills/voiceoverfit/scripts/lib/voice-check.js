@@ -376,11 +376,14 @@ function fitFromCues(fit, name) {
     // v11 decisions): a line file whose silence the reading takes for a
     // model's is left out of a search over the line files together, and the
     // row passed none while the line laid from it kept the hum.
+    // Looked up in a Set, so a cues.json of many lines that names many is
+    // read in time linear in them, where a check of 300,000 lines held
+    // 79 s with Ctrl-C unheard (v11 round, item 8 of its first rechecks).
     // Line files on two mains have their hums on 50 and on 60 Hz ("50 and
     // 60 Hz", see the fit's cleanSummary), each notched out of the files
     // it was found in (`base` both, in order).
-    const humLines = fit.clean && Array.isArray(fit.clean.humLines) && fit.clean.humLines.every((n) => Number.isInteger(n) && n > 0) ? fit.clean.humLines : null;
-    const unnotched = humLines ? fit.lines.filter((l) => l && l.source && Number.isInteger(l.n) && !humLines.includes(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) && sayable(l.source.file) ? l.source.file : null })) : [];
+    const humLines = fit.clean && Array.isArray(fit.clean.humLines) && fit.clean.humLines.every((n) => Number.isInteger(n) && n > 0) ? new Set(fit.clean.humLines) : null;
+    const unnotched = humLines ? fit.lines.filter((l) => l && l.source && Number.isInteger(l.n) && !humLines.has(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) && sayable(l.source.file) ? l.source.file : null })) : [];
     const said = fit.clean ? String(fit.clean.hum) : "";
     const base = /^(50|60) Hz$/.test(said) ? Number(said.slice(0, 2)) : said === "50 and 60 Hz" ? [50, 60] : null;
     const across = !h && base !== null ? { base, level: null, notched: true, ...(unnotched.length ? { unnotched } : {}) } : null;
@@ -395,11 +398,15 @@ function fitFromCues(fit, name) {
     // than one line share, with no lines kept, gives no line, and the
     // lines are counted (`n` null), where every line whose file had that
     // name was said to have been laid whole, one that was not among them.
+    // By a Set of lines and a Map of each name's lines, in time linear in
+    // the lines and the names, as the hum's lines are read above.
     const owned = (l) => l && l.source && Number.isInteger(l.n);
     const fileOf = (l) => (plainName(l.source.file) ? l.source.file : null);
     const byLines = Array.isArray(b.faint) && Array.isArray(b.faintLines) && b.faintLines.length === b.faint.length && b.faintLines.every((n) => Number.isInteger(n) && n > 0);
-    const sharing = (name) => fit.lines.filter((l) => owned(l) && l.source.file === name).length;
-    const faint = byLines ? fit.lines.filter((l) => owned(l) && b.faintLines.includes(l.n)).map((l) => ({ n: l.n, file: fileOf(l) })) : Array.isArray(b.faint) ? b.faint.flatMap((name) => (sharing(name) === 1 ? fit.lines.filter((l) => owned(l) && l.source.file === name).map((l) => ({ n: l.n, file: fileOf(l) })) : sharing(name) > 1 ? [{ n: null, file: null }] : [])) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
+    const linesOf = new Map();
+    for (const l of fit.lines) if (owned(l)) linesOf.set(l.source.file, [...(linesOf.get(l.source.file) || []).slice(0, 1), l]);
+    const faintSet = byLines ? new Set(b.faintLines) : null;
+    const faint = byLines ? fit.lines.filter((l) => owned(l) && faintSet.has(l.n)).map((l) => ({ n: l.n, file: fileOf(l) })) : Array.isArray(b.faint) ? b.faint.flatMap((name) => { const of = linesOf.get(name) || []; return of.length === 1 ? [{ n: of[0].n, file: fileOf(of[0]) }] : of.length > 1 ? [{ n: null, file: null }] : []; }) : b.faint === true && fit.lines.length === 1 && Number.isInteger(fit.lines[0].n) ? [{ n: fit.lines[0].n, file: null }] : [];
     // The take's own room as the fit read it, null where it was not measured,
     // and where it changes level part way, when and in which part the fit's
     // noise reduction learned it (see clean's levelChange).
@@ -472,7 +479,13 @@ function edgeFilesOf(b, source = null) {
 // The line files a fit notched no hum out of (see fitFromCues): by name
 // where each is plain and none shares its name with another of the fit's
 // lines, else by line.
-const unnotchedSaid = (u) => (u.every((x) => x.file) && new Set(u.map((x) => x.file)).size === u.length ? (u.length === 1 ? `line file ${prose(u[0].file)}` : `line files ${list(u.map((x) => prose(x.file)))}`) : u.length === 1 ? `the file of line ${u[0].n}` : `the files of lines ${list(u.map((x) => String(x.n)))}`);
+// Twelve at most, the rest counted, as a refusal names line files (see
+// cues.js's assign), where a cues.json naming 300,000 of them wrote them
+// all into the row (v11 round, item 8 of its first rechecks).
+const unnotchedSaid = (u) => {
+  const most = (names) => (names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : list(names));
+  return u.every((x) => x.file) && new Set(u.map((x) => x.file)).size === u.length ? (u.length === 1 ? `line file ${prose(u[0].file)}` : `line files ${most(u.map((x) => prose(x.file)))}`) : u.length === 1 ? `the file of line ${u[0].n}` : `the files of lines ${most(u.map((x) => String(x.n)))}`;
+};
 // The hum, or the hums, a fit notched out (its `base`, or both of 50 and
 // 60 Hz, see fitFromCues), in its sentences.
 const humsSaid = (base) => (Array.isArray(base) ? `${list(base.map(String))} Hz hums` : `${base} Hz hum`);
@@ -1856,4 +1869,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };
+module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, unnotchedSaid, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, shellArg, RULES, NAMES };

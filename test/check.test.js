@@ -2249,3 +2249,29 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
   ]) assert.ok(how.includes(said), said);
   assert.doesNotMatch(how, /where clean gives digital silence|are a gate's whatever|as a gate leaves them|where an edit left it in a track|a model leaves around|how far those pauses sit over it|reading them through a hum's notches|as it says where the clean or the fit that made the track read it|nor speech: the track is read as it would be without it|as its clean\.json or cues\.json says, the row or its fix says so|says in its VOICE\.md that it read the room there|has that silence as its room|is the room as a take's would be|read as its room, digital silence|For a take whose room it read at a level|clean's own After|clean's After is given/);
 });
+
+test("a fit's cues.json of many lines that names many lines as notched, or as laid whole, is read in time linear in them, and the hum row names at most 12 files left out and counts the rest, where a cues.json of 300,000 lines held a check 79 s with Ctrl-C unheard and wrote every line into the row (v11 round, item 8 of its first rechecks)", () => {
+  const { fitFromCues, unnotchedSaid } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const n = 120000;
+  const lines = Array.from({ length: n }, (_, k) => ({ n: k + 1, start: k * 0.1, end: k * 0.1 + 0.05, source: { file: `${k + 1}.wav` } }));
+  const fit = { voiceoverfit: true, kind: "fit", file: "voice.wav", lines, clean: { hum: "50 Hz", humLines: Array.from({ length: n - 13 }, (_, k) => k + 14), steps: [] }, before: { files: n, faint: lines.slice(0, n / 2).map((l) => l.source.file), faintLines: lines.slice(0, n / 2).map((l) => l.n) } };
+  // By the work, not the clock: the main thread's own CPU time, about half
+  // a second here, where reading either list with includes took 4 to 6 s
+  // of it at this size.
+  const t0 = process.threadCpuUsage();
+  const read = fitFromCues(fit, "voice.wav");
+  const named = fitFromCues({ ...fit, before: { files: n, faint: lines.slice(0, n / 2).map((l) => l.source.file) } }, "voice.wav");
+  const cpu = process.threadCpuUsage(t0);
+  assert.ok((cpu.user + cpu.system) / 1e6 < 2, `${(cpu.user + cpu.system) / 1e6} s of CPU`);
+  assert.deepEqual(read.hum.unnotched.map((x) => x.n), Array.from({ length: 13 }, (_, k) => k + 1));
+  assert.equal(read.faint.length, n / 2);
+  assert.equal(named.faint.length, n / 2);
+  assert.deepEqual(named.faint[5], { n: 6, file: "6.wav" });
+  assert.equal(unnotchedSaid(read.hum.unnotched), "line files 1.wav, 2.wav, 3.wav, 4.wav, 5.wav, 6.wav, 7.wav, 8.wav, 9.wav, 10.wav, 11.wav, 12.wav and 1 more");
+  assert.equal(unnotchedSaid(read.hum.unnotched.slice(0, 12)), "line files 1.wav, 2.wav, 3.wav, 4.wav, 5.wav, 6.wav, 7.wav, 8.wav, 9.wav, 10.wav, 11.wav and 12.wav");
+  assert.equal(unnotchedSaid(read.hum.unnotched.map((x) => ({ n: x.n, file: null }))), "the files of lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 1 more");
+  // Two hums, on 50 and on 60 Hz, as a fit of line files on two mains
+  // keeps them (see the fit's cleanSummary).
+  assert.deepEqual(fitFromCues({ ...fit, clean: { ...fit.clean, hum: "50 and 60 Hz" } }, "voice.wav").hum.base, [50, 60]);
+  assert.equal(fitFromCues({ ...fit, clean: { ...fit.clean, hum: "60 and 50 Hz" } }, "voice.wav").hum, null);
+});
