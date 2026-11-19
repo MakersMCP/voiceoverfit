@@ -1792,3 +1792,40 @@ test("a socket where a run reads a file is refused before any read, with exit 2 
   assert.equal(r.status, 0, r.stderr);
   refused([voice, "--cues", "0", "--length", "8", "--music", voice, "--musicfit", p, "--out", path.join(at, "m1")], `--musicfit ${p} is a named pipe, not a file`);
 });
+
+test("a named pipe as the clean.json beside a checked track, as the check.json of check's own folder, or as the cues.json above a fit's music/mix.wav, is no report, and holds no run, each read as a regular file alone, where one read whole by its name held the run until it was killed (kit-lessons 3.2, item 9 of the v9 rechecks)", { skip: process.platform === "win32" }, () => {
+  const at = path.join(dir, "pipes-beside");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("pipes-beside-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.001, at });
+  const pipe = (file) => {
+    const r = require("node:child_process").spawnSync("mkfifo", [file], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return file;
+  };
+  const ends = (args) => {
+    const r = run(args, { timeout: 60000 });
+    assert.equal(r.signal, null, `${args.join(" ")}: killed`);
+    return r;
+  };
+  const beside = path.join(at, "beside");
+  fs.mkdirSync(beside, { recursive: true });
+  fs.copyFileSync(voice, path.join(beside, "voice.wav"));
+  pipe(path.join(beside, "clean.json"));
+  const b = ends(["check", path.join(beside, "voice.wav"), "--out", path.join(at, "k1")]);
+  assert.ok(b.status === 0 || b.status === 1, b.stderr);
+  // In check's own folder next to the track, with no --out.
+  const own = path.join(at, "own");
+  fs.mkdirSync(path.join(own, "check-voice"), { recursive: true });
+  fs.copyFileSync(voice, path.join(own, "voice.wav"));
+  pipe(path.join(own, "check-voice", "check.json"));
+  const o = ends(["check", path.join(own, "voice.wav"), "--dry-run"]);
+  assert.equal(o.status, 2, o.stderr);
+  assert.ok(o.stderr.includes("check.json is not a voiceoverfit report"), o.stderr);
+  // Above a fit's music/mix.wav.
+  const above = path.join(at, "above");
+  fs.mkdirSync(path.join(above, "music"), { recursive: true });
+  fs.copyFileSync(voice, path.join(above, "music", "mix.wav"));
+  pipe(path.join(above, "cues.json"));
+  const a = ends(["check", path.join(above, "music", "mix.wav"), "--dry-run"]);
+  assert.equal(a.status, 0, a.stderr);
+});
