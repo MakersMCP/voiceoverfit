@@ -862,7 +862,10 @@ test("a fit's voice.wav whose lines hold no pause, with the take's hum left in b
   synth.wav(file, [x]);
   const fit = path.join(dir, "fit-hum-no-pause");
   assert.equal(run([file, "--cues", "0,5,10,15,20", "--length", "25", "--skip", "hum", "--out", fit]).status, 0);
-  assert.match(fs.readFileSync(path.join(fit, "VOICE.md"), "utf8"), /\| 50 Hz hum \| -\d+ dBFS \| left in \|/);
+  // VOICE.md gives voice.wav's hum as check of it hears it, its level, and
+  // left in only where check hears none (D27 of the v11 decisions).
+  const heard = read(path.join(fit, "cues.json")).hum;
+  assert.match(fs.readFileSync(path.join(fit, "VOICE.md"), "utf8"), new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(heard.after) ? `${Math.round(heard.after)} dBFS` : "left in"} \\|`));
   const copy = path.join(dir, "fit-hum-no-pause-copy");
   fs.mkdirSync(copy, { recursive: true });
   fs.copyFileSync(path.join(fit, "voice.wav"), path.join(copy, "voice.wav"));
@@ -873,6 +876,7 @@ test("a fit's voice.wav whose lines hold no pause, with the take's hum left in b
     const hum = k.checks.find((h) => h.key === "hum");
     assert.equal(hum.status, "warn", `${name}: ${hum.found}`);
     assert.match(hum.found, /^50 Hz hum|^mains hum/, name);
+    if (name === "beside") assert.equal(heard.after, k.audio.hum ? Math.round(k.audio.hum.level * 10) / 10 : null, hum.found);
     assert.deepEqual(k.madeBy.skipped, ["hum"], name);
     const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
     assert.match(md, /Mains hum is in the track, and the fit left its notches out \(`--skip hum`\): run the fit again without it\./, name);

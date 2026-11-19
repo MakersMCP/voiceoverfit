@@ -627,7 +627,11 @@ function cleanSummary({ dir, result: c, folder }) {
   const change = roomChange(c.room);
   const changeAfter = roomPartAfter(c.room);
   if (c.room.before !== null && !c.room.byFit) lines.push(silentAsRecorded(c.room.before, c.room.recorded) ? (after === null ? "  Room    not heard: digital silence before, not measured after" : after <= -100 ? "  Room    not heard: digital silence, before and after" : `  Room    digital silence before, ${dbfs(after)} after at the new loudness`) : after === null ? `  Room    ${before} before at the new loudness${change}; not measured after` : after <= -100 ? `  Room    ${before} before at the new loudness${change}; digital silence after` : changeAfter || !change ? `  Room    ${before} to ${dbfs(after)} at the new loudness${change}` : `  Room    ${before} before at the new loudness${change}; ${dbfs(after)} after`);
-  if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${c.hum.notched.length ? "notched out" : "left in"}`);
+  // The hum after as check of voice.wav reads it, as VOICE.md gives it (D27
+  // of the v11 decisions): "notched out" only where it reads none there,
+  // where the line said so beside a VOICE.md that gave the hum at -62 dBFS
+  // after.
+  if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${!c.hum.notched.length ? "left in" : Number.isFinite(c.hum.after) ? `notched, ${dbfs(c.hum.after)} after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {
     const how = c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`;

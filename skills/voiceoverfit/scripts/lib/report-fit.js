@@ -68,6 +68,19 @@ function shortOf(c) {
   return out;
 }
 
+// The hum in a fit's voice.wav as its cues.json gives check's reading of it
+// (`hum`, see the fit's humAfter), by the hum the fit read in the take
+// (`hum`, its before.hum): left in where the fit notched none of it and
+// check hears none, else its level, not found or not measured; a report
+// that keeps no such reading says what the fit did.
+function humAfter(c, hum) {
+  const read = c.hum && typeof c.hum === "object" ? c.hum : null;
+  if (read && Number.isFinite(read.after)) return dbfs(read.after);
+  if (!hum.notched) return "left in";
+  if (!read) return "notched out";
+  return read.afterNotMeasured ? "not measured" : "not found";
+}
+
 // The script and the cues as VOICE.md names them: a file by its name, and
 // what was given as text, as that.
 const scriptName = (c) => (c.source.script === "--script" ? "the script given as text" : c.source.script);
@@ -181,7 +194,12 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
       const changeAfter = roomPartAfter({ after: c.room }, b.roomAfter);
       if (silentAsRecorded(b.room, b.roomRecorded)) lines.push(`| Quiet stretches | digital silence | ${afterCell(c.room)} |`);
       else if (b.room !== null && b.room !== undefined) lines.push(`| ${Number.isFinite(c.room) && roomDigital ? "Quiet stretches" : "Room tone at the new loudness"} | ${leveled(b.room, b.roomRecorded)}${changeAfter ? "" : roomChange(b)} | ${afterCell(c.room, roomDigital)}${changeAfter ? roomChange(b) : ""} |`);
-      if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${b.hum.notched ? "notched out" : "left in"} |`);
+      // The hum in voice.wav as check of it reads it (`hum` in cues.json, D27
+      // of the v11 decisions): its level, not found where a search that
+      // counts heard none, not measured, or left in where the fit notched
+      // none of it; "notched out" stays the step in What was done, where the
+      // row gave it of a voice.wav whose check found the hum at -62 dBFS.
+      if (b.hum) lines.push(`| ${b.hum.base} Hz hum | ${dbfs(b.hum.level)} | ${humAfter(c, b.hum)} |`);
     }
     // Why there is no room tone, when there is none: music or another sound
     // under the voice, or no pause long enough to hear the room in.
@@ -291,4 +309,4 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   return lines.join("\n") + "\n";
 }
 
-module.exports = { fitMarkdown, shortOf, reached, NO_CAPTIONS };
+module.exports = { fitMarkdown, humAfter, shortOf, reached, NO_CAPTIONS };

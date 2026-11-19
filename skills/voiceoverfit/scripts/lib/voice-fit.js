@@ -29,7 +29,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, list, streamsLine, edgeNote, edgeWay, pausedFor } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -2060,6 +2060,14 @@ async function fitVoice(inputs, options) {
     // of the v11 decisions).
     const read = await roomReadOf(out.file("voice.wav"), { fit: fitFromCues(JSON.parse(JSON.stringify(result)), "voice.wav") });
     result.room = read.room === null ? null : read.digital ? -120 : r1(read.room);
+    // The hum the fit found, as check's reading of voice.wav gives it
+    // (`hum`, beside `before.hum` as `room` is beside `before.room`): its
+    // level (`after`), or none, not measured where check's search counts
+    // none (`afterNotMeasured`), by check's own gate (D27 of the v11
+    // decisions), where VOICE.md and the summary said "notched out" of a
+    // voice.wav whose check found the hum left at -62 dBFS.
+    const heardHum = takes.find((t) => t.a.hum.found);
+    if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { roomDigital: read.digital }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
@@ -2086,10 +2094,14 @@ async function fitVoice(inputs, options) {
     // Whose fit or clean this one replaces is told as the files go in, so
     // one that ended there while this fit worked is named too.
     const folderChanges = await out.finish({ kind: "fit", job: p.job, names: p.jobNames });
-    // The hum, as the summary gives it: what was done with it, and for line
-    // files whether it was found over them together.
-    const heardHum = takes.find((t) => t.a.hum.found);
-    const humLine = !heardHum ? null : `${heardHum.a.hum.base} Hz, ${takes.some((t) => t.st.notches.length) ? `${humTogether ? "found over the line files together, " : ""}notched out` : "left in on request"}`;
+    // The hum, as the summary gives it: what was done with it, for line
+    // files whether it was found over them together, and what check of
+    // voice.wav reads after (D27 of the v11 decisions), "notched out" only
+    // where it reads none there, where the line opened "notched out" of a
+    // voice.wav whose check found the hum at -62 dBFS.
+    const notchedTakes = takes.filter((t) => t.st.notches.length);
+    const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${dbfs(result.hum.after)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
+    const humLine = !heardHum ? null : !notchedTakes.length ? `${heardHum.a.hum.base} Hz, left in on request` : `${heardHum.a.hum.base} Hz, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
     out.abort();

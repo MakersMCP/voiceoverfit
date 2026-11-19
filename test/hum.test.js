@@ -34,6 +34,14 @@ function fit(file, name, ...flags) {
   return { ...read(path.join(out, "cues.json")), stdout: r.stdout, md: fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), voice: path.join(out, "voice.wav") };
 }
 
+// The Hum line of a clean's summary of a hum it notched, as check of the
+// voice.wav it wrote reads it after (D27 of the v11 decisions): "notched
+// out" only where check finds none there.
+const humLine = (c) => `Hum     50 Hz, ${Number.isFinite(c.hum.after) ? `notched, ${Math.round(c.hum.after)} dBFS after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
+// The same of a fit's summary, from its cues.json's `hum`, the hum found
+// over line files together said so (`together`).
+const fitHumLine = (f, together = false) => `Hum      50 Hz, ${together ? "found over the line files together, " : ""}${Number.isFinite(f.hum.after) ? `notched, ${Math.round(f.hum.after)} dBFS after` : f.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
+
 // A copy of a fit's voice.wav in a folder of its own, known by its mark.
 function copyOf(voice, name) {
   const to = path.join(dir, name);
@@ -79,13 +87,16 @@ test("a hum through a take with pauses is warned of and notched out by clean and
   assert.match(k.row("hum").found, /^50 Hz hum with 3 lines \(50, 100 and 150 Hz\), at -\d+ dBFS$/);
   const c = clean(file, "clean-hum-take");
   assert.equal(c.hum.notched.length, 3, JSON.stringify(c.hum));
-  assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
+  assert.ok(c.stdout.includes(humLine(c)), c.stdout);
   const f = fit(file, "fit-hum-take", "--cues", "0,6,12,18,24", "--length", "31");
   const v = check(f.voice, "check-fit-hum-take");
   assert.equal(v.row("hum").status, "pass", v.row("hum").found);
   assert.equal(v.row("hum").found, "none: the fit notched out the 50 Hz hum it found in the take");
-  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| notched out \|/);
-  assert.match(f.stdout, /Hum {6}50 Hz, notched out/);
+  // Its voice.wav column as check reads it, none found, the notch a step
+  // (D27 of the v11 decisions, where it said notched out).
+  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| not found \|/);
+  assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum/);
+  assert.match(f.stdout, /Hum {6}50 Hz, notched out\n/);
 });
 
 test("a hum a little off 50 or 60 Hz, or one that drifts a little, is found and notched out on its own frequency (G2)", () => {
@@ -174,7 +185,10 @@ test("a hum a fit left in on request is warned of beside the fit's cues.json and
     assert.equal(k.row("hum").status, "warn", `${name}: ${k.row("hum").found}`);
     assert.match(k.md, /Mains hum is in the track, and the fit left its notches out \(`--skip hum`\): run the fit again without it\./, name);
   }
-  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| left in \|/);
+  // Left in, as check of voice.wav hears it, at its level (D27 of the v11
+  // decisions).
+  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${Math.round(f.hum.after)} dBFS` : "left in"} \\|`));
+  assert.equal(f.hum.after, beside.audio.hum ? Math.round(beside.audio.hum.level * 10) / 10 : null);
   assert.match(f.stdout, /Hum {6}50 Hz, left in on request/);
   // Cues that tighten each line until its pauses are gone.
   const t = fit(file, "fit-hum-tight", "--cues", "0,2,4,6,8", "--length", "14", "--skip", "hum");
@@ -353,7 +367,7 @@ test("a hum that comes on part way is found wherever it starts, at 50 or 60 Hz a
   const c = clean(write("hum-from25-2.wav", late), "clean-hum-from25", "--max-pause", "0");
   assert.ok(c.hum && c.hum.notched.length >= 2, JSON.stringify(c.hum));
   const f = fit(write("hum-from25-3.wav", late), "fit-hum-from25", "--cues", "0,10,20,30", "--length", "40");
-  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| notched out \|/);
+  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| not found \|/);
   assert.doesNotMatch(f.md, /heard in the pauses from/);
   assert.equal(check(f.voice, "check-fit-hum-from25").row("hum").found, "none: the fit notched out the 50 Hz hum it found in the take");
   // Left in, it stays the hum the fit read in the take: no search of the
@@ -405,7 +419,7 @@ test("a hum under a take whose pauses a noise gate left silent, or a suppressor 
   const soft = check(write("hum-gated-soft.wav", gatedTake(0, 0.002)), "check-hum-gated-soft");
   assert.match(soft.row("hum").found, /^50 Hz hum with 2 lines \(50 and 100\.\d Hz\), at -\d+ dBFS$/);
   const f = fit(write("hum-gated-fit.wav", gatedTake(0)), "fit-hum-gated", "--cues", "0,10,20", "--length", "30");
-  assert.match(f.md, /\| 50 Hz hum \| -\d+ dBFS \| notched out \|/);
+  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${Math.round(f.hum.after)} dBFS` : f.hum.afterNotMeasured ? "not measured" : "not found"} \\|`));
   // A gated line of under 4 s of speech: none can be looked for.
   const y = synth.voice(3.4, [[0.4, 2.9]], { seed: 73 });
   synth.addHum(y, { base: 50, level: 0.008, lines: [1, 2, 3] });
@@ -486,7 +500,7 @@ test("what notches leave of a hum, or a hum 50 dB or more under the voice, passe
   assert.equal(check(write("hum-near.wav", take(0.006)), "check-hum-near").row("hum").status, "warn");
 });
 
-test("a fit of a take with music and a hum says what became of the hum in check of its voice.wav and in a clean of it: notched out, or left in on request (E7, E3, rule 11)", () => {
+test("a fit of a take with music and a hum says what became of the hum in check of its voice.wav and in a clean of it: notched out, or left in on request, what the notches left not measured under the music (E7, E3, rule 11, G16)", () => {
   const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
   const x = addMusic(synth.voice(30, spans, { seed: 71 }), { rests: [[11.3, 11.7], [23.4, 23.8]] });
   synth.addNoise(x, { level: 0.0002, seed: 72 });
@@ -496,7 +510,11 @@ test("a fit of a take with music and a hum says what became of the hum in check 
   const f = fit(file, "fit-hum-music", ...cues);
   assert.ok(f.before.hum && f.before.hum.notched, JSON.stringify(f.before));
   const v = check(f.voice, "check-fit-hum-music");
-  assert.equal(v.row("hum").found, "none: the fit notched out the 50 Hz hum it found in the take");
+  // Not measured, as the music under the take can hide what the notches
+  // left (v11 round, item 3 of the v10 second rechecks: it passed none
+  // there, as How it was measured says none found under music is not).
+  assert.equal(v.row("hum").status, "info", v.row("hum").found);
+  assert.equal(v.row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the take, and found music or another sound under the voice there, which can hide what is left");
   const c = clean(f.voice, "clean-fit-hum-music", "--max-pause", "0");
   assert.ok(c.notes.some((n) => / The fit notched out the hum it found under that sound\.$/.test(n)), c.notes.join(" "));
   const left = fit(file, "fit-hum-music-left", ...cues, "--skip", "hum");
@@ -561,7 +579,7 @@ test("a mains hum 12 to 15 dB under the voice of a take with no pause, under a g
     assert.match(k.row("hum").found, /^50 Hz hum with 3 lines \(50, 100 and 150 Hz\), at -\d+ dBFS$/);
     assert.ok(k.audio.voice - k.audio.hum.level < 16, `${k.audio.voice} and ${k.audio.hum.level}`);
     const c = clean(file, `clean-loud-hum-nopause-${level}`);
-    assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
+    assert.ok(c.stdout.includes(humLine(c)), c.stdout);
   }
   // A gate: digital silence between the words, the hum under them alone.
   const spans = [[0.3, 3.1], [3.8, 6.9], [7.6, 10.2], [10.9, 14.0], [14.7, 17.5], [18.2, 21.6]];
@@ -581,7 +599,7 @@ test("a mains hum 12 to 15 dB under the voice of a take with no pause, under a g
     synth.wav(path.join(at, `0${k + 1}.wav`), [x]);
   }
   const f = fit(at, "fit-loud-hum-lines", "--cues", "0,4,8,12,16", "--length", "20");
-  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+  assert.ok(f.stdout.includes(fitHumLine(f, true)), f.stdout);
 });
 
 test("a hum heard under the speech, where the voice hides one of its first three lines, is notched on all three, and clean says which stood out (rule 10, G25)", () => {
@@ -637,7 +655,7 @@ test("a hum loud enough to fill the levels above 80 Hz hides none of the speech 
     synth.wav(path.join(at, `0${n + 1}.wav`), [y]);
   }
   const f = fit(at, "fit-hum-hides-lines", "--cues", "0,4,8,12,16", "--length", "20");
-  assert.match(f.stdout, /Hum {6}50 Hz, found over the line files together, notched out/);
+  assert.ok(f.stdout.includes(fitHumLine(f, true)), f.stdout);
   assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join("\n"));
 });
 
@@ -667,7 +685,7 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
     fs.writeFileSync(at, JSON.stringify(c));
   };
   const again = clean(c.voice, "clean-loud-hum-again", "--max-pause", "0", "--skip", "highpass,denoise,deess,compress", "--lufs", "-14");
-  assert.match(again.stdout, /Hum {5}50 Hz, notched out/);
+  assert.ok(again.stdout.includes(humLine(again)), again.stdout);
   assert.notEqual(check(again.voice, "check-loud-hum-again").row("hum").status, "warn");
   const y = decode(again.voice);
   synth.addHum(y, { base: 50, level: 0.02, lines: [1, 2, 3] });
@@ -705,7 +723,7 @@ test("steady notes on whole multiples of 50 Hz with none on 50 Hz itself are not
   synth.addNoise(x, { level: 0.0004, seed: 108 });
   synth.addHum(x, { base: 50, level: 0.006, lines: [2, 4, 6] });
   const c = clean(write("tuned-bed.wav", x), "clean-tuned-bed");
-  assert.match(c.stdout, /Hum {5}50 Hz, notched out/);
+  assert.ok(c.stdout.includes(humLine(c)), c.stdout);
   assert.ok(c.notes.some((n) => /^Notes of music, or a machine's own lines, on whole multiples of 50 Hz read as a hum and are notched out with it: if what was notched is not a hum, run it again with --skip hum to keep it\.$/.test(n)), c.notes.join(" "));
   const y = synth.voice(23.5, spans, { seed: 107 });
   synth.addNoise(y, { level: 0.0004, seed: 108 });
@@ -899,7 +917,7 @@ test("a short gated line, a line of text to speech and what a clean made of a ga
   assert.match(kc.row("hum").found, /^not measured/, kc.row("hum").found);
   // CHECK.md's How it was measured says so.
   for (const md of [kf.md, kc.md, t.md]) {
-    assert.ok(md.includes("None found there, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none, also beside a hum a fit notched out."), md);
+    assert.ok(md.includes("None found there, what is left of a hum a fit notched out of a take with such a sound under the voice, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none, also beside a hum a fit notched out. What a clean gives as the hum after, and a fit as the hum of its voice.wav, is what this row gives of the voice.wav it wrote."), md);
     assert.ok(md.includes("and in a fit's voice.wav under its lines, where what it listens to there holds 4 s of speech or more."), md);
     assert.doesNotMatch(md, /a model leaves|as a model's does/);
   }
@@ -1087,6 +1105,71 @@ test("check of a fit's voice.wav gives its hum none only from a search that coun
   const ks = check(s.voice, "check-fit-squeezed-hum");
   assert.equal(ks.row("hum").status, "info", ks.row("hum").found);
   assert.equal(ks.row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the take");
+  // The fit's own reports give that hum as check of its voice.wav does, not
+  // measured, the notch a step (D27 of the v11 decisions, where its hum row
+  // and summary said notched out).
+  assert.equal(s.hum.afterNotMeasured, true, JSON.stringify(s.hum));
+  assert.match(s.md, /\| 50 Hz hum \| -\d+ dBFS \| not measured \|/);
+  assert.match(s.stdout, /Hum {6}50 Hz, notched, not measured after\n/);
+  assert.match(s.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum/);
+});
+
+test("the hum a clean or a fit gives of what it wrote, in VOICE.md, its summary and its report, is check's hum row for that file by check's own gate: the level the notches left of a loud hum, not measured under music, the notch a step; check of a fit's track whose take had music under it gives what the fit's notches left as not measured too (D27 of the v11 decisions: a fit's hum row and both summaries said notched out of a voice.wav whose check found the hum at -62 dBFS, a clean gave not found beside check's not measured, and check passed none under music)", () => {
+  // A hum whose notches leave its upper lines, as a loud hum's do: check of
+  // what the clean and the fit made finds it, at its level.
+  const x = synth.voice(12, [[0.5, 3.6], [4.5, 7.4], [8.4, 11.6]], { seed: 91 });
+  synth.addNoise(x, { level: 0.0005, seed: 92 });
+  synth.addHum(x, { base: 50, level: 0.05, lines: [1, 2, 3, 5, 7, 9] });
+  const file = write("d27-hum-left.wav", x);
+  const c = clean(file, "d27-clean");
+  assert.ok(c.hum && c.hum.notched.length, JSON.stringify(c.hum));
+  const kc = check(c.voice, "check-d27-clean");
+  // Check of what it wrote finds what the notches left, warning of it on
+  // ffmpeg 8 and 9 and passing it as a trace on 4.4, whose noise reduction
+  // leaves the room louder; either way the clean gives that level.
+  assert.ok(kc.audio.hum && Number.isFinite(kc.audio.hum.level), kc.row("hum").found);
+  assert.equal(c.hum.after, kc.audio.hum.level, JSON.stringify([c.hum, kc.audio.hum]));
+  const level = `${Math.round(c.hum.after)} dBFS`;
+  assert.ok(fs.readFileSync(path.join(dir, "d27-clean", "VOICE.md"), "utf8").includes(`| 50 Hz hum | ${Math.round(c.hum.before)} dBFS | ${level} |`));
+  assert.match(c.stdout, new RegExp(`Hum {5}50 Hz, notched, ${level} after\n`));
+  const f = fit(file, "d27-fit", "--cues", "0", "--length", "13");
+  const kf = check(f.voice, "check-d27-fit");
+  // The fit gives what check of its voice.wav hears: the level it finds,
+  // not measured where its row says so, or not found where a search that
+  // counts heard none, notched out staying a step then.
+  const heard = kf.audio.hum && Number.isFinite(kf.audio.hum.level) ? Math.round(kf.audio.hum.level * 10) / 10 : null;
+  const unmeasured = /^not measured/.test(kf.row("hum").found);
+  assert.equal(f.hum.after, heard, JSON.stringify([f.hum, kf.audio.hum, kf.row("hum").found]));
+  assert.equal(Boolean(f.hum.afterNotMeasured), heard === null && unmeasured, JSON.stringify([f.hum, kf.row("hum").found]));
+  const after = heard !== null ? `${Math.round(heard)} dBFS` : unmeasured ? "not measured" : "not found";
+  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${after} \\|`));
+  assert.match(f.stdout, new RegExp(`Hum {6}50 Hz, ${heard === null && !unmeasured ? "notched out" : `notched, ${after} after`}\n`));
+  assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum/);
+  for (const said of heard === null && !unmeasured ? [c.stdout, f.md] : [c.stdout, f.stdout, f.md]) assert.doesNotMatch(said, /Hum {5,6}50 Hz, notched out|\| notched out \|/);
+  // Under music with rests a hum is found and notched, and check gives
+  // what is left as not measured, as music can hide it: so do the clean's
+  // VOICE.md, clean.json and summary, and the fit's.
+  const spans = [[0.5, 3.4], [4.3, 7.6], [8.5, 11.0], [12.1, 15.3], [16.2, 18.9], [19.9, 23.2], [24.1, 27.0], [28.0, 29.4]];
+  const y = addMusic(synth.voice(30, spans, { seed: 71 }), { rests: [[11.3, 11.7], [23.4, 23.8]] });
+  synth.addNoise(y, { level: 0.0002, seed: 72 });
+  synth.addHum(y, { base: 50, level: 0.0025, lines: [1, 2, 3, 5] });
+  const music = write("d27-hum-music.wav", y);
+  const m = clean(music, "d27-clean-music");
+  assert.ok(m.hum && m.hum.notched.length, JSON.stringify(m.hum));
+  const km = check(m.voice, "check-d27-clean-music");
+  assert.match(km.row("hum").found, /^not measured: none was found, but the clean that made it found music or another sound under the voice in the take, which can hide one$/);
+  assert.equal(m.hum.after, null, JSON.stringify(m.hum));
+  assert.equal(m.hum.afterNotMeasured, true, JSON.stringify(m.hum));
+  assert.ok(fs.readFileSync(path.join(dir, "d27-clean-music", "VOICE.md"), "utf8").includes(`| 50 Hz hum | ${Math.round(m.hum.before)} dBFS | not measured |`));
+  assert.match(m.stdout, /Hum {5}50 Hz, notched, not measured after\n/);
+  const fm = fit(music, "d27-fit-music", "--cues", "0,8.3,16,23.9", "--length", "31");
+  assert.ok(fm.before.bed !== undefined && fm.before.hum && fm.before.hum.notched, JSON.stringify(fm.before));
+  const kfm = check(fm.voice, "check-d27-fit-music");
+  assert.equal(kfm.row("hum").status, "info", kfm.row("hum").found);
+  assert.equal(kfm.row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the take, and found music or another sound under the voice there, which can hide what is left");
+  assert.equal(fm.hum.afterNotMeasured, true, JSON.stringify(fm.hum));
+  assert.match(fm.md, /\| 50 Hz hum \| -\d+ dBFS \| not measured \|/);
+  assert.match(fm.stdout, /Hum {6}50 Hz, notched, not measured after\n/);
 });
 
 test("the hum a clean gives after, in VOICE.md and clean.json, is what check of the voice.wav it wrote hears, not measured where that check can listen nowhere, where the clean's own search of what it made gave not found (D23 of the v10 decisions, v10 round)", () => {
@@ -1103,4 +1186,7 @@ test("the hum a clean gives after, in VOICE.md and clean.json, is what check of 
   assert.equal(c.hum.after, null, JSON.stringify(c.hum));
   assert.equal(c.hum.afterNotMeasured, true, JSON.stringify(c.hum));
   assert.ok(fs.readFileSync(path.join(dir, "clean-hum-pause-cut", "VOICE.md"), "utf8").includes(`| 50 Hz hum | ${Math.round(c.hum.before)} dBFS | not measured |`));
+  // Its summary gives that after too, the notch a step (D27 of the v11
+  // decisions, where it said notched out).
+  assert.match(c.stdout, /Hum {5}50 Hz, notched, not measured after\n/);
 });
