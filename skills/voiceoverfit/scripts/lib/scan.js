@@ -2228,4 +2228,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf, speechFrom };

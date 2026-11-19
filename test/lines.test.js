@@ -395,10 +395,17 @@ test("a fit of a take over a loud steady sound split by its pauses with one line
   assert.ok(!plain.notes.some((n) => /may not be where the lines end/.test(n)), plain.notes.join("\n"));
 });
 
-test("line files of text to speech short enough to look for no hum in are left out of those looked at together, since their silence holds none to look for (rule 12, D3)", () => {
+test("line files of text to speech short enough to look for no hum in are left out of those looked at together, since their silence holds none to look for, and the note names them with the other files no search heard, as that guess about their silence stands for no measurement (rule 12, D3; D24 of the v10 decisions)", () => {
   const files = [write("tts-a.wav", synth.ttsLine(2.2, 0.25, 1.95, { seed: 221 })), write("tts-b.wav", synth.ttsLine(2.2, 0.25, 1.95, { seed: 222 }))];
   const f = fit(files, "fit-tts-short", "--cues", "0,4", "--length", "8");
-  assert.ok(!f.notes.some((n) => /none was looked for/.test(n)), f.notes.join(" "));
+  // Named, where the note said nothing of them (v10 round).
+  assert.ok(f.notes.some((n) => /^Line files tts-a\.wav and tts-b\.wav: none has a pause long enough to look for a hum in, and together they hold under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for\.$/.test(n)), f.notes.join(" "));
+  // Left out of the search together: two longer ones, under 4 s of speech
+  // each, hold 4.6 s together, which a search over them together would
+  // listen in, and none ran.
+  const longer = [227, 228].map((seed) => write(`tts-${seed}.wav`, synth.ttsLine(3.2, 0.25, 2.95, { seed })));
+  const t = fit(longer, "fit-tts-longer", "--cues", "0,4", "--length", "8");
+  assert.ok(t.notes.includes("Line files tts-227.wav and tts-228.wav: no hum was looked for in them."), t.notes.join(" "));
   // Recorded lines of that length get the note.
   const rec = (name, seed) => {
     const x = synth.voice(2.2, [[0.2, 2.0]], { seed });

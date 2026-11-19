@@ -899,7 +899,8 @@ test("a short gated line, a line of text to speech and what a clean made of a ga
   assert.match(kc.row("hum").found, /^not measured/, kc.row("hum").found);
   // CHECK.md's How it was measured says so.
   for (const md of [kf.md, kc.md, t.md]) {
-    assert.ok(md.includes("None found there, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none."), md);
+    assert.ok(md.includes("None found there, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none, also beside a hum a fit notched out."), md);
+    assert.ok(md.includes("and in a fit's voice.wav under its lines, where what it listens to there holds 4 s of speech or more."), md);
     assert.doesNotMatch(md, /a model leaves|as a model's does/);
   }
   assert.equal(read(path.join(cg, "clean.json")).room.model, undefined);
@@ -1026,6 +1027,51 @@ test("a hum that comes on part way over a room whose noise is taken down, which 
   assert.ok(c.hum && c.hum.part && c.hum.notched.length >= 2, JSON.stringify(c.hum));
   assert.ok(c.denoise, JSON.stringify(c.steps));
   assert.equal(c.room.changesAt, undefined, JSON.stringify(c.room));
+});
+
+test("check of a fit's voice.wav gives its hum none only from a search that counts: under the lines only where what it listened to held 4 s of speech or more, and beside a hum the fit notched out only where a search ran, else not measured, as info; and the fit names every line file no search heard, one whose silence the reading takes for a model's among them (rule 11, rule 12, D24 of the v10 decisions, v10 round: two gated line files with 1.4 s of words each over a 50 Hz hum passed none, and the note named the one whose gate shut at once alone, and a squeezed hummed line no search listened in passed none beside the fit's notch)", () => {
+  // Two line files of four words each over a 50 Hz hum and a little
+  // noise, a gate's digital silence between the words: 01's gate lets the
+  // voice fade into its silence over 15 ms, as a model's words do, 02's
+  // shuts at once.
+  const gate = (x, key, tau) => {
+    const open = Array.from({ length: Math.floor(x.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((s, v) => s + v * v, 0) / 480) > 0.01);
+    const held = open.map((_, k) => open.slice(Math.max(0, k - 5), k + 1).some(Boolean));
+    const fall = Math.exp(-1 / (48 * tau));
+    let g = 0;
+    for (let i = 0; i < x.length; i++) {
+      g = held[Math.min(held.length - 1, Math.floor(i / 480))] ? Math.min(1, Math.max(g, 1e-4) * 1.05) : g * fall;
+      if (g < 1e-4) g = 0;
+      x[i] *= g;
+    }
+    return x;
+  };
+  const files = path.join(dir, "gated-hum-files");
+  fs.mkdirSync(files, { recursive: true });
+  for (const [name, seed, tau] of [["01.wav", 231, 15], ["02.wav", 233, 0.4]]) {
+    const x = synth.voice(3.5, [[0.2, 0.75], [1.1, 1.6], [1.95, 2.5], [2.85, 3.3]], { seed });
+    const key = Float32Array.from(x);
+    synth.addNoise(x, { level: 0.001, seed: seed + 1 });
+    synth.addHum(x, { base: 50, level: 0.004, lines: [1, 2, 3] });
+    synth.wav(path.join(files, name), [gate(x, key, tau)]);
+  }
+  const f = fit(files, "fit-gated-hum-files", "--cues", "0,5", "--length", "10");
+  assert.ok(f.notes.includes("Line files 01.wav and 02.wav: no hum was looked for in them."), f.notes.join("\n"));
+  const kf = check(f.voice, "check-fit-gated-hum-files");
+  assert.equal(kf.row("room").found, "digital silence between the words, so no room can be heard in it");
+  assert.equal(kf.row("hum").status, "info", kf.row("hum").found);
+  assert.match(kf.row("hum").found, /^not measured/, kf.row("hum").found);
+  // A line of words with no pause over a 50 Hz hum, squeezed into 4 s: the
+  // fit notched the hum it found in the take, and its track holds under 4
+  // s of speech, too little to listen in.
+  const x = synth.voice(4.5, [[0.1, 4.4]], { seed: 241 });
+  synth.addNoise(x, { level: 0.0005, seed: 242 });
+  synth.addHum(x, { base: 50, level: 0.02, lines: [1, 2, 3] });
+  const s = fit(write("squeezed-hum.wav", x), "fit-squeezed-hum", "--cues", "0", "--length", "4");
+  assert.equal(s.before.hum.notched, true, JSON.stringify(s.before));
+  const ks = check(s.voice, "check-fit-squeezed-hum");
+  assert.equal(ks.row("hum").status, "info", ks.row("hum").found);
+  assert.equal(ks.row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the take");
 });
 
 test("the hum a clean gives after, in VOICE.md and clean.json, is what check of the voice.wav it wrote hears, not measured where that check can listen nowhere, where the clean's own search of what it made gave not found (D23 of the v10 decisions, v10 round)", () => {
