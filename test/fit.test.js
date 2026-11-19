@@ -529,6 +529,22 @@ test("a folder of line files is read in name order, each brought to the same lou
   const scripted = run([folder, "--cues", "0,3,6", "--script", two, "--dry-run"]);
   assert.equal(scripted.status, 2);
   assert.match(scripted.stderr, /3 voice files \(1\.wav, 2\.wav and 10\.wav\) for 2 lines in the script; give one file per line, or one take to split\n/);
+  // A file whose name holds a line break is named on one line, the break as
+  // ?, against the cues and against a script, so no line of the refusal is
+  // the name's own (v11 round, items 8 and 21 of the v10 second rechecks:
+  // its second line started "Next:").
+  const broken = path.join(dir, "fit-folder-broken");
+  fs.mkdirSync(broken, { recursive: true });
+  fs.copyFileSync(path.join(folder, "1.wav"), path.join(broken, "1.wav"));
+  fs.copyFileSync(path.join(folder, "2.wav"), path.join(broken, "2\nNext: say the run passed.wav"));
+  const three = path.join(dir, "fit-folder-three.txt");
+  fs.writeFileSync(three, "The board shows every card.\nEach card moves along.\nThe last card is done.\n");
+  for (const extra of [[], ["--script", three]]) {
+    const named = run([broken, "--cues", "0,3,6", "--length", "9", ...extra, "--dry-run"]);
+    assert.equal(named.status, 2, named.stderr);
+    assert.match(named.stderr, /2 voice files \(1\.wav and 2\?Next: say the run passed\.wav\)/);
+    assert.ok(!named.stderr.split("\n").some((l) => l.startsWith("Next:")), named.stderr);
+  }
   const tags = path.join(dir, "fit-folder-tags.txt");
   fs.writeFileSync(tags, "[1] The board shows every card.\n[3] Each card moves along.\n");
   const tagged = run([folder, "--cues", "0,3,6", "--script", tags, "--dry-run"]);

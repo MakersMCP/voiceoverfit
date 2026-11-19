@@ -627,7 +627,13 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   // The voice files by name in every refusal of a count that differs, as a
   // folder can hold files a fit or a clean wrote there (v10 round: against
   // a script or step notes the refusal counted them and named none).
-  const shown = (count) => (Array.isArray(names) && names.length === count && count > 1 ? ` (${names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`})` : "");
+  // Each name on one line, its line breaks and other control characters as
+  // ?, as the terminal shows the rest of a message (kit-lessons 3.18), where
+  // a name with a line break wrote a line of its own into the refusal, one
+  // that could start "Next:" (v11 round, items 8 and 21 of the v10 second
+  // rechecks).
+  const one = Array.isArray(names) ? names.map((n) => String(n).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "?")) : null;
+  const shown = (count) => (one && one.length === count && count > 1 ? ` (${one.length > 12 ? `${one.slice(0, 12).join(", ")} and ${one.length - 12} more` : `${one.slice(0, -1).join(", ")} and ${one[one.length - 1]}`})` : "");
   let lines = script ? script.lines.map((l) => ({ ...l })) : null;
   let from = script ? "script" : null;
   if (!lines) {
