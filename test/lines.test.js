@@ -209,6 +209,13 @@ test("line files of text to speech, each silent at both ends, give the fit's VOI
   const b = fit([busy], "fit-busy-line-files", "--cues", "0,4", "--length", "8");
   const k = check(b.voice, "check-fit-busy-line-files");
   assert.equal(k.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in, and the gaps between the lines are silence the fit laid");
+  // A fit that laid one line laid no gaps between lines, and the row says
+  // none (v11 round, item 18 of the v10 second rechecks: it said the gaps
+  // between the lines are silence the fit laid of a fit on one cue).
+  const single = fit([path.join(busy, "01.wav")], "fit-busy-one", "--cues", "0", "--length", "4");
+  assert.equal(single.lines.length, 1);
+  const one = check(copyOf(single.voice, "busy-one-copy"), "check-busy-one-copy");
+  assert.equal(one.row("room").found, "not measured: no pause inside a line here is long enough to hear the room in");
   // In its rows and fixes: How it was measured says what clean's VOICE.md
   // gives after of a gate's silence (D23 of the v10 decisions).
   assert.doesNotMatch(k.md.split("## How it was measured")[0], /VOICE\.md gives/);

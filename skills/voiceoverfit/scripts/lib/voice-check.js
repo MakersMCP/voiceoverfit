@@ -1171,7 +1171,10 @@ async function checkVoice(input, options = {}) {
     // That reason only where the longest pause row below holds no pause of
     // STRETCH seconds or more between the words (see report's pausedFor,
     // D18 of the v9 decisions).
-    else if (room === null) add("room", "room tone", "info", "", a.lines ? (why ? `not measured: ${why}${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : "not measured") : a.onlySilence ? "not measured: the track's only pauses are digital silence" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true, ...(Number.isInteger(laidLinesOf(file, info)) ? { laidLines: laidLinesOf(file, info) } : {}) } : {});
+    // The gaps between a fit's lines only where it laid more than one, as
+    // its cues.json or mark gives the lines (v11 round, item 18 of the v10
+    // second rechecks: said of a fit on one cue, which laid none).
+    else if (room === null) add("room", "room tone", "info", "", a.lines ? (why ? `not measured: ${why}${a.fit && Array.isArray(a.fit.lines) && a.fit.lines.length > 1 ? `${a.lines.hummed ? ";" : ", and"} the gaps between the lines are silence the fit laid` : ""}` : "not measured") : a.onlySilence ? "not measured: the track's only pauses are digital silence" : pausedFor(sp.pauses) ? "not measured" : `not measured: ${NO_STRETCH}`, !a.lines && a.onlySilence && fromFit(file, info) ? { fitSilence: fromFit(file, info), onlySilence: true, ...(Number.isInteger(laidLinesOf(file, info)) ? { laidLines: laidLinesOf(file, info) } : {}) } : {});
     // A room read far under what sits under the words: that sound is said,
     // and in a fit's track, whose lines leave no rest to read it from, as
     // the fit read it in the take (see the fit's cues.json).
