@@ -1169,8 +1169,14 @@ async function cleanVoice(input, options) {
     const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(JSON.parse(JSON.stringify(result))), fit: fitOf(out.file("voice.wav"), await probe(out.file("voice.wav"))) });
     const roomRead = said.room === null ? null : said.room <= -100 ? -120 : said.room;
     result.room.after = roomRead === null ? null : r1(roomRead);
+    // Where check hears a hum after on the other base than the one this
+    // clean notched, that base is kept with it (`afterBase`), so VOICE.md
+    // and the summary say whose level it is, where a take over a 50 Hz hum
+    // and a quieter 60 Hz one gave check's 60 Hz hum after as the 50 Hz
+    // hum's level (v11 round, beside item 0 of its first rechecks).
     if (result.hum) {
       result.hum.after = said.hum.found ? said.hum.level : null;
+      if (said.hum.found && said.hum.base !== result.hum.base) result.hum.afterBase = said.hum.base;
       if (!said.hum.found && !said.hum.measured) result.hum.afterNotMeasured = true;
     }
     // VOICE.md and the summary show check's reading of the room rounded

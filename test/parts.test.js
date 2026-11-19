@@ -2052,6 +2052,14 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   // track with its notches alone, at the loudness that clean gave it; after
   // such a clean, the recording made again.
   assert.match(md({ by: "clean", skipped: [], denoised: false, notched: true }, humRow()), /Mains hum is in the track after `voiceoverfit clean` cleaned it, what its notches left of a louder hum; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches that out with nothing else done again/);
+  // A hum on the other base than the one it notched is no residue of its
+  // notches, where this said so of a 60 Hz hum beside a 50 Hz one notched
+  // (v11 round, beside item 0 of its first rechecks); on that base, as
+  // before.
+  const other = md({ by: "clean", skipped: [], denoised: false, notched: true, notchedBases: [50] }, humRow({ found: "60 Hz hum with 3 lines (60, 120 and 180 Hz), at -63 dBFS" }), { hum: { found: true, base: 60, level: -63 } });
+  assert.match(other, /Mains hum is in the track after `voiceoverfit clean` cleaned it, a 60 Hz hum where it notched out the 50 Hz one; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\./);
+  assert.doesNotMatch(other, /louder hum/);
+  assert.match(md({ by: "fit", skipped: [], denoised: true, notched: true, notchedBases: [60] }, humRow({ found: "60 Hz hum" }), { hum: { found: true, base: 60, level: -63 } }), /Mains hum is in the track after the fit cleaned it, what its notches left of a louder hum;/);
   const notchesOnly = { lufs: -14, maxPause: 0, length: null, maxSpeed: 1.1, words: null, out: null, skip: ["highpass", "denoise", "deess", "compress"] };
   assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoised: false, notched: true, settings: { ...notchesOnly, skip: ["deess"] } }, humRow()), /`voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches that out/);
   assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoise: false, notched: true, settings: notchesOnly }, humRow()), /Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums\./);

@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, leveled, silentAsRecorded, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -74,10 +74,12 @@ function shortOf(c) {
 // check hears none, else its level, not found or not measured; a report
 // that keeps no such reading says what the fit did.
 // `shown`: that reading as the fit read it, which cues.json keeps to the
-// tenth, shown rounded once, as check's row shows it.
+// tenth, shown rounded once, as check's row shows it. A hum check hears on
+// another base than the take's (`afterBase`) is given with its base, where
+// the 50 Hz hum's row gave check's 60 Hz hum after as its level.
 function humAfter(c, hum, shown = null) {
   const read = c.hum && typeof c.hum === "object" ? c.hum : null;
-  if (read && Number.isFinite(read.after)) return dbfs(Number.isFinite(shown) ? shown : read.after);
+  if (read && Number.isFinite(read.after)) return `${otherHum(read.afterBase, hum.base)}${dbfs(Number.isFinite(shown) ? shown : read.after)}`;
   if (!hum.notched) return "left in";
   if (!read) return "notched out";
   return read.afterNotMeasured ? "not measured" : "not found";

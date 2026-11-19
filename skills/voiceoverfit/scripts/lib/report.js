@@ -17,6 +17,10 @@ const sec = (t) => {
 const lufs = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "silent" : `${x.toFixed(1)} LUFS`);
 const dbtp = (x) => (x === null || x === undefined || !Number.isFinite(x) ? "none" : `${x.toFixed(1)} dBTP`);
 const dbfs = (x) => (x === null || x === undefined ? "none" : x <= -100 ? "digital silence" : `${Math.round(x)} dBFS`);
+// The base of the hum check hears after (`after`, a report's afterBase),
+// said before its level where it is not the base the row or the line
+// names, as over a take that holds a hum on 50 Hz and another on 60 Hz.
+const otherHum = (after, base, the = false) => (Number.isFinite(after) && after !== base ? `${the ? "the " : ""}${after} Hz hum at ` : "");
 // A take's room at the new loudness (`x`) as the take's own reading gave it
 // (`recorded`, dB as recorded): digital silence only where that reading
 // took its pauses for no sound, else the figure as a level, also where the
@@ -442,10 +446,11 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   if (silentBefore) {
     if (!c.room.byFit) lines.push(`| Quiet stretches | digital silence | ${afterCell(roomAfter)} |`);
   } else if (c.room.before !== null) lines.push(`| ${Number.isFinite(roomAfter) && roomAfter <= -100 ? "Quiet stretches" : "Room tone at the new loudness"} | ${leveled(c.room.before, c.room.recorded)}${changeAfter ? "" : change} | ${afterCell(roomAfter)}${changeAfter ? change : ""} |`);
-  // The hum after as check of voice.wav hears it: its level, none found by
-  // a search that counts, not measured where none could, or, where this
-  // clean notched none of it, left in.
-  if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${Number.isFinite(c.hum.after) ? dbfs(c.hum.after) : !c.hum.notched.length ? "left in" : c.hum.afterNotMeasured ? "not measured" : "not found"} |`);
+  // The hum after as check of voice.wav hears it: its level, with its base
+  // where that is not the row's (`afterBase`), none found by a search that
+  // counts, not measured where none could, or, where this clean notched
+  // none of it, left in.
+  if (c.hum) lines.push(`| ${c.hum.base} Hz hum | ${dbfs(c.hum.before)} | ${Number.isFinite(c.hum.after) ? `${otherHum(c.hum.afterBase, c.hum.base)}${dbfs(c.hum.after)}` : !c.hum.notched.length ? "left in" : c.hum.afterNotMeasured ? "not measured" : "not found"} |`);
   // No pause between the words, as check says of such a take.
   const pause = (t) => (t > 0 ? sec(t) : "none");
   // Where no pause could be told from the steady sound under the words, the
@@ -534,4 +539,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, leveled, silentAsRecorded, plural, prose, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

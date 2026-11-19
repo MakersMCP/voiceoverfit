@@ -729,7 +729,7 @@ function cleanMade(c) {
   // stretch it read the room in lay before the first word or after the
   // last of the speech it counts (see saysEdge).
   const unsaid = (where === "edges" || levelFrom) && !saysEdge(c.notes);
-  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(notched && [50, 60].includes(c.hum.base) ? { notchedBases: [c.hum.base] } : {}), ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
 }
 
 // What made a track, when a voiceoverfit run did and cleaned it, and what
@@ -737,8 +737,9 @@ function cleanMade(c) {
 // (its cues.json), else what the mark on the file says, which says no more.
 // `skipped` are the steps --skip left out, `denoised` and `roomDown` (dB)
 // what its noise reduction did, `notched` whether it notched out a hum
-// (null when that is not known), and `leftHum` a hum clean found and left
-// in on request ({ base, level }, its level in the take). A fit given
+// (null when that is not known), `notchedBases` the bases of the hums it
+// notched out, as its report gives them, and `leftHum` a hum clean found
+// and left in on request ({ base, level }, its level in the take). A fit given
 // --no-clean cleaned nothing, as its cues.json or its mark says, and a
 // fit's mix with music or the video's sound under the voice is the fit's
 // to make again: neither is here.
@@ -779,9 +780,14 @@ function madeBy(file, info = null) {
     const levelFrom = where === "between" && b.levelFrom === "edges";
     const unsaid = (where === "edges" || levelFrom) && !saysEdge(f.notes);
     const files = edgeFilesOf(b, f.source);
+    // The bases of the hums it notched out, as its cleaning names them
+    // ("50 Hz", or "50 and 60 Hz" of line files on two mains), else as it
+    // read the take's.
+    const humSaid = typeof f.clean.hum === "string" ? f.clean.hum : "";
+    const notchedBases = /^(50|60) Hz$/.test(humSaid) ? [Number(humSaid.slice(0, 2))] : humSaid === "50 and 60 Hz" ? [50, 60] : b.hum && b.hum.notched && [50, 60].includes(b.hum.base) ? [b.hum.base] : null;
     // A fit of line files, whose VOICE.md gives the drop in its step, where
     // that of one take gives the room before and after in a row instead.
-    return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
+    return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(notchedBases ? { notchedBases } : {}), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
@@ -1326,8 +1332,14 @@ async function checkVoice(input, options = {}) {
     // left of the hum of a file it notched while the line laid from a file
     // left out kept its own (v11 round, item 0 of its first rechecks).
     const traceOfSome = trace && Boolean(notched && notched.unnotched);
+    // A trace after the notches only of a hum on a base the run notched, as
+    // its report gives them (`notchedBases`), where a take over a 50 Hz hum
+    // and a quieter 60 Hz one had the 60 Hz hum passed as a trace of it
+    // after the notches, which were the 50 Hz hum's alone (v11 round,
+    // beside item 0 of its first rechecks).
+    const afterNotches = Boolean(made && made.notched) && Array.isArray(made.notchedBases) && made.notchedBases.includes(a.hum.base);
     // A hum heard in one part of the track alone says where.
-    if (trace && !traceOfSome) add("hum", "hum", "pass", "no mains hum", `${made && made.notched ? `a trace of the ${a.hum.base} Hz hum after the notches` : `${a.hum.base} Hz hum`}, at ${dbfs(a.hum.level)}, ${humGap} dB under the voice`);
+    if (trace && !traceOfSome) add("hum", "hum", "pass", "no mains hum", `${afterNotches ? `a trace of the ${a.hum.base} Hz hum after the notches` : `${a.hum.base} Hz hum`}, at ${dbfs(a.hum.level)}, ${humGap} dB under the voice`);
     else if (a.hum.found && !trace) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
     else if (takeHum) add("hum", "hum", "warn", "no mains hum", `${takeHum.base ? `${takeHum.base} Hz hum` : "mains hum"}, as ${takeHum.by} read it in the take${Number.isFinite(takeHum.level) ? ` (${dbfs(takeHum.level)} there)` : ""}, which it left in`, takeHum.by === "the fit" ? { byFit: true } : { byClean: true });
     // Looked for under music or another sound, and not found: that sound
@@ -1772,6 +1784,11 @@ function checkMarkdown(r) {
       // made can hear: with its other steps left out, so nothing else is
       // done twice.
       else if (made.by === "clean" && made.notched === false) fixes.push(`Mains hum is in the track, and \`voiceoverfit clean\` found none to notch out; \`${notchOnly}\` notches it out.`);
+      // A hum on a base the run notched none on, as a take over a hum on
+      // each mains keeps one, is no residue of its notches: the notch-only
+      // clean notches it out, where this called it what the notches left of
+      // a louder hum (v11 round, beside item 0 of its first rechecks).
+      else if (Array.isArray(made.notchedBases) && r.audio.hum && [50, 60].includes(r.audio.hum.base) && !made.notchedBases.includes(r.audio.hum.base)) fixes.push(`Mains hum is in the track after ${who} cleaned it, a ${r.audio.hum.base} Hz hum where it notched out the ${list(made.notchedBases.map(String))} Hz one; \`${notchOnly}\` notches it out with nothing else done again.`);
       // What notches left of a louder hum, which a clean of the track with
       // its notches alone takes out; after such a clean, the recording.
       else if (made.by === "clean" && settings && ["highpass", "denoise", "deess", "compress"].every((k) => settings.skip.includes(k))) fixes.push("Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums.");

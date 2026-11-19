@@ -614,7 +614,7 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  const { dbfs, leveled, silentAsRecorded, roomChange, roomPartAfter } = require("./lib/report");
+  const { dbfs, otherHum, leveled, silentAsRecorded, roomChange, roomPartAfter } = require("./lib/report");
   // Digital silence is no room heard (D17), and the fit's reading of a
   // take or line files this clean read nothing of (`byFit`) none of its
   // own, which VOICE.md and the note say: no line, where it gave that
@@ -633,8 +633,9 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
   // The hum after as check of voice.wav reads it, as VOICE.md gives it (D27
   // of the v11 decisions): "notched out" only where it reads none there,
   // where the line said so beside a VOICE.md that gave the hum at -62 dBFS
-  // after.
-  if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${!c.hum.notched.length ? "left in" : Number.isFinite(c.hum.after) ? `notched, ${dbfs(c.hum.after)} after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}`);
+  // after; a hum it hears on the other base said with its base
+  // (`afterBase`).
+  if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${!c.hum.notched.length ? "left in" : Number.isFinite(c.hum.after) ? `notched, ${otherHum(c.hum.afterBase, c.hum.base, true)}${dbfs(c.hum.after)} after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {
     const how = c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`;
