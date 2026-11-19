@@ -2241,7 +2241,7 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   for (const said of [lf.stdout, again.stdout, c.stdout]) assert.doesNotMatch(said, /as an edit leaves|text to speech does|A recording with any near silence trimmed off its start and end, and a second of the room's own sound kept before the first word, can be cleaned of it, and a line of text to speech/);
 });
 
-test("a take, a fit's track or a line file known to hold an earlier fit's lines has the silence between them called that fit's only where that fit laid more than one line, as its mark or cues.json gives them, and a take whose only pauses are digital silence has that said with no fit named as what laid them; a line file the cues.json beside it names but no longer vouches for can hold them, each of two such (D22 of the v10 decisions, v10 round: VOICE.md said a fit lays its only pauses between its lines, of a fit on one cue whose only pause was a mute inside its line, and CHECK.md and the fit of a gated take's one-line fit called the silence between its lines that fit's)", () => {
+test("a take, a fit's track or a line file known to hold an earlier fit's lines has the silence between them called that fit's only where that fit laid more than one line, as a report the kit wrote that still vouches for the track gives them, and a take whose only pauses are digital silence has that said with no fit named as what laid them; a track trimmed in place, or a copy known by its mark alone, says no more than that it holds that fit's lines; a line file the cues.json beside it names but no longer vouches for can hold them, each of two such (D22 of the v10 decisions, v10 round: VOICE.md said a fit lays its only pauses between its lines, of a fit on one cue whose only pause was a mute inside its line, and CHECK.md and the fit of a gated take's one-line fit called the silence between its lines that fit's; D26 of the v11 decisions: a four-line fit's track trimmed in place was said to hold silence a fit laid between its lines by the mark's count)", () => {
   const md = (out) => fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   const fitted = (file, name, ...flags) => {
     const out = path.join(dir, name);
@@ -2285,28 +2285,57 @@ test("a take, a fit's track or a line file known to hold an earlier fit's lines 
   const four = fitted(gated, "d22n-g4", "--cues", "0,7,14,21", "--length", "30");
   assert.equal(read(path.join(single, "cues.json")).lines.length, 1);
   assert.equal(read(path.join(four, "cues.json")).lines.length, 4);
+  // The four-line fit's track as its cues.json still vouches for it, fitted
+  // again as a take and cleaned: the silence between its lines is that
+  // fit's, by the count of lines that report keeps; a copy of it away from
+  // its cues.json, known by its mark alone, says no more than that the
+  // take holds that fit's lines, as the mark cannot tell an edit (D26 of
+  // the v11 decisions).
+  const whole = fitted(path.join(four, "voice.wav"), "d22n-g4-again", "--cues", "0", "--length", "30");
+  assert.equal(read(path.join(whole, "cues.json")).before.laidLines, 4);
+  assert.ok(md(whole).includes("The take holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not the take's room, and this reading can take it for the room."), md(whole));
+  const copied = path.join(dir, "d22n-g4-copy.wav");
+  fs.copyFileSync(path.join(four, "voice.wav"), copied);
+  const away = fitted(copied, "d22n-g4-copy", "--cues", "0", "--length", "30");
+  assert.equal(read(path.join(away, "cues.json")).before.fitSilence, "laid");
+  assert.equal(read(path.join(away, "cues.json")).before.laidLines, undefined);
+  assert.ok(md(away).includes("The take holds an earlier voiceoverfit fit's lines. "), md(away));
+  assert.doesNotMatch(md(away), /silence between them/);
   const k1 = check(trimmed(single), "check-d22n-g1");
   const k4 = check(trimmed(four), "check-d22n-g4");
   assert.equal(k1.row("room").fitSilence, "laid", JSON.stringify(k1.row("room")));
   assert.equal(k4.row("room").fitSilence, "laid", JSON.stringify(k4.row("room")));
   assert.ok(k1.md.includes("so it is read as a take. The take holds an earlier voiceoverfit fit's lines.\n"), k1.md);
   assert.doesNotMatch(k1.md, /The silence between its lines/);
-  assert.ok(k4.md.includes("The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the take or line files that fit was made of, and this reading can take it for the room."), k4.md);
+  // Trimmed in place, the four-line track keeps the fit's mark and its
+  // cues.json still lists four lines, but that report no longer vouches
+  // for it: it says no more than that the take holds that fit's lines,
+  // where it said the silence between them is that fit's, as of a track
+  // trimmed to its first line (D26 of the v11 decisions).
+  assert.equal(k4.row("room").laidLines, undefined, JSON.stringify(k4.row("room")));
+  assert.ok(k4.md.includes("so it is read as a take. The take holds an earlier voiceoverfit fit's lines.\n"), k4.md);
+  assert.doesNotMatch(k4.md, /The silence between its lines/);
   const again1 = fitted(path.join(single, "voice.wav"), "d22n-g1-again", "--cues", "0", "--length", "30");
-  assert.equal(read(path.join(again1, "cues.json")).before.laidLines, 1);
+  assert.equal(read(path.join(again1, "cues.json")).before.laidLines, undefined);
   assert.ok(md(again1).includes("The take holds an earlier voiceoverfit fit's lines. "), md(again1));
   assert.doesNotMatch(md(again1), /silence between them/);
-  // A clean of the trimmed one-line track keeps how many lines that fit
-  // laid, as check of what it made reads it, and neither names the
-  // silence between its lines that fit's.
-  const c1 = clean(path.join(single, "voice.wav"), "d22n-g1-clean");
-  assert.equal(c1.room.fitSilence, "laid", JSON.stringify(c1.room));
-  assert.equal(c1.room.laidLines, 1, JSON.stringify(c1.room));
-  assert.ok(md(path.join(dir, "d22n-g1-clean")).includes("The take holds an earlier voiceoverfit fit's lines."), md(path.join(dir, "d22n-g1-clean")));
-  const kc1 = check(c1.voice, "check-d22n-g1-clean");
-  assert.equal(kc1.row("room").laidLines, 1, JSON.stringify(kc1.row("room")));
-  assert.ok(kc1.md.includes("The take holds an earlier voiceoverfit fit's lines."), kc1.md);
-  for (const said of [md(path.join(dir, "d22n-g1-clean")), kc1.md]) assert.doesNotMatch(said, /silence between (its lines|them)/);
+  const again4 = fitted(path.join(four, "voice.wav"), "d22n-g4-trimmed-again", "--cues", "0", "--length", "30");
+  assert.equal(read(path.join(again4, "cues.json")).before.laidLines, undefined);
+  assert.ok(md(again4).includes("The take holds an earlier voiceoverfit fit's lines. "), md(again4));
+  assert.doesNotMatch(md(again4), /silence between them/);
+  // A clean of either trimmed track keeps no count of lines laid, and
+  // neither it nor check of what it made names the silence between its
+  // lines that fit's.
+  for (const [from, name] of [[single, "d22n-g1-clean"], [four, "d22n-g4-clean"]]) {
+    const c1 = clean(path.join(from, "voice.wav"), name);
+    assert.equal(c1.room.fitSilence, "laid", JSON.stringify(c1.room));
+    assert.equal(c1.room.laidLines, undefined, JSON.stringify(c1.room));
+    assert.ok(md(path.join(dir, name)).includes("The take holds an earlier voiceoverfit fit's lines."), md(path.join(dir, name)));
+    const kc1 = check(c1.voice, `check-${name}`);
+    assert.equal(kc1.row("room").laidLines, undefined, JSON.stringify(kc1.row("room")));
+    assert.ok(kc1.md.includes("The take holds an earlier voiceoverfit fit's lines."), kc1.md);
+    for (const said of [md(path.join(dir, name)), kc1.md]) assert.doesNotMatch(said, /silence between (its lines|them)/);
+  }
   // Fits' voice.wav changed in place since, each beside its cues.json,
   // which names it and no longer vouches for it, given as line files: each
   // can hold such lines, where the fit's note said it holds them.

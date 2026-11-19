@@ -601,14 +601,20 @@ function fromFit(file, info = null) {
 }
 
 // How many lines the voiceoverfit fit whose silence a track known to come
-// from a fit (see fromFit) can hold laid, as fromFit knows that fit: by
-// the fit's mark on the file, which gives where each line is, the fit's
-// cues.json beside it that names it, or the clean.json beside it, which
-// keeps that count of the file it cleaned (`room.laidLines`); null where
-// none says. A fit that laid one line laid no silence between its lines:
-// the reports say the silence between them is that fit's only where it
-// laid more (see report's fitSilenceSaid), where they said so of a fit on
-// one cue whose only pauses were a mute inside its line (v10 round).
+// from a fit (see fromFit) can hold laid, as a report the kit wrote that
+// still vouches for the track says: the fit's cues.json beside it that
+// names it, or the clean.json beside it, which keeps that count of the
+// file it cleaned (`room.laidLines`), each while the track holds the size
+// and hash that report keeps of it (see changedSince); null where none
+// does. A fit that laid one line laid no silence between its lines: the
+// reports say the silence between them is that fit's only where it laid
+// more (see report's fitSilenceSaid), where they said so of a fit on one
+// cue whose only pauses were a mute inside its line (v10 round). A track
+// trimmed or edited since keeps the fit's mark and its report's list of
+// lines, which no longer tell what the track holds: so the mark alone, and
+// a report that no longer vouches for the track, give no count, where a
+// two-line fit's voice.wav cut to its first line was said to hold silence
+// a fit laid between its lines (D26 of the v11 decisions).
 function laidLinesOf(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -619,16 +625,11 @@ function laidLinesOf(file, info = null) {
       return null;
     }
   };
-  const m = info && typeof info.comment === "string" ? MARK.exec(info.comment) : null;
-  if (m && m[1] === "fit") {
-    const said = markRead(info.comment);
-    return Array.isArray(said.lines) ? said.lines.length : null;
-  }
   const fit = read("cues.json");
-  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) return Array.isArray(fit.lines) ? fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end)).length : null;
+  if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) return changedSince(file) || !Array.isArray(fit.lines) ? null : fit.lines.filter((l) => l && typeof l === "object" && Number.isFinite(l.start) && Number.isFinite(l.end)).length;
   const c = read("clean.json");
   const own = Boolean(c) && (c.file === name || Boolean(c.video && typeof c.video === "object" && c.video.file === name));
-  if (c && c.voiceoverfit && c.kind === "clean" && own && c.room && (["laid", "named"].includes(c.room.fitSilence) || c.room.fitGaps === true)) return Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? c.room.laidLines : null;
+  if (c && c.voiceoverfit && c.kind === "clean" && own && c.room && (["laid", "named"].includes(c.room.fitSilence) || c.room.fitGaps === true)) return !changedSince(file) && Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? c.room.laidLines : null;
   return null;
 }
 
