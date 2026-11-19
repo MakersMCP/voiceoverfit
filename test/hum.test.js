@@ -1167,6 +1167,83 @@ test("a hum found over line files together is said as what the fit did: notched 
   assert.doesNotMatch(a.md, /notched out the 50 Hz hum in line/);
 });
 
+test("line files on two mains, one hummed at 50 Hz and one at 60 Hz, have each hum's step name the files it was notched out of where it was not all of them, the summary give both hums and check's reading after with the base it hears, cues.json keep both, and check of the fit's track give the hum as not measured naming a file left out, where the step named both files under the last one's hum, the summary gave check's trace of the 60 Hz hum as the 50 Hz hum's level after and check named the 60 Hz hum alone; and a line file left out beside one whose own search found the hum is told that hum was not notched out of it (v11 round, items 0 and 1 of its first rechecks)", () => {
+  const gate = (x, key, tau) => {
+    const open = Array.from({ length: Math.floor(x.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((t, v) => t + v * v, 0) / 480) > 0.01);
+    const held = open.map((_, k) => open.slice(Math.max(0, k - 5), k + 1).some(Boolean));
+    const fall = Math.exp(-1 / (48 * tau));
+    let g = 0;
+    for (let i = 0; i < x.length; i++) {
+      g = held[Math.min(held.length - 1, Math.floor(i / 480))] ? Math.min(1, Math.max(g, 1e-4) * 1.05) : g * fall;
+      if (g < 1e-4) g = 0;
+      x[i] *= g;
+    }
+    return x;
+  };
+  // Three sentences with pauses over a 50 Hz hum, and three over a 60 Hz
+  // one, each found in its own pauses, whose upper lines leave a trace of
+  // it after the notches; and a gated line over a 50 Hz hum whose voice
+  // fades into the gate's silence as a model's words do, which no search
+  // looks in.
+  const hummed = (base, seed) => synth.addHum(synth.addNoise(synth.voice(8, [[0.3, 2.4], [3.1, 5.2], [5.9, 7.7]], { seed }), { level: 0.0004, seed: seed + 1 }), { base, level: 0.02, lines: [1, 2, 3, 5, 7] });
+  const g = synth.voice(3.5, [[0.2, 0.75], [1.1, 1.6], [1.95, 2.5], [2.85, 3.3]], { seed: 231 });
+  const key = Float32Array.from(g);
+  synth.addNoise(g, { level: 0.001, seed: 232 });
+  synth.addHum(g, { base: 50, level: 0.004, lines: [1, 2, 3] });
+  const gated = gate(g, key, 15);
+  const folder = (name, files) => {
+    const at = path.join(dir, name);
+    fs.mkdirSync(at, { recursive: true });
+    for (const [file, x] of files) synth.wav(path.join(at, file), [x]);
+    return at;
+  };
+  const f = fit(folder("two-mains", [["01.wav", hummed(50, 271)], ["02.wav", hummed(60, 273)], ["03.wav", gated]]), "fit-two-mains", "--cues", "0,10,20", "--length", "30");
+  assert.equal(f.clean.hum, "50 and 60 Hz", JSON.stringify(f.clean));
+  assert.deepEqual(f.clean.humLines, [1, 2], JSON.stringify(f.clean));
+  assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 50 Hz hum in line file 01\.wav/);
+  assert.match(f.md, /Cleaned the voice: [^\n]*notched out the 60 Hz hum in line file 02\.wav/);
+  assert.doesNotMatch(f.md, /hum in line files 01\.wav and 02\.wav/);
+  assert.ok(f.notes.includes("Line file 03.wav: no hum was looked for in it, and the hums found in the others were not notched out of it."), f.notes.join("\n"));
+  // A trace of a hum after the notches is not measured beside a file left
+  // out, where it passed; a hum check warns of stays its warning, its level
+  // after said with its base.
+  const k = check(f.voice, "check-two-mains");
+  const left = k.audio.hum && Number.isFinite(k.audio.hum.level) ? k.audio.hum : null;
+  if (k.row("hum").status === "warn") {
+    assert.equal(f.hum.afterBase, left.base, JSON.stringify(f.hum));
+    assert.match(f.stdout, new RegExp(`Hum {6}50 and 60 Hz, notched out of line files 01\\.wav and 02\\.wav, the ${left.base} Hz hum at ${Math.round(left.level)} dBFS after\n`));
+  } else {
+    assert.equal(k.row("hum").status, "info", k.row("hum").found);
+    assert.equal(k.row("hum").found, "not measured: the fit notched out the 50 and 60 Hz hums it found in the line files, but not out of line file 03.wav");
+    assert.equal(f.hum.afterNotMeasured, true, JSON.stringify(f.hum));
+    assert.match(f.stdout, /Hum {6}50 and 60 Hz, notched out of line files 01\.wav and 02\.wav, not measured after\n/);
+  }
+  // Notched out of both: each hum's step as it was, cues.json keeping no
+  // lines, and the summary giving what check of voice.wav reads after, with
+  // the base of a hum it hears.
+  const a = fit(folder("two-mains-all", [["01.wav", hummed(50, 271)], ["02.wav", hummed(60, 273)]]), "fit-two-mains-all", "--cues", "0,10", "--length", "20");
+  assert.equal(a.clean.hum, "50 and 60 Hz", JSON.stringify(a.clean));
+  assert.equal(a.clean.humLines, undefined, JSON.stringify(a.clean));
+  assert.match(a.md, /notched out the 50 Hz hum[;.]/);
+  assert.match(a.md, /notched out the 60 Hz hum[;.]/);
+  assert.doesNotMatch(a.md, /hum in line file/);
+  const ka = check(a.voice, "check-two-mains-all");
+  const heard = ka.audio.hum && Number.isFinite(ka.audio.hum.level) ? ka.audio.hum : null;
+  if (heard) {
+    assert.equal(a.hum.afterBase, heard.base, JSON.stringify(a.hum));
+    assert.match(a.stdout, new RegExp(`Hum {6}50 and 60 Hz, notched, the ${heard.base} Hz hum at ${Math.round(heard.level)} dBFS after\n`));
+    assert.match(ka.row("hum").found, new RegExp(`${heard.base} Hz hum`));
+  } else if (/^none/.test(ka.row("hum").found)) {
+    assert.equal(ka.row("hum").found, "none: the fit notched out the 50 and 60 Hz hums it found in the line files");
+    assert.match(a.stdout, /Hum {6}50 and 60 Hz, notched out\n/);
+  } else assert.match(a.stdout, /Hum {6}50 and 60 Hz, notched, not measured after\n/);
+  // A line file left out beside one whose own search found the hum.
+  const one = fit(folder("one-hummed", [["01.wav", hummed(50, 271)], ["02.wav", gated]]), "fit-one-hummed", "--cues", "0,10", "--length", "14");
+  assert.deepEqual(one.clean.humLines, [1], JSON.stringify(one.clean));
+  assert.ok(one.notes.includes("Line file 02.wav: no hum was looked for in it, and the hum found in the other line file was not notched out of it."), one.notes.join("\n"));
+  assert.equal(check(one.voice, "check-one-hummed").row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the line files, but not out of line file 02.wav");
+});
+
 test("a take no hum search listened in, a gate's four words over a 50 Hz hum or 3 s of words with no pause, has that said in the note of a fit of it and of a clean of it, as a fit says it of line files, with why only where no pause of 0.25 s or more lies between its words, and with --skip hum nothing, where both said nothing of a hum beside check's not measured (v11 round, item 19 of the v10 second rechecks)", () => {
   const gate = (x, key) => {
     const open = Array.from({ length: Math.floor(x.length / 480) }, (_, k) => Math.sqrt(key.subarray(k * 480, (k + 1) * 480).reduce((t, v) => t + v * v, 0) / 480) > 0.01);

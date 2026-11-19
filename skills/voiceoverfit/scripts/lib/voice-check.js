@@ -376,9 +376,14 @@ function fitFromCues(fit, name) {
     // v11 decisions): a line file whose silence the reading takes for a
     // model's is left out of a search over the line files together, and the
     // row passed none while the line laid from it kept the hum.
+    // Line files on two mains have their hums on 50 and on 60 Hz ("50 and
+    // 60 Hz", see the fit's cleanSummary), each notched out of the files
+    // it was found in (`base` both, in order).
     const humLines = fit.clean && Array.isArray(fit.clean.humLines) && fit.clean.humLines.every((n) => Number.isInteger(n) && n > 0) ? fit.clean.humLines : null;
     const unnotched = humLines ? fit.lines.filter((l) => l && l.source && Number.isInteger(l.n) && !humLines.includes(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) && sayable(l.source.file) ? l.source.file : null })) : [];
-    const across = !h && fit.clean && /^(50|60) Hz$/.test(String(fit.clean.hum)) ? { base: Number(String(fit.clean.hum).slice(0, 2)), level: null, notched: true, ...(unnotched.length ? { unnotched } : {}) } : null;
+    const said = fit.clean ? String(fit.clean.hum) : "";
+    const base = /^(50|60) Hz$/.test(said) ? Number(said.slice(0, 2)) : said === "50 and 60 Hz" ? [50, 60] : null;
+    const across = !h && base !== null ? { base, level: null, notched: true, ...(unnotched.length ? { unnotched } : {}) } : null;
     const hum = h ? { base: h.base, level: num(h.level) ? h.level : null, notched: h.notched !== false } : across;
     // The room after the cleaning, or with --no-clean as the take had it.
     const room = fit.clean ? b.roomAfter : b.room;
@@ -468,6 +473,9 @@ function edgeFilesOf(b, source = null) {
 // where each is plain and none shares its name with another of the fit's
 // lines, else by line.
 const unnotchedSaid = (u) => (u.every((x) => x.file) && new Set(u.map((x) => x.file)).size === u.length ? (u.length === 1 ? `line file ${prose(u[0].file)}` : `line files ${list(u.map((x) => prose(x.file)))}`) : u.length === 1 ? `the file of line ${u[0].n}` : `the files of lines ${list(u.map((x) => String(x.n)))}`);
+// The hum, or the hums, a fit notched out (its `base`, or both of 50 and
+// 60 Hz, see fitFromCues), in its sentences.
+const humsSaid = (base) => (Array.isArray(base) ? `${list(base.map(String))} Hz hums` : `${base} Hz hum`);
 const faintSaid = (f) => (f.every((x) => Number.isInteger(x.n)) ? (f.length === 1 ? `line ${f[0].n}${f[0].file ? ` (${f[0].file})` : ""}` : `lines ${list(f.map((x) => String(x.n)))}`) : f.length === 1 ? "a line whose file its VOICE.md names" : `${f.length} lines whose files its VOICE.md names`);
 
 // Those files in a clause: by name, else counted, followed by a comma that
@@ -979,7 +987,12 @@ async function roomReadOf(file, { made = null, fit = null } = {}) {
   const a = await analyse(file, { info, fit, ...readOptions(made) });
   const r = roomOf(a, made);
   const some = Boolean(r.byFit && r.byFit.hum && r.byFit.hum.notched && r.byFit.hum.unnotched);
-  return { room: r.room, digital: r.digital, hum: a.hum.found ? { found: true, level: a.hum.level } : { found: false, measured: humMeasured(a) && !a.hum.under && !some } };
+  // A trace beside a hum the fit notched out of only some of its line
+  // files is not measured, as the row gives it (see checkVoice), and a hum
+  // heard says its base, which a fit notching hums on both 50 and 60 Hz
+  // says beside its level.
+  const trace = a.hum.found && Math.floor((a.spoken || a.speech).voice - a.hum.level) >= RULES.humPass;
+  return { room: r.room, digital: r.digital, hum: a.hum.found && !(some && trace) ? { found: true, level: a.hum.level, base: a.hum.base } : { found: false, measured: humMeasured(a) && !a.hum.under && !some } };
 }
 
 async function checkVoice(input, options = {}) {
@@ -1294,24 +1307,30 @@ async function checkVoice(input, options = {}) {
     // needs nothing.
     const humGap = a.hum.found ? Math.floor(sp.voice - a.hum.level) : null;
     const trace = a.hum.found && humGap >= RULES.humPass;
+    // A trace where the fit notched a hum out of only some of its line
+    // files passes nothing: the files it left out are named, not measured
+    // (D28 of the v11 decisions), where the row passed what the notches
+    // left of the hum of a file it notched while the line laid from a file
+    // left out kept its own (v11 round, item 0 of its first rechecks).
+    const traceOfSome = trace && Boolean(notched && notched.unnotched);
     // A hum heard in one part of the track alone says where.
-    if (trace) add("hum", "hum", "pass", "no mains hum", `${made && made.notched ? `a trace of the ${a.hum.base} Hz hum after the notches` : `${a.hum.base} Hz hum`}, at ${dbfs(a.hum.level)}, ${humGap} dB under the voice`);
-    else if (a.hum.found) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
+    if (trace && !traceOfSome) add("hum", "hum", "pass", "no mains hum", `${made && made.notched ? `a trace of the ${a.hum.base} Hz hum after the notches` : `${a.hum.base} Hz hum`}, at ${dbfs(a.hum.level)}, ${humGap} dB under the voice`);
+    else if (a.hum.found && !trace) add("hum", "hum", "warn", "no mains hum", `${a.hum.base} Hz hum with ${humLines(a.hum.harmonics)}, at ${dbfs(a.hum.level)}${a.hum.part ? `, ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${sec(a.hum.part.from)} to ${sec(a.hum.part.to)}` : ""}`);
     else if (takeHum) add("hum", "hum", "warn", "no mains hum", `${takeHum.base ? `${takeHum.base} Hz hum` : "mains hum"}, as ${takeHum.by} read it in the take${Number.isFinite(takeHum.level) ? ` (${dbfs(takeHum.level)} there)` : ""}, which it left in`, takeHum.by === "the fit" ? { byFit: true } : { byClean: true });
     // Looked for under music or another sound, and not found: that sound
     // may hide one, also what is left of a hum the fit notched out, which
     // that fit found such a sound under (v11 round: the row passed none
     // there while How it was measured and the README say none found under
     // music is not measured).
-    else if (a.hum.under) add("hum", "hum", "info", "", notched ? `not measured: the fit notched out the ${notched.base} Hz hum it found in the ${of}, and found music or another sound under the voice there, which can hide what is left` : `not measured: none was found, but ${a.bed && a.bed.byFit ? "the fit found music or another sound under the voice in the take" : a.bed && a.bed.byClean ? "the clean that made it found music or another sound under the voice in the take" : "the quiet moments between the words hold music or another sound under the voice"}, which can hide one`, notched ? { byFit: true } : {});
+    else if (a.hum.under) add("hum", "hum", "info", "", notched ? `not measured: the fit notched out the ${humsSaid(notched.base)} it found in the ${of}, and found music or another sound under the voice there, which can hide what is left` : `not measured: none was found, but ${a.bed && a.bed.byFit ? "the fit found music or another sound under the voice in the take" : a.bed && a.bed.byClean ? "the clean that made it found music or another sound under the voice in the take" : "the quiet moments between the words hold music or another sound under the voice"}, which can hide one`, notched ? { byFit: true } : {});
     // A hum the fit notched out of only some of its line files: the others
     // are named, and it is not measured (D28 of the v11 decisions).
-    else if (notched && notched.unnotched) add("hum", "hum", "info", "", `not measured: the fit notched out the ${notched.base} Hz hum it found in the line files, but not out of ${unnotchedSaid(notched.unnotched)}`, { byFit: true, unnotched: notched.unnotched.map((x) => x.n) });
+    else if (notched && notched.unnotched) add("hum", "hum", "info", "", `not measured: the fit notched out the ${humsSaid(notched.base)} it found in the line files, but not out of ${unnotchedSaid(notched.unnotched)}`, { byFit: true, unnotched: notched.unnotched.map((x) => x.n) });
     // The fit's notch says what the fit did, not that none is left: "none"
     // with it only where this check's own search counts (D24 of the v10
     // decisions), where it passed none over a squeezed hummed line no
     // search could listen in.
-    else if (notched) add("hum", "hum", humMeasured(a) ? "pass" : "info", humMeasured(a) ? "no mains hum" : "", `${humMeasured(a) ? "none" : "not measured"}: the fit notched out the ${notched.base} Hz hum it found in the ${of}`, { byFit: true });
+    else if (notched) add("hum", "hum", humMeasured(a) ? "pass" : "info", humMeasured(a) ? "no mains hum" : "", `${humMeasured(a) ? "none" : "not measured"}: the fit notched out the ${humsSaid(notched.base)} it found in the ${of}`, { byFit: true });
     // Nothing to look in: no pause long enough, and too little speech, over
     // digital silence too, whatever this reading takes it for: "none" only
     // where a search ran and heard none (D24 of the v10 decisions), where it

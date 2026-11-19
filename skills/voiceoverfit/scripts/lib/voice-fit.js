@@ -1431,11 +1431,21 @@ async function fitVoice(inputs, options) {
       const sound = (a) => Math.max(0, a.duration - (a.absent ? a.absent.reduce((t, v) => t + (v ? 1 : 0), 0) : 0) * STEP);
       const spoken = unheard.reduce((t, a) => t + (a.spoken ? Math.max(a.spoken.spans.reduce((u, x) => u + x.to - x.from, 0), a.spoken.share * sound(a)) : 0), 0);
       const why = !unheard.some((a) => a.spoken && pausedFor(a.spoken.pauses)) && spoken < 4;
-      // A hum found in the others, over them together or in one of them, is
-      // not notched out of these, which it was not given to: said so, where
-      // the note said only that none was looked for and the summary that the
-      // hum was notched out (D28 of the v11 decisions).
-      const kept = across && across.hum ? `, and the hum found in the others was not notched out of ${of.length === 1 ? "it" : "them"}` : "";
+      // A hum found in the others, over them together, given to them from
+      // another, or by a file's own search, is not notched out of these,
+      // which no search heard and none was given to: said so wherever one
+      // was found in another line file, where the note said only that none
+      // was looked for and the summary that the hum was notched out (D28 of
+      // the v11 decisions), and where a long line file's own search found
+      // the hum and the only file left out was one whose silence the
+      // reading takes for a model's (v11 round, item 1 of its first
+      // rechecks: the clause came only where a search over line files too
+      // short to look in alone gave one). Two hums, on 50 and on 60 Hz, are
+      // said as two.
+      const heard = reads.filter((a) => a.hum.found);
+      const hums = new Set(heard.map((a) => a.hum.base)).size;
+      const others = heard.length === 1 ? "the other line file" : "the others";
+      const kept = heard.length ? `, and the ${hums > 1 ? "hums" : "hum"} found in ${others} ${hums > 1 ? "were" : "was"} not notched out of ${of.length === 1 ? "it" : "them"}` : "";
       splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}${kept}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for${kept}.`);
     }
     let at = 0;
@@ -2074,8 +2084,15 @@ async function fitVoice(inputs, options) {
     // none (`afterNotMeasured`), by check's own gate (D27 of the v11
     // decisions), where VOICE.md and the summary said "notched out" of a
     // voice.wav whose check found the hum left at -62 dBFS.
+    // Where check hears a hum after on a base the fit notched none on, or
+    // the fit notched hums on both, that base is kept with it (`afterBase`),
+    // so VOICE.md and the summary say whose level it is, where they gave
+    // check's trace of the 60 Hz hum as the level after of the 50 Hz one
+    // (v11 round, item 0 of its first rechecks).
     const heardHum = takes.find((t) => t.a.hum.found);
-    if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
+    const notchedOf = takes.filter((t) => t.st.notches.length);
+    const fitBases = humBases(notchedOf.length ? notchedOf : takes.filter((t) => t.a.hum.found));
+    if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(read.hum.found && !(fitBases.length === 1 && fitBases[0] === read.hum.base) ? { afterBase: read.hum.base } : {}), ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { roomDigital: read.digital }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
@@ -2113,8 +2130,16 @@ async function fitVoice(inputs, options) {
     const notchedTakes = takes.filter((t) => t.st.notches.length);
     const someNotched = !take && notchedTakes.length > 0 && notchedTakes.length < takes.length;
     const named = `${notchedTakes.length === 1 ? "line file" : "line files"} ${list(notchedTakes.map((t) => t.a.name))}`;
-    const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${dbfs(result.hum.after)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
-    const humLine = !heardHum ? null : !notchedTakes.length ? `${heardHum.a.hum.base} Hz, left in on request` : someNotched ? `${heardHum.a.hum.base} Hz, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${heardHum.a.hum.base} Hz, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
+    // Every base a hum sat on, as the steps give each (see cleanSummary),
+    // and the one check hears after said with it where the line names
+    // another or two (`afterBase`), where the line gave the first line
+    // file's 50 Hz beside check's trace of the 60 Hz hum another file held
+    // (v11 round, item 0 of its first rechecks).
+    const bases = humBases(notchedTakes.length ? notchedTakes : takes.filter((t) => t.a.hum.found));
+    const hz = `${list(bases.map(String))} Hz`;
+    const which = result.hum && Number.isFinite(result.hum.afterBase) ? `the ${result.hum.afterBase} Hz hum at ` : "";
+    const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${which}${dbfs(result.hum.after)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
+    const humLine = !heardHum ? null : !notchedTakes.length ? `${hz}, left in on request` : someNotched ? `${hz}, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${hz}, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
     out.abort();
@@ -2153,6 +2178,10 @@ function concatPeaks(lines) {
 // speech leaves it (see silenceIn): the room of those line files.
 const roomsSilent = (lines) => lines.length > 0 && lines.every((l) => l.take && l.take.a.roomKnown && !l.take.a.bed && l.take.a.noise <= -100);
 
+// The bases the hums found in these takes sat on, 50 Hz before 60, each
+// once.
+const humBases = (takes) => [...new Set(takes.filter((t) => t.a.hum.found).map((t) => t.a.hum.base))].sort((x, y) => x - y);
+
 // What the cleaning did, over every take, and the steps --skip left out
 // that a take would have had. The times a take's cleaning gives, where the
 // noise was learned and where a hum was heard, are the take's, not the
@@ -2179,20 +2208,33 @@ function cleanSummary(takes) {
       else steps.splice(++at, 0, s);
     }
     for (const k of t.st.skipped) skipped.add(k);
-    if (t.a.hum.found && t.st.notches.length) hum = `${t.a.hum.base} Hz`;
   }
+  // The hum notched out, on each base it sat on: line files recorded on
+  // two mains can hold one on 50 Hz and another on 60, each notched out of
+  // the files it was found in, and `hum` then names both ("50 and 60 Hz"),
+  // where it named the last file's alone, which check of the fit's track
+  // gave as the hum of every file (v11 round, item 0 of its first
+  // rechecks).
+  const hummed = takes.filter((t) => t.a.hum.found && t.st.notches.length);
+  const bases = humBases(hummed);
+  hum = bases.length ? `${list(bases.map(String))} Hz` : null;
   // A hum notched out of only some line files, as a hum found over them
   // together is not out of one whose silence the reading takes for a
   // model's, which that search leaves out: the step names those it was
   // notched out of, and cues.json keeps their lines (`humLines`), by which
   // check of the fit's track names the others (D28 of the v11 decisions),
-  // where the step said the hum was notched out, naming no file.
+  // where the step said the hum was notched out, naming no file. Each
+  // base's step names the files of that base, where one step named every
+  // file notched under the last file's base and left the other base's step
+  // as it was (v11 round, item 0 of its first rechecks).
   const notched = takes.map((t, i) => (t.a.hum.found && t.st.notches.length ? i + 1 : 0)).filter(Boolean);
   const some = takes.length > 1 && hum !== null && notched.length < takes.length;
   if (some) {
-    const at = steps.findIndex((d) => /^Notched out the (50|60) Hz hum\.$/.test(d));
-    const names = notched.map((n) => takes[n - 1].a.name);
-    if (at >= 0) steps[at] = `Notched out the ${hum} hum in ${names.length === 1 ? "line file" : "line files"} ${list(names)}.`;
+    for (const base of bases) {
+      const at = steps.indexOf(`Notched out the ${base} Hz hum.`);
+      const names = hummed.filter((t) => t.a.hum.base === base).map((t) => t.a.name);
+      if (at >= 0) steps[at] = `Notched out the ${base} Hz hum in ${names.length === 1 ? "line file" : "line files"} ${list(names)}.`;
+    }
   }
   // Line files each have their own figure: one step gives them over all,
   // and those whose noise reduction was left out for leaving a loud room as
