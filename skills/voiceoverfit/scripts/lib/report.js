@@ -141,11 +141,12 @@ function mp4Peak(lowered, over, of) {
 // as a clean's clean.json can be the one that names it.
 function fitSilenceSaid({ only = false, of = null, sure = true, files = [], lines = [], lineFiles = false, many = false } = {}) {
   // What the report or mark says, and no more where that fit laid no
-  // silence between lines: a fit that laid one line, as its cues.json or
-  // mark gives the lines (`many` false where it laid more than one or that
-  // is not known), where these named a fit as what laid the silence the
-  // reading found, a mute inside that fit's one line (D22 of the v10
-  // decisions, v10 round). Where they are all of the take's pauses, the
+  // silence between lines: a fit that laid one line, as a report the kit
+  // wrote that still vouches for the track gives the lines (`many` true
+  // only where that report gives more than one, never by the fit's mark
+  // alone, see voice-check's laidLinesOf, D26 of the v11 decisions), where
+  // these named a fit as what laid the silence the reading found, a mute
+  // inside that fit's one line (D22 of the v10 decisions, v10 round). Where they are all of the take's pauses, the
   // reading says that, whatever made them (`only`), where it said a fit
   // lays them between its lines.
   const take = sure ? "The take holds an earlier voiceoverfit fit's lines" : "The take can hold an earlier voiceoverfit fit's lines";

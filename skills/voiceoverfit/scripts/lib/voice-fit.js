@@ -1944,12 +1944,13 @@ async function fitVoice(inputs, options) {
     const laidOf = (t) => Boolean(t.fromFit) && !t.a.bed && ((t.a.roomKnown && t.a.noise <= -100) || t.a.onlySilence);
     const laidBy = takes.filter(laidOf).map((t) => t.fromFit);
     const laidByFit = laidBy.length ? (laidBy.every((x) => x === "laid") ? "laid" : "named") : null;
-    // The fewest lines any of those fits laid, as each one's mark or
-    // cues.json gives them (see voice-check's laidLinesOf), null where one
-    // does not say: VOICE.md, check of voice.wav and a clean of it say the
-    // silence between those lines is those fits' only where each laid more
-    // than one, where it named a fit on one cue as what laid a mute inside
-    // its line (D22 of the v10 decisions, v10 round).
+    // The fewest lines any of those fits laid, as a report the kit wrote
+    // that still vouches for each track gives them, never a fit's mark
+    // alone (see voice-check's laidLinesOf, D26 of the v11 decisions), null
+    // where one does not say: VOICE.md, check of voice.wav and a clean of
+    // it say the silence between those lines is those fits' only where each
+    // laid more than one, where it named a fit on one cue as what laid a
+    // mute inside its line (D22 of the v10 decisions, v10 round).
     const laidCounts = takes.filter(laidOf).map((t) => t.laidLines);
     const laidCount = laidCounts.length && laidCounts.every((n) => Number.isInteger(n) && n > 0) ? laidCounts.reduce((m, n) => Math.min(m, n), Infinity) : null;
     // Line files that are such tracks, by name, as VOICE.md names them, and

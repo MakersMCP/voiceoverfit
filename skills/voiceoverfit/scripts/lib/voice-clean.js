@@ -700,10 +700,11 @@ async function cleanVoice(input, options) {
     const laidInLines = Boolean(a.lines) && measured && a.noise <= -100 && Boolean(a.fit) && ["laid", "named"].includes(a.fit.fitSilence);
     const fitOwn = !a.lines && !a.bed && ((measured && a.noise <= -100) || a.onlySilence) ? fromFit(file, info) : null;
     const fitSilence = fitOwn || (silentByFit && a.fit.fitSilence) || (laidInLines ? a.fit.fitSilence : null) || null;
-    // How many lines the fit that laid that silence laid, as its mark or
-    // cues.json gives them (see voice-check's laidLinesOf): of the take's
-    // own fit, or of the earlier fit the fit that made the take read it of,
-    // from its cues.json (`before.laidLines`). The reports say the silence
+    // How many lines the fit that laid that silence laid, as a report the
+    // kit wrote that still vouches for the track gives them, never the
+    // fit's mark alone (see voice-check's laidLinesOf, D26 of the v11
+    // decisions): of the take's own fit, or of the earlier fit the fit that
+    // made the take read it of, from its cues.json (`before.laidLines`). The reports say the silence
     // between its lines is that fit's only where it laid more than one
     // (D22 of the v10 decisions), and check of what this clean made reads
     // it here (`room.laidLines`).
