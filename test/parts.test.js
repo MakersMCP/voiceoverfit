@@ -2060,6 +2060,21 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   assert.match(other, /Mains hum is in the track after `voiceoverfit clean` cleaned it, a 60 Hz hum where it notched out the 50 Hz one; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\./);
   assert.doesNotMatch(other, /louder hum/);
   assert.match(md({ by: "fit", skipped: [], denoised: true, notched: true, notchedBases: [60] }, humRow({ found: "60 Hz hum" }), { hum: { found: true, base: 60, level: -63 } }), /Mains hum is in the track after the fit cleaned it, what its notches left of a louder hum;/);
+  // Beside line files the fit's cues.json says it notched no hum out of,
+  // which the row names: what that report says, and no cause (D30 of the
+  // v12 decisions), where this called it what the notches left of a louder
+  // hum and sent it to be recorded again (v12 round, items 1, 4 and 13 of
+  // the v11 second rechecks).
+  const leftOut = md({ by: "fit", lineFiles: true, skipped: [], denoised: true, notched: true, notchedBases: [50] }, humRow({ found: "50 Hz hum with 2 lines (50 and 100 Hz), at -60 dBFS; the fit notched out the 50 Hz hum it found in the line files, but not out of line files 02.wav and 03.wav", unnotched: [2, 3], notNotched: "line files 02.wav and 03.wav" }), { hum: { found: true, base: 50, level: -60 } });
+  assert.match(leftOut, /- Mains hum is in the track, and the fit notched none out of line files 02\.wav and 03\.wav, as its cues\.json says; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\.\n/);
+  assert.doesNotMatch(leftOut, /louder hum|recording made again/);
+  // Line files on two mains, each hum notched out of some of them alone: the
+  // hum heard can be one no notch ran on, so no residue is said either.
+  const twoMains = md({ by: "fit", lineFiles: true, skipped: [], denoised: true, notched: true, notchedBases: [50, 60] }, humRow({ found: "50 Hz hum with 2 lines (50 and 100 Hz), at -60 dBFS" }), { hum: { found: true, base: 50, level: -60 } });
+  assert.match(twoMains, /- Mains hum is in the track after the fit cleaned it; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\.\n/);
+  assert.doesNotMatch(twoMains, /louder hum|recording made again/);
+  // Every line file notched on that base: what its notches left, as of a take.
+  assert.match(md({ by: "fit", lineFiles: true, skipped: [], denoised: true, notched: true, notchedBases: [50] }, humRow(), { hum: { found: true, base: 50, level: -60 } }), /Mains hum is in the track after the fit cleaned it, what its notches left of a louder hum;/);
   const notchesOnly = { lufs: -14, maxPause: 0, length: null, maxSpeed: 1.1, words: null, out: null, skip: ["highpass", "denoise", "deess", "compress"] };
   assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoised: false, notched: true, settings: { ...notchesOnly, skip: ["deess"] } }, humRow()), /`voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress --lufs -14` notches that out/);
   assert.match(md({ by: "clean", skipped: notchesOnly.skip, denoise: false, notched: true, settings: notchesOnly }, humRow()), /Mains hum is in the track after a `voiceoverfit clean` that did nothing but notch it: what is left needs the recording made again away from what hums\./);

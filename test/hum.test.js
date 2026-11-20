@@ -944,7 +944,7 @@ test("a short gated line, a line of text to speech and what a clean made of a ga
   assert.match(kc.row("hum").found, /^not measured/, kc.row("hum").found);
   // CHECK.md's How it was measured says so.
   for (const md of [kf.md, kc.md, t.md]) {
-    assert.ok(md.includes("None found there, what is left of a hum a fit notched out of a take with such a sound under the voice, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none, also beside a hum a fit notched out, and a hum a fit notched out of only some of its line files, as its cues.json says, is not measured, the others named."), md);
+    assert.ok(md.includes("None found there, what is left of a hum a fit notched out of a take with such a sound under the voice, or nothing to look in, is not measured, over digital silence too, whatever made it: none is given only where a search ran and heard none, also beside a hum a fit notched out, and a hum a fit notched out of only some of its line files, as its cues.json says, is not measured, or given at the level it is heard at, the others named."), md);
     assert.ok(md.includes("and in a fit's voice.wav under its lines, where what it listens to there holds 4 s of speech or more."), md);
     assert.doesNotMatch(md, /a model leaves|as a model's does/);
   }
@@ -1272,6 +1272,27 @@ test("line files on two mains, one hummed at 50 Hz and one at 60 Hz, have each h
   assert.deepEqual(one.clean.humLines, [1], JSON.stringify(one.clean));
   assert.ok(one.notes.includes("Line file 02.wav: no hum was looked for in it, and the hum found in the other line file was not notched out of it."), one.notes.join("\n"));
   assert.equal(check(one.voice, "check-one-hummed").row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the line files, but not out of line file 02.wav");
+  // Line files no hum was notched out of, whose hum check hears in the
+  // fit's track: the row gives its level and names them, and the fix says
+  // what cues.json says, the fit notched none out of them, naming no cause,
+  // where it called that hum what the fit's notches left of a louder one
+  // and sent it to be recorded again (D30 of the v12 decisions).
+  const loud = (seed) => {
+    const x = synth.voice(3.5, [[0.2, 0.75], [1.1, 1.6], [1.95, 2.5], [2.85, 3.3]], { seed });
+    const k = Float32Array.from(x);
+    synth.addNoise(x, { level: 0.001, seed: seed + 1 });
+    synth.addHum(x, { base: 50, level: 0.01, lines: [1, 2, 3] });
+    return gate(x, k, 15);
+  };
+  const some = fit(folder("some-hummed", [["01.wav", hummed(50, 271)], ["02.wav", loud(231)], ["03.wav", loud(233)], ["04.wav", loud(235)]]), "fit-some-hummed", "--cues", "0,10,15,20", "--length", "25");
+  assert.deepEqual(some.clean.humLines, [1], JSON.stringify(some.clean));
+  const ks = check(some.voice, "check-some-hummed");
+  assert.equal(ks.row("hum").status, "warn", ks.row("hum").found);
+  assert.match(ks.row("hum").found, /^50 Hz hum with \d lines \([^)]*\), at -\d+ dBFS; the fit notched out the 50 Hz hum it found in the line files, but not out of line files 02\.wav, 03\.wav and 04\.wav$/);
+  assert.deepEqual(ks.row("hum").unnotched, [2, 3, 4]);
+  assert.ok(ks.md.includes(`- Mains hum is in the track, and the fit notched none out of line files 02.wav, 03.wav and 04.wav, as its cues.json says; \`voiceoverfit clean ${some.voice} --max-pause 0 --skip highpass,denoise,deess,compress\` notches it out with nothing else done again.`), ks.md);
+  assert.doesNotMatch(ks.md, /louder hum|recording made again/);
+  assert.ok(ks.md.includes("a hum a fit notched out of only some of its line files, as its cues.json says, is not measured, or given at the level it is heard at, the others named."), ks.md);
 });
 
 test("a take over a 50 Hz hum and a quieter 60 Hz one, whose clean and fit notch the 50 Hz hum and leave the other, has the 60 Hz hum check hears after given with its base in the clean's summary, VOICE.md and clean.json and in the fit's VOICE.md, as the fit's summary and cues.json give it, where those gave check's 60 Hz hum as the 50 Hz hum's level after (v11 round, beside item 0 of its first rechecks)", () => {
