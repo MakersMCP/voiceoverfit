@@ -340,10 +340,23 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   else if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
   // launch-film's own --lufs stays after the command, which runs as it is.
   // A mix left under the loudness asked for, over a quiet sound of the
-  // video's own, would fail it: no loudness is given then.
-  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`);
-  else if (c.video && voiceAlone(c) && silentStretches(c)) lines.push(`- \`npx launch-film@latest check mix.mp4 --allow ${silentStretches(c)}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` gives them as meant. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
-  else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
+  // video's own, would fail it: no loudness is given then. launch-film's
+  // --allow gives a black or a still picture in its stretches as meant too
+  // (its check reads one list for all three), which its check without it
+  // shows (v12 second round, item 20 of the v12 first rechecks).
+  const gaps = c.video ? silentStretches(c) : "";
+  const pictures = "as it does a black or still picture in them, which launch-film's check without `--allow` shows";
+  // Over a sound of the video's own that is silent between the lines, or
+  // under launch-film's own bound for silence, as a screen recording's
+  // muted track is, its mix is as silent there as one of the voice alone,
+  // and launch-film failed it with no word here of what to allow: the
+  // stretches where the fit laid no line are given for that case, which
+  // holds whatever that sound is (v12 second round, items 3, 13 and 21 of
+  // the v12 first rechecks).
+  const overSound = c.video && gaps && !c.music && c.videoSound && !c.videoSound.left ? ` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${gaps}\` gives them as meant, where the table above has them, ${pictures}.` : "";
+  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound}`);
+  else if (c.video && voiceAlone(c) && gaps) lines.push(`- \`npx launch-film@latest check mix.mp4 --allow ${gaps}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` gives them as meant, ${pictures}. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
+  else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound}`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
   return lines.join("\n") + "\n";

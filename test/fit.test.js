@@ -2633,31 +2633,47 @@ test("a new recording saved where an earlier fit's take was, or a clean of that 
   assert.equal(stale.status, 2, stale.stdout + stale.stderr);
 });
 
-test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gets none (v12 round, items 2, 8 and 14 of the v11 second rechecks)", () => {
+test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gives the same stretches for a sound of the video's that is silent or under launch-film's bound for silence there, which it failed with no word of them; and both say that --allow passes a black or still picture in them too (v12 round, items 2, 8 and 14 of the v11 second rechecks; v12 second round, items 3, 10, 13, 20 and 21 of the v12 first rechecks)", () => {
   const lines = path.join(dir, "allow-lines");
   fs.mkdirSync(lines, { recursive: true });
   take("01.wav", { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, at: lines });
   take("02.wav", { seconds: 3, spans: [[0.3, 2.7]], noise: 0.002, seed: 29, at: lines });
   const picture = path.join(dir, "allow-picture.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const stretches = (out) => {
+    const c = read(path.join(out, "cues.json"));
+    const [a, b] = c.lines;
+    return { c, allow: [`0.00-${a.start.toFixed(2)}`, `${a.end.toFixed(2)}-${b.start.toFixed(2)}`, `${b.end.toFixed(2)}-${c.length.toFixed(2)}`].join(",") };
+  };
+  const pictures = "as it does a black or still picture in them, which launch-film's check without `--allow` shows";
   const out = path.join(dir, "fit-allow");
   const r = run([lines, "--cues", "3,8", "--video", picture, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
-  const c = read(path.join(out, "cues.json"));
-  const [a, b] = c.lines;
-  const allow = [`0.00-${a.start.toFixed(2)}`, `${a.end.toFixed(2)}-${b.start.toFixed(2)}`, `${b.end.toFixed(2)}-${c.length.toFixed(2)}`].join(",");
+  const { allow } = stretches(out);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.ok(md.includes(`- \`npx launch-film@latest check mix.mp4 --allow ${allow}\`, run in this folder,`), md);
   assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
-  // Over the video's own sound, no stretch is silent, and none is given.
-  const voice = take("allow-sound.wav", { seconds: 14, spans: [[1, 13]], noise: 0.01, seed: 41 });
+  assert.ok(md.includes(`\`--allow\` gives them as meant, ${pictures}.`), md);
+  // Over a sound of the video's own, loud enough that the mix is at the
+  // loudness asked for, and over one of digital silence: the command with
+  // --lufs and no --allow, and the stretches where no line was laid for a
+  // sound silent there, never that the mix holds the voice alone.
+  const loud = take("allow-sound.wav", { seconds: 14, spans: [[0.2, 13.8]], noise: 0.05, peak: 0.99, seed: 41 });
   const film = path.join(dir, "allow-film.mp4");
-  ffmpeg(["-i", picture, "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", film]);
-  const withSound = path.join(dir, "fit-allow-sound");
-  assert.equal(run([lines, "--cues", "3,8", "--video", film, "--out", withSound]).status, 0);
-  const smd = fs.readFileSync(path.join(withSound, "VOICE.md"), "utf8");
-  assert.match(smd, /`npx launch-film@latest check mix\.mp4`, run in this folder/);
-  assert.doesNotMatch(smd, /--allow/);
+  ffmpeg(["-i", picture, "-i", loud, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", film]);
+  const muted = path.join(dir, "allow-muted.mp4");
+  ffmpeg(["-i", picture, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", muted]);
+  for (const [video, name] of [[film, "fit-allow-sound"], [muted, "fit-allow-muted"]]) {
+    const at = path.join(dir, name);
+    assert.equal(run([lines, "--cues", "3,8", "--video", video, "--out", at]).status, 0, name);
+    const s = stretches(at);
+    assert.ok(s.c.videoSound && !s.c.videoSound.left, name);
+    assert.ok(!(s.c.loudness.mix && s.c.loudness.mix.quietVideoSound), name);
+    const smd = fs.readFileSync(path.join(at, "VOICE.md"), "utf8");
+    assert.ok(smd.includes("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture; add launch-film's `--lufs -16` to hold its sound to the loudness asked for here."), smd);
+    assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\` gives them as meant, where the table above has them, ${pictures}.`), smd);
+    assert.doesNotMatch(smd, /holds the voice alone|check mix\.mp4 --allow/, name);
+  }
 });
 
 test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; a character that turns text around or a Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks)", () => {
