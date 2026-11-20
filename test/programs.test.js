@@ -454,6 +454,14 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   assert.match(readError("/x/clip.mp4", "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n", { given: true }).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, or the matroska format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
   // What it says when it will not open voiceoverfit's own Matroska.
   assert.match(readError("/x/clip.mp4", "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n").message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
+  // Whose format it was is told by the call that refused it, the one that
+  // read the file or the one that read voiceoverfit's pipe, never by the
+  // file's name (kit-lessons 2.11): a Matroska file named .mp4, refused as
+  // it is read, is said to be of a format that ffmpeg will not open, where
+  // its name had it called voiceoverfit's own (v12 round, D29).
+  const refused = (pipeIn) => Object.assign(new Error("Invalid argument"), { said: "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument", pipeIn });
+  assert.match(readError("/x/clip.mp4", refused(false)).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open the matroska format, as its whitelist of formats leaves it out/);
+  assert.match(readError("/x/clip.mkv", refused(true)).message, /^Cannot read clip\.mkv: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs/);
 });
 
 test("an ffmpeg wrapper that prints an empty line on its output before ffmpeg's version stops a run before any work, as that line would go into every sound read from it; an ffprobe wrapper that does goes ahead, its JSON read as it is (the eighth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {

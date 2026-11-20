@@ -1403,7 +1403,7 @@ async function run(a, st, { file = null } = {}) {
     await ffmpeg(args, { input: feed(), onData: floatReader(1, take) });
   } catch (err) {
     sink.close();
-    throw readError(a.file, err.stderr || err.message) || err;
+    throw readError(a.file, err) || err;
   } finally {
     // The chain stops reading once it has the take; the reader stops too.
     source.stop();

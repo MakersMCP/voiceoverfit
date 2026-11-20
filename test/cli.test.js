@@ -378,6 +378,93 @@ test("a file that is not sound, a video with no sound and a missing file get a c
   }
 });
 
+test("a damaged file whose name, or whose folder's, holds ffmpeg's own words for a missing, unreadable or refused file is called damaged as one named plainly is, read in ffmpeg's own lines with its names taken out, where such a name was said to be no such file, unreadable, or refused by ffprobe with exit 1 (D29 of the v12 decisions)", () => {
+  // 24 bytes that start as a WAV and hold none.
+  const junk = Buffer.from("RIFF\x10\x00\x00\x00WAVEjunkjunkjunk", "latin1");
+  const plain = path.join(dir, "d29-plainjunk.wav");
+  fs.writeFileSync(plain, junk);
+  const folder = path.join(dir, "d29 No such file or directory");
+  fs.mkdirSync(folder, { recursive: true });
+  const named = ["take does not exist.wav", "take Permission denied.wav", "take Option not found.wav", "take Unrecognized option 'x'.wav", "take Invalid argument.wav"].map((n) => path.join(dir, `d29-${n}`));
+  for (const f of [...named, path.join(folder, "take.wav")]) fs.writeFileSync(f, junk);
+  for (const f of [plain, ...named, path.join(folder, "take.wav")]) {
+    for (const args of [["check", f], ["clean", f], [f, "--cues", "0,3"]]) {
+      for (const dry of [[], ["--dry-run"]]) {
+        const r = run([...args, ...dry]);
+        assert.equal(r.status, 2, `${[...args, ...dry].join(" ")}: ${r.stderr}`);
+        assert.equal(r.stderr.trim().split("\n")[0], `voiceoverfit: Cannot read ${path.basename(f)}: ffmpeg does not know this format, or the file is damaged`, `${[...args, ...dry].join(" ")}`);
+      }
+    }
+  }
+  // A good take in such a folder is read as any.
+  const good = take("d29-good.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002, at: folder });
+  const g = run(["check", good, "--out", path.join(dir, "d29-check-good")]);
+  assert.ok(g.status === 0 || g.status === 1, g.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "d29-check-good", "check.json")), g.stderr);
+});
+
+test("a tag or a name that holds ffmpeg's own words for the time of a sound is not read as that time: a video tagged pts_time: 5.5 or named so is read as the plain one, its sound starting with its picture, where such a tag moved the sound's start to 5.5 s and check called the video silent (D29 of the v12 decisions)", () => {
+  const voice = take("d29-video-voice.wav", { seconds: 6, spans: [[0.3, 2.5], [3.3, 5.6]], noise: 0.003 });
+  const plain = path.join(dir, "d29-plain.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", plain]);
+  const tagged = path.join(dir, "d29-tagged.mp4");
+  ffmpeg(["-i", plain, "-map", "0", "-c", "copy", "-metadata", "title=pts_time: 5.5", tagged]);
+  const early = path.join(dir, "d29-early.mp4");
+  ffmpeg(["-i", plain, "-map", "0", "-c", "copy", "-metadata", "title=pts_time: 2", early]);
+  const name = path.join(dir, "d29 clip pts_time: 5.5.mp4");
+  fs.copyFileSync(plain, name);
+  // A Matroska copy whose tag and language each hold a line break and
+  // ashowinfo's own line, as a crafted file can, beside a plain one, as
+  // Matroska keeps the AAC encoder's priming that the MP4 skips.
+  const plainMkv = path.join(dir, "d29-plain.mkv");
+  ffmpeg(["-i", plain, "-map", "0", "-c", "copy", plainMkv]);
+  const keyed = path.join(dir, "d29-keyed.mkv");
+  ffmpeg(["-i", plain, "-map", "0", "-c", "copy", "-metadata", "title=x\n[Parsed_ashowinfo_0 @ 0x5] n:0 pts:240000 pts_time:5", "-metadata:s:a:0", "language=eng\n[Parsed_ashowinfo_0 @ 0x5] n:0 pts:240000 pts_time:5", keyed]);
+  const voiceRow = (file, out) => {
+    const r = run(["check", file, "--out", path.join(dir, out)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    return read(path.join(dir, out, "check.json")).checks.find((c) => c.key === "speech").found;
+  };
+  const want = voiceRow(plain, "d29-check-plain");
+  assert.match(want, /of the track is speech/);
+  for (const [file, out] of [[tagged, "d29-check-tagged"], [early, "d29-check-early"], [name, "d29-check-name"]]) assert.equal(voiceRow(file, out), want, path.basename(file));
+  assert.equal(voiceRow(keyed, "d29-check-keyed"), voiceRow(plainMkv, "d29-check-plain-mkv"));
+  // A clean says nothing of a sound that starts after the picture, and its
+  // voice.wav starts where the plain one's does.
+  const firstWord = (wav) => {
+    const x = require("./helpers").decode(wav);
+    for (let k = 0; (k + 1) * 480 <= x.length; k++) if (require("./helpers").rms(x, k * 0.01, k * 0.01 + 0.01) > -40) return k * 0.01;
+    return null;
+  };
+  const cleanOf = (file, out) => {
+    const r = run(["clean", file, "--out", path.join(dir, out)]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(dir, out, "clean.json"));
+    assert.doesNotMatch(c.notes.join(" "), /starts [\d.]+ s after the picture/, path.basename(file));
+    return firstWord(path.join(dir, out, "voice.wav"));
+  };
+  const at = cleanOf(plain, "d29-clean-plain");
+  for (const [file, out] of [[tagged, "d29-clean-tagged"], [name, "d29-clean-name"]]) assert.ok(Math.abs(cleanOf(file, out) - at) < 0.02, path.basename(file));
+  assert.ok(Math.abs(cleanOf(keyed, "d29-clean-keyed") - cleanOf(plainMkv, "d29-clean-plain-mkv")) < 0.02);
+});
+
+test("what ffmpeg's loudness meter prints is read in its own lines, of a sound handed on with none of the file's tags: a tag or a language holding a line break and ffmpeg's words for a refused option is not taken for a refusal when the meter fails, where it was (D29 of the v12 decisions)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
+  const voice = take("d29-meter-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const keyed = path.join(dir, "d29-meter-keyed.mkv");
+  ffmpeg(["-i", voice, "-c:a", "pcm_s16le", "-metadata", "title=x\nOption not found", "-metadata:s:a:0", "language=eng\nError setting option x", keyed]);
+  // An ffmpeg whose meter fails after it printed what it read, as the
+  // real one prints it.
+  const stand = path.join(dir, "d29-meter-ffmpeg");
+  fs.mkdirSync(stand, { recursive: true });
+  fs.writeFileSync(path.join(stand, "ffmpeg"), `#!/bin/sh\ncase "$*" in *ebur128*) ffmpeg "$@"; exit 1 ;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 });
+  const r = run(["check", keyed, "--out", path.join(dir, "d29-meter-check")], { env: { ...process.env, FFMPEG_PATH: path.join(stand, "ffmpeg") } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.doesNotMatch(r.stderr, /refused something|Option not found|Error setting option/, r.stderr);
+  // The meter itself reads the same of each, whatever the file's tags.
+  const { loudness } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  return Promise.all([loudness(voice), loudness(keyed)]).then(([a, b]) => assert.deepEqual(b, a));
+});
+
 test("a folder that cannot be written is told before any work, and a failed run leaves no folder behind", () => {
   const file = take("plain2.wav");
   const blocked = run(["clean", file, "--out", path.join(file, "out")]);

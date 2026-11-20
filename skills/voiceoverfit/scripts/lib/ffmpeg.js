@@ -187,16 +187,57 @@ const CLOSING = [
   /^Last message repeated \d+ times?$/,
 ];
 
-// The last line ffmpeg wrote that says something, for an error message:
-// without the closing lines, and without the [name @ 0x...] a line starts
-// with, as an input's or an output's own lines and a filter's do.
-function lastLine(stderr, fallback) {
-  const lines = String(stderr || "")
-    .trim()
+// The names of files a call gives ffmpeg or ffprobe: each input after -i,
+// and the last argument where it is a path, an output or ffprobe's input;
+// never a pipe.
+const PIPE_NAME = /^(-|pipe:\d*|fd:\d*)$/;
+function namesOf(args) {
+  return args.filter((a, i) => typeof a === "string" && a && !PIPE_NAME.test(a) && (args[i - 1] === "-i" || (i === args.length - 1 && /[\\/]/.test(a))));
+}
+
+// ffmpeg's and ffprobe's own lines in what they printed, where a name or a
+// tag can stand for none of them (D29 of the v12 decisions, kit-lessons
+// 2.11): every name the call gave them taken out, as given and as their
+// log writes it, a control character under a backspace or between a
+// carriage return and a space as ?, and then the lines that start at the
+// line's start alone, as the tags an input's or an output's listing gives
+// stand indented under it. A name stands as a mark (NAMED) where it was,
+// for a message to give it back (see shown). The calls whose lines are
+// read by their words print no listing of an input's tags (-v error), and
+// a meter reads a pipe that carries none (see soundFrom). It was read by
+// its words anywhere: a title tag "pts_time: 6" moved where a video's
+// sound starts to 6 s, and a damaged file named "take Option not
+// found.wav" was said to be refused by ffprobe, with exit 1 (v12 round,
+// item 0 of the v11 second rechecks).
+const NAMED = /\u0000(\d+)\u0000/g;
+function ownLines(text, names = []) {
+  let said = String(text || "");
+  const forms = [];
+  names.forEach((n, k) => {
+    if (typeof n !== "string" || !n) return;
+    for (const f of new Set([n, n.replace(/[\x00-\x07\x0e-\x1f]/g, "?")])) forms.push([f, k]);
+  });
+  forms.sort((a, b) => b[0].length - a[0].length);
+  for (const [f, k] of forms) said = said.split(f).join(`\u0000${k}\u0000`);
+  return said
     .split("\n")
+    .map((l) => l.replace(/\r+$/, ""))
+    .filter((l) => l.trim() && !/^\s/.test(l));
+}
+// Those lines with every name taken out, as their words are read.
+const ownWords = (lines) => lines.map((l) => l.replace(NAMED, "")).join("\n");
+// A line with its names given back, for a message.
+const shown = (line, names) => line.replace(NAMED, (m, k) => names[Number(k)]);
+
+// The last line ffmpeg wrote that says something, for an error message: of
+// its own lines (see ownLines), without the closing lines, and without the
+// [name @ 0x...] a line starts with, as an input's or an output's own lines
+// and a filter's do.
+function lastLine(stderr, fallback, names = []) {
+  const lines = ownLines(stderr, names)
     .map((l) => l.trim().replace(/^(\[[^\]]*\]\s*)+/, ""))
-    .filter((l) => l && !CLOSING.some((c) => c.test(l)));
-  return lines.pop() || fallback;
+    .filter((l) => l && !CLOSING.some((c) => c.test(l.replace(NAMED, ""))));
+  return lines.length ? shown(lines.pop(), names) : fallback;
 }
 
 // What ffmpeg and ffprobe say when they do not know an option, a section,
@@ -216,15 +257,43 @@ function versionOf(program) {
 }
 
 // An ffmpeg that refused something voiceoverfit passes is older than it
-// needs, or built without it: said so, with its own words.
-function refusal(program, stderr) {
-  const said = String(stderr || "");
-  if (!REFUSED.test(said)) return null;
-  const line = said.split("\n").map((l) => l.trim()).find((l) => REFUSED.test(l)) || lastLine(said, "");
+// needs, or built without it: said so, with its own words, read in its own
+// lines alone (see ownLines), `names` those of the files the call gave it.
+function refusal(program, stderr, names = []) {
+  const line = ownLines(stderr, names).find((l) => REFUSED.test(l.replace(NAMED, "")));
+  if (!line) return null;
   const name = path.basename(program).replace(/\.exe$/i, "");
   const version = versionOf(program);
   const where = /[\\/]/.test(program) ? ` (${program})` : "";
-  return Object.assign(new Error(`${name}${version ? ` ${version}` : ""}${where} refused something voiceoverfit asks of it: ${line.replace(/^\[[^\]]+\]\s*/, "").replace(/[.!\s]+$/, "")}. voiceoverfit works with ffmpeg 4.4 and newer, built with its usual filters; ${HOW.replace(/^Install it/, "install a newer one")}`), { refused: true, stderr });
+  return Object.assign(new Error(`${name}${version ? ` ${version}` : ""}${where} refused something voiceoverfit asks of it: ${shown(line.trim(), names).replace(/^\[[^\]]+\]\s*/, "").replace(/[.!\s]+$/, "")}. voiceoverfit works with ffmpeg 4.4 and newer, built with its usual filters; ${HOW.replace(/^Install it/, "install a newer one")}`), { refused: true, stderr, said: ownWords(ownLines(stderr, names)) });
+}
+
+// How a call given `args` that failed ended, as an error: a refusal (see
+// refusal), else its last line that says something, with `stderr` as it
+// printed it, `said`, its own lines with the names taken out, which
+// readError reads, and `pipeIn`, whether it read a pipe, as the second of
+// two ffmpegs reads what the first hands on (see soundFrom).
+function failure(program, stderr, code, args) {
+  const names = namesOf(args);
+  const pipeIn = args.some((a, i) => args[i - 1] === "-i" && PIPE_NAME.test(a));
+  return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said: ownWords(ownLines(stderr, names)) }), { pipeIn });
+}
+
+// What a call printed on stderr, kept as text: decoded as UTF-8 as it
+// comes, so a name's character split between two chunks stays whole, and
+// past 400,000 characters cut to its last 200,000 from a line's start, as
+// ffmpeg's summaries come last.
+function keepStderr(stream) {
+  const kept = { text: "" };
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    kept.text += chunk;
+    if (kept.text.length > 400000) {
+      const rest = kept.text.slice(-200000);
+      kept.text = rest.slice(rest.indexOf("\n") + 1);
+    }
+  });
+  return kept;
 }
 
 // Runs a program. stdin is a Buffer, a typed array, an async generator of
@@ -245,7 +314,6 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
       return;
     }
     const out = [];
-    let stderr = "";
     let failed = null;
     child.stdout.on("data", (chunk) => {
       if (failed) return;
@@ -260,16 +328,12 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
         child.kill("SIGKILL");
       }
     });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-      // ffmpeg's summaries come last; the start of a long log is not needed.
-      if (stderr.length > 400000) stderr = stderr.slice(-200000);
-    });
+    const stderr = keepStderr(child.stderr);
     child.on("error", (error) => reject(startError(program, error, missing)));
     child.on("close", (code) => {
       if (failed) return reject(failed);
-      if (code === 0) resolve({ stdout: Buffer.concat(out), stderr });
-      else reject(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }));
+      if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: stderr.text });
+      else reject(failure(program, stderr.text, code, args));
     });
     if (input) {
       // ffmpeg may stop reading early when it fails; the error that follows
@@ -337,11 +401,7 @@ function ffmpegStream(args, { input = null } = {}) {
     input.on("error", () => {});
     input.pipe(child.stdin);
   }
-  let stderr = "";
-  child.stderr.on("data", (chunk) => {
-    stderr += chunk;
-    if (stderr.length > 400000) stderr = stderr.slice(-200000);
-  });
+  const stderr = keepStderr(child.stderr);
   let ended = false;
   let stopped = false;
   const done = new Promise((resolve, reject) => {
@@ -351,8 +411,8 @@ function ffmpegStream(args, { input = null } = {}) {
     });
     child.on("close", (code) => {
       ended = true;
-      if (code === 0) resolve({ stderr });
-      else reject(Object.assign(refusal(program, stderr) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`)), { stderr, code }), stopped ? { stopped } : {}));
+      if (code === 0) resolve({ stderr: stderr.text });
+      else reject(Object.assign(failure(program, stderr.text, code, args), stopped ? { stopped } : {}));
     });
   });
   // Whoever reads the stream waits for it; one stopped early is not.
@@ -420,7 +480,9 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
   if (!onTimeline && !steady) return { input: [...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
+  // It hands on none of the file's tags or chapters: the second lists its
+  // input, and a meter's lines are read in what it prints (see loudness).
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
   return { input: [...(onTimeline ? ["-copyts"] : []), "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at };
 }
 
@@ -450,7 +512,7 @@ async function readSound(file, { timeline = false, seek = null, length = null, u
         () => true,
         () => false,
       );
-      const said = String(err.stderr || "");
+      const said = saidOf(err, [file]);
       if (read && /End of file|Invalid data found|EBML/i.test(said) && !/Format not on whitelist/.test(said)) throw Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
     }
     throw err;
@@ -496,25 +558,35 @@ function soundStream(file, { timeline = false, seek = null, length = null } = {}
   };
 }
 
-// A clear reason when ffmpeg cannot read a file at all. An option the
-// ffmpeg does not know is its own error, never the file's (see refusal).
-// With `given`, the file is one the command line names, read for the first
-// time (probe): one that cannot be read at all is a wrong argument, as one
-// that is not there is. A file that turns out to be damaged only once its
-// sound is decoded is a failed run.
-function readError(file, said, { given = false } = {}) {
+// What a failed call said in its own lines, its names taken out (see
+// ownLines): from an error of exec or ffmpegStream as it keeps them, else
+// from its stderr or message with `names` taken out.
+const saidOf = (err, names = []) => (err && typeof err.said === "string" ? err.said : ownWords(ownLines(typeof err === "string" ? err : String((err && (err.stderr || err.message)) || ""), names)));
+
+// A clear reason when ffmpeg cannot read a file at all, from what it said
+// in its own lines alone, with the file's name taken out of them (see
+// ownLines): `from` is the error of the call that failed, or what it
+// printed. An option the ffmpeg does not know is its own error, never the
+// file's (see refusal). With `given`, the file is one the command line
+// names, read for the first time (probe): one that cannot be read at all is
+// a wrong argument, as one that is not there is. A file that turns out to be
+// damaged only once its sound is decoded is a failed run.
+function readError(file, from, { given = false } = {}) {
   const name = path.basename(file);
   const As = given ? ArgumentError : Error;
+  const said = saidOf(from, [file, path.resolve(file)]);
   if (REFUSED.test(said)) return null;
   // An ffmpeg kept to some formats (-format_whitelist), as a hosted
   // service's guard keeps its own, refuses the others with "Invalid
   // argument" too: its setting, never a fault of the file. Its demuxer's name
-  // says which format it refused: the file's, or the one voiceoverfit hands
-  // a video's sound on in between its two ffmpegs (see soundFrom).
+  // says which format it refused, and the call that refused it whose: the
+  // file's, or the one voiceoverfit hands a video's sound on in between its
+  // two ffmpegs (see soundFrom), which the second reads from a pipe
+  // (`pipeIn`), where the file's name told them apart (kit-lessons 2.11).
   const kept = /\[([\w,]+) @ [^\]]*\] Format not on whitelist/.exec(said) || (/Format not on whitelist/.test(said) ? [null, null] : null);
   if (kept) {
     const fmt = kept[1];
-    const ours = fmt && fmt.split(",").includes(PIPE) && !/\.(mkv|mka|webm)$/i.test(name);
+    const ours = fmt && fmt.split(",").includes(PIPE) && !(from && from.pipeIn === false);
     const quote = '"Format not on whitelist"';
     if (ours) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${PIPE}, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${PIPE} with FFMPEG_PATH.`);
     // ffmpeg 9 names no demuxer ("[in#0 @ ...] Format not on whitelist"):
@@ -563,7 +635,7 @@ async function probe(file) {
     raw = JSON.parse(stdout.toString("utf8") || "{}");
   } catch (err) {
     if (/needs ffprobe/.test(err.message) || err.refused) throw err;
-    throw readError(file, err.stderr || err.message, { given: true }) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
+    throw readError(file, err, { given: true }) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
   }
   const streams = raw.streams || [];
   const format = raw.format || {};
@@ -659,12 +731,21 @@ async function probe(file) {
 // Where the first decoded frame of a file's first sound stream starts on
 // the file's timeline, in seconds, else `fallback`: ffmpeg decodes that one
 // frame on the file's own clock, whose start is `zero` (see soundFrom), and
-// ashowinfo says its time.
+// writes it as framecrc does on its output, the stream's time base on its
+// #tb line and the frame's time in those units in its first packet line,
+// where no name or tag can stand (D29 of the v12 decisions). ashowinfo
+// said it on stderr after the file's name and every tag ffmpeg lists,
+// where a title tag "pts_time: 6" on a video whose sound starts with its
+// picture had it start 6 s in (v12 round, item 0 of the v11 second
+// rechecks). A time ffmpeg does not know (its NOPTS) is none.
 async function firstSound(file, fallback, zero = 0) {
   try {
-    const { stderr } = await ffmpeg(["-v", "info", "-nostats", "-copyts", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-af", "ashowinfo", "-f", "null", "-"]);
-    const m = /\bpts_time:\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)/i.exec(stderr);
-    const t = m ? Number(m[1]) - zero : NaN;
+    const { stdout } = await ffmpeg(["-v", "error", "-copyts", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
+    const text = stdout.toString("utf8");
+    const tb = /^#tb 0: (\d+)\/(\d+)$/m.exec(text);
+    const packet = text.split("\n").find((l) => /^0,/.test(l));
+    const pts = packet ? Number(packet.split(",")[2]) : NaN;
+    const t = tb && Number(tb[2]) > 0 && Number.isSafeInteger(pts) ? (pts * Number(tb[1])) / Number(tb[2]) - zero : NaN;
     return Number.isFinite(t) ? Math.max(0, t) : fallback;
   } catch {
     // The stream's start time stands.
@@ -767,7 +848,7 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
   try {
     await readSound(file, { timeline, seek, length, until }, rest, { onData: floatReader(channels, onChunk) });
   } catch (err) {
-    throw (!err.pipe && readError(file, err.stderr || err.message)) || err;
+    throw (!err.pipe && readError(file, err)) || err;
   }
 }
 
@@ -881,18 +962,41 @@ async function decodeAll(file, options = {}) {
   return out;
 }
 
+// The summary ffmpeg's ebur128 meter prints, read in its own lines alone:
+// the lines indented under the last line where the meter says "Summary:",
+// with the names of the files the call read taken out first (see
+// ownLines). The meter reads the run's own raw floats, or a pipe that
+// carries no tag of the file's (see soundFrom), so nothing it prints holds
+// a name or a tag (D29 of the v12 decisions), where the summary was read
+// after the last "Integrated loudness:" anywhere, and a second "Summary:"
+// anywhere had the file measured again.
+const SUMMARY = /^\[Parsed_ebur128_\d+ @ (?:0x)?[0-9a-fA-F]+\] Summary:\s*$/;
+function summaryOf(stderr, names = []) {
+  let said = String(stderr || "");
+  for (const n of [...names].filter((x) => typeof x === "string" && x).sort((a, b) => b.length - a.length)) said = said.split(n).join("").split(n.replace(/[\x00-\x07\x0e-\x1f]/g, "?")).join("");
+  const lines = said.split("\n").map((l) => l.replace(/\r+$/, ""));
+  const at = lines.map((l, i) => (SUMMARY.test(l) ? i : -1)).filter((i) => i >= 0);
+  const block = [];
+  for (let i = at.length ? at[at.length - 1] + 1 : lines.length; i < lines.length && (!lines[i].trim() || /^\s/.test(lines[i])); i++) block.push(lines[i]);
+  return block.join("\n");
+}
+
 // EBU R128 as ffmpeg's ebur128 meter reads it: integrated loudness (LUFS),
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
 // raw interleaved floats in memory, a raw file of them (with `raw`, as the
 // run's own work files are), or a media file, whatever its name. Mono is
 // measured as it sounds from two speakers when `dualMono` is set.
 // A media file's sound is read as soundFrom says, on the timeline with
-// `timeline` (a video's, the start of its clock). The meter is one filter
-// in one graph, which ffmpeg builds anew where a file's sound changes its
-// sample rate or channels part way: each graph's meter then sums up only
-// its own part, so such a file is measured again through two ffmpegs, the
-// second of which sees one steady sound.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, steady = false, raw: rawFile = false } = {}) {
+// `timeline` (a video's, the start of its clock), and always through two
+// ffmpegs, the first of which hands the sound on with none of the file's
+// tags, and the second meters it: that one lists its input, and its lines
+// are read for the summary, so no tag can stand in them (D29 of the v12
+// decisions). The second sees one steady sound too: the meter is one
+// filter in one graph, which ffmpeg builds anew where a file's sound
+// changes its sample rate or channels part way, each graph's meter then
+// summing up only its own part, as such a file was measured once read
+// alone.
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false } = {}) {
   const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
@@ -900,9 +1004,8 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   const meter = (head) => `${[head, before].filter(Boolean).join(",")}${head || before ? "," : ""}ebur128=peak=true+sample:framelog=verbose${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
   let stderr;
   if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
-  else ({ stderr } = await readSound(source, { timeline, until, steady, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
-  if (!raw && !steady && (stderr.match(/\bSummary:/g) || []).length > 1) return loudness(source, { channels, rate, dualMono, filter: before, timeline, until, steady: true });
-  const summary = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
+  else ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+  const summary = summaryOf(stderr, raw && typeof source === "string" ? [source] : []);
   const read = (re) => {
     const m = re.exec(summary);
     if (!m) throw new Error("ffmpeg's ebur128 meter printed no measurement");
@@ -930,4 +1033,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   await ffmpeg(args, { input: fromFile ? null : source });
 }
 
-module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine };
+module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
