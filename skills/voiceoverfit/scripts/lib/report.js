@@ -50,6 +50,22 @@ const prose = (text) =>
     .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
     .replace(new RegExp(HIDDEN.source, "gu"), "?")
     .replace(/[\\`]/g, "\\$&");
+// The words of a script, a step's note or a words file as VOICE.md quotes
+// them: as prose, but for the zero width non-joiner and joiner and the
+// direction marks, which keep the letters, the emoji and the marks beside
+// them as the words have them and turn no text around, as Persian's
+// half-space does and the joiner inside an emoji made of others, where each
+// stood as ?, misquoting the line in VOICE.md while the captions and
+// phrases.json kept it (v12 second round, item 6 of the v12 first
+// rechecks). The embeddings, overrides and isolates, the other zero width
+// characters and Unicode's tags stand as ? as in a name, since they can
+// turn the rest of the line around or hide words in it.
+const WORDS_HIDDEN = /[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const words = (text) =>
+  String(text)
+    .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
+    .replace(WORDS_HIDDEN, "?")
+    .replace(/[\\`]/g, "\\$&");
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write
 // to its clipboard or erase a line there, so each stands as ? instead, and
@@ -549,4 +565,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

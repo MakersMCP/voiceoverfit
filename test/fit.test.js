@@ -2659,3 +2659,39 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   assert.match(smd, /`npx launch-film@latest check mix\.mp4`, run in this folder/);
   assert.doesNotMatch(smd, /--allow/);
 });
+
+test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; a character that turns text around or a Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks)", () => {
+  const lines = path.join(dir, "words-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  for (let k = 1; k <= 4; k++) take(`0${k}.wav`, { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, seed: 40 + k, at: lines });
+  const persian = "من می\u200cخواهم این را ببینم";
+  const family = "The family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} is here";
+  const hebrew = "שלום, Acme\u200f!";
+  // 66 letters and a joined emoji whose first half is the 67th unit.
+  const long = `${"a".repeat(66)}\u{1f469}\u200d\u{1f4bb} and then a little more`;
+  const turned = "safe \u202egnirts\u202c and a tag \u{e0041}\u{e0042}";
+  const script = path.join(dir, "words-script.txt");
+  fs.writeFileSync(script, `${persian}\n${family}\n${hebrew}\n${long} ${turned}\n`);
+  const out = path.join(dir, "fit-words-kept");
+  const r = run([lines, "--cues", "0,4,8,12", "--length", "16", "--script", script, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  const row = (n) => md.split("\n").find((l) => l.startsWith(`| ${n} | `));
+  assert.ok(row(1).includes(`| ${persian} |`), row(1));
+  assert.ok(row(2).includes(`| ${family} |`), row(2));
+  assert.ok(row(3).includes(`| ${hebrew} |`), row(3));
+  assert.ok(row(4).includes(`| ${"a".repeat(66)}... |`), row(4));
+  assert.doesNotMatch(md, /�|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+  assert.doesNotMatch(md, /[\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u);
+  // The captions keep the words whole, as they did.
+  const srt = fs.readFileSync(path.join(out, "captions.srt"), "utf8");
+  for (const words of [persian, family]) assert.ok(srt.includes(words), srt);
+  // Where the line is short enough to stand whole, the override and the
+  // tag stand as ?.
+  const short = path.join(dir, "words-short.txt");
+  fs.writeFileSync(short, `one\ntwo\nthree\n${turned}\n`);
+  const s = run([lines, "--cues", "0,4,8,12", "--length", "16", "--script", short, "--out", path.join(dir, "fit-words-turned")]);
+  assert.equal(s.status, 0, s.stderr);
+  const smd = fs.readFileSync(path.join(dir, "fit-words-turned", "VOICE.md"), "utf8");
+  assert.ok(smd.split("\n").find((l) => l.startsWith("| 4 | ")).includes("| safe ?gnirts? and a tag ?? |"), smd);
+});

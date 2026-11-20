@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -56,8 +56,13 @@ function silentStretches(c) {
   return out.join(",");
 }
 
-// A table cell, from the script's words: as prose, its bars escaped.
-const cell = (text) => prose(String(text || "").replace(/\s+/g, " ")).replace(/\|/g, "\\|");
+// A table cell, from the script's words: as VOICE.md quotes them (see
+// report's words), its bars escaped. Cut to its first 67 characters where
+// it has more than 70, never between the two halves of an emoji or another
+// character past the first 65,536, which would come out as a replacement
+// character.
+const cell = (text) => words(String(text || "").replace(/\s+/g, " ")).replace(/\|/g, "\\|");
+const cut = (text) => (text.length > 70 ? `${text.slice(0, /[\ud800-\udbff]/.test(text[66]) ? 66 : 67)}...` : text);
 
 // What a fit whose lines have no words says of its captions.
 const NO_CAPTIONS = "No line has its words, so there are no captions: a fit given the script with `--script` (or step notes in steps.json) writes captions.srt, captions.vtt and phrases.json.";
@@ -176,7 +181,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   for (const l of c.lines) {
     // A line past the end is on no frame of the timeline.
     const at = (t, f) => (l.fit === "lost" ? "after the end" : `${sec(t)} (frame ${f})`);
-    lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${at(l.start, l.startFrame)} | ${at(l.end, l.endFrame)} | ${cell(l.text ? (l.text.length > 70 ? `${l.text.slice(0, 67)}...` : l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
+    lines.push(`| ${l.n} | ${cell(`${l.cue} at ${sec(l.cueTime)}`)} | ${at(l.start, l.startFrame)} | ${at(l.end, l.endFrame)} | ${cell(l.text ? cut(l.text) : "")} | ${STATUS[l.fit] === "fits" ? what(l) : `${STATUS[l.fit]}: ${what(l)}`} |`);
   }
   // Over a steady sound that stays under the take, where its soft words
   // cannot be told from it, and for a line laid whole, the edges are said
