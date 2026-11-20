@@ -1712,12 +1712,13 @@ async function fitVoice(inputs, options) {
     // are where the lines were placed, where each line has its words, which
     // steps --skip left out of the cleaning, whether the take had music or
     // another sound under the voice, and whether the fit cleaned at all
-    // (see markTail). On the picture of an earlier fit's mix alone, its own
-    // sound left out, the timeline is that of the video the mix was of,
-    // where it is known (see voice-check's fitMix), so a copy of this fit's
-    // mix.mp4 refused as a video names that video, not the earlier mix.
-    const pictureOf = p.mixOf && p.mixOf.video && videoInfo && (!videoInfo.audio || (options.videoSound || (options.music || fromVideo ? "drop" : "duck")) === "drop") ? p.mixOf.video : null;
-    const on = `on the timeline of ${pictureOf || (videoInfo ? path.basename(videoFile) : "its cues")}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
+    // (see markTail). It names no file of the user's, as kit-lessons 3.16
+    // asks of every tag a kit writes: voice.wav, mix.wav and mix.mp4 go out
+    // to people, and a copy keeps the tag. The video is "its video", which
+    // cues.json beside the file names, where the mark named it, and a copy
+    // of this fit's mix.mp4 refused as a video names no video (v12 second
+    // round, items 2, 7, 12 and 19 of the v12 first rechecks).
+    const on = `on the timeline of ${videoInfo ? "its video" : "its cues"}${markTail({ lines: placed.filter((l) => !lost.includes(l)).map((l) => ({ from: l.start, to: Math.min(seconds, l.end) })), skipped: clean ? [...new Set(takes.flatMap((t) => t.st.skipped))] : [], bed: Boolean(take && take.a.bed), cleaned: clean })}`;
     await writeWav(voiceOut, out.file("voice.wav"), { channels: 1, stereo: true, comment: `voiceoverfit fit: the voice alone, ${on}` });
     // What it wrote, its size and a hash of all of it (`outputSum`, see
     // cues' wholeSumOf): a later fit on this fit's mix.mp4 takes this
@@ -1803,7 +1804,8 @@ async function fitVoice(inputs, options) {
       bed = null;
       // The video's own sound as it is in mix.wav, the mix's gain included.
       if (videoSoundUsed && !videoSoundUsed.left) videoSoundUsed.turnedDown = r1(-(cut + mixed.gain));
-      const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? [`${path.basename(videoFile)}'s own sound`] : [])];
+      // Named by no file of the user's either (see the mark above).
+      const beds = [...(options.music ? ["the music"] : []), ...(videoSoundUsed && !videoSoundUsed.left ? ["its video's own sound"] : [])];
       const mark = `voiceoverfit fit: ${beds.length ? `the voice over ${beds.join(" and ")}` : "the voice alone"}, ${on}`;
       await writeWav(mixed.raw.data || mixed.raw.file, out.file("mix.wav"), { channels: 2, comment: mark });
       // Under the loudness asked for, and under the voice's own, since the

@@ -2085,7 +2085,7 @@ test("--words with a folder of line files is refused before any work, in the dry
   assert.ok(!fs.existsSync(path.join(dir, "fit-words-line-files")));
 });
 
-test("an earlier fit's mix.mp4 given as the video is refused before any work, in the dry run too, where the mix would keep the video's own sound, naming the video that fit laid its lines on, as its sound holds that fit's voice, which would go under the new lines: known by its cues.json and, for a copy, by its mark, which names that video too (the thirteenth and fourteenth fix rounds)", () => {
+test("an earlier fit's mix.mp4 given as the video is refused before any work, in the dry run too, where the mix would keep the video's own sound, naming the video that fit laid its lines on, as its sound holds that fit's voice, which would go under the new lines: known by its cues.json and, for a copy, by its mark (the thirteenth and fourteenth fix rounds), which names no file of the user's, so the refusal of a copy names no video, where the mark named it (v12 second round, items 2, 7, 12 and 19 of the v12 first rechecks)", () => {
   const voice = take("mix-video-take.wav", { seconds: 8, spans: SPANS });
   const cut = path.join(dir, "mix-video-cut.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
@@ -2096,7 +2096,7 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(out, "mix.mp4"), copy);
   const music = take("mix-video-music.wav", { seconds: 9, spans: [[0, 9]] });
-  const said = (name) => new RegExp(`${name.replace(/\./g, "\\.")} is a fit's mix of mix-video-cut\\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\\.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone\\.`);
+  const said = (name) => (name === "final.mp4" ? /final\.mp4 is a fit's mix, and its sound holds that fit's voice, which would go under this take's lines: give the video that fit laid its lines on as --video, or --video-sound drop to lay this take on its picture alone\./ : new RegExp(`${name.replace(/\./g, "\\.")} is a fit's mix of mix-video-cut\\.mp4, and its sound holds that fit's voice, which would go under this take's lines: give mix-video-cut\\.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone\\.`));
   // By default without --music, and with --video-sound duck, with --music
   // too, the mix keeps the video's own sound. The take that fit was made
   // from is that fit's own voice beside its cues.json, whose sound it leaves
@@ -2153,7 +2153,7 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   for (const t of quiet) assert.ok(rms(x, t, t + 0.05) < -70, `the mix at ${t.toFixed(2)} s`);
 });
 
-test("an earlier fit's mix.mp4 that the cues file names as its video, as the cues.json of a fit laid on that mix's picture does, is refused as one given with --video, in the dry run too, naming where the cues file has it and the video the mix was of, and taken with --video-sound drop; found nowhere, the run says so and one into that fit's folder is refused; a fit's own voice.wav on its mix.mp4 is fitted with that sound left out; and a fit laid on a mix's picture names the first video (the fifteenth fix round)", () => {
+test("an earlier fit's mix.mp4 that the cues file names as its video, as the cues.json of a fit laid on that mix's picture does, is refused as one given with --video, in the dry run too, naming where the cues file has it and the video the mix was of, and taken with --video-sound drop; found nowhere, the run says so and one into that fit's folder is refused; a fit's own voice.wav on its mix.mp4 is fitted with that sound left out; and a fit laid on a mix's picture names the first video by its cues.json (the fifteenth fix round), its marks naming no file of the user's, so a copy away from that cues.json names none, where the marks named the video (v12 second round, items 2, 7, 12 and 19 of the v12 first rechecks)", () => {
   const mark = (f) => require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1:nk=1", f], { encoding: "utf8" }).stdout;
   const voice = take("chain-take.wav", { seconds: 8, spans: SPANS });
   const other = take("chain-other.wav", { seconds: 8, spans: SPANS, seed: 41 });
@@ -2163,15 +2163,16 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   const a = path.join(chain, "a");
   assert.equal(run([voice, "--cues", "0,3,6", "--script", SCRIPT, "--video", cut, "--out", a]).status, 0);
   // Another take on that mix's picture alone: its cues.json leads to the
-  // mix by where that fit had it, and its files are on the timeline of the
-  // video the mix was of.
+  // mix by where that fit had it, and its files are on the timeline of its
+  // video, as their marks say, naming no file.
   const b = path.join(chain, "b");
   const rb = run([other, "--cues", path.join(a, "cues.json"), "--video", path.join(a, "mix.mp4"), "--video-sound", "drop", "--out", b]);
   assert.equal(rb.status, 0, rb.stdout + rb.stderr);
   const cb = read(path.join(b, "cues.json"));
   assert.equal(cb.source.videoFile, "mix.mp4");
   assert.equal(cb.source.videoAt, "../a/mix.mp4");
-  for (const f of ["mix.mp4", "voice.wav"]) assert.match(mark(path.join(b, f)), /^voiceoverfit fit: the voice alone, on the timeline of chain-cut\.mp4; lines at /);
+  for (const f of ["mix.mp4", "voice.wav"]) assert.match(mark(path.join(b, f)), /^voiceoverfit fit: the voice alone, on the timeline of its video; lines at /);
+  for (const f of ["mix.mp4", "mix.wav", "voice.wav"]) assert.doesNotMatch(mark(path.join(a, f)) + mark(path.join(b, f)), /chain|\.mp4/, f);
   // A take on that cues.json with no --video: the mix is found, and its
   // sound would go under the new lines.
   const said = "cues.json names ../a/mix.mp4 as its video, which is a fit's mix of chain-cut.mp4, and its sound holds that fit's voice, which would go under this take's lines: give chain-cut.mp4 itself as --video, or --video-sound drop to lay this take on its picture alone.";
@@ -2188,16 +2189,20 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   assert.deepEqual(read(path.join(cd, "cues.json")).videoSound, { left: true, why: "asked", fitMix: { video: "chain-cut.mp4" } });
   assert.match(kd.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of chain-cut\.mp4: its picture alone is used/);
   // That fit's own mix.mp4 given as the video names the video the mix it
-  // was laid on was of, by its cues.json and, for a copy, by its mark. (A
-  // take other than the one that fit was made from, which is that fit's own
-  // voice, the sixteenth fix round.)
+  // was laid on was of, by its cues.json; a copy, known by its mark alone,
+  // names none, as the mark names no file, and one whose mark names a
+  // video, as a mark written before marks named no file does, names that.
+  // (A take other than the one that fit was made from, which is that fit's
+  // own voice, the sixteenth fix round.)
   const copy = path.join(chain, "copy", "final.mp4");
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(b, "mix.mp4"), copy);
-  for (const [mix, name] of [[path.join(b, "mix.mp4"), "mix.mp4"], [copy, "final.mp4"]]) {
+  const named = path.join(chain, "copy", "named.mp4");
+  ffmpeg(["-i", copy, "-c", "copy", "-metadata", `comment=${mark(copy).trim().replace("on the timeline of its video", "on the timeline of chain-cut.mp4")}`, named]);
+  for (const [mix, name, of] of [[path.join(b, "mix.mp4"), "mix.mp4", "chain-cut.mp4"], [copy, "final.mp4", null], [named, "named.mp4", "chain-cut.mp4"]]) {
     const k = run([voice, "--cues", path.join(b, "cues.json"), "--video", mix, "--out", path.join(chain, "c-mix"), "--dry-run"]);
     assert.equal(k.status, 2, k.stdout + k.stderr);
-    assert.ok(k.stderr.includes(`${name} is a fit's mix of chain-cut.mp4, and its sound holds that fit's voice, which would go under this take's lines: give chain-cut.mp4 itself as --video, or --video-sound drop`), k.stderr);
+    assert.ok(k.stderr.includes(of ? `${name} is a fit's mix of ${of}, and its sound holds that fit's voice, which would go under this take's lines: give ${of} itself as --video, or --video-sound drop` : `${name} is a fit's mix, and its sound holds that fit's voice, which would go under this take's lines: give the video that fit laid its lines on as --video, or --video-sound drop`), k.stderr);
   }
   // A copy whose mark names mix.mp4 as the video its fit was on, as a fit on
   // an earlier fit's mix of an unknown video writes it: that is an earlier
@@ -2259,7 +2264,7 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   }
 });
 
-test("an earlier fit's mix with music or the video's own sound under the voice is refused as a fit's voice before any work, in the dry run too, as clean refuses it, known by its cues.json and, for a copy, by its mark: the fit would take that sound for the take's own (the fourteenth fix round)", () => {
+test("an earlier fit's mix with music or the video's own sound under the voice is refused as a fit's voice before any work, in the dry run too, as clean refuses it, known by its cues.json and, for a copy, by its mark: the fit would take that sound for the take's own (the fourteenth fix round); the mark names no file, so the refusal of a copy calls that sound the video's own (v12 second round)", () => {
   const voice = take("mix-voice-take.wav", { seconds: 8, spans: SPANS });
   const cut = path.join(dir, "mix-voice-cut.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=9", "-filter:a", "volume=-30dB", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cut]);
@@ -2269,7 +2274,7 @@ test("an earlier fit's mix with music or the video's own sound under the voice i
   const copy = path.join(dir, "mix-voice-copy", "take.wav");
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.copyFileSync(path.join(out, "mix.wav"), copy);
-  const said = (name) => `${name} is a fit's mix, the voice over mix-voice-cut.mp4's own sound, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`;
+  const said = (name) => `${name} is a fit's mix, the voice over ${name === "take.wav" ? "the video" : "mix-voice-cut.mp4"}'s own sound, which a fit of it would take for the take's own sound and keep in its lines: give the take that fit was made from.`;
   for (const [given, name, extra] of [[path.join(out, "mix.wav"), "mix.wav", []], [path.join(out, "mix.mp4"), "mix.mp4", ["--video", cut]], [path.join(out, "mix.mp4"), "mix.mp4", ["--video", path.join(out, "mix.mp4")]], [copy, "take.wav", []]]) {
     for (const dry of [[], ["--dry-run"]]) {
       const again = path.join(dir, "fit-mix-voice-again");
@@ -2315,24 +2320,28 @@ test("a fit's own voice on that fit's mix.mp4, its voice.wav, a copy of it known
   fs.mkdirSync(copies, { recursive: true });
   fs.copyFileSync(path.join(a, "voice.wav"), path.join(copies, "vo.wav"));
   fs.copyFileSync(path.join(a, "mix.mp4"), path.join(copies, "clip.mp4"));
-  for (const [given, video, kind, name] of [[path.join(a, "voice.wav"), path.join(a, "mix.mp4"), "voice", "mix.mp4"], [voice, path.join(a, "mix.mp4"), "take", "mix.mp4"], [path.join(k, "voice.wav"), path.join(a, "mix.mp4"), "clean", "mix.mp4"], [path.join(copies, "vo.wav"), path.join(copies, "clip.mp4"), "voice", "clip.mp4"]]) {
+  // The copies, away from that fit's cues.json, are known by their marks,
+  // which name no file, so nothing names the video that fit was on (v12
+  // second round, items 2, 7, 12 and 19 of the v12 first rechecks).
+  for (const [given, video, kind, name, of] of [[path.join(a, "voice.wav"), path.join(a, "mix.mp4"), "voice", "mix.mp4", "own-melody.mp4"], [voice, path.join(a, "mix.mp4"), "take", "mix.mp4", "own-melody.mp4"], [path.join(k, "voice.wav"), path.join(a, "mix.mp4"), "clean", "mix.mp4", "own-melody.mp4"], [path.join(copies, "vo.wav"), path.join(copies, "clip.mp4"), "voice", "clip.mp4", null]]) {
     const out = path.join(own, `fit-${kind}-${name}`);
     const r = run([given, "--cues", "0,1.5,6.5", "--video", video, "--out", out]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const c = read(path.join(out, "cues.json"));
-    assert.deepEqual(c.videoSound, { left: true, why: "voice", fitMix: { video: "own-melody.mp4" } }, kind);
+    assert.deepEqual(c.videoSound, { left: true, why: "voice", fitMix: { video: of } }, kind);
     assert.equal(c.source.ownVoice, kind);
     assert.equal(c.source.fromVideoBy, "fit");
-    assert.match(r.stdout, new RegExp(`Mix +without ${name.replace(/\./g, "\\.")}'s own sound, an earlier fit's mix of own-melody\\.mp4 that holds this voice: its picture alone is used`));
-    assert.ok(r.stdout.includes(`Warning  ${name}'s own sound is an earlier fit's mix of this voice over own-melody.mp4's own sound: it is left out of the mix, so the voice is not heard twice, and own-melody.mp4's own sound under that fit's lines goes with it. Give own-melody.mp4 itself as --video to keep its own sound under these lines.`), r.stdout);
+    const mixOf = of ? ` of ${of}` : "";
+    assert.ok(r.stdout.includes(`Mix      without ${name}'s own sound, an earlier fit's mix${mixOf} that holds this voice: its picture alone is used`), r.stdout);
+    assert.ok(r.stdout.includes(of ? `Warning  ${name}'s own sound is an earlier fit's mix of this voice over ${of}'s own sound: it is left out of the mix, so the voice is not heard twice, and ${of}'s own sound under that fit's lines goes with it. Give ${of} itself as --video to keep its own sound under these lines.` : `Warning  ${name}'s own sound is an earlier fit's mix of this voice over the video's own sound: it is left out of the mix, so the voice is not heard twice, and the video's own sound under that fit's lines goes with it. Give the video that fit laid its lines on as --video to keep that video's own sound under these lines.`), r.stdout);
     assert.doesNotMatch(r.stdout, /video-sound duck keeps/);
     const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-    assert.match(md, new RegExp(`${name.replace(/\./g, "\\.")} is an earlier fit's mix of own-melody\\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out, since ${{ voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[kind]}\\.`));
+    assert.ok(md.includes(`${name} is an earlier fit's mix${mixOf}, so only its picture is used: its own sound, which holds that fit's voice, was left out, since ${{ voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[kind]}.`), md);
     silentWhereEarlier(out);
     // With --video-sound duck, which keeps that sound, it is refused.
     const duck = run([given, "--cues", "0,1.5,6.5", "--video", video, "--video-sound", "duck", "--out", path.join(own, "duck"), "--dry-run"]);
     assert.equal(duck.status, 2, duck.stdout + duck.stderr);
-    assert.ok(duck.stderr.includes(`${name} is a fit's mix of own-melody.mp4, and its sound holds that fit's voice, which would go under this take's lines`), duck.stderr);
+    assert.ok(duck.stderr.includes(`${name} is a fit's mix${mixOf}, and its sound holds that fit's voice, which would go under this take's lines`), duck.stderr);
   }
   // A fit with music: its own voice.wav on its mix.mp4 leaves the music out
   // with that sound, where a match of the two kept it before the first line

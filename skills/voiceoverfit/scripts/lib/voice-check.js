@@ -143,18 +143,24 @@ function fitMix(file, info) {
 // as the video that fit was on most likely means: an earlier fit's mix.
 const isMixName = (name) => name.toLowerCase() === "mix.mp4";
 
-// The video a fit's mark says that fit laid its lines on: "voiceoverfit
-// fit: the voice over cut.mp4's own sound, on the timeline of cut.mp4; ..."
-// (see the fit's mark), a plain name (see sayable), where the name the bed
-// gives, if any, is the same; null for a fit on its cues alone, a mark that
-// says no more, or one that names mix.mp4, an earlier fit's mix most
-// likely, which is refused as the video itself. A mark may come from anyone.
+// The video a fit's mark says that fit laid its lines on, where a mark
+// written before marks named no file did: "voiceoverfit fit: the voice
+// over cut.mp4's own sound, on the timeline of cut.mp4; ..." (see the fit's
+// mark), a plain name (see sayable), where the name the bed gives, if any,
+// is the same; null for a fit on its cues alone, a mark that says no more,
+// as every fit's mark says "its video" now, or one that names mix.mp4, an
+// earlier fit's mix most likely, which is refused as the video itself. A
+// mark may come from anyone.
 function markedVideo(comment) {
   if (typeof comment !== "string") return null;
   const m = /^voiceoverfit fit: the voice (?:alone|over the music|over (?:the music and )?(.+)'s own sound), on the timeline of (.+)$/s.exec(markRead(comment).head);
-  if (!m || (m[1] !== undefined && m[1] !== m[2]) || m[2] === "its cues" || !sayable(m[2]) || isMixName(m[2])) return null;
+  if (!m || (m[1] !== undefined && m[1] !== m[2]) || m[2] === "its cues" || m[2] === ITS_VIDEO || !sayable(m[2]) || isMixName(m[2])) return null;
   return m[2];
 }
+
+// What a mark says in the place of a video's name, which it names no more
+// (see the fit's mark and clean's CLEAN_MARK).
+const ITS_VIDEO = "its video";
 
 // Why what a track keeps of the stretch before the first word or after the
 // last, where the clean that made it read its room at `after` (dBFS), is
@@ -281,8 +287,9 @@ async function primeOwnVoice(voiceFile, mixFile) {
 
 // What an earlier fit's mix put under its voice, by its cues.json beside it,
 // else the mark the fit wrote in it, which a copy keeps: the music, and the
-// video's own sound by that video's name where it is a plain one (see
-// sayable), else "the video's own sound". Empty where the voice was alone.
+// video's own sound by that video's name where cues.json, or a mark written
+// before marks named no file, gives a plain one (see sayable), else "the
+// video's own sound". Empty where the voice was alone.
 function mixBeds(file, info) {
   try {
     const fit = JSON.parse(readRegular(path.join(path.dirname(file), "cues.json")));
@@ -297,7 +304,7 @@ function mixBeds(file, info) {
   const m = /^voiceoverfit fit: the voice over (the music and )?(?:(.+)'s own sound|the music), on the timeline of /s.exec(head);
   if (!m) return [];
   const music = Boolean(m[1]) || / over the music, on the timeline of /.test(head);
-  return [...(music ? ["the music"] : []), ...(m[2] !== undefined ? [sayable(m[2]) ? `${m[2]}'s own sound` : "the video's own sound"] : [])];
+  return [...(music ? ["the music"] : []), ...(m[2] !== undefined ? [sayable(m[2]) && m[2] !== ITS_VIDEO ? `${m[2]}'s own sound` : "the video's own sound"] : [])];
 }
 
 // A room that changes level part way as a clean's clean.json or a fit's
@@ -430,13 +437,16 @@ function fitFromCues(fit, name) {
 }
 
 // What a fit's mark says is under the voice, as a fit writes it: the music,
-// a video's own sound, or both. A mark is in the file, which may come from
-// anyone, and CHECK.md puts what it says in its prose: anything else, or a
-// name that is not a plain one (see plainName and sayable), is another sound.
+// its video's own sound, given as the video's, or both, or as a mark
+// written before marks named no file wrote it, a named video's own sound.
+// A mark is in the file, which may come from anyone, and CHECK.md puts what
+// it says in its prose: anything else, or a name that is not a plain one
+// (see plainName and sayable), is another sound.
 function bedNamed(said) {
   const m = /^(?:the music(?: and (.+)'s own sound)?|(.+)'s own sound)$/.exec(said);
   if (!m) return "another sound";
   const name = m[1] || m[2];
+  if (name === ITS_VIDEO) return m[1] ? "the music and the video's own sound" : "the video's own sound";
   if (name !== undefined && !sayable(name)) return "another sound";
   return said;
 }
@@ -796,7 +806,9 @@ function madeBy(file, info = null) {
     const said = m[1] === "fit" ? markRead(info.comment) : null;
     if (said && !said.cleaned) return null;
     const of = /^voiceoverfit clean: the sound of (.+), on its timeline$/.exec(info.comment);
-    return { by: m[1], source: of && sayable(of[1]) ? of[1] : null, skipped: said ? said.skipped.filter((k) => STEPS.includes(k)) : [], denoised: null, roomDown: null, notched: null };
+    // A clean's mark says "the sound of its video", which names no file
+    // (kit-lessons 3.16): no source then; a mark written before names it.
+    return { by: m[1], source: of && sayable(of[1]) && of[1] !== ITS_VIDEO ? of[1] : null, skipped: said ? said.skipped.filter((k) => STEPS.includes(k)) : [], denoised: null, roomDown: null, notched: null };
   }
   return null;
 }

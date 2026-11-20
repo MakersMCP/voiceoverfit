@@ -576,6 +576,34 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", noisy, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
   const fromFilm = path.join(dir, "made-film-clean");
   assert.equal(run(["clean", film, "--out", fromFilm]).status, 0);
+  // The mark names no file of the user's (kit-lessons 3.16), where it named
+  // the video, which clean.mp4 carried wherever it went (v12 second round,
+  // items 2, 7, 12 and 19 of the v12 first rechecks), and a copy of the
+  // sound away from clean.json is known by it as a video's cleaned sound,
+  // its fix naming the video in words.
+  const comment = (f) => require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "default=nw=1:nk=1", f], { encoding: "utf8" }).stdout.trim();
+  for (const name of ["voice.wav", "clean.mp4"]) assert.equal(comment(path.join(fromFilm, name)), "voiceoverfit clean: the sound of its video, on its timeline", name);
+  const away = path.join(dir, "made-film-away", "voice.wav");
+  fs.mkdirSync(path.dirname(away), { recursive: true });
+  fs.copyFileSync(path.join(fromFilm, "voice.wav"), away);
+  run(["check", away, "--lufs", "-14", "--out", path.join(dir, "check-made-away")]);
+  const amd = fs.readFileSync(path.join(dir, "check-made-away", "CHECK.md"), "utf8");
+  assert.ok(amd.includes("It is the cleaned sound of a video (the mark voiceoverfit wrote on the file says so), so its pauses are the video's and are not held against it."), amd);
+  assert.ok(amd.includes("Run `voiceoverfit clean` on the video again with `--lufs -14`"), amd);
+  assert.equal(read(path.join(dir, "check-made-away", "check.json")).madeBy.source, null);
+  // A clean that keeps a track's timing writes its mark again naming no
+  // file, whatever the track's own mark named, as a mark written before
+  // marks named no file names the video: a clean's, and a fit's.
+  const older = path.join(dir, "made-film-older");
+  fs.mkdirSync(older, { recursive: true });
+  for (const [name, said] of [["clean-sound.wav", "voiceoverfit clean: the sound of made-film.mp4, on its timeline"], ["fit-voice.wav", "voiceoverfit fit: the voice alone, on the timeline of made-film.mp4; lines at 0.50-5.80, 6.60-11.40"]]) {
+    ffmpeg(["-i", path.join(fromFilm, "voice.wav"), "-c", "copy", "-metadata", `comment=${said}`, path.join(older, name)]);
+    const again = path.join(older, `${name}-clean`);
+    assert.equal(run(["clean", path.join(older, name), "--max-pause", "0", "--out", again]).status, 0, name);
+    const now = comment(path.join(again, "voice.wav"));
+    assert.doesNotMatch(now, /made-film/, name);
+    assert.match(now, name === "clean-sound.wav" ? /^voiceoverfit clean: the sound of its video, on its timeline$/ : /^voiceoverfit fit: the voice alone, on the timeline of its video; lines at 0\.50-5\.80, 6\.60-11\.40/, name);
+  }
   for (const name of ["voice.wav", "clean.mp4"]) {
     const where = path.join(dir, `check-made-${name}`);
     run(["check", path.join(fromFilm, name), "--lufs", "-14", "--out", where]);

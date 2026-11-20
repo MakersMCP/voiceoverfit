@@ -541,7 +541,10 @@ function cleanName(file) {
 // clean's steps brought into it. A step is left out when the fit left it
 // out, or cleaned nothing and this clean was told to skip it, and this
 // clean did not run it; and a fit given --no-clean is cleaned once this
-// clean ran a step.
+// clean ran a step. Its timeline is said as the fit's mark says it, the
+// timeline of "its video" or of "its cues", whatever the track's own mark
+// named there, so no file of the user's goes into the tag this clean
+// writes (see CLEAN_MARK).
 function fitMark(file, info, st, sat) {
   const said = MARK.test(info.comment || "") ? markRead(info.comment) : null;
   const made = madeBy(file, info);
@@ -550,9 +553,18 @@ function fitMark(file, info, st, sat) {
   const before = said ? said.skipped : made && made.by === "fit" ? made.skipped : [];
   const ran = [...(st.highpass ? ["highpass"] : []), ...(st.notches.length ? ["hum"] : []), ...(st.denoise ? ["denoise"] : []), ...(st.deess ? ["deess"] : []), ...(st.compress ? ["compress"] : [])];
   const skipped = [...new Set([...before, ...(cleaned ? [] : st.skipped)])].filter((k) => !ran.includes(k));
-  const head = said ? said.head : `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`;
+  const head = `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`;
   return `${head}${markTail({ lines: fit && fit.lines, skipped, bed: Boolean(fit && fit.bed), cleaned: cleaned || ran.length > 0 })}`;
 }
+
+// The mark a clean writes on the sound of a video it cleaned, in voice.wav
+// and clean.mp4, and on a clean's track of a video's sound it cleaned again
+// keeping its timing: that it is on its video's timeline, naming no file of
+// the user's, as kit-lessons 3.16 asks of every tag a kit writes, where it
+// named the video, which clean.mp4 then carried wherever it went (v12
+// second round, items 2, 7, 12 and 19 of the v12 first rechecks). The
+// clean.json beside it names the video.
+const CLEAN_MARK = "voiceoverfit clean: the sound of its video, on its timeline";
 
 // A level (dB) at a gain: digital silence stays digital silence, whatever
 // the gain, which would have it read as a level in a quiet take.
@@ -934,7 +946,7 @@ async function cleanVoice(input, options) {
     // are where its lines go; cut, it is off that timeline, and says so.
     const sat = isVideo ? null : timelineOf(file, info);
     const timed = !cuts.length && tempoFactor <= 1.0005 && options.length === undefined;
-    const kept = sat && timed ? (sat.by === "fit" ? fitMark(file, info, st, sat) : MARK.test(info.comment) ? info.comment : `voiceoverfit clean: the sound of ${sat.video}, on its timeline`) : "";
+    const kept = sat && timed ? (sat.by === "fit" ? fitMark(file, info, st, sat) : CLEAN_MARK) : "";
     // A fit without a video put the voice on the timeline of its cues alone.
     const on = sat && sat.by === "fit" && sat.video === false ? "the timeline of its cues" : "a video's timeline";
     if (sat && !timed) warnings.push(`${name} sat on ${on} (${sat.report ? `the ${sat.report} next to it` : "the mark voiceoverfit wrote on it"} says so), and this clean cut it in time, so what comes after each cut has moved off its cue. --max-pause 0 without --length or --words keeps its timing.`);
@@ -953,7 +965,7 @@ async function cleanVoice(input, options) {
     // as the room after a check of the mix failed a room 26 dB under the
     // voice (D20 of the v9 decisions).
     const fitGaps = Boolean(sat && sat.by === "fit" && !timed) || Boolean(isVideo && a.lines);
-    const mark = isVideo ? `voiceoverfit clean: the sound of ${name}, on its timeline` : kept;
+    const mark = isVideo ? CLEAN_MARK : kept;
     await writeWav(raw.data || raw.file, out.file("voice.wav"), { channels: 1, stereo: true, comment: mark });
     // What it wrote, its size and a hash of all of it (`outputSum`, see
     // cues' wholeSumOf): a fit on the mix.mp4 of the fit whose voice.wav
