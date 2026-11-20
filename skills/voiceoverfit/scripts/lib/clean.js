@@ -163,8 +163,8 @@ async function analyse(file, { log = () => {}, info = null, fit = null, roomAt =
   // the peaks of a file of more than two channels, which are read on each
   // channel as recorded, as check reads them (see scan): the downmix keeps
   // under full scale where a channel does not.
-  const heard = silent && !faint ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true });
-  const original = heard && info.audio.channels > 2 ? { ...heard, truePeak: (await loudness(file, {})).truePeak } : heard;
+  const heard = silent && !faint ? null : await loudness(file, { filter: front(channelMapSettings(a0(info), map)), dualMono: true, audio: info.audio });
+  const original = heard && info.audio.channels > 2 ? { ...heard, truePeak: (await loudness(file, { audio: info.audio })).truePeak } : heard;
   // In a fit's lines, with a hum there and no pause to hear the room apart
   // from it in, the quietest moments are the hum's: the room is not known
   // there, unless the hum was found 6 dB or more under the level those

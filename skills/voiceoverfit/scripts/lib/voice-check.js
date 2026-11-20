@@ -1049,7 +1049,7 @@ async function checkVoice(input, options = {}) {
   const a = await analyse(file, { log, info, fit: fitOf(file, info), ...readOptions(made) });
   const mono = info.audio.channels === 1;
   // As it sounds: a mono file from two speakers, anything else as it is.
-  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : toStereo(info.audio) });
+  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : toStereo(info.audio), audio: info.audio });
   // Under 0.4 s of sound the meter gives no integrated loudness: the power
   // of its loud part stands in, heard as the meter would hear it, as clean
   // and a fit level such a track by it.
@@ -1125,7 +1125,7 @@ async function checkVoice(input, options = {}) {
   // A file of more than two channels has its peaks read on each of them as
   // recorded, the highest given, as its clipping is (see scan): the
   // downmix the rest is read through stays under full scale where they do.
-  const each = info.audio.channels > 2 ? await loudness(file, {}) : null;
+  const each = info.audio.channels > 2 ? await loudness(file, { audio: info.audio }) : null;
   const tp = each ? each.truePeak : level.truePeak;
   add("truePeak", "true peak", !Number.isFinite(tp) || tp <= RULES.truePeak ? "pass" : tp <= 0 ? "warn" : "fail", `${RULES.truePeak} dBTP or lower`, dbtp(tp));
   const clips = a.scan.clips;

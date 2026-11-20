@@ -469,19 +469,72 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   // fix round, where it took either message on every ffmpeg).
   const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync(real("ffmpeg"), ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
   if (major < 9) assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4\.$/m);
-  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open its format, or the matroska format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out \("Format not on whitelist"\), and it does not say which\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, or give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH\.$/m);
-  // What it says where an ffmpeg names no demuxer, whatever runs the test.
-  assert.match(readError("/x/clip.mp4", "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n", { given: true }).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, or the matroska format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
-  // What it says when it will not open voiceoverfit's own Matroska.
-  assert.match(readError("/x/clip.mp4", "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n").message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
+  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4\.$/m);
+  // What it says of what ffmpeg printed with no call to tell whose format
+  // it refused, naming no demuxer, whatever runs the test.
+  assert.match(readError("/x/clip.mp4", "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n", { given: true }).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
   // Whose format it was is told by the call that refused it, the one that
   // read the file or the one that read voiceoverfit's pipe, never by the
   // file's name (kit-lessons 2.11): a Matroska file named .mp4, refused as
   // it is read, is said to be of a format that ffmpeg will not open, where
-  // its name had it called voiceoverfit's own (v12 round, D29).
-  const refused = (pipeIn) => Object.assign(new Error("Invalid argument"), { said: "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument", pipeIn });
+  // its name had it called voiceoverfit's own (v12 round, D29); and the
+  // format of the pipe the call read is the one named, also where ffmpeg
+  // names no demuxer, as 9.0.2 names none (v12 second round).
+  const refused = (pipeIn, said = "[matroska,webm @ 0x55d0] Format not on whitelist 'mov,mp4'") => Object.assign(new Error("Invalid argument"), { said: `${said}\nError opening input files: Invalid argument`, pipeIn });
   assert.match(readError("/x/clip.mp4", refused(false)).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open the matroska format, as its whitelist of formats leaves it out/);
-  assert.match(readError("/x/clip.mkv", refused(true)).message, /^Cannot read clip\.mkv: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs/);
+  assert.match(readError("/x/clip.mp4", refused(false, "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'")).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out/);
+  assert.match(readError("/x/clip.mkv", refused("matroska")).message, /^Cannot read clip\.mkv: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs/);
+  assert.match(readError("/x/clip.wav", refused("f32le", "[in#0 @ 0x55d0] Format not on whitelist 'wav'")).message, /^Cannot read clip\.wav: the ffmpeg this run uses will not open f32le, the format voiceoverfit hands a file's sound on in between two ffmpegs/);
+});
+
+test("which format an ffmpeg kept to some formats refused, the file's or the one voiceoverfit hands a sound on in between two ffmpegs, is told by the call that refused it, on every ffmpeg; and a take that is no video has its loudness measured through such an ffmpeg that leaves Matroska out, as it was before every take's sound went through Matroska to the meter, where check, clean and a fit of a WAV take there ended with ffmpeg's closing words and exit 1 (v12 second round, items 1 and 9 of the v12 first rechecks)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
+  const root = path.join(dir, "kept-nomkv");
+  fs.mkdirSync(root, { recursive: true });
+  // As a guard does, with no Matroska and no WebM on its list.
+  const guard = path.join(root, "ffmpeg");
+  fs.writeFileSync(guard, `#!/bin/bash\nargs=()\nfor a in "$@"; do\n  if [ "$a" = "-i" ]; then args+=(-format_whitelist aac,mov,mp3,mp4,wav,f32le,flac,ogg); fi\n  args+=("$a")\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "\${args[@]}"\n`, { mode: 0o755 });
+  const env = { ...base, FFMPEG_PATH: guard, FFPROBE_PATH: real("ffprobe") };
+  const voice = take("nomkv.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  // A WAV take is read and measured, as the same take is with no guard.
+  const own = (args, out) => {
+    const r = run([...args, "--out", path.join(root, out)], { env });
+    assert.ok(r.status === 0 || r.status === 1, `${args.join(" ")}: ${r.stderr}`);
+    return r;
+  };
+  own(["check", voice], "nomkv-check");
+  const plain = run(["check", voice, "--out", path.join(root, "plain-check")], { env: { ...base, FFMPEG_PATH: real("ffmpeg"), FFPROBE_PATH: real("ffprobe") } });
+  const strip = (file) => { const j = JSON.parse(fs.readFileSync(file, "utf8")); delete j.sums; return j; };
+  assert.deepEqual(strip(path.join(root, "nomkv-check", "check.json")), strip(path.join(root, "plain-check", "check.json")));
+  assert.equal(own(["clean", voice], "nomkv-clean").status, 0);
+  assert.equal(own([voice, "--cues", "0,3"], "nomkv-fit").status, 0);
+  // A video's sound goes to the second ffmpeg in Matroska, which this one
+  // refuses at that pipe: said to be voiceoverfit's own format.
+  const video = path.join(root, "nomkv.mp4");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=6", "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video]).status, 0);
+  const v = run(["check", video, "--out", path.join(root, "nomkv-video")], { env });
+  assert.equal(v.status, 1, v.stderr);
+  assert.match(v.stderr, /^voiceoverfit: Cannot read nomkv\.mp4: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens matroska with FFMPEG_PATH\.$/m);
+  // A take in Matroska, refused as it is read, under a name that ends in
+  // .mkv and one that ends in .mp4: said to be the file's own format, named
+  // where ffmpeg names its demuxer, as 4.4 and 8 do and 9.0.2 does not.
+  const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync(real("ffmpeg"), ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
+  // An ffmpeg that will not open raw floats, the format a file's sound
+  // goes to the meter in: said so, as every read of a file's sound says
+  // it, where the meter's failure gave ffmpeg's closing words alone.
+  const noRaw = path.join(root, "noraw", "ffmpeg");
+  fs.mkdirSync(path.dirname(noRaw), { recursive: true });
+  fs.writeFileSync(noRaw, fs.readFileSync(guard, "utf8").replace("aac,mov,mp3,mp4,wav,f32le,flac,ogg", "aac,matroska,mov,mp3,mp4,wav,flac,ogg,webm"), { mode: 0o755 });
+  const nr = run(["check", voice, "--out", path.join(root, "noraw-check")], { env: { ...env, FFMPEG_PATH: noRaw } });
+  assert.equal(nr.status, 1, nr.stderr);
+  assert.ok(nr.stderr.includes('voiceoverfit: Cannot read nomkv.wav: the ffmpeg this run uses will not open f32le, the format voiceoverfit hands a file\'s sound on in between two ffmpegs, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens f32le with FFMPEG_PATH.'), nr.stderr);
+  for (const name of ["nomkv-take.mkv", "nomkv-take-as.mp4"]) {
+    const file = path.join(root, name);
+    assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", "-f", "matroska", file]).status, 0);
+    const k = run(["check", file, "--out", path.join(root, `${name}-check`)], { env });
+    assert.equal(k.status, 1, k.stderr);
+    const format = major < 9 ? "the matroska format" : "its format";
+    assert.ok(k.stderr.includes(`voiceoverfit: Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`), k.stderr);
+  }
 });
 
 test("an ffmpeg wrapper that prints an empty line on its output before ffmpeg's version stops a run before any work, as that line would go into every sound read from it; an ffprobe wrapper that does goes ahead, its JSON read as it is (the eighth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {

@@ -268,14 +268,25 @@ function refusal(program, stderr, names = []) {
   return Object.assign(new Error(`${name}${version ? ` ${version}` : ""}${where} refused something voiceoverfit asks of it: ${shown(line.trim(), names).replace(/^\[[^\]]+\]\s*/, "").replace(/[.!\s]+$/, "")}. voiceoverfit works with ffmpeg 4.4 and newer, built with its usual filters; ${HOW.replace(/^Install it/, "install a newer one")}`), { refused: true, stderr, said: ownWords(ownLines(stderr, names)) });
 }
 
+// The format a call reads a pipe in, as the second of two ffmpegs reads
+// what the first hands on (see soundFrom): the -f given before its -i of a
+// pipe, else true where it names none; false where it reads no pipe.
+function pipeFormat(args) {
+  const at = args.findIndex((a, i) => args[i - 1] === "-i" && typeof a === "string" && PIPE_NAME.test(a));
+  if (at < 0) return false;
+  for (let i = at - 2; i >= 0 && args[i] !== "-i"; i--) if (args[i] === "-f" && typeof args[i + 1] === "string") return args[i + 1];
+  return true;
+}
+
 // How a call given `args` that failed ended, as an error: a refusal (see
 // refusal), else its last line that says something, with `stderr` as it
 // printed it, `said`, its own lines with the names taken out, which
-// readError reads, and `pipeIn`, whether it read a pipe, as the second of
-// two ffmpegs reads what the first hands on (see soundFrom).
+// readError reads, and `pipeIn`, the format of a pipe it read, as the
+// second of two ffmpegs reads what the first hands on (see soundFrom), or
+// false where it read none.
 function failure(program, stderr, code, args) {
   const names = namesOf(args);
-  const pipeIn = args.some((a, i) => args[i - 1] === "-i" && PIPE_NAME.test(a));
+  const pipeIn = pipeFormat(args);
   return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said: ownWords(ownLines(stderr, names)) }), { pipeIn });
 }
 
@@ -445,13 +456,24 @@ function ffmpegStream(args, { input = null } = {}) {
 // `until` (seconds) stops the first there too, so it reads no further than
 // the second asks for. With `steady`, a file that is not a video goes
 // through the two ffmpegs too, without the timeline, for a filter that has
-// to see the sound whole.
+// to see the sound whole: as raw floats (RAW_PIPE) where `steady` gives the
+// file's sample rate and channels ({ rate, channels }, as probe gives
+// them), the first bringing it to that rate, else in Matroska.
 // The format the first of those two ffmpegs hands the sound to the second
 // in. Matroska carries the times as NUT does, and the second lays the sound
 // out to the same sample, but it is one users' videos come in, so an ffmpeg
 // kept to such formats, as a hosted service's guards keep theirs, opens it;
 // NUT is not, and a video's sound went unread there.
 const PIPE = "matroska";
+// The format a file's sound off any timeline is handed on in, raw floats,
+// which every read of the run's own sound takes too (see loudness and
+// writeWav), so a meter needs no format the run does not: through
+// Matroska, an ffmpeg kept to formats without it measured no take at all,
+// where it had checked, cleaned and fitted a WAV take, and said only "Error
+// opening input: Invalid argument" (v12 second round, item 1 of the v12
+// first rechecks). It carries no tag or chapter, and nothing about the
+// file, so the second knows its rate and channels from the file's own.
+const RAW_PIPE = "f32le";
 // How far before a stretch (`seek`) a read of it seeks, seconds: the
 // stretch is then cut out by its times (atrim), as ffmpeg's own seek cuts
 // it. After a seek into an MP4 or M4A whose sound sits behind an edit
@@ -480,17 +502,27 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
   if (!onTimeline && !steady) return { input: [...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
+  // Off the timeline, with the file's rate and channels known, as raw
+  // floats at that rate (see RAW_PIPE): the first ffmpeg steadies a sound
+  // that changes its rate part way to its first, and its channels to its
+  // first's as ffmpeg does. The channels are not set, which would mix a
+  // layout ffmpeg does not take for that number's own into it.
+  const raw = !onTimeline && steady && Number.isInteger(steady.rate) && steady.rate > 0 && Number.isInteger(steady.channels) && steady.channels > 0 ? steady : null;
+  const format = raw ? RAW_PIPE : PIPE;
   // It hands on none of the file's tags or chapters: the second lists its
   // input, and a meter's lines are read in what it prints (see loudness).
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at };
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", ...(raw ? ["-ar", String(raw.rate)] : []), "-f", format, "pipe:1"]);
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, ...(raw ? ["-ar", String(raw.rate), "-ac", String(raw.channels)] : []), "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at };
 }
 
 // What the first of two ffmpegs hands on, for exec(), and how it ended: a
 // failure of its own (a file it cannot read) says more than the second's,
-// which only saw its stream end.
-async function* fed(first) {
-  for await (const chunk of first.stdout) yield chunk;
+// which only saw its stream end. `count.bytes` counts what it handed on.
+async function* fed(first, count = { bytes: 0 }) {
+  for await (const chunk of first.stdout) {
+    count.bytes += chunk.length;
+    yield chunk;
+  }
   await first.done;
 }
 
@@ -499,8 +531,16 @@ async function* fed(first) {
 // the input from the filter its chain starts with.
 async function readSound(file, { timeline = false, seek = null, length = null, until = null, steady = false, level = ["-v", "error"] }, rest, options = {}) {
   const from = soundFrom(file, { timeline, seek, length, until, steady });
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
+  const count = { bytes: 0 };
   try {
-    return await ffmpeg([...level, ...from.input, ...rest(from.head)], { ...options, input: from.first ? fed(from.first) : null });
+    const done = await ffmpeg([...level, ...from.input, ...rest(from.head)], { ...options, input: from.first ? fed(from.first, count) : null });
+    // Raw floats need no header, so the second reads a pipe that the first
+    // ended with nothing in it as a sound of no length, which a meter gave
+    // peaks of 0 dB for, where Matroska's missing header stopped it (see
+    // below).
+    if (from.first && !count.bytes) throw none();
+    return done;
   } catch (err) {
     // The second of two ffmpegs that could not open what the first handed
     // on, where the first read the file and ended without an error: it gave
@@ -513,7 +553,7 @@ async function readSound(file, { timeline = false, seek = null, length = null, u
         () => false,
       );
       const said = saidOf(err, [file]);
-      if (read && /End of file|Invalid data found|EBML/i.test(said) && !/Format not on whitelist/.test(said)) throw Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
+      if (read && /End of file|Invalid data found|EBML/i.test(said) && !/Format not on whitelist/.test(said)) throw none();
     }
     throw err;
   } finally {
@@ -584,23 +624,23 @@ function readError(file, from, { given = false } = {}) {
   if (REFUSED.test(said)) return null;
   // An ffmpeg kept to some formats (-format_whitelist), as a hosted
   // service's guard keeps its own, refuses the others with "Invalid
-  // argument" too: its setting, never a fault of the file. Its demuxer's name
-  // says which format it refused, and the call that refused it whose: the
-  // file's, or the one voiceoverfit hands a video's sound on in between its
-  // two ffmpegs (see soundFrom), which the second reads from a pipe
-  // (`pipeIn`), where the file's name told them apart (kit-lessons 2.11).
+  // argument" too: its setting, never a fault of the file. The call that
+  // refused it says whose format it was: the second of two ffmpegs reads
+  // the pipe voiceoverfit hands the sound on in between them (`pipeIn`, its
+  // format, see soundFrom), the others the file, where the file's name told
+  // them apart (kit-lessons 2.11). Its demuxer's name says which format of
+  // the file's it refused, where ffmpeg names it: 9.0.2 names none ("[in#0
+  // @ ...] Format not on whitelist").
   const kept = /\[([\w,]+) @ [^\]]*\] Format not on whitelist/.exec(said) || (/Format not on whitelist/.test(said) ? [null, null] : null);
   if (kept) {
     const fmt = kept[1];
-    const ours = fmt && fmt.split(",").includes(PIPE) && !(from && from.pipeIn === false);
+    const pipe = from && typeof from.pipeIn === "string" ? from.pipeIn : null;
     const quote = '"Format not on whitelist"';
-    if (ours) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${PIPE}, the format voiceoverfit hands a video's sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${PIPE} with FFMPEG_PATH.`);
-    // ffmpeg 9 names no demuxer ("[in#0 @ ...] Format not on whitelist"):
-    // the format it refused is the file's or the Matroska voiceoverfit
-    // hands the sound on in, and the message holds either way, where it
-    // called it the file's and gave a way out that left the pipe as it was.
-    if (!fmt) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the ${PIPE} format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, or give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
-    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open the ${fmt.split(",")[0]} format, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
+    if (pipe) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${pipe}, the format voiceoverfit hands ${pipe === PIPE ? "a video's" : "a file's"} sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${pipe} with FFMPEG_PATH.`);
+    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${fmt ? `the ${fmt.split(",")[0]} format` : "its format"}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
+    // What ffmpeg printed, with no call to say whether it read the file or
+    // a pipe, naming no demuxer: either, and the message holds both ways.
+    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, or give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
   }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
@@ -998,6 +1038,23 @@ function summaryOf(stderr, names = []) {
   return block.join("\n");
 }
 
+// The sample rate and channels of a file's first sound stream, for the
+// meter's pipe of raw floats (see soundFrom): from `audio` where probe gave
+// them, else as ffprobe gives them now, on its output in JSON, where no
+// name or tag stands; null where neither knows them.
+async function soundFormat(file, audio = null) {
+  const rate = (a) => Number(a && (a.sampleRate !== undefined ? a.sampleRate : a.sample_rate));
+  const known = (a) => (Number.isInteger(rate(a)) && rate(a) > 0 && Number.isInteger(Number(a.channels)) && Number(a.channels) > 0 ? { rate: rate(a), channels: Number(a.channels) } : null);
+  if (known(audio)) return known(audio);
+  try {
+    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels", "-of", "json", path.resolve(file)]);
+    return known(((JSON.parse(stdout.toString("utf8") || "{}").streams || [])[0]) || null);
+  } catch {
+    // The meter reads the sound in Matroska then (see soundFrom).
+    return null;
+  }
+}
+
 // EBU R128 as ffmpeg's ebur128 meter reads it: integrated loudness (LUFS),
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
 // raw interleaved floats in memory, a raw file of them (with `raw`, as the
@@ -1008,12 +1065,16 @@ function summaryOf(stderr, names = []) {
 // ffmpegs, the first of which hands the sound on with none of the file's
 // tags, and the second meters it: that one lists its input, and its lines
 // are read for the summary, so no tag can stand in them (D29 of the v12
-// decisions). The second sees one steady sound too: the meter is one
-// filter in one graph, which ffmpeg builds anew where a file's sound
-// changes its sample rate or channels part way, each graph's meter then
-// summing up only its own part, as such a file was measured once read
-// alone.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false } = {}) {
+// decisions). Off the timeline it goes as raw floats at the file's own
+// rate and on its own channels, as `audio` (probe's) gives them, else as
+// ffprobe gives them here (see soundFrom). The second sees one steady
+// sound too: the meter is one filter in one graph, which ffmpeg builds
+// anew where a file's sound changes its sample rate or channels part way,
+// each graph's meter then summing up only its own part, as such a file was
+// measured once read alone. A file ffmpeg cannot read, or will not open, is
+// said so as every read of a file's sound says it (see readError), where
+// the meter's failure gave ffmpeg's own closing words alone.
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false, audio = null } = {}) {
   const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
@@ -1021,7 +1082,15 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   const meter = (head) => `${[head, before].filter(Boolean).join(",")}${head || before ? "," : ""}ebur128=peak=true+sample:framelog=verbose${dualMono && (channels === 1 || before) ? ":dualmono=true" : ""}`;
   let stderr;
   if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
-  else ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+  else {
+    const onTimeline = timeline === true || (typeof timeline === "number" && Number.isFinite(timeline));
+    const steady = onTimeline ? true : (await soundFormat(source, audio)) || true;
+    try {
+      ({ stderr } = await readSound(source, { timeline, until, steady, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+    } catch (err) {
+      throw (!err.pipe && readError(source, err)) || err;
+    }
+  }
   const summary = summaryOf(stderr, raw && typeof source === "string" ? [source] : []);
   const read = (re) => {
     const m = re.exec(summary);

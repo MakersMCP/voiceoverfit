@@ -492,7 +492,31 @@ test("what ffmpeg's loudness meter prints is read in its own lines, of a sound h
   assert.doesNotMatch(r.stderr, /refused something|Option not found|Error setting option/, r.stderr);
   // The meter itself reads the same of each, whatever the file's tags.
   const { loudness } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
-  return Promise.all([loudness(voice), loudness(keyed)]).then(([a, b]) => assert.deepEqual(b, a));
+  return Promise.all([loudness(voice), loudness(keyed)])
+    .then(([a, b]) => assert.deepEqual(b, a))
+    .then(async () => {
+      // A WAV with no sample in it gives the meter nothing to read, which
+      // its raw floats, needing no header, would take for a sound of no
+      // length with peaks of 0 dB: refused as giving no sound, as through
+      // Matroska (v12 second round, beside item 1 of the v12 first
+      // rechecks).
+      const empty = path.join(dir, "d29-meter-empty.wav");
+      const header = Buffer.alloc(44);
+      header.write("RIFF", 0, "latin1");
+      header.writeUInt32LE(36, 4);
+      header.write("WAVEfmt ", 8, "latin1");
+      header.writeUInt32LE(16, 16);
+      header.writeUInt16LE(1, 20);
+      header.writeUInt16LE(1, 22);
+      header.writeUInt32LE(48000, 24);
+      header.writeUInt32LE(96000, 28);
+      header.writeUInt16LE(2, 32);
+      header.writeUInt16LE(16, 34);
+      header.write("data", 36, "latin1");
+      header.writeUInt32LE(0, 40);
+      fs.writeFileSync(empty, header);
+      await assert.rejects(loudness(empty), /^Error: Cannot read d29-meter-empty\.wav: the ffmpeg this run uses read the stretch of its sound from 0\.00 s without an error, but gave no sound for it\./);
+    });
 });
 
 test("a failed ffmpeg's message is its last own line, whole: a character it writes in two parts stays one, and a line it indents, as it indents a file's tags and its meter's summary, is never the message, where the first came out as two replacement characters and the second stood for the line that said why (D29 of the v12 decisions)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
