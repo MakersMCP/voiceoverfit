@@ -1251,12 +1251,14 @@ test("line files on two mains, one hummed at 50 Hz and one at 60 Hz, have each h
   // Notched out of both: each hum's step as it was, cues.json keeping no
   // lines, and the summary giving what check of voice.wav reads after, with
   // the base of a hum it hears.
+  // Notched out of both, each hum out of one: each step names its file,
+  // where both named none and read as if each hum was notched out of every
+  // line file (v12 round, items 5 and 9 of the v11 second rechecks).
   const a = fit(folder("two-mains-all", [["01.wav", hummed(50, 271)], ["02.wav", hummed(60, 273)]]), "fit-two-mains-all", "--cues", "0,10", "--length", "20");
   assert.equal(a.clean.hum, "50 and 60 Hz", JSON.stringify(a.clean));
   assert.equal(a.clean.humLines, undefined, JSON.stringify(a.clean));
-  assert.match(a.md, /notched out the 50 Hz hum[;.]/);
-  assert.match(a.md, /notched out the 60 Hz hum[;.]/);
-  assert.doesNotMatch(a.md, /hum in line file/);
+  assert.match(a.md, /notched out the 50 Hz hum in line file 01\.wav[;.]/);
+  assert.match(a.md, /notched out the 60 Hz hum in line file 02\.wav[;.]/);
   const ka = check(a.voice, "check-two-mains-all");
   const heard = ka.audio.hum && Number.isFinite(ka.audio.hum.level) ? ka.audio.hum : null;
   if (heard) {
@@ -1272,6 +1274,20 @@ test("line files on two mains, one hummed at 50 Hz and one at 60 Hz, have each h
   assert.deepEqual(one.clean.humLines, [1], JSON.stringify(one.clean));
   assert.ok(one.notes.includes("Line file 02.wav: no hum was looked for in it, and the hum found in the other line file was not notched out of it."), one.notes.join("\n"));
   assert.equal(check(one.voice, "check-one-hummed").row("hum").found, "not measured: the fit notched out the 50 Hz hum it found in the line files, but not out of line file 02.wav");
+  // A file too short to look in alone, given the first file's 60 Hz hum
+  // beside a file whose own search found a 50 Hz one: each step names its
+  // files, and a note names the short file and whose hum it was given, as
+  // its own can be the other mains', where nothing said which line that
+  // was (v12 round, item 16 of the v11 second rechecks).
+  const short = synth.addHum(synth.addNoise(synth.voice(2.5, [[0.05, 2.45]], { seed: 275 }), { level: 0.0004, seed: 276 }), { base: 50, level: 0.007, lines: [1, 2, 3] });
+  const m5 = fit(folder("two-mains-short", [["01.wav", hummed(60, 273)], ["02.wav", hummed(50, 271)], ["03.wav", short]]), "fit-two-mains-short", "--cues", "0,10,20", "--length", "26");
+  assert.equal(m5.clean.hum, "50 and 60 Hz", JSON.stringify(m5.clean));
+  assert.match(m5.md, /notched out the 50 Hz hum in line file 02\.wav[;.]/);
+  assert.match(m5.md, /notched out the 60 Hz hum in line files 01\.wav and 03\.wav[;.]/);
+  assert.ok(m5.notes.includes("Line file 03.wav: no hum was looked for in it alone, as it is too short, and it was given the 60 Hz hum found in line file 01.wav, while the line files hold hums on 50 and 60 Hz: a hum of its own can be the other one and stay in its line."), m5.notes.join("\n"));
+  // On one mains, a short file given another's hum gets no such note.
+  const m1 = fit(folder("one-mains-short", [["01.wav", hummed(50, 271)], ["02.wav", short]]), "fit-one-mains-short", "--cues", "0,10", "--length", "16");
+  assert.ok(!m1.notes.some((n) => /looked for in it alone/.test(n)), m1.notes.join("\n"));
   // Line files no hum was notched out of, whose hum check hears in the
   // fit's track: the row gives its level and names them, and the fix says
   // what cues.json says, the fit notched none out of them, naming no cause,

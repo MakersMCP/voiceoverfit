@@ -1448,6 +1448,18 @@ async function fitVoice(inputs, options) {
       const kept = heard.length ? `, and the ${hums > 1 ? "hums" : "hum"} found in ${others} ${hums > 1 ? "were" : "was"} not notched out of ${of.length === 1 ? "it" : "them"}` : "";
       splitNotes.push(!why ? `${of.length === 1 ? `Line file ${of[0]}: no hum was looked for in it` : `Line files ${list(of)}: no hum was looked for in them`}${kept}.` : `${of.length === 1 ? `Line file ${of[0]}: no pause in it is long enough to look for a hum in, and it holds` : `Line files ${list(of)}: none has a pause long enough to look for a hum in, and together they hold`} under 4 s of speech, too little to tell a hum from the voice's own lines, so none was looked for${kept}.`);
     }
+    // Files too short to look for a hum in alone, given the hum the first
+    // line file whose own search found one heard, where the line files'
+    // hums sit on both 50 and 60 Hz: each can hold the other mains' hum,
+    // which stays in its line, as the README's Limits say. Said naming
+    // them and that file, which the run knows, where no report said which
+    // line that could be (v12 round, item 16 of the v11 second rechecks).
+    const giver = across && across.hum && !across.together ? reads.find((a) => a.hum.found && !across.short.includes(a)) : null;
+    if (giver && clean && !skip.includes("hum") && new Set(reads.filter((a) => a.hum.found).map((a) => a.hum.base)).size > 1) {
+      const given = across.short.filter((a) => a.hum.found).map((a) => a.name);
+      const one = given.length === 1;
+      if (given.length) splitNotes.push(`${one ? `Line file ${given[0]}: no hum was looked for in it alone, as it is` : `Line files ${list(given)}: no hum was looked for in them alone, as they are`} too short, and ${one ? "it was" : "they were"} given the ${giver.hum.base} Hz hum found in line file ${giver.name}, while the line files hold hums on 50 and 60 Hz: a hum of ${one ? "its" : "their"} own can be the other one and stay in ${one ? "its line" : "their lines"}.`);
+    }
     let at = 0;
     // The files whose lines run on to their last sound, over a steady sound
     // that stays under their words (see below).
@@ -2233,9 +2245,14 @@ function cleanSummary(takes) {
   // base's step names the files of that base, where one step named every
   // file notched under the last file's base and left the other base's step
   // as it was (v11 round, item 0 of its first rechecks).
+  // Each base's step names its files too where the hums sat on both bases,
+  // each notched out of some of the files alone, where both steps named
+  // none and read as if each hum was notched out of every line file (v12
+  // round, items 5, 9 and 16 of the v11 second rechecks); cues.json keeps
+  // the lines only where a file had none notched out of it, as before.
   const notched = takes.map((t, i) => (t.a.hum.found && t.st.notches.length ? i + 1 : 0)).filter(Boolean);
   const some = takes.length > 1 && hum !== null && notched.length < takes.length;
-  if (some) {
+  if (some || (takes.length > 1 && bases.length > 1)) {
     for (const base of bases) {
       const at = steps.indexOf(`Notched out the ${base} Hz hum.`);
       const names = hummed.filter((t) => t.a.hum.base === base).map((t) => t.a.name);
