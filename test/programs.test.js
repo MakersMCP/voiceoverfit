@@ -359,6 +359,26 @@ test("a wrapper in ffmpeg's place that answers as ffmpeg goes ahead: with no #! 
   assert.equal(failure("EACCES"), "voiceoverfit could not start ffprobe, /opt/ffmpeg/ffprobe, again: permission denied. Check that it is still there and may be run, and run voiceoverfit again.");
 });
 
+test("an ffprobe or an ffmpeg that a run found before any work and that goes missing during it is said to, with what the system said, where the take was said to be not there, as that message says \"no such file or directory\", and judged by its words (v12 second round, beside items 0, 5, 11 and 18 of the v12 first rechecks)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are shell scripts") }, () => {
+  const root = path.join(dir, "gone");
+  const voice = take("gone.wav", { seconds: 4, spans: [[0.5, 3.5]] });
+  // A stand-in that answers its version as the real one and is then no
+  // longer there, as one taken away while the run works.
+  const gone = (role) => {
+    const file = path.join(root, role, role);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "-version" ]; then rm -f "$0"; fi\nexec ${JSON.stringify(real(role))} "$@"\n`, { mode: 0o755 });
+    return file;
+  };
+  for (const role of ROLES) {
+    const file = gone(role);
+    const env = { ...base, FFMPEG_PATH: role === "ffmpeg" ? file : real("ffmpeg"), FFPROBE_PATH: role === "ffprobe" ? file : real("ffprobe") };
+    const r = run(["check", voice, "--out", path.join(root, `${role}-check`)], { env });
+    assert.equal(r.status, 1, `${role}: ${r.stderr}`);
+    assert.equal(r.stderr.trim().split("\n").pop(), `voiceoverfit could not start ${role}, ${file}, again: no such file or directory. Check that it is still there and may be run, and run voiceoverfit again.`, role);
+  }
+});
+
 test("the musicfit --music runs is asked its version before any work, and one that does not answer with one stops the run with where it was found and what it printed (the sixth fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are scripts") }, () => {
   const root = path.join(dir, "musicfit-unstarted");
   fs.mkdirSync(root, { recursive: true });

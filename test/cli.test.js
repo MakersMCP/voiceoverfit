@@ -402,16 +402,18 @@ test("a file that is not sound, a video with no sound and a missing file get a c
   }
 });
 
-test("a damaged file whose name, or whose folder's, holds ffmpeg's own words for a missing, unreadable or refused file is called damaged as one named plainly is, read in ffmpeg's own lines with its names taken out, where such a name was said to be no such file, unreadable, or refused by ffprobe with exit 1 (D29 of the v12 decisions)", () => {
+test("a damaged file whose name, or whose folder's, holds ffmpeg's own words for a missing, unreadable or refused file, or voiceoverfit's for a missing ffprobe, is called damaged as one named plainly is, read in ffmpeg's own lines with its names taken out, where such a name was said to be no such file, unreadable, or refused by ffprobe with exit 1 (D29 of the v12 decisions), and one that held \"needs ffprobe\" was given ffprobe's own line with exit 1 (v12 second round, items 0, 5, 11 and 18 of the v12 first rechecks)", () => {
   // 24 bytes that start as a WAV and hold none.
   const junk = Buffer.from("RIFF\x10\x00\x00\x00WAVEjunkjunkjunk", "latin1");
   const plain = path.join(dir, "d29-plainjunk.wav");
   fs.writeFileSync(plain, junk);
   const folder = path.join(dir, "d29 No such file or directory");
-  fs.mkdirSync(folder, { recursive: true });
-  const named = ["take does not exist.wav", "take Permission denied.wav", "take Option not found.wav", "take Unrecognized option 'x'.wav", "take Invalid argument.wav"].map((n) => path.join(dir, `d29-${n}`));
-  for (const f of [...named, path.join(folder, "take.wav")]) fs.writeFileSync(f, junk);
-  for (const f of [plain, ...named, path.join(folder, "take.wav")]) {
+  const needs = path.join(dir, "d29 voiceoverfit needs ffprobe");
+  for (const f of [folder, needs]) fs.mkdirSync(f, { recursive: true });
+  const named = ["take does not exist.wav", "take Permission denied.wav", "take Option not found.wav", "take Unrecognized option 'x'.wav", "take Invalid argument.wav", "take needs ffprobe.wav", "take voiceoverfit needs ffprobe.wav"].map((n) => path.join(dir, `d29-${n}`));
+  const within = [path.join(folder, "take.wav"), path.join(needs, "take.wav")];
+  for (const f of [...named, ...within]) fs.writeFileSync(f, junk);
+  for (const f of [plain, ...named, ...within]) {
     for (const args of [["check", f], ["clean", f], [f, "--cues", "0,3"]]) {
       for (const dry of [[], ["--dry-run"]]) {
         const r = run([...args, ...dry]);
@@ -420,6 +422,10 @@ test("a damaged file whose name, or whose folder's, holds ffmpeg's own words for
       }
     }
   }
+  // --json gives the same message, and the same exit code.
+  const j = run(["check", path.join(dir, "d29-take needs ffprobe.wav"), "--json"]);
+  assert.equal(j.status, 2, j.stderr);
+  assert.deepEqual(JSON.parse(j.stdout), { ok: false, error: "Cannot read d29-take needs ffprobe.wav: ffmpeg does not know this format, or the file is damaged" });
   // A good take in such a folder is read as any.
   const good = take("d29-good.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002, at: folder });
   const g = run(["check", good, "--out", path.join(dir, "d29-check-good")]);

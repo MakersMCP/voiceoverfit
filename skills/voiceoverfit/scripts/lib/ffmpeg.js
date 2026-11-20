@@ -559,9 +559,15 @@ function soundStream(file, { timeline = false, seek = null, length = null } = {}
 }
 
 // What a failed call said in its own lines, its names taken out (see
-// ownLines): from an error of exec or ffmpegStream as it keeps them, else
-// from its stderr or message with `names` taken out.
-const saidOf = (err, names = []) => (err && typeof err.said === "string" ? err.said : ownWords(ownLines(typeof err === "string" ? err : String((err && (err.stderr || err.message)) || ""), names)));
+// ownLines): from an error of exec or ffmpegStream as it keeps them, or
+// from what it printed, given as text, with `names` taken out. Nothing from
+// any other error: one that started no program, or a run's own, as one
+// that refuses a sample that is not a number, holds no line of ffmpeg's,
+// and its message is read by no word here, where an ffprobe or an ffmpeg
+// that went missing during the work had the take said to be not there, as
+// its message says "no such file or directory" (v12 second round, beside
+// items 0, 5, 11 and 18 of the v12 first rechecks).
+const saidOf = (err, names = []) => (typeof err === "string" ? ownWords(ownLines(err, names)) : err && typeof err.said === "string" ? err.said : "");
 
 // A clear reason when ffmpeg cannot read a file at all, from what it said
 // in its own lines alone, with the file's name taken out of them (see
@@ -624,18 +630,29 @@ async function probe(file) {
   // a dash as one of its options (-report writes a log file): it is given
   // the whole path, which never does.
   const at = path.resolve(file);
-  let raw;
+  let said;
   try {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
+    ({ stdout: said } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
-    });
-    raw = JSON.parse(stdout.toString("utf8") || "{}");
+    }));
   } catch (err) {
-    if (/needs ffprobe/.test(err.message) || err.refused) throw err;
+    // ffprobe's own failure is judged on its own lines (see readError);
+    // one that is no line of its, as when it could not be started, or a
+    // refusal, stands as it is, told by what made it, never by its words,
+    // where a damaged file whose name held "needs ffprobe" was taken for a
+    // missing ffprobe, ffprobe's line given with exit 1 (v12 second round,
+    // items 0, 5, 11 and 18 of the v12 first rechecks).
+    if (err.refused || typeof err.said !== "string") throw err;
     throw readError(file, err, { given: true }) || new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(said.toString("utf8") || "{}");
+  } catch (err) {
+    throw new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
   }
   const streams = raw.streams || [];
   const format = raw.format || {};
