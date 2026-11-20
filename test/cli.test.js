@@ -489,6 +489,29 @@ test("what ffmpeg's loudness meter prints is read in its own lines, of a sound h
   return Promise.all([loudness(voice), loudness(keyed)]).then(([a, b]) => assert.deepEqual(b, a));
 });
 
+test("a failed ffmpeg's message is its last own line, whole: a character it writes in two parts stays one, and a line it indents, as it indents a file's tags and its meter's summary, is never the message, where the first came out as two replacement characters and the second stood for the line that said why (D29 of the v12 decisions)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
+  const voice = take("d29-last-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  // An ffmpeg whose meter measures and then fails, writing a line of its
+  // own: é (C3 A9 in UTF-8) in two writes a moment apart, so that it
+  // comes in two chunks; or its own line and an indented one after it.
+  const stand = (name, said) => {
+    const at = path.join(dir, name);
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, "ffmpeg"), `#!/bin/sh\ncase "$*" in *ebur128*) ffmpeg "$@" 2>/dev/null; ${said}; exit 1 ;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 });
+    return path.join(at, "ffmpeg");
+  };
+  const split = stand("d29-last-split", "printf '[Parsed_ebur128_0 @ 0x5] The meter lost the caf\\303' >&2; sleep 1; printf '\\251 take\\n' >&2");
+  const a = run(["check", voice, "--out", path.join(dir, "d29-last-a")], { env: { ...process.env, FFMPEG_PATH: split } });
+  assert.equal(a.status, 1, a.stderr);
+  assert.match(a.stderr, /The meter lost the café take/, a.stderr);
+  assert.doesNotMatch(a.stderr, /�/, a.stderr);
+  const indented = stand("d29-last-indented", "printf '[Parsed_ebur128_0 @ 0x5] The meter lost its input\\n    title           : all went well\\n' >&2");
+  const b = run(["check", voice, "--out", path.join(dir, "d29-last-b")], { env: { ...process.env, FFMPEG_PATH: indented } });
+  assert.equal(b.status, 1, b.stderr);
+  assert.match(b.stderr, /The meter lost its input/, b.stderr);
+  assert.doesNotMatch(b.stderr, /all went well/, b.stderr);
+});
+
 test("a folder that cannot be written is told before any work, and a failed run leaves no folder behind", () => {
   const file = take("plain2.wav");
   const blocked = run(["clean", file, "--out", path.join(file, "out")]);
