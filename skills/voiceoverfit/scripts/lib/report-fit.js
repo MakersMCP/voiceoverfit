@@ -32,6 +32,30 @@ function what(l) {
   return parts.length ? parts.join(", ") : "fits as it is";
 }
 
+// Whether mix.wav, and so mix.mp4, holds the voice alone: no music, and no
+// sound of the video's own, or that sound left out, as VOICE.md's opening
+// says.
+const voiceAlone = (c) => Boolean(c.mix) && !c.music && !(c.videoSound && !c.videoSound.left);
+// The stretches such a mix is silent in, as launch-film's --allow takes
+// them, from where the fit laid its lines, as their rows give them: from
+// the timeline's start to the first line's start, from each line's end to
+// the next line's start, and from the last line's end to the timeline's
+// end, where launch-film's check of it warned of the first and of those
+// between the lines and failed it where they filled half of it (v12
+// round, items 2, 8 and 14 of the v11 second rechecks). "" where there is
+// none.
+function silentStretches(c) {
+  const heard = c.lines.filter((l) => Number.isFinite(l.start) && Number.isFinite(l.end)).sort((a, b) => a.start - b.start);
+  const out = [];
+  let from = 0;
+  for (const l of heard) {
+    if (l.start - from >= 0.005) out.push(`${from.toFixed(2)}-${l.start.toFixed(2)}`);
+    from = Math.max(from, l.end);
+  }
+  if (Number.isFinite(c.length) && c.length - from >= 0.005) out.push(`${from.toFixed(2)}-${c.length.toFixed(2)}`);
+  return out.join(",");
+}
+
 // A table cell, from the script's words: as prose, its bars escaped.
 const cell = (text) => prose(String(text || "").replace(/\s+/g, " ")).replace(/\|/g, "\\|");
 
@@ -313,6 +337,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // A mix left under the loudness asked for, over a quiet sound of the
   // video's own, would fail it: no loudness is given then.
   if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`);
+  else if (c.video && voiceAlone(c) && silentStretches(c)) lines.push(`- \`npx launch-film@latest check mix.mp4 --allow ${silentStretches(c)}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` gives them as meant. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
   else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");

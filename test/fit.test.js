@@ -2044,8 +2044,10 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.match(md, /The captions, from the script given as text, are in/);
   assert.match(md, /\d\. Matched the lines of the script given as text to the cues given\./);
   assert.doesNotMatch(md, /from --script|of --script|in --cues/);
-  // The command, as typed in this folder, takes no flag of voiceoverfit's.
-  assert.match(md, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture; add launch-film's `--lufs -16` to hold its sound to the loudness asked for here\./);
+  // The command, as typed in this folder, takes no flag of voiceoverfit's:
+  // launch-film's own --allow, for a mix of the voice alone, as the film
+  // here has no sound of its own, and its --lufs.
+  assert.match(md, /- `npx launch-film@latest check mix\.mp4 --allow [\d.,-]+`, run in this folder, measures the finished video's sound and picture\. [^\n]* Add launch-film's `--lufs -16` to hold its sound to the loudness asked for here\./);
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.
   const site = path.join(dir, "easyscreenshotkit-demo-words.test");
@@ -2620,4 +2622,31 @@ test("a new recording saved where an earlier fit's take was, or a clean of that 
   assert.equal(run([second, "--cues", "0,3,6", "--script", SCRIPT, "--video", melody, "--out", a]).status, 0);
   const stale = run([path.join(k, "voice.wav"), "--cues", "0,1.5,6.5", "--video", path.join(a, "mix.mp4"), "--out", path.join(own, "fit-stale")]);
   assert.equal(stale.status, 2, stale.stdout + stale.stderr);
+});
+
+test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gets none (v12 round, items 2, 8 and 14 of the v11 second rechecks)", () => {
+  const lines = path.join(dir, "allow-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  take("01.wav", { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, at: lines });
+  take("02.wav", { seconds: 3, spans: [[0.3, 2.7]], noise: 0.002, seed: 29, at: lines });
+  const picture = path.join(dir, "allow-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-c:v", "libx264", "-pix_fmt", "yuv420p", picture]);
+  const out = path.join(dir, "fit-allow");
+  const r = run([lines, "--cues", "3,8", "--video", picture, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = read(path.join(out, "cues.json"));
+  const [a, b] = c.lines;
+  const allow = [`0.00-${a.start.toFixed(2)}`, `${a.end.toFixed(2)}-${b.start.toFixed(2)}`, `${b.end.toFixed(2)}-${c.length.toFixed(2)}`].join(",");
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.ok(md.includes(`- \`npx launch-film@latest check mix.mp4 --allow ${allow}\`, run in this folder,`), md);
+  assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
+  // Over the video's own sound, no stretch is silent, and none is given.
+  const voice = take("allow-sound.wav", { seconds: 14, spans: [[1, 13]], noise: 0.01, seed: 41 });
+  const film = path.join(dir, "allow-film.mp4");
+  ffmpeg(["-i", picture, "-i", voice, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", film]);
+  const withSound = path.join(dir, "fit-allow-sound");
+  assert.equal(run([lines, "--cues", "3,8", "--video", film, "--out", withSound]).status, 0);
+  const smd = fs.readFileSync(path.join(withSound, "VOICE.md"), "utf8");
+  assert.match(smd, /`npx launch-film@latest check mix\.mp4`, run in this folder/);
+  assert.doesNotMatch(smd, /--allow/);
 });
