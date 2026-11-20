@@ -38,9 +38,17 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // CHECK.md's prose writes it: on one line, so it cannot start a heading or
 // a list of its own, and with every backslash and backtick escaped, so it
 // cannot start code there (a backslash alone would escape the next one).
+// The characters that turn text around or hide in it, as the terminal's
+// text has them (see terminal), stand as ?: zero width characters, the
+// direction marks, embeddings, overrides and isolates, and Unicode's tags,
+// where a name's U+202E went into VOICE.md and CHECK.md as it was and
+// turned the rest of a line around where makersmcp shows them (v12 round,
+// item 15 of the v11 second rechecks).
+const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
 const prose = (text) =>
   String(text)
     .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
+    .replace(new RegExp(HIDDEN.source, "gu"), "?")
     .replace(/[\\`]/g, "\\$&");
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write
@@ -541,4 +549,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

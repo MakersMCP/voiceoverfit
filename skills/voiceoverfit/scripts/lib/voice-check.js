@@ -17,7 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, HIDDEN, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1496,11 +1496,15 @@ function checkMarkdown(r) {
   const t = r.timeline;
   // Names as a shell takes them (see shellArg). A name no quoting holds in
   // every shell here, one with a backtick, which would end the code it is
-  // written in, and one with a line break or another control character,
-  // which would start a line of the report's own, stands in a command as a
-  // tag, like <file>, and is named in words before the table.
+  // written in, one with a line break or another control character, which
+  // would start a line of the report's own, and one with a character that
+  // turns text around or hides in it (see report's prose), which would
+  // turn the rest of the line around, stands in a command as a tag, like
+  // <file>, and is named in words before the table, where a U+202E in a
+  // name went into the fix's command as it was (v12 round, item 15 of the
+  // v11 second rechecks).
   const stand = new Map();
-  const quoted = (name) => (/[`\p{Cc}\u2028\u2029]/u.test(String(name)) ? null : shellArg(name));
+  const quoted = (name) => (/[`\p{Cc}\u2028\u2029]/u.test(String(name)) || HIDDEN.test(String(name)) ? null : shellArg(name));
   const typed = (name, tag) => {
     if (quoted(name) !== null) return quoted(name);
     stand.set(tag, name);
@@ -1877,7 +1881,7 @@ function checkMarkdown(r) {
   }
   if (stand.size) {
     const one = stand.size === 1;
-    const why = [...new Set([...stand.values()].map((name) => (/[\p{Cc}\u2028\u2029]/u.test(name) ? "a line break or another control character, which would start a line of its own here" : process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here")))];
+    const why = [...new Set([...stand.values()].map((name) => (/[\p{Cc}\u2028\u2029]/u.test(name) ? "a line break or another control character, which would start a line of its own here" : HIDDEN.test(name) ? "a character that turns text around or hides in it, which would turn the rest of a line around here" : process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here")))];
     lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${prose(name)}`))}: ${one ? "its name holds" : "their names hold"} ${list(why)}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
