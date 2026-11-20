@@ -1183,7 +1183,11 @@ async function cleanVoice(input, options) {
     // once, as check's row shows it, clean.json keeping it to the tenth:
     // rounded from that tenth, a room check read at -58.53 dBFS read -58
     // there beside check's -59 (v11 round, item 2 of its first rechecks).
-    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a), after: roomRead }));
+    // The room as recorded is the take's own reading, which check of the
+    // take reads too, rounded once as well, where it read -39 dBFS from
+    // clean.json's -39.5 beside check's -40 (v12 round, item 3 of the v11
+    // second rechecks).
+    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a), after: roomRead, recorded: Number.isFinite(result.room.recorded) && Number.isFinite(a.noise) && result.room.recorded === r1(a.noise) ? a.noise : undefined }));
     const joints = [];
     let shift = 0;
     for (const c of cuts) {

@@ -698,14 +698,18 @@ test("a take of text to speech whose room is digital silence, a model's floor at
     assert.ok(vmd.includes("| Quiet stretches | digital silence | not measured |"), vmd);
     assert.ok(vmd.includes("In voice.wav its room tone is not measured."), vmd);
   } else {
-    assert.equal(room.found.replace(/ dBFS,.*/, ""), String(Math.round(c.room.after)), `${room.found} against ${c.room.after}`);
+    // The figure check's row shows, its reading rounded once, which the
+    // tenth clean.json keeps rounded again can miss by a dB (v12 round,
+    // item 6 of the v11 second rechecks).
+    const shown = Number(room.found.replace(/ dBFS,.*/, ""));
+    assert.ok(Math.abs(shown - c.room.after) <= 0.55, `${room.found} against ${c.room.after}`);
     // "Not heard" only where no room is heard after either, where the line
     // and the picture's header opened with it beside a level check passed
     // (D23 of the v10 decisions).
-    assert.match(c.stdout, new RegExp(`\n  Room {4}digital silence before, ${Math.round(c.room.after)} dBFS after at the new loudness\n`));
-    assert.match(pngText(path.join(dir, "clean-tts-floor-105", "wave.png")).Description, new RegExp(`   ROOM DIGITAL SILENCE BEFORE, ${Math.round(c.room.after)} DBFS AFTER`));
-    assert.ok(vmd.includes(`| Quiet stretches | digital silence | ${Math.round(c.room.after)} dBFS |`), vmd);
-    assert.ok(vmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at ${Math.round(c.room.after)} dBFS.`), vmd);
+    assert.match(c.stdout, new RegExp(`\n  Room {4}digital silence before, ${shown} dBFS after at the new loudness\n`));
+    assert.match(pngText(path.join(dir, "clean-tts-floor-105", "wave.png")).Description, new RegExp(`   ROOM DIGITAL SILENCE BEFORE, ${shown} DBFS AFTER`));
+    assert.ok(vmd.includes(`| Quiet stretches | digital silence | ${shown} dBFS |`), vmd);
+    assert.ok(vmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at ${shown} dBFS.`), vmd);
   }
   // The pictures dash no room tone under -70 dBFS, their floor, and VOICE.md
   // and CHECK.md say so, where they said the picture shows the room tone
@@ -725,11 +729,13 @@ test("a take of text to speech whose room is digital silence, a model's floor at
   assert.ok(after > -100, String(after));
   const kf = check(path.join(out, "voice.wav"), "check-fit-tts-floor-105");
   const f = kf.row("room");
-  assert.match(f.found, new RegExp(`^${Math.round(after)} dBFS, \\d+ dB under the voice, as the fit read it in the take`), f.found);
+  assert.match(f.found, /^-\d+ dBFS, \d+ dB under the voice, as the fit read it in the take/, f.found);
+  const fshown = Number(f.found.replace(/ dBFS,.*/, ""));
+  assert.ok(Math.abs(fshown - after) <= 0.55, `${f.found} against ${after}`);
   assert.equal(cues.room, kf.audio.room);
   const fmd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.ok(fmd.includes(`| Quiet stretches | digital silence | ${Math.round(kf.audio.room)} dBFS |`), fmd);
-  assert.ok(fmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at ${Math.round(kf.audio.room)} dBFS.`), fmd);
+  assert.ok(fmd.includes(`| Quiet stretches | digital silence | ${fshown} dBFS |`), fmd);
+  assert.ok(fmd.includes(`As recorded, the pauses between the words are digital silence, so no room can be heard in them. Check of voice.wav reads its room tone at ${fshown} dBFS.`), fmd);
   // With --no-clean too, where its own reading of the take differs from
   // what check of its voice.wav gives, which VOICE.md said was not
   // measured: what check reads, as the fit read it (D23).
@@ -740,7 +746,7 @@ test("a take of text to speech whose room is digital silence, a model's floor at
   // Digital silence is kept as -120, as a clean keeps it.
   assert.equal(asIsCues.room, ka.audio.room === null ? null : ka.audio.room <= -100 ? -120 : ka.audio.room);
   const amd = fs.readFileSync(path.join(asIs, "VOICE.md"), "utf8");
-  assert.ok(amd.includes(`| Quiet stretches | digital silence | ${ka.audio.room === null ? "not measured" : ka.audio.room <= -100 ? "digital silence" : `${Math.round(ka.audio.room)} dBFS`} |`), amd);
+  assert.ok(amd.includes(`| Quiet stretches | digital silence | ${ka.audio.room === null ? "not measured" : ka.audio.room <= -100 ? "digital silence" : `${ka.row("room").found.replace(/ dBFS,.*/, "")} dBFS`} |`), amd);
 });
 
 test("a clean of a take silent between its words but for a faint floor that comes and goes about -100 dBFS gives after what check of the voice.wav it wrote reads, none measured, where its own reading of the same stretches gave digital silence (D23 of the v10 decisions, items 2, 11 and 12 of the v9 rechecks)", () => {
@@ -768,7 +774,7 @@ test("a clean of a take silent between its words but for a faint floor that come
       assert.ok(vmd.includes("| Quiet stretches | digital silence | not measured |"), vmd);
       assert.ok(vmd.includes("In voice.wav its room tone is not measured."), vmd);
     } else if (c.room.after <= -100) assert.match(room.found, /^digital silence/, room.found);
-    else assert.equal(room.found.replace(/ dBFS,.*/, ""), String(Math.round(c.room.after)), room.found);
+    else assert.ok(Math.abs(Number(room.found.replace(/ dBFS,.*/, "")) - c.room.after) <= 0.55, `${room.found} against ${c.room.after}`);
   }
   assert.ok(c.room.before !== null && c.room.before <= -100, JSON.stringify(c.room));
 });
@@ -2381,15 +2387,17 @@ test("a quiet room that the loudness asked for brings under -100 dBFS is given a
   // The summary gives After as check reads it, the line opened by the
   // level before (v11 round, item 9 of the v10 second rechecks: no test
   // held its "digital silence after" and "not measured after").
-  assert.ok(c.stdout.includes(c.room.after === null ? `Room    ${before} before at the new loudness; not measured after\n` : c.room.after <= -100 ? `Room    ${before} before at the new loudness; digital silence after\n` : `Room    ${before} to ${Math.round(c.room.after)} dBFS at the new loudness\n`), c.stdout);
+  // After as check of that voice.wav reads it, as its row shows it, the
+  // reading rounded once (v12 round, item 6 of the v11 second rechecks).
+  const k = check(c.voice, "check-d25-clean");
+  const shown = c.room.after !== null && c.room.after > -100 ? Number(k.row("room").found.replace(/ dBFS,.*/, "")) : null;
+  assert.ok(c.stdout.includes(c.room.after === null ? `Room    ${before} before at the new loudness; not measured after\n` : c.room.after <= -100 ? `Room    ${before} before at the new loudness; digital silence after\n` : `Room    ${before} to ${shown} dBFS at the new loudness\n`), c.stdout);
   assert.doesNotMatch(c.stdout, /not heard/);
   assert.match(pngText(path.join(dir, "d25-clean", "wave.png")).Description, new RegExp(`ROOM ${before.toUpperCase()} (BEFORE|->)`));
-  // After as check of that voice.wav reads it.
-  const k = check(c.voice, "check-d25-clean");
   if (c.room.after !== null && c.room.after <= -100) {
     assert.match(k.row("room").found, /^digital silence/, k.row("room").found);
     assert.ok(vmd.includes(`| Quiet stretches | ${before} | digital silence |`), vmd);
-  } else if (c.room.after !== null) assert.ok(vmd.includes(`| Room tone at the new loudness | ${before} | ${Math.round(c.room.after)} dBFS |`), vmd);
+  } else if (c.room.after !== null) assert.ok(vmd.includes(`| Room tone at the new loudness | ${before} | ${shown} dBFS |`), vmd);
   // A fit of the take at that loudness keeps the take's reading as recorded
   // beside its room at the new loudness, and gives that room as a level.
   const f = run([file, "--cues", "0,4,8", "--length", "12", "--lufs", "-30", "--out", path.join(dir, "d25-fit")]);

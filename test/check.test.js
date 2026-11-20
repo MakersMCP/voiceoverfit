@@ -1651,12 +1651,15 @@ test("line files that hold earlier fits' lines get no more said of their room th
   // silence lies, with what check of voice.wav reads after (D17 of the v9
   // decisions, D23 of the v10).
   const fitted = read(path.join(l, "cues.json"));
-  if (b.room === -120) assert.ok(md.includes(`| Quiet stretches | digital silence | ${fitted.room === null ? "not measured" : fitted.room <= -100 ? "digital silence" : `${Math.round(fitted.room)} dBFS`} |`), md);
   const checked = (file, name) => {
     run(["check", file, "--out", path.join(dir, name)]);
     return { c: read(path.join(dir, name, "check.json")), md: fs.readFileSync(path.join(dir, name, "CHECK.md"), "utf8") };
   };
   const room = (c) => c.checks.find((x) => x.key === "room");
+  // A level as check's row of that voice.wav shows it, its reading rounded
+  // once, which the tenth cues.json keeps rounded again can miss by a dB
+  // (v12 round, item 6 of the v11 second rechecks).
+  if (b.room === -120) assert.ok(md.includes(`| Quiet stretches | digital silence | ${fitted.room === null ? "not measured" : fitted.room <= -100 ? "digital silence" : `${/^-?\d+/.exec(room(checked(path.join(l, "voice.wav"), "d16-lines-shown").c).found)[0]} dBFS`} |`), md);
   // One or more of them, in words that hold for one file or all, where they
   // said every line file held an earlier fit's lines (v8 round).
   const lineFiles = /One or more of the fit's line files held an earlier voiceoverfit fit's lines: (this track's lines can hold the silence such a fit laid between them|the silence between them is such a fit's), not those files' room, and (this reading can take|the fit can have taken) it for the room\./;

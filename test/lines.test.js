@@ -1887,7 +1887,10 @@ test("clean of a take whose room steps up 10 dB in the first pause, near enough 
   // quieter" beside check failing -31 dBFS in the louder part).
   assert.equal(c.room.after, k.audio.room, JSON.stringify(c.room));
   const before = Math.round(c.room.before);
-  const after = Math.round(c.room.after);
+  // After as check's row shows it, its reading rounded once, which the
+  // tenth clean.json keeps rounded again can miss by a dB (v12 round, item 6
+  // of the v11 second rechecks).
+  const after = Number(/^(-\d+) dBFS/.exec(k.row("room").found)[1]);
   const same = Math.abs(c.room.after - c.room.cleanedTake) <= 3;
   const vmd = fs.readFileSync(path.join(dir, "clean-kept-up10", "VOICE.md"), "utf8");
   assert.ok(vmd.includes(same ? `| Room tone at the new loudness | ${before} dBFS | ${after} dBFS${said} |` : `| Room tone at the new loudness | ${before} dBFS${said} | ${after} dBFS |`), vmd);

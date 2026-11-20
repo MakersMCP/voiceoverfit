@@ -1504,3 +1504,61 @@ test("what a clean and a fit show of check's reading of the voice.wav they wrote
   assert.match(f.stdout, /Hum {6}50 Hz, notched, -63 dBFS after\n/);
   for (const said of [fmd, f.stdout]) assert.doesNotMatch(said, /-58 dBFS|-62 dBFS/);
 });
+
+test("what a clean and a fit show after of a take whose room as recorded is digital silence, and of line files whose rooms are, is check's reading of the voice.wav they wrote rounded once, and the room as recorded of a take read at a level is the take's reading rounded once, as check of the take shows it, where the tenth clean.json keeps rounded again read a dB apart: -39 dBFS beside check's -40 (v12 round, items 3 and 6 of the v11 second rechecks)", () => {
+  const { CLI } = require("./helpers");
+  const { spawnSync } = require("node:child_process");
+  // check's reading of what a run wrote moved to -58.53 dBFS, as the test
+  // above moves it, and the clean's own reading of the take as recorded to
+  // a figure whose tenth rounds the other way: N.47 under the next whole dB.
+  const stub = path.join(dir, "shown-silence-stub.js");
+  fs.writeFileSync(stub, `const vc = require(${JSON.stringify(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/voice-check.js"))});\nconst real = vc.roomReadOf;\nvc.roomReadOf = async (...args) => {\n  const r = await real(...args);\n  if (process.env.SHOWN_DIGITAL && r.room !== null) return { ...r, room: -58.53, digital: false };\n  return { ...r, room: r.room === null || r.room <= -100 ? r.room : -58.53 };\n};\nif (process.env.SHOWN_RECORDED) {\n  const cl = require(${JSON.stringify(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/clean.js"))});\n  const analyse = cl.analyse;\n  let first = true;\n  cl.analyse = async (...args) => {\n    const a = await analyse(...args);\n    if (first && Number.isFinite(a.noise) && a.noise > -100) a.noise = Math.floor(a.noise) + 0.47;\n    first = false;\n    return a;\n  };\n}\n`);
+  const stubbed = (args, env = {}) => spawnSync(process.execPath, ["--require", stub, CLI, ...args], { encoding: "utf8", cwd: dir, timeout: 300000, env: { ...process.env, ...env } });
+  // Three model lines with a model's floor at -105 dBFS where they are
+  // silent, as room.test.js builds them, as one take and as line files.
+  const parts = [synth.ttsLine(2.6, 0.25, 2.35, { seed: 21 }), synth.ttsLine(2.4, 0.25, 2.15, { seed: 22 }), synth.ttsLine(2.8, 0.25, 2.55, { seed: 23 })];
+  const rnd = synth.random(5);
+  const floor = 10 ** (-105 / 20) * Math.sqrt(3);
+  const quiet = (p) => p.map((v) => (v === 0 ? floor * (rnd() * 2 - 1) : v * 0.25));
+  const x = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    x.set(quiet(p), at);
+    at += p.length;
+  }
+  const file = path.join(dir, "shown-silence.wav");
+  synth.wav(file, [x], { float: true });
+  // Line files whose rooms the fit reads as digital silence, two copies of
+  // that take, where check of the fit's track gives that silence as the fit
+  // read it: that reading moved to a level too.
+  const lines = path.join(dir, "shown-silence-lines");
+  fs.mkdirSync(lines, { recursive: true });
+  for (const n of ["01.wav", "02.wav"]) fs.copyFileSync(file, path.join(lines, n));
+  const shown = "| Quiet stretches | digital silence | -59 dBFS |";
+  const k = stubbed(["clean", file, "--out", path.join(dir, "clean-shown-silence")]);
+  assert.equal(k.status, 0, k.stderr);
+  const kc = read(path.join(dir, "clean-shown-silence", "clean.json"));
+  assert.ok(kc.room.before <= -100 && kc.room.after === -58.5, JSON.stringify(kc.room));
+  const kmd = fs.readFileSync(path.join(dir, "clean-shown-silence", "VOICE.md"), "utf8");
+  assert.ok(kmd.includes(shown), kmd);
+  assert.ok(kmd.includes("Check of voice.wav reads its room tone at -59 dBFS."), kmd);
+  const f = stubbed([file, "--cues", "0,3,6", "--length", "9", "--out", path.join(dir, "fit-shown-silence")]);
+  assert.equal(f.status, 0, f.stderr);
+  const fmd = fs.readFileSync(path.join(dir, "fit-shown-silence", "VOICE.md"), "utf8");
+  assert.ok(fmd.includes(shown), fmd);
+  assert.ok(fmd.includes("Check of voice.wav reads its room tone at -59 dBFS."), fmd);
+  const l = stubbed([lines, "--cues", "0,9", "--length", "18", "--out", path.join(dir, "fit-shown-silence-lines")], { SHOWN_DIGITAL: "1" });
+  assert.equal(l.status, 0, l.stderr);
+  assert.equal(read(path.join(dir, "fit-shown-silence-lines", "cues.json")).before.room, -120);
+  const lmd = fs.readFileSync(path.join(dir, "fit-shown-silence-lines", "VOICE.md"), "utf8");
+  assert.ok(lmd.includes(shown), lmd);
+  for (const said of [kmd, fmd, lmd]) assert.doesNotMatch(said, /-58 dBFS/);
+  // The room as recorded of a take read at a level, rounded once.
+  const t = take("shown-recorded.wav", { seconds: 8, spans: [[0.5, 3.2], [4.1, 7.4]], noise: 0.004 });
+  const r = stubbed(["clean", t, "--out", path.join(dir, "clean-shown-recorded")], { SHOWN_RECORDED: "1" });
+  assert.equal(r.status, 0, r.stderr);
+  const rc = read(path.join(dir, "clean-shown-recorded", "clean.json"));
+  assert.equal(rc.room.recorded % 1, -0.5, JSON.stringify(rc.room));
+  const rmd = fs.readFileSync(path.join(dir, "clean-shown-recorded", "VOICE.md"), "utf8");
+  assert.ok(rmd.includes(` As recorded it was ${Math.round(rc.room.recorded) - 1} dBFS;`), rmd);
+});

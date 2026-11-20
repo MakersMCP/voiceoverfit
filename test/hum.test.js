@@ -34,13 +34,23 @@ function fit(file, name, ...flags) {
   return { ...read(path.join(out, "cues.json")), stdout: r.stdout, md: fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), voice: path.join(out, "voice.wav") };
 }
 
+// The figure check of a voice.wav shows of the hum it hears, its reading
+// rounded once, as its row gives it ("at -62 dBFS"), which a run's summary
+// and VOICE.md show of that voice.wav: compared with it, not with the tenth
+// the run's report keeps rounded again, which reads a dB apart where the
+// reading lands near a half (v12 round, item 6 of the v11 second rechecks).
+const shownOf = (found) => {
+  const m = / at (-?\d+) dBFS/.exec(found);
+  return m ? Number(m[1]) : null;
+};
+const shownHum = (voice) => shownOf(check(voice, `check-shown-${path.basename(path.dirname(voice))}`).row("hum").found);
 // The Hum line of a clean's summary of a hum it notched, as check of the
 // voice.wav it wrote reads it after (D27 of the v11 decisions): "notched
 // out" only where check finds none there.
-const humLine = (c) => `Hum     50 Hz, ${Number.isFinite(c.hum.after) ? `notched, ${Math.round(c.hum.after)} dBFS after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
+const humLine = (c) => `Hum     50 Hz, ${Number.isFinite(c.hum.after) ? `notched, ${shownHum(c.voice)} dBFS after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
 // The same of a fit's summary, from its cues.json's `hum`, the hum found
 // over line files together said so (`together`).
-const fitHumLine = (f, together = false) => `Hum      50 Hz, ${together ? "found over the line files together, " : ""}${Number.isFinite(f.hum.after) ? `notched, ${Math.round(f.hum.after)} dBFS after` : f.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
+const fitHumLine = (f, together = false) => `Hum      50 Hz, ${together ? "found over the line files together, " : ""}${Number.isFinite(f.hum.after) ? `notched, ${shownHum(f.voice)} dBFS after` : f.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}\n`;
 
 // A copy of a fit's voice.wav in a folder of its own, known by its mark.
 function copyOf(voice, name) {
@@ -187,7 +197,7 @@ test("a hum a fit left in on request is warned of beside the fit's cues.json and
   }
   // Left in, as check of voice.wav hears it, at its level (D27 of the v11
   // decisions).
-  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${Math.round(f.hum.after)} dBFS` : "left in"} \\|`));
+  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${shownOf(beside.row("hum").found)} dBFS` : "left in"} \\|`));
   assert.equal(f.hum.after, beside.audio.hum ? Math.round(beside.audio.hum.level * 10) / 10 : null);
   assert.match(f.stdout, /Hum {6}50 Hz, left in on request/);
   // Cues that tighten each line until its pauses are gone.
@@ -419,7 +429,7 @@ test("a hum under a take whose pauses a noise gate left silent, or a suppressor 
   const soft = check(write("hum-gated-soft.wav", gatedTake(0, 0.002)), "check-hum-gated-soft");
   assert.match(soft.row("hum").found, /^50 Hz hum with 2 lines \(50 and 100\.\d Hz\), at -\d+ dBFS$/);
   const f = fit(write("hum-gated-fit.wav", gatedTake(0)), "fit-hum-gated", "--cues", "0,10,20", "--length", "30");
-  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${Math.round(f.hum.after)} dBFS` : f.hum.afterNotMeasured ? "not measured" : "not found"} \\|`));
+  assert.match(f.md, new RegExp(`\\| 50 Hz hum \\| -\\d+ dBFS \\| ${Number.isFinite(f.hum.after) ? `${shownHum(f.voice)} dBFS` : f.hum.afterNotMeasured ? "not measured" : "not found"} \\|`));
   // A gated line of under 4 s of speech: none can be looked for.
   const y = synth.voice(3.4, [[0.4, 2.9]], { seed: 73 });
   synth.addHum(y, { base: 50, level: 0.008, lines: [1, 2, 3] });
