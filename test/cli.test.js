@@ -433,6 +433,32 @@ test("a damaged file whose name, or whose folder's, holds ffmpeg's own words for
   assert.ok(fs.existsSync(path.join(dir, "d29-check-good", "check.json")), g.stderr);
 });
 
+test("a message is printed after \"voiceoverfit: \" but for one about a program the run cannot use, told by what made the error, never by its words, so a file whose name starts with \"voiceoverfit needs ffmpeg\" or \"voiceoverfit needs ffprobe\" never prints a line that reads as a missing program's, where a soundless video so named printed \"voiceoverfit needs ffmpeg.mp4 has no sound\" with exit 2 (v12 third round, items 4, 7 and 12 of the v12 second rechecks)", () => {
+  const video = path.join(dir, "voiceoverfit needs ffmpeg.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const silent = path.join(dir, "voiceoverfit needs ffprobe.wav");
+  ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "3", silent]);
+  const cases = [
+    [["check", video], 2, "voiceoverfit needs ffmpeg.mp4 has no sound"],
+    [["clean", silent], 1, "voiceoverfit needs ffprobe.wav holds no voice: it is silent, or nothing in it rises above its own background"],
+    [[silent, "--cues", "0,1.5"], 1, "voiceoverfit needs ffprobe.wav holds no voice"],
+  ];
+  for (const [args, code, said] of cases) {
+    for (const json of [[], ["--json"]]) {
+      const r = run([...args, ...json, "--out", path.join(dir, `named-needs-${args[0] === silent ? "fit" : args[0]}${json.length ? "-json" : ""}`)]);
+      assert.equal(r.status, code, `${args.join(" ")}: ${r.stderr}`);
+      const line = r.stderr.trim().split("\n").pop();
+      assert.ok(line.startsWith(`voiceoverfit: ${said}`), line);
+      // --json gives the message as it is.
+      if (json.length) assert.ok(JSON.parse(r.stdout).error.startsWith(said), r.stdout);
+    }
+  }
+  // A missing ffmpeg's message names the kit first, with nothing before it.
+  const missing = run(["check", silent, "--out", path.join(dir, "named-needs-missing")], { env: { ...process.env, FFMPEG_PATH: path.join(dir, "no-such-ffmpeg") } });
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.match(missing.stderr, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
+});
+
 test("a tag or a name that holds ffmpeg's own words for the time of a sound is not read as that time: a video tagged pts_time: 5.5 or named so is read as the plain one, its sound starting with its picture, where such a tag moved the sound's start to 5.5 s and check called the video silent (D29 of the v12 decisions)", () => {
   const voice = take("d29-video-voice.wav", { seconds: 6, spans: [[0.3, 2.5], [3.3, 5.6]], noise: 0.003 });
   const plain = path.join(dir, "d29-plain.mp4");
