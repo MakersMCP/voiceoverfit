@@ -51,8 +51,11 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /--length <time> make it this long, 1 second to 4 hours, like 30, 1:05 or 1:30:00, and no more than a minute longer than the take, by the length its file states before any sound is read and by the length it decodes to once read:/);
   assert.match(flat, /Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that many seconds, as --length is held to the take\./);
   assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
-  // An address is refused, as musicfit's help says it is.
-  assert.match(flat, /Any file ffmpeg reads works given by its name, a video's sound included, but a file, not an address\./);
+  // An address is refused, as musicfit's help says it is; and a file whose
+  // channels ffmpeg will not mix down is refused, where it said any file
+  // ffmpeg reads works (v12 fourth round, item 15 of the v12 third
+  // rechecks).
+  assert.match(flat, /Any file ffmpeg reads and mixes down to one or two channels works given by its name, a video's sound included, but a file, not an address\./);
   // A folder of line files gives its files by their endings, which it
   // did not say (v9 round), and what a fit or a clean wrote there among
   // them, where it named a fit's voice.wav alone, and a name of those that
@@ -75,7 +78,9 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // max pause let through (the fourteenth fix round).
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from, or move it out of a folder of line files\./);
   // A named pipe is refused as no file (item 9 of the v9 rechecks).
-  assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffmpeg cannot read,/);
+  // A file ffmpeg opens that turns out damaged only once decoded ends the
+  // run with 1 (v12 fourth round, item 5 of the v12 third rechecks).
+  assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffmpeg cannot open,/);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
   // that run's, or its report, changed since (D10 of the v7 round), as the
@@ -385,6 +390,25 @@ test("a file that is not sound, a video with no sound and a missing file get a c
       assert.match(a.stderr, /Cannot read notes\.txt: ffmpeg does not know this format, or the file is damaged/);
     }
   }
+  // An M4A whose header and sample tables read and whose AAC frames are
+  // noise: ffmpeg opens it, so the dry run passes it, and a run that
+  // decodes it ends with 1, as a failed run, which the README says, where
+  // it gave 2 for a file that shows itself damaged only once read (v12
+  // fourth round, item 5 of the v12 third rechecks).
+  const coded = path.join(dir, "frames-noise.m4a");
+  ffmpeg(["-i", voice, "-c:a", "aac", "-b:a", "128k", coded]);
+  const bytes = fs.readFileSync(coded);
+  const box = bytes.indexOf("mdat") - 4;
+  let seed = 7;
+  for (let i = box + 8 + 16; i < box + bytes.readUInt32BE(box); i++) {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    bytes[i] = seed >>> 24;
+  }
+  fs.writeFileSync(coded, bytes);
+  assert.equal(run(["check", coded, "--dry-run"]).status, 0);
+  const noise = run(["check", coded, "--out", path.join(dir, "frames-noise-check")]);
+  assert.equal(noise.status, 1, noise.stderr);
+  assert.match(noise.stderr, /Cannot read frames-noise\.m4a: ffmpeg does not know this format, or the file is damaged/);
   const film = path.join(dir, "silent-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-c:v", "mpeg4", film]);
   const b = run(["check", film]);
@@ -457,6 +481,14 @@ test("a message is printed after \"voiceoverfit: \" but for one about a program 
   const missing = run(["check", silent, "--out", path.join(dir, "named-needs-missing")], { env: { ...process.env, FFMPEG_PATH: path.join(dir, "no-such-ffmpeg") } });
   assert.equal(missing.status, 2, missing.stderr);
   assert.match(missing.stderr, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
+  // --json's error gives every message with nothing before it, a missing
+  // program's and one about a file alike, so the line on stderr tells
+  // them apart, as SKILL.md says, where it keyed both on the prefix (v12
+  // fourth round, item 12 of the v12 third rechecks).
+  const missingJson = run(["check", silent, "--json", "--out", path.join(dir, "named-needs-missing-json")], { env: { ...process.env, FFMPEG_PATH: path.join(dir, "no-such-ffmpeg") } });
+  assert.equal(missingJson.status, 2, missingJson.stderr);
+  assert.match(JSON.parse(missingJson.stdout).error, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
+  assert.match(missingJson.stderr, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
 });
 
 test("the message a call makes for an ffmpeg or ffprobe it cannot find, where the run's settings no longer give the one found before any work, names the kit first and is printed with nothing before it, as every message about a program the run cannot use is, where it came after \"voiceoverfit: \" (v12 third round, items 4 and 12 of the v12 second rechecks)", () => {

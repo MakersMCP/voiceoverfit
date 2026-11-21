@@ -165,23 +165,23 @@ exits with 1 when a check fails:
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
-reads works given by its name, a video's sound included, but a file, not
-an address. Needs Node 22 or newer and ffmpeg 4.4 or newer (6 or newer
-for --music with musicfit 0.1.2 or older); set FFMPEG_PATH to pick it.
-Before any work a run checks that ffmpeg and ffprobe start and answer as
-themselves. Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take
-longer than that many seconds, as --length is held to the take. A run
-into a folder an earlier run wrote replaces or removes only the files
-that run's report lists with the size and a hash of each, and is refused
-before any work when one of them, or the report, changed since, as that
-size and hash tell (of a file over 8 GiB, its size and its first and
-last 64 MiB), or when the report keeps none: move that file elsewhere,
-or that run's files with the report, or give another --out. An earlier
-fit's cues.json given as --cues is read whole first, and may be
-replaced.
+reads and mixes down to one or two channels works given by its name, a
+video's sound included, but a file, not an address. Needs Node 22 or
+newer and ffmpeg 4.4 or newer (6 or newer for --music with musicfit
+0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a run
+checks that ffmpeg and ffprobe start and answer as themselves. Where
+VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
+many seconds, as --length is held to the take. A run into a folder an
+earlier run wrote replaces or removes only the files that run's report
+lists with the size and a hash of each, and is refused before any work
+when one of them, or the report, changed since, as that size and hash
+tell (of a file over 8 GiB, its size and its first and last 64 MiB), or
+when the report keeps none: move that file elsewhere, or that run's
+files with the report, or give another --out. An earlier fit's cues.json
+given as --cues is read whole first, and may be replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there, or that is no file, as a
-named pipe, or that ffmpeg cannot read, an --out it cannot write to, or
+named pipe, or that ffmpeg cannot open, an --out it cannot write to, or
 one that does not suit the run, like --length next to a video, and when
 the ffmpeg, ffprobe or musicfit it would run is not there, is no program
 this machine can start or does not answer as itself. One the system has
