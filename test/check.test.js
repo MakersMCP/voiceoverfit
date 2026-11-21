@@ -2081,6 +2081,19 @@ test("a file of three channels with a plain header, no layout to say which is wh
 });
 
 
+test("a file of more than two channels in a layout voiceoverfit has no mixdown for, as four laid out as BL, BR, SL and SR, has all of them read as one, and check's channels row and clean's note say it is in such a layout, where they said it had none that says which is which (v12 fourth round, items 2 and 14 of the v12 third rechecks)", () => {
+  const voice = take("unmixed-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  const file = path.join(dir, "unmixed-four.wav");
+  ffmpeg(["-i", voice, "-filter_complex", "[0:a]asplit=4[a][b][c][d];[a][b][c][d]join=inputs=4:channel_layout=BL+BR+SL+SR", file]);
+  const r = run(["check", file, "--out", path.join(dir, "unmixed-check")]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.equal(read(path.join(dir, "unmixed-check", "check.json")).checks.find((c) => c.key === "channels").found, "4 channels in a layout voiceoverfit has no mixdown for: all of them read as one");
+  const c = run(["clean", file, "--out", path.join(dir, "unmixed-clean")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.ok(read(path.join(dir, "unmixed-clean", "clean.json")).notes.includes("The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one."));
+  assert.match(fs.readFileSync(path.join(dir, "unmixed-clean", "VOICE.md"), "utf8"), /The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one\./);
+});
+
 test("a file of three channels with no layout has them averaged into two wherever it is read: one voice on three microphones near full scale is not read as clipped, clean's voice.wav of it has no flat top and check reads it as speech, its loudness the one microphone's, and a clip in one channel of a file at its own rate is found (A30, the fifth fix round)", () => {
   const synth = require("./synth");
   const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];

@@ -1416,7 +1416,7 @@ async function checkVoice(input, options = {}) {
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
-  else if (a.map.summed && !mix) add("channels", "channels", "info", "", `${a.map.summed} channels with no layout that says which is which: all of them read as one`, { used: "all" });
+  else if (a.map.summed && !mix) add("channels", "channels", "info", "", `${a.map.summed} channels ${a.map.unmixed ? "in a layout voiceoverfit has no mixdown for" : "with no layout that says which is which"}: all of them read as one`, { used: "all" });
   else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
 
   const failed = checks.filter((c) => c.status === "fail");
