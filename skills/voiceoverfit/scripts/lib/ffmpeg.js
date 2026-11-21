@@ -799,6 +799,12 @@ function soundStream(file, { timeline = false, seek = null, length = null } = {}
 // items 0, 5, 11 and 18 of the v12 first rechecks).
 const saidOf = (err, names = []) => (typeof err === "string" ? ownWords(ownLines(err, names)) : err && typeof err.said === "string" ? err.said : "");
 
+// The files this run wrote, by their full paths, which a clean and a fit
+// read back to measure them: their voice.wav, and a video's MP4 (see
+// writeWav and mux).
+const WRITTEN = new Set();
+const wrote = (file) => WRITTEN.add(path.resolve(file));
+
 // A clear reason when ffmpeg cannot read a file at all, from what it said
 // in its own lines alone, with the file's name taken out of them (see
 // ownLines): `from` is the error of the call that failed, or what it
@@ -833,10 +839,18 @@ function readError(file, from, { given = false } = {}) {
     const quote = '"Format not on whitelist"';
     if (pipe === "f32le") return new Error(RAW_REFUSED);
     if (pipe) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${pipe}, the format voiceoverfit hands ${pipe === PIPE ? "a video's" : "a file's"} sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${pipe} with FFMPEG_PATH.`);
-    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${fmt ? `the ${fmt.split(",")[0]} format` : "its format"}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
+    const format = fmt ? `the ${fmt.split(",")[0]} format` : "its format";
+    // A file this run wrote and reads back, as a clean's or a fit's
+    // voice.wav: no sound in another format helps, where the message sent
+    // the user to give the sound in a format it opens, such as WAV, the one
+    // it had just refused (v12 fourth round, items 1, 10 and 16 of the v12
+    // third rechecks).
+    if (WRITTEN.has(path.resolve(file))) return new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    // No example of a format it opens, as one could be the format refused.
+    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`);
     // What ffmpeg printed, with no call to say whether it read the file or
     // a pipe, naming no demuxer: either, and the message holds both ways.
-    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, or give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
   }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
@@ -1297,6 +1311,7 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   if (comment) args.push("-metadata", `comment=${comment}`);
   args.push("-c:a", "pcm_s24le", "-rf64", "auto", "-y", file);
   await ffmpeg(args, { input: fromFile ? null : source });
+  wrote(file);
 }
 
-module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
+module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };

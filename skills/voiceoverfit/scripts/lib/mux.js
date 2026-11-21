@@ -7,7 +7,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, ffmpeg, decode, loudness } = require("./ffmpeg");
+const { RATE, ffmpeg, decode, loudness, wrote } = require("./ffmpeg");
 const { Raw, Sink } = require("./raw");
 const { rename } = require("./out");
 
@@ -221,6 +221,12 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     await ffmpeg([...head(video), "-c:v", "copy", ...sound(0)]);
     picture = "copied";
   } catch (err) {
+    // An ffmpeg kept to some formats that will not open the video's or the
+    // WAV this run wrote, said in its own lines: no encoder opens either,
+    // where the run ended with ffmpeg's closing words, "Error opening
+    // input: Invalid argument" (v12 fourth round, beside items 1, 10 and 16
+    // of the v12 third rechecks).
+    if (/Format not on whitelist/.test(typeof err.said === "string" ? err.said : "")) throw new Error(`Could not put the sound under ${path.basename(video)}: the ffmpeg this run uses will not open the format of that video, or WAV, the format of the ${path.basename(wav)} this run wrote to put under it, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the files: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
       try {
@@ -233,6 +239,8 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     }
     if (!picture) throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
   }
+  // A file this run wrote, which it reads back to measure (see readError).
+  wrote(out);
   if (ceiling === null) return { picture, lowered: 0 };
   const { lowered, peak } = await lowerUnder(
     ceiling,
