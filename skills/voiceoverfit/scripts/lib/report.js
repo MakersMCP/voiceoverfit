@@ -57,14 +57,22 @@ const prose = (text) =>
 // half-space does and the joiner inside an emoji made of others, where each
 // stood as ?, misquoting the line in VOICE.md while the captions and
 // phrases.json kept it (v12 second round, item 6 of the v12 first
-// rechecks). The embeddings, overrides and isolates, the other zero width
-// characters and Unicode's tags stand as ? as in a name, since they can
-// turn the rest of the line around or hide words in it.
-const WORDS_HIDDEN = /[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+// rechecks). The zero width space, the word joiner, the invisible operators
+// and U+FEFF are left out, as kit-lessons 3.18 asks: they hide nothing and
+// turn nothing around, and Thai and Khmer text holds the first two between
+// its letters, where each stood as ? inside a Thai word, as makersmcp.com's
+// own Thai page writes them. The flags of England, Scotland and Wales,
+// each a black flag followed by Unicode's tags, are kept whole. The
+// embeddings, overrides and isolates, and every other tag, stand as ? as in
+// a name, since they can turn the rest of the line around or hide words in
+// it (v12 third round, items 1 and 5 of the v12 second rechecks).
+const WORDS_LEFT_OUT = /[\u200b\u2060-\u2064\ufeff]/gu;
+const WORDS_HIDDEN = /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\u202a-\u202e\u2065-\u2069\u{e0000}-\u{e007f}]/gu;
 const words = (text) =>
   String(text)
     .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
-    .replace(WORDS_HIDDEN, "?")
+    .replace(WORDS_LEFT_OUT, "")
+    .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
     .replace(/[\\`]/g, "\\$&");
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write

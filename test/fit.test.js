@@ -2676,7 +2676,7 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   }
 });
 
-test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; a character that turns text around or a Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks)", () => {
+test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; the zero width space, the word joiner, the invisible operators and U+FEFF left out, so a Thai line's word joiners leave its words as written, and the flags of England, Scotland and Wales kept whole, where each stood as ?; a character that turns text around, an isolate or another Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks; v12 third round, items 1 and 5 of the v12 second rechecks)", () => {
   const lines = path.join(dir, "words-lines");
   fs.mkdirSync(lines, { recursive: true });
   for (let k = 1; k <= 4; k++) take(`0${k}.wav`, { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, seed: 40 + k, at: lines });
@@ -2703,11 +2703,27 @@ test("VOICE.md quotes a script line's words as the script has them, a zero width
   const srt = fs.readFileSync(path.join(out, "captions.srt"), "utf8");
   for (const words of [persian, family]) assert.ok(srt.includes(words), srt);
   // Where the line is short enough to stand whole, the override and the
-  // tag stand as ?.
+  // tag stand as ?. A Thai line with a word joiner inside its words, as
+  // makersmcp.com's own Thai page writes them, reads as written, and so does
+  // the flag of Scotland, a black flag followed by tags; the zero width
+  // space and an invisible operator go, U+FEFF stands as the space a table
+  // cell makes of every space, and an isolate pair stands as ?.
+  const thai = "\u0e44\u0e1b\u0e17\u0e35\u0e48\u0e2b\u0e19\u0e49\u0e32\u2060\u0e40\u0e04\u0e23\u0e37\u0e48\u0e2d\u0e07\u2060\u0e21\u0e37\u0e2d";
+  const flag = "Made in \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} Scotland";
+  const hidden = "a\u200bb \u2067rtl\u2069 c\ufeffd e\u2061f";
   const short = path.join(dir, "words-short.txt");
-  fs.writeFileSync(short, `one\ntwo\nthree\n${turned}\n`);
+  fs.writeFileSync(short, `${thai}\n${flag}\n${hidden}\n${turned}\n`);
   const s = run([lines, "--cues", "0,4,8,12", "--length", "16", "--script", short, "--out", path.join(dir, "fit-words-turned")]);
   assert.equal(s.status, 0, s.stderr);
   const smd = fs.readFileSync(path.join(dir, "fit-words-turned", "VOICE.md"), "utf8");
-  assert.ok(smd.split("\n").find((l) => l.startsWith("| 4 | ")).includes("| safe ?gnirts? and a tag ?? |"), smd);
+  const srow = (n) => smd.split("\n").find((l) => l.startsWith(`| ${n} | `));
+  assert.ok(srow(1).includes(`| ${thai.replace(/\u2060/g, "")} |`), srow(1));
+  assert.ok(srow(2).includes(`| ${flag} |`), srow(2));
+  assert.ok(srow(3).includes("| ab ?rtl? c d ef |"), srow(3));
+  // The words of any text, as they are quoted, leave U+FEFF out too.
+  assert.equal(require(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report")).words(hidden), "ab ?rtl? cd ef");
+  assert.ok(srow(4).includes("| safe ?gnirts? and a tag ?? |"), srow(4));
+  // The captions keep each line as the script has it.
+  const ssrt = fs.readFileSync(path.join(dir, "fit-words-turned", "captions.srt"), "utf8");
+  assert.ok(ssrt.includes(thai) && ssrt.includes(flag), ssrt);
 });
