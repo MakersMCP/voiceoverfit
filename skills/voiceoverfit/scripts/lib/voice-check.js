@@ -1060,8 +1060,10 @@ async function checkVoice(input, options = {}) {
   // Read as that report tells it (see readOptions).
   const a = await analyse(file, { log, info, fit: fitOf(file, info), ...readOptions(made) });
   const mono = info.audio.channels === 1;
-  // As it sounds: a mono file from two speakers, anything else as it is.
-  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : toStereo(info.audio) });
+  // As it sounds: a mono file from two speakers, anything else as it is,
+  // its channels named as ffprobe reads them where the meter's pipe cannot
+  // carry their layout (see readSound).
+  const level = await loudness(file, { dualMono: mono, channels: mono ? 1 : 2, filter: mono ? "aformat=channel_layouts=mono" : toStereo(info.audio), layout: info.audio.layout });
   // Under 0.4 s of sound the meter gives no integrated loudness: the power
   // of its loud part stands in, heard as the meter would hear it, as clean
   // and a fit level such a track by it.

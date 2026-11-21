@@ -546,6 +546,22 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
 // The speaker positions a WAV header's channel mask names, bit by bit, by
 // ffmpeg's names for them.
 const WAV_SPEAKERS = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"];
+// Every channel ffmpeg 8 and 9 name, those of a WAV header's mask first;
+// ffmpeg 4.4 knows the first 25, and its ffprobe gives no other.
+const CHANNEL_NAMES = new Set([...WAV_SPEAKERS, "DL", "DR", "WL", "WR", "SDL", "SDR", "LFE2", "TSL", "TSR", "BFC", "BFL", "BFR", "SSL", "SSR", "TTL", "TTR", "BIL", "BIR"]);
+// The channels of a file's layout as ffprobe gives one it has no name for,
+// channel by channel ("2 channels (LFE+FC)"): their names, where each is
+// one of ffmpeg's and named once; else null, as for a layout ffprobe gives
+// by its name ("stereo", "5.1") or none.
+function channelsOf(layout) {
+  const m = /^(\d+) channels \(([A-Z0-9]+(?:\+[A-Z0-9]+)*)\)$/.exec(String(layout || ""));
+  if (!m) return null;
+  const names = m[2].split("+");
+  return names.length === Number(m[1]) && new Set(names).size === names.length && names.every((n) => CHANNEL_NAMES.has(n)) ? names : null;
+}
+// The filter that names those channels for the filters after it, the
+// samples left in their order.
+const named = (names) => `channelmap=map=${names.map((n, i) => i).join("|")}:channel_layout=${names.join("+")}`;
 const bitsOf = (mask) => {
   let n = 0;
   for (let m = mask >>> 0; m; m = (m & (m - 1)) >>> 0) n++;
@@ -590,15 +606,17 @@ function wavHead(head) {
 // where it has no sample to write, so a pipe that holds the header alone
 // counts as empty. With `head`, what came of it before its header was
 // read, as wavHead read it (`at`), and the iterator that has the rest:
-// that header is left out, and the samples alone are handed on.
-async function* fed(first, count = { bytes: 0 }, { wav = false, head = null } = {}) {
+// that header is left out, and the samples alone are handed on, or with
+// `whole` the header too, for a second that reads WAV.
+async function* fed(first, count = { bytes: 0 }, { wav = false, head = null, whole = false } = {}) {
   if (head) {
     // The iterator is closed whichever way this ends, so the first's output
     // is let go and it can end once stopped, where a reader that stopped
     // early left it held and the run ended with no word, exit code 0.
     try {
       count.bytes += head.bytes.length - head.at;
-      if (head.bytes.length > head.at) yield head.bytes.subarray(head.at);
+      if (whole) yield head.bytes;
+      else if (head.bytes.length > head.at) yield head.bytes.subarray(head.at);
       for (let r = await head.rest.next(); !r.done; r = await head.rest.next()) {
         count.bytes += r.value.length;
         yield r.value;
@@ -652,7 +670,15 @@ async function headOf(first) {
 // header, the layout named to the meter with channelmap, where an ffmpeg
 // kept to formats without WAV measured no take, as a0b6d21's measured an
 // MP3 take there (v12 third round, beside items 0 and 3 of the v12 second
-// rechecks).
+// rechecks). With `layout`, the layout ffprobe reads in the file, its
+// channels are named so at the head of the chain where that WAV header
+// names none (see channelsOf), as a header names only the speaker
+// positions of its mask, and ffmpeg's WAV writer gives no mask to a layout
+// in an order of the file's own, as LFE and FC in a MOV, or with a channel
+// past them, as FC and LFE2: the second then guessed a stereo layout for
+// two channels, and the meter counted the LFE as a front channel, 1 dB
+// over ffmpeg's meter on the file itself and over a0b6d21's reading (v12
+// fourth round, items 0 and 6 of the v12 third rechecks).
 async function readSound(file, options, rest, more = {}) {
   try {
     return await readSoundOnce(file, options, rest, more);
@@ -662,7 +688,7 @@ async function readSound(file, options, rest, more = {}) {
   }
 }
 
-async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, raw = false, level = ["-v", "error"] }, rest, options = {}) {
+async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, raw = false, level = ["-v", "error"], layout = "" }, rest, options = {}) {
   const from = soundFrom(file, { timeline, seek, length, until, steady });
   const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
   const count = { bytes: 0 };
@@ -671,6 +697,9 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
     let input = from.input;
     let head = from.head;
     let feed = from.first ? fed(from.first, count, { wav: from.format === STEADY_PIPE }) : null;
+    // The file's layout as ffprobe reads it, channel by channel, for a WAV
+    // header that names none (see readSound).
+    const probed = from.format === STEADY_PIPE ? channelsOf(layout) : null;
     if (raw && from.format === STEADY_PIPE) {
       w = await headOf(from.first);
       if (!w || !(w.channels > 0) || !(w.rate > 0)) {
@@ -678,8 +707,17 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
         throw none();
       }
       input = ["-f", "f32le", "-ar", String(w.rate), "-ac", String(w.channels), "-i", "pipe:0", "-map", "0:a:0"];
-      head = w.layout ? `channelmap=map=${Array.from({ length: w.channels }, (x, i) => i).join("|")}:channel_layout=${w.layout}` : "";
+      const names = w.layout ? w.layout.split("+") : probed && probed.length === w.channels ? probed : null;
+      head = names ? named(names) : "";
       feed = fed(from.first, count, { head: w });
+    } else if (probed) {
+      w = await headOf(from.first);
+      if (!w) {
+        await from.first.done;
+        throw none();
+      }
+      if (!w.layout && probed.length === w.channels) head = [named(probed), head].filter(Boolean).join(",");
+      feed = fed(from.first, count, { head: w, whole: true });
     }
     const done = await ffmpeg([...level, ...input, ...rest(head)], { ...options, input: feed });
     // The first writes a WAV header where it has no sample to write, so the
@@ -1207,15 +1245,18 @@ function summaryOf(stderr, names = []) {
 // tags, and the second meters it: that one lists its input, and its lines
 // are read for the summary, so no tag can stand in them (D29 of the v12
 // decisions). Off the timeline it goes in WAV, with the rate, the channels
-// and their layout the first writes (see soundFrom), so the meter weighs
-// each channel as in the file itself. The second sees one steady sound
+// and their layout the first writes (see soundFrom), and with `layout`,
+// the layout ffprobe reads in the file, named to the meter where that
+// header names none (see readSound), so the meter weighs each channel of
+// a file of two as ffmpeg's meter on the file itself does, an LFE left
+// out. The second sees one steady sound
 // too: the meter is one filter in one graph, which ffmpeg builds anew
 // where a file's sound changes its sample rate or channels part way, each
 // graph's meter then summing up only its own part, as such a file was
 // measured once read alone. A file ffmpeg cannot read, or will not open, is
 // said so as every read of a file's sound says it (see readError), where
 // the meter's failure gave ffmpeg's own closing words alone.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false } = {}) {
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false, layout = "" } = {}) {
   const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
@@ -1225,7 +1266,7 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
   else {
     try {
-      ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+      ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"], layout }, (head) => ["-af", meter(head), "-f", "null", "-"]));
     } catch (err) {
       throw (!err.pipe && readError(source, err)) || err;
     }

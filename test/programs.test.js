@@ -544,7 +544,13 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "libmp3lame", "-b:a", "128k", mp3]).status, 0);
   const flac = path.join(root, "nowav-fclfe.flac");
   assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-filter_complex", "[0:a]asplit=2[a][b];[b]volume=0.5[c];[a][c]join=inputs=2:channel_layout=FC+LFE", flac]).status, 0);
-  for (const [file, name] of [[mp3, "nowav-mp3"], [flac, "nowav-flac"]]) {
+  // A MOV laid out as LFE and FC, in the order the file keeps them, whose
+  // layout the first ffmpeg's WAV header cannot name: the raw floats are
+  // given the layout ffprobe reads in the file, as the WAV is (v12 fourth
+  // round, items 0 and 6 of the v12 third rechecks).
+  const lfefc = path.join(root, "nowav-lfefc.mov");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-filter_complex", "[0:a]asplit=2[a][b];[b]volume=0.5[c];[a][c]join=inputs=2:channel_layout=FC+LFE,channelmap=map=1|0:channel_layout=LFE+FC", "-c:a", "pcm_s16le", lfefc]).status, 0);
+  for (const [file, name] of [[mp3, "nowav-mp3"], [flac, "nowav-flac"], [lfefc, "nowav-lfefc"]]) {
     const nw = run(["check", file, "--out", path.join(root, `${name}-check`)], { env: { ...env, FFMPEG_PATH: noWav } });
     assert.ok(nw.status === 0 || nw.status === 1, nw.stderr);
     const fine = run(["check", file, "--out", path.join(root, `${name}-fine`)], { env: { ...env, FFMPEG_PATH: real("ffmpeg") } });

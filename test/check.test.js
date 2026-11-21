@@ -2156,6 +2156,32 @@ test("a take of two channels laid out as SL and SR, or BL and BR, with no front 
   assert.equal(readError("/x/stem.wav", err("[af#0:0 @ 0x55] Error reinitializing filters!")), null);
 });
 
+test("a take of two channels whose layout the WAV header the first of the meter's two ffmpegs writes cannot name, as LFE and FC in the order a MOV keeps them or FC and LFE2, and a video's sound so laid out, is checked at the loudness ffmpeg's meter reads in the file itself, its LFE left out, the layout ffprobe reads in the file named to the meter, where the second guessed a stereo layout for two channels and counted the LFE as a front channel, 1 dB over it, and check --lufs failed what a0b6d21 passed (v12 fourth round, items 0 and 6 of the v12 third rechecks)", () => {
+  const { spawnSync } = require("node:child_process");
+  // A voice-like tone that rises and falls on FC, with a copy at half its
+  // level on the LFE, put in the order each layout names.
+  const tone = ["-f", "lavfi", "-i", "sine=frequency=210:sample_rate=48000:duration=6"];
+  const join = (layout) => `[0:a]volume='2*(0.6+0.4*sin(2*PI*1.3*t))':eval=frame,asplit=2[a][b];[b]volume=0.5[c];[a][c]join=inputs=2:channel_layout=${layout}`;
+  const lfeFc = path.join(dir, "meter-lfe-fc.mov");
+  ffmpeg([...tone, "-filter_complex", `${join("FC+LFE")},channelmap=map=1|0:channel_layout=LFE+FC`, "-c:a", "pcm_s16le", lfeFc]);
+  const fcLfe2 = path.join(dir, "meter-fc-lfe2.mov");
+  ffmpeg([...tone, "-filter_complex", join("FC+LFE2"), "-c:a", "pcm_s16le", fcLfe2]);
+  const video = path.join(dir, "meter-lfe-fc-video.mov");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=64x64:r=10:d=6", "-i", lfeFc, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0", "-c:a", "copy", "-shortest", video]);
+  for (const file of [lfeFc, fcLfe2, video]) {
+    // ffmpeg's meter on the file itself, which leaves an LFE out by the
+    // layout this ffmpeg reads in the file.
+    const direct = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-v", "info", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true+sample:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+    const own = Math.round(Number(/Summary:[\s\S]*?I:\s*(-?[\d.]+)\s*LUFS/.exec(direct)[1]) * 10) / 10;
+    const name = path.basename(file, ".mov");
+    const r = run(["check", file, "--lufs", String(own), "--json", "--out", path.join(dir, `${name}-check`)]);
+    assert.equal(r.status, 0, `${name}: ${r.stdout}`);
+    const row = read(path.join(dir, `${name}-check`, "check.json")).checks.find((c) => c.key === "loudness");
+    assert.equal(row.found, `${own.toFixed(1)} LUFS`, name);
+    assert.equal(row.status, "pass", name);
+  }
+});
+
 test("a file of more than two channels has its clipping and true peak read on each channel as recorded and the channel named: the near microphone of three clipped while the others hold the voice with a room of their own is found clipped, in check and in clean's note and VOICE.md, whose true peak before is check's, and a 3.0 file whose channels hold one voice near full scale, no channel clipped, is not, its downmix staying under full scale (A30, A34, the sixth fix round)", () => {
   const synth = require("./synth");
   const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
