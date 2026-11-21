@@ -255,10 +255,36 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   // Over the music and the video's own sound, the music plays between the
   // lines: no stretch is pointed to.
   const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
-  const mixMd = (bed, report = "cues.json") => checkMarkdown({ file: "mix.mp4", path: path.join("f", "mix.mp4"), pass: true, warnings: [], failed: [], audio: { seconds: 14, channels: 2, sampleRate: 48000, video: true, clipping: { places: 0, first: [] }, integrated: -16 }, timeline: { by: "fit", report, bed, video: true }, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: `a fit's mix: the voice over ${bed}` }] });
-  assert.match(mixMd("cut.mp4's own sound"), /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives where the video's own sound is silent/);
-  for (const bed of ["the music and cut.mp4's own sound", "the music and the video's own sound", "the music", "another sound"]) assert.doesNotMatch(mixMd(bed), /--allow/, bed);
+  const mixMd = (bed, ownSound, report = "cues.json") => checkMarkdown({ file: "mix.mp4", path: path.join("f", "mix.mp4"), pass: true, warnings: [], failed: [], audio: { seconds: 14, channels: 2, sampleRate: 48000, video: true, clipping: { places: 0, first: [] }, integrated: -16 }, timeline: { by: "fit", report, bed, video: true, ...(ownSound ? { ownSound } : {}) }, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: `a fit's mix: the voice over ${bed}` }] });
+  assert.match(mixMd("cut.mp4's own sound", true), /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives where the video's own sound is silent/);
+  for (const bed of ["the music and cut.mp4's own sound", "the music and the video's own sound", "the music", "another sound"]) assert.doesNotMatch(mixMd(bed, false), /--allow/, bed);
   assert.doesNotMatch(awayMd, /voiceoverfit check /);
+  // What is under the voice is told by what the fit's cues.json or its
+  // mark says, never by the words of the bed, which hold the video's
+  // name: over a video named "the music video.mp4" the stretches are
+  // given, where its name had them left out; and a mix trimmed in place
+  // since, off the fit's timeline that VOICE.md's stretches are on, gets
+  // none (v12 fourth round, items 3, 7 and 11 of the v12 third rechecks).
+  const named = path.join(dir, "the music video.mp4");
+  fs.copyFileSync(film, named);
+  const overNamed = path.join(dir, "check-mix-named");
+  assert.equal(run([voice, "--cues", "0,6,10", "--video", named, "--out", overNamed]).status, 0);
+  const namedOut = path.join(dir, "checked-mix-named");
+  run(["check", path.join(overNamed, "mix.mp4"), "--lufs", "-14", "--out", namedOut]);
+  const namedMd = fs.readFileSync(path.join(namedOut, "CHECK.md"), "utf8");
+  assert.match(namedMd, /the voice over the music video\.mp4's own sound, on the video's timeline/);
+  assert.match(namedMd, /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives/);
+  assert.equal(read(path.join(namedOut, "check.json")).timeline.ownSound, true);
+  const cut = path.join(overNamed, "cut.mp4");
+  ffmpeg(["-ss", "2", "-i", path.join(overNamed, "mix.mp4"), "-map", "0", "-c", "copy", "-movflags", "+faststart", cut]);
+  fs.renameSync(cut, path.join(overNamed, "mix.mp4"));
+  const trimmedOut = path.join(dir, "checked-mix-trimmed");
+  run(["check", path.join(overNamed, "mix.mp4"), "--lufs", "-14", "--out", trimmedOut]);
+  const trimmedMd = fs.readFileSync(path.join(trimmedOut, "CHECK.md"), "utf8");
+  assert.match(trimmedMd, /it has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell/);
+  assert.match(trimmedMd, /npx launch-film@latest check [^`]+` the finished video's sound and picture\./);
+  assert.doesNotMatch(trimmedMd, /--allow/);
+  assert.equal(read(path.join(trimmedOut, "check.json")).mix.ownSound, true);
 });
 
 test("a fit's voice.wav copied away from its cues.json is still known by the mark on it", () => {

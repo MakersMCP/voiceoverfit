@@ -72,7 +72,9 @@ function timelineOf(file, info = null) {
 // with music or the video's own sound under the voice is refused as clean's
 // take and as a fit's voice by it, and a fit's mix.mp4 as a fit's video
 // (see fitMix), changed since or not: a mix trimmed in place still holds
-// that sound, and that fit's voice.
+// that sound, and that fit's voice. `ownSound` says the video's own sound
+// alone is under the voice, by what the report or the mark says, never by
+// the words of the bed, which hold the video's name.
 function madeOn(file, info = null) {
   const dir = path.dirname(file);
   const name = path.basename(file);
@@ -90,17 +92,19 @@ function madeOn(file, info = null) {
   const fit = read("cues.json");
   if (fit && fit.voiceoverfit && fit.kind === "fit" && [fit.file, fit.mix, fit.video].includes(name)) {
     const own = fit.source && typeof fit.source.videoFile === "string" && sayable(fit.source.videoFile) ? `${fit.source.videoFile}'s own sound` : "the video's own sound";
-    const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile ? [own] : [])];
+    const under = name !== fit.file && Boolean(fit.videoSound && !fit.videoSound.left && fit.source && fit.source.videoFile);
+    const beds = name === fit.file ? [] : [...(fit.music ? ["the music"] : []), ...(under ? [own] : [])];
     const quiet = name !== fit.file && Boolean(fit.loudness && fit.loudness.mix && fit.loudness.mix.quietVideoSound);
-    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
+    return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(under && !fit.music ? { ownSound: true } : {}), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
   }
   const clean = read("clean.json");
   if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: clean.input };
   // The mark a run wrote on the file, which a copy keeps.
   const m = info && MARK.exec(info.comment || "");
   if (m) {
-    const bed = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
-    return { by: m[1], report: null, bed: bed ? bedNamed(bed[1]) : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment), ...(m[1] === "fit" && !markRead(info.comment).cleaned ? { cleaned: false } : {}) };
+    const said = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
+    const bed = said ? bedNamed(said[1]) : null;
+    return { by: m[1], report: null, bed: bed ? bed.bed : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment), ...(bed && bed.own && !bed.music ? { ownSound: true } : {}), ...(m[1] === "fit" && !markRead(info.comment).cleaned ? { cleaned: false } : {}) };
   }
   // A still picture over a recording keeps no timeline.
   if (info && info.video && !info.video.still) return { by: "video", report: null };
@@ -440,15 +444,20 @@ function fitFromCues(fit, name) {
 // its video's own sound, given as the video's, or both, or as a mark
 // written before marks named no file wrote it, a named video's own sound.
 // A mark is in the file, which may come from anyone, and CHECK.md puts what
-// it says in its prose: anything else, or a name that is not a plain one
-// (see plainName and sayable), is another sound.
+// it says in its prose (`bed`): anything else, or a name that is not a
+// plain one (see plainName and sayable), is another sound. `music` and
+// `own` say whether the music and the video's own sound are under it, as
+// the mark's form gives them, never its words, as a video named "the music
+// video.mp4" has its own sound given as "the music video.mp4's own sound".
 function bedNamed(said) {
   const m = /^(?:the music(?: and (.+)'s own sound)?|(.+)'s own sound)$/.exec(said);
-  if (!m) return "another sound";
+  const other = { bed: "another sound", music: false, own: false };
+  if (!m) return other;
   const name = m[1] || m[2];
-  if (name === ITS_VIDEO) return m[1] ? "the music and the video's own sound" : "the video's own sound";
-  if (name !== undefined && !sayable(name)) return "another sound";
-  return said;
+  const parts = { music: m[2] === undefined, own: name !== undefined };
+  if (name === ITS_VIDEO) return { bed: m[1] ? "the music and the video's own sound" : "the video's own sound", ...parts };
+  if (name !== undefined && !sayable(name)) return other;
+  return { bed: said, ...parts };
 }
 
 // A plain name that holds no backtick, which would start code in CHECK.md.
@@ -1466,10 +1475,10 @@ async function checkVoice(input, options = {}) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : takeHum ? { base: takeHum.base, level: Number.isFinite(takeHum.level) ? r1(takeHum.level) : null, ...(takeHum.by === "the fit" ? { byFit: true } : { byClean: true }) } : null,
       clipping: { ...clipping, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.ownSound ? { ownSound: true } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
     // A fit's mix changed since that fit wrote it, off its timeline, and
     // checked as a mix all the same (see mixOf).
-    ...(mixOf && mixOf !== timeline ? { mix: { by: mixOf.by, report: mixOf.report, ...(mixOf.above ? { above: true } : {}), bed: mixOf.bed, ...(mixOf.video !== undefined ? { video: mixOf.video } : {}), ...(mixOf.quiet ? { quiet: true, target: mixOf.target } : {}) } } : {}),
+    ...(mixOf && mixOf !== timeline ? { mix: { by: mixOf.by, report: mixOf.report, ...(mixOf.above ? { above: true } : {}), bed: mixOf.bed, ...(mixOf.ownSound ? { ownSound: true } : {}), ...(mixOf.video !== undefined ? { video: mixOf.video } : {}), ...(mixOf.quiet ? { quiet: true, target: mixOf.target } : {}) } } : {}),
     rules: { ...RULES, pause: maxPause, lufs: target === null ? null : RULES.lufs },
     files: { report: "CHECK.md", data: "check.json", wave: "wave.png" },
   };
@@ -1548,8 +1557,13 @@ function checkMarkdown(r) {
     // check fails the mix for that silence unless it is given the stretches
     // the fit's VOICE.md gives for it as --allow, where this sentence gave
     // that check with none (v12 third round, item 9 of the v12 second
-    // rechecks).
-    const allowed = /'s own sound$/.test(m.bed) && !/^the music\b/.test(m.bed) ? ", with the `--allow` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence" : "";
+    // rechecks). By what the fit's cues.json or its mark says is under the
+    // voice (`ownSound`), where the bed's words decided it, and a video
+    // named "the music video.mp4" lost the clause; and only for a mix on
+    // the fit's timeline, as those stretches are, where a mix trimmed in
+    // place since had them too (v12 fourth round, items 3, 7 and 11 of the
+    // v12 third rechecks).
+    const allowed = m === t && m.ownSound ? ", with the `--allow` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence" : "";
     const also = m.report
       ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture${allowed}` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture${allowed}` : ""}`;
