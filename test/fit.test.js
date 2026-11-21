@@ -1984,8 +1984,13 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   assert.doesNotMatch(r.stdout, /any louder and the peaks/);
   const voiceMd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(voiceMd, /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
-  // launch-film's check of mix.mp4 is given no loudness, which it would fail.
+  // launch-film's check of mix.mp4 is given no loudness, which it would fail,
+  // and the stretches where no line was laid, for a sound of the video's
+  // own that is silent there (v12 third round, item 6 of the v12 second
+  // rechecks).
   assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Leave launch-film's --lufs out: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
+  const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
+  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\` gives them as meant, where the table above has them,`), voiceMd);
   assert.doesNotMatch(voiceMd, /--lufs -16/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.
@@ -2674,6 +2679,18 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\` gives them as meant, where the table above has them, ${pictures}.`), smd);
     assert.doesNotMatch(smd, /holds the voice alone|check mix\.mp4 --allow/, name);
   }
+  // Music under the voice and the video's own sound kept with it: the
+  // music plays between the lines, so no stretch is given (v12 third round,
+  // item 6 of the v12 second rechecks).
+  const track = path.join(dir, "allow-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
+  const withMusic = path.join(dir, "fit-allow-music");
+  assert.equal(run([lines, "--cues", "3,8", "--video", muted, "--music", track, "--musicfit", FAKE_MUSICFIT, "--video-sound", "duck", "--out", withMusic]).status, 0);
+  const mc = read(path.join(withMusic, "cues.json"));
+  assert.ok(mc.music && mc.videoSound && !mc.videoSound.left, JSON.stringify(mc.videoSound));
+  const mmd = fs.readFileSync(path.join(withMusic, "VOICE.md"), "utf8");
+  assert.ok(mmd.includes("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture"), mmd);
+  assert.doesNotMatch(mmd, /Where the video's own sound is silent|--allow/);
 });
 
 test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; the zero width space, the word joiner, the invisible operators and U+FEFF left out, so a Thai line's word joiners leave its words as written, and the flags of England, Scotland and Wales kept whole, where each stood as ?; a character that turns text around, an isolate or another Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks; v12 third round, items 1 and 5 of the v12 second rechecks)", () => {
