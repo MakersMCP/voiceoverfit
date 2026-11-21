@@ -1319,6 +1319,9 @@ test("line files on two mains, one hummed at 50 Hz and one at 60 Hz, have each h
   assert.ok(ks.md.includes(`- Mains hum is in the track, and the fit notched none out of line files 02.wav, 03.wav and 04.wav, as its cues.json says; \`voiceoverfit clean ${some.voice} --max-pause 0 --skip highpass,denoise,deess,compress\` notches it out with nothing else done again.`), ks.md);
   assert.doesNotMatch(ks.md, /louder hum|recording made again/);
   assert.ok(ks.md.includes("a hum a fit notched out of only some of its line files, as its cues.json says, is not measured, or given at the level it is heard at, the others named."), ks.md);
+  // A trace passes but beside such line files, as the row gives it there
+  // (v12 third round, item 8 of the v12 second rechecks).
+  assert.ok(ks.md.includes("and a hum 50 dB or more under the voice passes, a trace of one after the notches included, but beside line files a fit's cues.json says it notched none out of, where it is not measured."), ks.md);
 });
 
 test("a take over a 50 Hz hum and a quieter 60 Hz one, whose clean and fit notch the 50 Hz hum and leave the other, has the 60 Hz hum check hears after given with its base in the clean's summary, VOICE.md and clean.json and in the fit's VOICE.md, as the fit's summary and cues.json give it, where those gave check's 60 Hz hum as the 50 Hz hum's level after (v11 round, beside item 0 of its first rechecks)", () => {

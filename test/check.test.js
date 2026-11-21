@@ -229,7 +229,10 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     // The fit's other files are named through the folder the mix was given
     // in, quoted as a shell needs them (the folder may have a space in it).
     assert.ok(md.includes(`\`voiceoverfit check ${shellArg(path.join(folder, "voice.wav"))}\` checks the voice alone`), md);
-    if (folder === withSound) assert.ok(md.includes(`\`npx launch-film@latest check ${shellArg(path.join(folder, "mix.mp4"))}\` the finished video's sound and picture`), md);
+    // Over the video's own sound, which can be silent between the lines,
+    // with the stretches VOICE.md gives (v12 third round, item 9 of the v12
+    // second rechecks).
+    if (folder === withSound) assert.ok(md.includes(`\`npx launch-film@latest check ${shellArg(path.join(folder, "mix.mp4"))}\` the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), md);
     else assert.doesNotMatch(md, /npx launch-film@latest check/);
   }
   // Given from where the check runs, the commands run there as typed.
@@ -248,7 +251,13 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   run(["check", path.join(away, "final.mp4"), "--lufs", "-14", "--out", path.join(dir, "checked-away")]);
   const awayMd = fs.readFileSync(path.join(dir, "checked-away", "CHECK.md"), "utf8");
   assert.match(awayMd, /It is a fit's mix \(the mark voiceoverfit wrote on the file says so\)/);
-  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture.`), awayMd);
+  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), awayMd);
+  // Over the music and the video's own sound, the music plays between the
+  // lines: no stretch is pointed to.
+  const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const mixMd = (bed, report = "cues.json") => checkMarkdown({ file: "mix.mp4", path: path.join("f", "mix.mp4"), pass: true, warnings: [], failed: [], audio: { seconds: 14, channels: 2, sampleRate: 48000, video: true, clipping: { places: 0, first: [] }, integrated: -16 }, timeline: { by: "fit", report, bed, video: true }, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: `a fit's mix: the voice over ${bed}` }] });
+  assert.match(mixMd("cut.mp4's own sound"), /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives where the video's own sound is silent/);
+  for (const bed of ["the music and cut.mp4's own sound", "the music and the video's own sound", "the music", "another sound"]) assert.doesNotMatch(mixMd(bed), /--allow/, bed);
   assert.doesNotMatch(awayMd, /voiceoverfit check /);
 });
 
