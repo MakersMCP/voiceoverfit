@@ -484,10 +484,12 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   assert.match(readError("/x/clip.mp4", refused(false)).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open the matroska format, as its whitelist of formats leaves it out/);
   assert.match(readError("/x/clip.mp4", refused(false, "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'")).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out/);
   assert.match(readError("/x/clip.mkv", refused("matroska")).message, /^Cannot read clip\.mkv: the ffmpeg this run uses will not open matroska, the format voiceoverfit hands a video's sound on in between two ffmpegs/);
-  assert.match(readError("/x/clip.wav", refused("f32le", "[in#0 @ 0x55d0] Format not on whitelist 'wav'")).message, /^Cannot read clip\.wav: the ffmpeg this run uses will not open f32le, the format voiceoverfit hands a file's sound on in between two ffmpegs/);
+  assert.match(readError("/x/clip.mp3", refused("wav", "[in#0 @ 0x55d0] Format not on whitelist 'mp3'")).message, /^Cannot read clip\.mp3: the ffmpeg this run uses will not open wav, the format voiceoverfit hands a file's sound on in between two ffmpegs/);
+  // Raw floats are voiceoverfit's own sound, handed to ffmpeg by itself.
+  assert.match(readError("/x/clip.wav", refused("f32le", "[in#0 @ 0x55d0] Format not on whitelist 'wav'")).message, /^the ffmpeg this run uses will not open f32le, the raw floats in which voiceoverfit hands ffmpeg the sound it works on, as its whitelist/);
 });
 
-test("which format an ffmpeg kept to some formats refused, the file's or the one voiceoverfit hands a sound on in between two ffmpegs, is told by the call that refused it, on every ffmpeg; and a take that is no video has its loudness measured through such an ffmpeg that leaves Matroska out, as it was before every take's sound went through Matroska to the meter, where check, clean and a fit of a WAV take there ended with ffmpeg's closing words and exit 1 (v12 second round, items 1 and 9 of the v12 first rechecks)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
+test("which format an ffmpeg kept to some formats refused, the file's or the one voiceoverfit hands a sound on in between two ffmpegs, is told by the call that refused it, on every ffmpeg; and a take that is no video has its loudness measured through such an ffmpeg that leaves Matroska out, as it was before every take's sound went through Matroska to the meter, where check, clean and a fit of a WAV take there ended with ffmpeg's closing words and exit 1 (v12 second round, items 1 and 9 of the v12 first rechecks; v12 third round, items 0 and 3 of the v12 second rechecks)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
   const root = path.join(dir, "kept-nomkv");
   fs.mkdirSync(root, { recursive: true });
   // As a guard does, with no Matroska and no WebM on its list.
@@ -518,15 +520,36 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   // .mkv and one that ends in .mp4: said to be the file's own format, named
   // where ffmpeg names its demuxer, as 4.4 and 8 do and 9.0.2 does not.
   const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync(real("ffmpeg"), ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
-  // An ffmpeg that will not open raw floats, the format a file's sound
-  // goes to the meter in: said so, as every read of a file's sound says
-  // it, where the meter's failure gave ffmpeg's closing words alone.
+  // An ffmpeg that will not open raw floats, the format voiceoverfit hands
+  // ffmpeg the sound it works on in: said so where a clean hands it some,
+  // where once the meter took them no more it said only "Error opening
+  // input: Invalid argument" (v12 third round, beside items 0, 3 and 11 of
+  // the v12 second rechecks).
   const noRaw = path.join(root, "noraw", "ffmpeg");
   fs.mkdirSync(path.dirname(noRaw), { recursive: true });
   fs.writeFileSync(noRaw, fs.readFileSync(guard, "utf8").replace("aac,mov,mp3,mp4,wav,f32le,flac,ogg", "aac,matroska,mov,mp3,mp4,wav,flac,ogg,webm"), { mode: 0o755 });
-  const nr = run(["check", voice, "--out", path.join(root, "noraw-check")], { env: { ...env, FFMPEG_PATH: noRaw } });
+  const nr = run(["clean", voice, "--out", path.join(root, "noraw-clean")], { env: { ...env, FFMPEG_PATH: noRaw } });
   assert.equal(nr.status, 1, nr.stderr);
-  assert.ok(nr.stderr.includes('voiceoverfit: Cannot read nomkv.wav: the ffmpeg this run uses will not open f32le, the format voiceoverfit hands a file\'s sound on in between two ffmpegs, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens f32le with FFMPEG_PATH.'), nr.stderr);
+  assert.ok(nr.stderr.includes('voiceoverfit: the ffmpeg this run uses will not open f32le, the raw floats in which voiceoverfit hands ffmpeg the sound it works on, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens f32le with FFMPEG_PATH.'), nr.stderr);
+  // One that will not open WAV, the format a file's sound goes to the
+  // meter in: the meter reads it again as raw floats, the first ffmpeg's
+  // rate, channels and layout from its WAV header, so an MP3 take is
+  // checked as with no whitelist, and a FLAC take of FC and LFE has its
+  // LFE left out as there, where a0b6d21 measured such takes there (v12
+  // third round, beside items 0 and 3 of the v12 second rechecks).
+  const noWav = path.join(root, "nowav", "ffmpeg");
+  fs.mkdirSync(path.dirname(noWav), { recursive: true });
+  fs.writeFileSync(noWav, fs.readFileSync(guard, "utf8").replace("aac,mov,mp3,mp4,wav,f32le,flac,ogg", "aac,matroska,mov,mp3,mp4,f32le,flac,ogg,webm"), { mode: 0o755 });
+  const mp3 = path.join(root, "nowav.mp3");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "libmp3lame", "-b:a", "128k", mp3]).status, 0);
+  const flac = path.join(root, "nowav-fclfe.flac");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-filter_complex", "[0:a]asplit=2[a][b];[b]volume=0.5[c];[a][c]join=inputs=2:channel_layout=FC+LFE", flac]).status, 0);
+  for (const [file, name] of [[mp3, "nowav-mp3"], [flac, "nowav-flac"]]) {
+    const nw = run(["check", file, "--out", path.join(root, `${name}-check`)], { env: { ...env, FFMPEG_PATH: noWav } });
+    assert.ok(nw.status === 0 || nw.status === 1, nw.stderr);
+    const fine = run(["check", file, "--out", path.join(root, `${name}-fine`)], { env: { ...env, FFMPEG_PATH: real("ffmpeg") } });
+    assert.deepEqual(strip(path.join(root, `${name}-check`, "check.json")), strip(path.join(root, `${name}-fine`, "check.json")), name);
+  }
   for (const name of ["nomkv-take.mkv", "nomkv-take-as.mp4"]) {
     const file = path.join(root, name);
     assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", "-f", "matroska", file]).status, 0);

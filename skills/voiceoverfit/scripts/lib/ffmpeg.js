@@ -278,16 +278,27 @@ function pipeFormat(args) {
   return true;
 }
 
+// What a run says of an ffmpeg kept to some formats that will not open the
+// raw floats voiceoverfit hands it the sound it works on in, f32le, as the
+// call that read them tells (see failure and readError), where its own
+// line, "Error opening input: Invalid argument", was all a clean said once
+// the meter's pipe needed no raw floats (v12 third round, beside items 0,
+// 3 and 11 of the v12 second rechecks).
+const RAW_REFUSED = 'the ffmpeg this run uses will not open f32le, the raw floats in which voiceoverfit hands ffmpeg the sound it works on, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens f32le with FFMPEG_PATH.';
+
 // How a call given `args` that failed ended, as an error: a refusal (see
 // refusal), else its last line that says something, with `stderr` as it
 // printed it, `said`, its own lines with the names taken out, which
 // readError reads, and `pipeIn`, the format of a pipe it read, as the
 // second of two ffmpegs reads what the first hands on (see soundFrom), or
-// false where it read none.
+// false where it read none. A call that read raw floats and was refused
+// them by a whitelist says so (RAW_REFUSED).
 function failure(program, stderr, code, args) {
   const names = namesOf(args);
   const pipeIn = pipeFormat(args);
-  return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said: ownWords(ownLines(stderr, names)) }), { pipeIn });
+  const said = ownWords(ownLines(stderr, names));
+  const raw = pipeIn === "f32le" && /Format not on whitelist/.test(said);
+  return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(raw ? RAW_REFUSED : lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said }), { pipeIn });
 }
 
 // What a call printed on stderr, kept as text: decoded as UTF-8 as it
@@ -456,24 +467,29 @@ function ffmpegStream(args, { input = null } = {}) {
 // `until` (seconds) stops the first there too, so it reads no further than
 // the second asks for. With `steady`, a file that is not a video goes
 // through the two ffmpegs too, without the timeline, for a filter that has
-// to see the sound whole: as raw floats (RAW_PIPE) where `steady` gives the
-// file's sample rate and channels ({ rate, channels }, as probe gives
-// them), the first bringing it to that rate, else in Matroska.
+// to see the sound whole, in WAV (STEADY_PIPE).
 // The format the first of those two ffmpegs hands the sound to the second
 // in. Matroska carries the times as NUT does, and the second lays the sound
 // out to the same sample, but it is one users' videos come in, so an ffmpeg
 // kept to such formats, as a hosted service's guards keep theirs, opens it;
 // NUT is not, and a video's sound went unread there.
 const PIPE = "matroska";
-// The format a file's sound off any timeline is handed on in, raw floats,
-// which every read of the run's own sound takes too (see loudness and
-// writeWav), so a meter needs no format the run does not: through
-// Matroska, an ffmpeg kept to formats without it measured no take at all,
-// where it had checked, cleaned and fitted a WAV take, and said only "Error
-// opening input: Invalid argument" (v12 second round, item 1 of the v12
-// first rechecks). It carries no tag or chapter, and nothing about the
-// file, so the second knows its rate and channels from the file's own.
-const RAW_PIPE = "f32le";
+// The format a file's sound off any timeline is handed on in: WAV, whose
+// header carries the rate, the number of channels and their layout of what
+// the first ffmpeg writes, which steadies a sound that changes them part
+// way to its first decoded frame's, so the second reads every sample as
+// written and its meter weighs each channel as it weighs it in the file
+// itself, an LFE left out. A pipe of raw floats, given the channels ffprobe
+// reports, read the interleaved samples of a take that starts on two
+// channels and goes on on one, as two MP3s joined end to end or a capture
+// whose sound switches, with the wrong number of channels, 3.3 dB too quiet
+// where a0b6d21 measured it right, and gave the second ffmpeg's own guess of
+// a layout for the number, which counted the LFE of an FC and LFE take as a
+// front channel, 1 dB too loud (v12 third round, items 0 and 3 of the v12
+// second rechecks). It is a format users' sound comes in, so an ffmpeg kept
+// to such formats, as a hosted service's guards keep theirs, opens it, and
+// it carries no tag or chapter of the file's.
+const STEADY_PIPE = "wav";
 // How far before a stretch (`seek`) a read of it seeks, seconds: the
 // stretch is then cut out by its times (atrim), as ffmpeg's own seek cuts
 // it. After a seek into an MP4 or M4A whose sound sits behind an edit
@@ -502,43 +518,159 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
   if (!onTimeline && !steady) return { input: [...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
-  // Off the timeline, with the file's rate and channels known, as raw
-  // floats at that rate (see RAW_PIPE): the first ffmpeg steadies a sound
-  // that changes its rate part way to its first, and its channels to its
-  // first's as ffmpeg does. The channels are not set, which would mix a
-  // layout ffmpeg does not take for that number's own into it.
-  const raw = !onTimeline && steady && Number.isInteger(steady.rate) && steady.rate > 0 && Number.isInteger(steady.channels) && steady.channels > 0 ? steady : null;
-  const format = raw ? RAW_PIPE : PIPE;
+  // Off the timeline in WAV (see STEADY_PIPE), on it in Matroska. Neither
+  // the rate nor the channels are set: what the first writes is what the
+  // second reads, as ffmpeg steadies it.
+  const format = onTimeline ? PIPE : STEADY_PIPE;
   // It hands on none of the file's tags or chapters: the second lists its
   // input, and a meter's lines are read in what it prints (see loudness).
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", ...(raw ? ["-ar", String(raw.rate)] : []), "-f", format, "pipe:1"]);
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, ...(raw ? ["-ar", String(raw.rate), "-ac", String(raw.channels)] : []), "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at };
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at, format };
+}
+
+// The speaker positions a WAV header's channel mask names, bit by bit, by
+// ffmpeg's names for them.
+const WAV_SPEAKERS = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"];
+const bitsOf = (mask) => {
+  let n = 0;
+  for (let m = mask >>> 0; m; m = (m & (m - 1)) >>> 0) n++;
+  return n;
+};
+
+// What ffmpeg writes as WAV says of itself, from its first bytes (`head`):
+// { at, rate, channels, layout }, `at` the byte after the header of its
+// data chunk, found by walking its chunks from the start, as the fmt and
+// LIST chunks before it keep their sizes, and `layout` the channels its
+// extensible header's mask names, as ffmpeg names them ("FC+LFE"), where
+// they are as many as its channels; null while that header has not all
+// come. A head that is no RIFF WAVE holds samples from its first byte.
+function wavHead(head) {
+  if (head.length < 12) return null;
+  if (head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE") return { at: 0 };
+  const out = {};
+  let at = 12;
+  while (at + 8 <= head.length) {
+    const id = head.toString("latin1", at, at + 4);
+    if (id === "data") return { ...out, at: at + 8 };
+    const size = head.readUInt32LE(at + 4);
+    if (id === "fmt " && size >= 16 && at + 8 + size <= head.length) {
+      const body = at + 8;
+      out.channels = head.readUInt16LE(body + 2);
+      out.rate = head.readUInt32LE(body + 4);
+      if (head.readUInt16LE(body) === 0xfffe && size >= 24) {
+        const mask = head.readUInt32LE(body + 20);
+        const names = WAV_SPEAKERS.filter((n, i) => mask & (1 << i));
+        if (names.length && names.length === out.channels && bitsOf(mask) === names.length) out.layout = names.join("+");
+      }
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
 }
 
 // What the first of two ffmpegs hands on, for exec(), and how it ended: a
 // failure of its own (a file it cannot read) says more than the second's,
-// which only saw its stream end. `count.bytes` counts what it handed on.
-async function* fed(first, count = { bytes: 0 }) {
+// which only saw its stream end. `count.bytes` counts the sound it handed
+// on: in WAV (`wav`), what follows the header, which ffmpeg writes also
+// where it has no sample to write, so a pipe that holds the header alone
+// counts as empty. With `head`, what came of it before its header was
+// read, as wavHead read it (`at`), and the iterator that has the rest:
+// that header is left out, and the samples alone are handed on.
+async function* fed(first, count = { bytes: 0 }, { wav = false, head = null } = {}) {
+  if (head) {
+    // The iterator is closed whichever way this ends, so the first's output
+    // is let go and it can end once stopped, where a reader that stopped
+    // early left it held and the run ended with no word, exit code 0.
+    try {
+      count.bytes += head.bytes.length - head.at;
+      if (head.bytes.length > head.at) yield head.bytes.subarray(head.at);
+      for (let r = await head.rest.next(); !r.done; r = await head.rest.next()) {
+        count.bytes += r.value.length;
+        yield r.value;
+      }
+    } finally {
+      await head.rest.return();
+    }
+    await first.done;
+    return;
+  }
+  let held = wav ? Buffer.alloc(0) : null;
   for await (const chunk of first.stdout) {
+    if (held) {
+      held = Buffer.concat([held, chunk]);
+      const w = wavHead(held) || (held.length > 1 << 20 ? { at: 0 } : null);
+      if (!w) continue;
+      count.bytes += held.length - w.at;
+      yield held;
+      held = null;
+      continue;
+    }
     count.bytes += chunk.length;
     yield chunk;
   }
+  if (held && held.length) yield held;
   await first.done;
+}
+
+// The first ffmpeg's WAV header, read before the second is started, and
+// the iterator that has what follows it (see fed's `head`): { at, rate,
+// channels, layout, bytes, rest }, or null where the first ended before
+// it wrote one, as with a file it could not read.
+async function headOf(first) {
+  const rest = first.stdout[Symbol.asyncIterator]();
+  let bytes = Buffer.alloc(0);
+  for (let r = await rest.next(); !r.done; r = await rest.next()) {
+    bytes = Buffer.concat([bytes, r.value]);
+    const w = wavHead(bytes) || (bytes.length > 1 << 20 ? { at: 0 } : null);
+    if (w) return { ...w, bytes, rest };
+  }
+  return null;
 }
 
 // ffmpeg on the first sound stream of `file`, read as soundFrom says, with
 // `level` (how much it says) and `rest`, which gives the arguments after
-// the input from the filter its chain starts with.
-async function readSound(file, { timeline = false, seek = null, length = null, until = null, steady = false, level = ["-v", "error"] }, rest, options = {}) {
+// the input from the filter its chain starts with. Where the second of two
+// ffmpegs will not open the WAV the first hands a file's sound on in off
+// any timeline, as its whitelist of formats leaves WAV out, the same sound
+// goes to it again as raw floats, the format the run's own sound takes:
+// their rate, channels and layout as the first wrote them in its WAV
+// header, the layout named to the meter with channelmap, where an ffmpeg
+// kept to formats without WAV measured no take, as a0b6d21's measured an
+// MP3 take there (v12 third round, beside items 0 and 3 of the v12 second
+// rechecks).
+async function readSound(file, options, rest, more = {}) {
+  try {
+    return await readSoundOnce(file, options, rest, more);
+  } catch (err) {
+    if (!err.wavRefused) throw err;
+    return readSoundOnce(file, { ...options, raw: true }, rest, more);
+  }
+}
+
+async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, raw = false, level = ["-v", "error"] }, rest, options = {}) {
   const from = soundFrom(file, { timeline, seek, length, until, steady });
   const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
   const count = { bytes: 0 };
+  let w = null;
   try {
-    const done = await ffmpeg([...level, ...from.input, ...rest(from.head)], { ...options, input: from.first ? fed(from.first, count) : null });
-    // Raw floats need no header, so the second reads a pipe that the first
-    // ended with nothing in it as a sound of no length, which a meter gave
-    // peaks of 0 dB for, where Matroska's missing header stopped it (see
-    // below).
+    let input = from.input;
+    let head = from.head;
+    let feed = from.first ? fed(from.first, count, { wav: from.format === STEADY_PIPE }) : null;
+    if (raw && from.format === STEADY_PIPE) {
+      w = await headOf(from.first);
+      if (!w || !(w.channels > 0) || !(w.rate > 0)) {
+        await from.first.done;
+        throw none();
+      }
+      input = ["-f", "f32le", "-ar", String(w.rate), "-ac", String(w.channels), "-i", "pipe:0", "-map", "0:a:0"];
+      head = w.layout ? `channelmap=map=${Array.from({ length: w.channels }, (x, i) => i).join("|")}:channel_layout=${w.layout}` : "";
+      feed = fed(from.first, count, { head: w });
+    }
+    const done = await ffmpeg([...level, ...input, ...rest(head)], { ...options, input: feed });
+    // The first writes a WAV header where it has no sample to write, so the
+    // second reads such a pipe as a sound of no length, which a meter gives
+    // peaks of 0 dB for, where Matroska's missing header stops it (see
+    // below): a pipe with no sound after its header gave none.
     if (from.first && !count.bytes) throw none();
     return done;
   } catch (err) {
@@ -548,16 +680,21 @@ async function readSound(file, { timeline = false, seek = null, length = null, u
     // into an MP4 cut with -c copy, and the file was called damaged.
     if (from.first && !err.refused && !err.pipe) {
       from.first.stop();
+      if (w && w.rest) await w.rest.return();
       const read = await from.first.done.then(
         () => true,
         () => false,
       );
       const said = saidOf(err, [file]);
+      // The WAV pipe refused by the second's whitelist: read again as raw
+      // floats (see readSound).
+      if (!raw && from.format === STEADY_PIPE && err.pipeIn === STEADY_PIPE && /Format not on whitelist/.test(said)) throw Object.assign(err, { wavRefused: true });
       if (read && /End of file|Invalid data found|EBML/i.test(said) && !/Format not on whitelist/.test(said)) throw none();
     }
     throw err;
   } finally {
     if (from.first) from.first.stop();
+    if (w && w.rest) await w.rest.return();
   }
 }
 
@@ -636,6 +773,7 @@ function readError(file, from, { given = false } = {}) {
     const fmt = kept[1];
     const pipe = from && typeof from.pipeIn === "string" ? from.pipeIn : null;
     const quote = '"Format not on whitelist"';
+    if (pipe === "f32le") return new Error(RAW_REFUSED);
     if (pipe) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${pipe}, the format voiceoverfit hands ${pipe === PIPE ? "a video's" : "a file's"} sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${pipe} with FFMPEG_PATH.`);
     if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${fmt ? `the ${fmt.split(",")[0]} format` : "its format"}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in a format it opens, such as WAV, MP3, M4A or MP4.`);
     // What ffmpeg printed, with no call to say whether it read the file or
@@ -1038,23 +1176,6 @@ function summaryOf(stderr, names = []) {
   return block.join("\n");
 }
 
-// The sample rate and channels of a file's first sound stream, for the
-// meter's pipe of raw floats (see soundFrom): from `audio` where probe gave
-// them, else as ffprobe gives them now, on its output in JSON, where no
-// name or tag stands; null where neither knows them.
-async function soundFormat(file, audio = null) {
-  const rate = (a) => Number(a && (a.sampleRate !== undefined ? a.sampleRate : a.sample_rate));
-  const known = (a) => (Number.isInteger(rate(a)) && rate(a) > 0 && Number.isInteger(Number(a.channels)) && Number(a.channels) > 0 ? { rate: rate(a), channels: Number(a.channels) } : null);
-  if (known(audio)) return known(audio);
-  try {
-    const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels", "-of", "json", path.resolve(file)]);
-    return known(((JSON.parse(stdout.toString("utf8") || "{}").streams || [])[0]) || null);
-  } catch {
-    // The meter reads the sound in Matroska then (see soundFrom).
-    return null;
-  }
-}
-
 // EBU R128 as ffmpeg's ebur128 meter reads it: integrated loudness (LUFS),
 // loudness range (LU), true peak (dBTP) and sample peak (dBFS). `source` is
 // raw interleaved floats in memory, a raw file of them (with `raw`, as the
@@ -1065,16 +1186,16 @@ async function soundFormat(file, audio = null) {
 // ffmpegs, the first of which hands the sound on with none of the file's
 // tags, and the second meters it: that one lists its input, and its lines
 // are read for the summary, so no tag can stand in them (D29 of the v12
-// decisions). Off the timeline it goes as raw floats at the file's own
-// rate and on its own channels, as `audio` (probe's) gives them, else as
-// ffprobe gives them here (see soundFrom). The second sees one steady
-// sound too: the meter is one filter in one graph, which ffmpeg builds
-// anew where a file's sound changes its sample rate or channels part way,
-// each graph's meter then summing up only its own part, as such a file was
+// decisions). Off the timeline it goes in WAV, with the rate, the channels
+// and their layout the first writes (see soundFrom), so the meter weighs
+// each channel as in the file itself. The second sees one steady sound
+// too: the meter is one filter in one graph, which ffmpeg builds anew
+// where a file's sound changes its sample rate or channels part way, each
+// graph's meter then summing up only its own part, as such a file was
 // measured once read alone. A file ffmpeg cannot read, or will not open, is
 // said so as every read of a file's sound says it (see readError), where
 // the meter's failure gave ffmpeg's own closing words alone.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false, audio = null } = {}) {
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false } = {}) {
   const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
@@ -1083,10 +1204,8 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   let stderr;
   if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
   else {
-    const onTimeline = timeline === true || (typeof timeline === "number" && Number.isFinite(timeline));
-    const steady = onTimeline ? true : (await soundFormat(source, audio)) || true;
     try {
-      ({ stderr } = await readSound(source, { timeline, until, steady, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+      ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"] }, (head) => ["-af", meter(head), "-f", "null", "-"]));
     } catch (err) {
       throw (!err.pipe && readError(source, err)) || err;
     }

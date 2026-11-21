@@ -819,6 +819,50 @@ test("the loudness of a file whose sample rate changes part way is measured over
   assert.ok(after.integrated - read.integrated > 1.5, `the part after the change alone is ${after.integrated} LUFS`);
 });
 
+test("the loudness of a take whose sound starts on two channels and goes on on one, as two MP3s joined end to end or a capture whose MPEG-TS sound switches, is that of the take alone, as the meter reads the channels the first of its two ffmpegs writes, where a pipe of raw floats given the channels ffprobe reports read the interleaved samples with the wrong number of channels (v12 third round, item 3 of the v12 second rechecks)", async () => {
+  const { loudness } = require(path.join(lib, "ffmpeg"));
+  const { spawnSync } = require("node:child_process");
+  const make = (args) => assert.equal(spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" }).status, 0, args.join(" "));
+  // Six seconds of a voice-like tone that rises and falls, mono.
+  const voice = path.join(dir, "meter-chan-voice.wav");
+  make(["-f", "lavfi", "-i", "sine=frequency=210:sample_rate=48000:duration=6", "-af", "volume='0.25*(0.6+0.4*sin(2*PI*1.3*t))':eval=frame", "-ac", "1", voice]);
+  const joined = (name, args, ext) => {
+    const intro = path.join(dir, `meter-chan-intro-${name}.${ext}`);
+    const take = path.join(dir, `meter-chan-take-${name}.${ext}`);
+    make(["-f", "lavfi", "-i", "anoisesrc=r=48000:a=0.002:d=0.5", "-ac", "2", ...args, intro]);
+    make(["-i", voice, "-ac", "1", ...args, take]);
+    const file = path.join(dir, `meter-chan-joined-${name}.${ext}`);
+    fs.writeFileSync(file, Buffer.concat([fs.readFileSync(intro), fs.readFileSync(take)]));
+    return { file, take };
+  };
+  for (const { file, take } of [joined("mp3", ["-c:a", "libmp3lame", "-b:a", "128k"], "mp3"), joined("ts", ["-c:a", "mp2", "-b:a", "192k", "-f", "mpegts", "-mpegts_start_pid", "0x100"], "ts")]) {
+    // Brought to one channel, as check and clean read a take ffprobe gives
+    // one channel, and on the channels the first ffmpeg writes, its first
+    // frame's, over which the take's one channel is spread at 3 dB down
+    // into each, as loud as it is alone.
+    const mono = { dualMono: true, filter: "aformat=channel_layouts=mono" };
+    const [read, alone, own, ownAlone] = await Promise.all([loudness(file, mono), loudness(take, mono), loudness(file, {}), loudness(take, {})]);
+    assert.ok(Math.abs(read.integrated - alone.integrated) < 0.15, `${path.basename(file)}: ${read.integrated} LUFS against ${alone.integrated} for the take alone`);
+    assert.ok(Math.abs(read.truePeak - alone.truePeak) < 0.15, `${path.basename(file)}: a true peak of ${read.truePeak} dBTP against ${alone.truePeak}`);
+    assert.ok(Math.abs(own.integrated - ownAlone.integrated) < 0.15, `${path.basename(file)} on its own channels: ${own.integrated} LUFS against ${ownAlone.integrated} for the take alone`);
+  }
+});
+
+test("a take of two channels laid out as FC and LFE is measured as ffmpeg's meter measures the file itself, its LFE left out, as the WAV the first of the meter's two ffmpegs writes carries their layout, where a pipe of raw floats had the second guess a stereo layout for two channels and count the LFE as a front channel, 1 dB too loud (v12 third round, item 0 of the v12 second rechecks)", async () => {
+  const { loudness } = require(path.join(lib, "ffmpeg"));
+  const { spawnSync } = require("node:child_process");
+  const file = path.join(dir, "meter-fc-lfe.wav");
+  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=210:sample_rate=48000:duration=6", "-filter_complex", "[0:a]volume='0.25*(0.6+0.4*sin(2*PI*1.3*t))':eval=frame,asplit=2[a][b];[b]volume=0.5[c];[a][c]join=inputs=2:channel_layout=FC+LFE", file], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const layout = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", file], { encoding: "utf8" }).stdout.trim();
+  assert.match(layout, /FC\+LFE/, layout);
+  // ffmpeg's meter on the file itself, read directly.
+  const direct = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-v", "info", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true+sample:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+  const own = Number(/Summary:[\s\S]*?I:\s*(-?[\d.]+)\s*LUFS/.exec(direct)[1]);
+  const read = await loudness(file, { channels: 2 });
+  assert.ok(Math.abs(read.integrated - own) < 0.05, `${read.integrated} LUFS against ${own} by ffmpeg's meter on the file`);
+});
+
 test("splitting by the words of a 30 minute script, 4,500 of them against as many heard, holds a byte for each pair of words, not the table of costs", () => {
   const { spawnSync } = require("node:child_process");
   // Run apart, so the most memory the process held is its own.

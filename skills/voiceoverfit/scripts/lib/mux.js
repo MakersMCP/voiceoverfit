@@ -236,7 +236,7 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
   if (ceiling === null) return { picture, lowered: 0 };
   const { lowered, peak } = await lowerUnder(
     ceiling,
-    async () => (await loudness(out, { audio: { sampleRate: RATE, channels: 2 } })).truePeak,
+    async () => (await loudness(out)).truePeak,
     async (gain) => {
       const first = `${out}.first.mp4`;
       rename(out, first);
