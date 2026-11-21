@@ -2726,7 +2726,11 @@ test("VOICE.md quotes a script line's words as the script has them, a zero width
   // space and an invisible operator go, U+FEFF stands as the space a table
   // cell makes of every space, and an isolate pair stands as ?.
   const thai = "\u0e44\u0e1b\u0e17\u0e35\u0e48\u0e2b\u0e19\u0e49\u0e32\u2060\u0e40\u0e04\u0e23\u0e37\u0e48\u0e2d\u0e07\u2060\u0e21\u0e37\u0e2d";
-  const flag = "Made in \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} Scotland";
+  // The flags of England, Scotland and Wales, each whole, where the line
+  // held Scotland's alone and taking either other's tags out of the kept
+  // flags passed (v12 fourth round, item 9 of the v12 third rechecks).
+  const flags = ["\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}", "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}"];
+  const flag = `${flags[0]} England, ${flags[1]} Scotland, ${flags[2]} Wales`;
   const hidden = "a\u200bb \u2067rtl\u2069 c\ufeffd e\u2061f";
   const short = path.join(dir, "words-short.txt");
   fs.writeFileSync(short, `${thai}\n${flag}\n${hidden}\n${turned}\n`);
@@ -2742,5 +2746,5 @@ test("VOICE.md quotes a script line's words as the script has them, a zero width
   assert.ok(srow(4).includes("| safe ?gnirts? and a tag ?? |"), srow(4));
   // The captions keep each line as the script has it.
   const ssrt = fs.readFileSync(path.join(dir, "fit-words-turned", "captions.srt"), "utf8");
-  assert.ok(ssrt.includes(thai) && ssrt.includes(flag), ssrt);
+  assert.ok([thai, ...flags].every((w) => ssrt.includes(w)), ssrt);
 });
