@@ -556,6 +556,18 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
     const fine = run(["check", file, "--out", path.join(root, `${name}-fine`)], { env: { ...env, FFMPEG_PATH: real("ffmpeg") } });
     assert.deepEqual(strip(path.join(root, `${name}-check`, "check.json")), strip(path.join(root, `${name}-fine`, "check.json")), name);
   }
+  // A FLAC with no sample in it: the first ffmpeg writes a WAV header and
+  // nothing after it, which the raw floats such an ffmpeg is handed then
+  // leave out, so the meter is refused it as giving no sound, as it is
+  // through WAV, where the header counted as sound would have it measured
+  // at peaks of 0 dB (v12 fourth round, item 8 of the v12 third rechecks).
+  const empty = path.join(root, "nowav-empty.flac");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0", "-c:a", "flac", empty]).status, 0);
+  const meter = `require(${JSON.stringify(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/ffmpeg.js"))}).loudness(process.argv[1], {}).then((r) => console.log(JSON.stringify(r)), (e) => console.log(e.message));`;
+  for (const ff of [noWav, real("ffmpeg")]) {
+    const m = spawnSync(process.execPath, ["-e", meter, empty], { encoding: "utf8", env: { ...env, FFMPEG_PATH: ff } });
+    assert.equal(m.stdout.trim(), "Cannot read nowav-empty.flac: the ffmpeg this run uses read the stretch of its sound from 0.00 s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.", `${ff}: ${m.stdout}${m.stderr}`);
+  }
   // A clean and a fit read back the WAV they write, which such an ffmpeg
   // will not open, and a video's MP4: said to be a file the run wrote, with
   // another ffmpeg as the way out, where the message sent the user to give
