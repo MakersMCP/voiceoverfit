@@ -160,9 +160,15 @@ function ffprobePath() {
 // Why a call could not start a program, as an error: the system short of
 // something to start it with, or one checked before any work that cannot
 // be started now, as when it was taken away since; a program never found,
-// as by a part of voiceoverfit used on its own, by `missing`.
+// as by a part of voiceoverfit used on its own, or by a call whose
+// FFMPEG_PATH, FFPROBE_PATH, PATH or folder no longer give the one found
+// before any work, by `missing`, a message that names the kit first and is
+// marked as made for a program the run cannot use (`unusable`), so the
+// terminal prints it with nothing before it, as it prints programs.js's
+// (see voiceoverfit.js's stated), where it came after "voiceoverfit: " (v12
+// third round, items 4 and 12 of the v12 second rechecks).
 function startError(program, error, missing) {
-  if (error.code === "ENOENT" && !(found && [found.ffmpeg, found.ffprobe].includes(program))) return new Error(missing || `${program} was not found`);
+  if (error.code === "ENOENT" && !(found && [found.ffmpeg, found.ffprobe].includes(program))) return missing ? Object.assign(new Error(missing), { unusable: true }) : new Error(`${program} was not found`);
   if (/^spawn\b/.test(error.syscall || "") || error.code === "EMFILE" || error.code === "ENFILE" || error.code === "EAGAIN" || error.code === "ENOMEM") return programs.startFailure(program, error);
   return error;
 }

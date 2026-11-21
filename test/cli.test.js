@@ -459,6 +459,27 @@ test("a message is printed after \"voiceoverfit: \" but for one about a program 
   assert.match(missing.stderr, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
 });
 
+test("the message a call makes for an ffmpeg or ffprobe it cannot find, where the run's settings no longer give the one found before any work, names the kit first and is printed with nothing before it, as every message about a program the run cannot use is, where it came after \"voiceoverfit: \" (v12 third round, items 4 and 12 of the v12 second rechecks)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("gone-later.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const nowhere = path.join(dir, "gone-later-nowhere");
+  // The programs are found before any work, and then the setting a call
+  // reads names one that is not there, as a folder taken away from under
+  // a relative FFMPEG_PATH would leave it.
+  const preload = path.join(dir, "gone-later.js");
+  fs.writeFileSync(preload, `const ffmpeg = require(${JSON.stringify(path.join(path.dirname(CLI), "lib", "ffmpeg.js"))});\nconst ready = ffmpeg.ready;\nffmpeg.ready = async (...args) => {\n  const found = await ready(...args);\n  process.env[process.env.GONE_LATER] = ${JSON.stringify(path.join(nowhere, "program"))};\n  return found;\n};\n`);
+  const how = "Install it (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg) or set FFMPEG_PATH to it.";
+  for (const [variable, said] of [["FFPROBE_PATH", `voiceoverfit needs ffprobe, which comes with ffmpeg. ${how} Set FFPROBE_PATH when it sits somewhere else.`], ["FFMPEG_PATH", `voiceoverfit needs ffmpeg. ${how}`]]) {
+    for (const json of [[], ["--json"]]) {
+      const r = spawnSync(process.execPath, ["--require", preload, CLI, "check", voice, ...json, "--out", path.join(dir, `gone-later-${variable}${json.length ? "-json" : ""}`)], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, GONE_LATER: variable } });
+      assert.equal(r.status, 1, `${variable}: ${r.stderr}`);
+      assert.equal(r.stderr.trim().split("\n").pop(), said, variable);
+      if (json.length) assert.equal(JSON.parse(r.stdout).error, said, variable);
+    }
+  }
+});
+
 test("a tag or a name that holds ffmpeg's own words for the time of a sound is not read as that time: a video tagged pts_time: 5.5 or named so is read as the plain one, its sound starting with its picture, where such a tag moved the sound's start to 5.5 s and check called the video silent (D29 of the v12 decisions)", () => {
   const voice = take("d29-video-voice.wav", { seconds: 6, spans: [[0.3, 2.5], [3.3, 5.6]], noise: 0.003 });
   const plain = path.join(dir, "d29-plain.mp4");
