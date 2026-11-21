@@ -256,6 +256,15 @@ function versionOf(program) {
   }
 }
 
+// What ffmpeg's resampler says of a layout of channels it will not mix
+// down, as one with no front channel, two channels laid out as SL+SR or
+// BL+BR, has none: a fault of no option voiceoverfit passes, but of the
+// file's layout, which readError tells before the refusal ffmpeg's closing
+// line after it reads as, "Error reinitializing filters", which had an
+// ffmpeg that reads every other file called too old for voiceoverfit (v12
+// third round, item 2 of the v12 second rechecks).
+const UNMIXABLE = /Input channel layout '([^'\n]*)' is not supported/;
+
 // An ffmpeg that refused something voiceoverfit passes is older than it
 // needs, or built without it: said so, with its own words, read in its own
 // lines alone (see ownLines), `names` those of the files the call gave it.
@@ -758,6 +767,11 @@ function readError(file, from, { given = false } = {}) {
   const name = path.basename(file);
   const As = given ? ArgumentError : Error;
   const said = saidOf(from, [file, path.resolve(file)]);
+  // A layout of the file's channels ffmpeg will not mix down to the one or
+  // two channels voiceoverfit reads, said in its own line, which holds no
+  // name or tag: the file does not suit the run, as one with no sound.
+  const unmixed = UNMIXABLE.exec(said);
+  if (unmixed) return new ArgumentError(`Cannot read ${name}: ffmpeg will not mix its channels, laid out as ${unmixed[1].replace(/^\d+ channels \((.+)\)$/, "$1")}, down to the one or two channels voiceoverfit reads ("Input channel layout '${unmixed[1]}' is not supported"). Give the sound as mono, or as stereo with its channels as left and right.`);
   if (REFUSED.test(said)) return null;
   // An ffmpeg kept to some formats (-format_whitelist), as a hosted
   // service's guard keeps its own, refuses the others with "Invalid

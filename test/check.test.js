@@ -2116,6 +2116,37 @@ test("a file of three channels with no layout has them averaged into two whereve
   assert.ok(Math.abs(kc.audio.clipping.first[0] - 1.2) < 0.01, JSON.stringify(kc.audio.clipping));
 });
 
+test("a take of two channels laid out as SL and SR, or BL and BR, with no front channel, which ffmpeg mixes down to no fewer, is refused by check, clean and a fit as the file's, saying so with ffmpeg's own line, exit code 2, where ffmpeg's closing line had an ffmpeg that reads every other file called too old for voiceoverfit; the same sound as mono, or as stereo laid out as left and right, is read (v12 third round, item 2 of the v12 second rechecks)", () => {
+  const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  const voice = take("layout-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  for (const layout of ["SL+SR", "BL+BR"]) {
+    const file = path.join(dir, `layout-${layout.replace("+", "")}.wav`);
+    ffmpeg(["-i", voice, "-filter_complex", `[0:a]asplit=2[a][b];[a][b]join=inputs=2:channel_layout=${layout}`, file]);
+    const said = `Cannot read ${path.basename(file)}: ffmpeg will not mix its channels, laid out as ${layout}, down to the one or two channels voiceoverfit reads ("Input channel layout '2 channels (${layout})' is not supported"). Give the sound as mono, or as stereo with its channels as left and right.`;
+    for (const args of [["check", file], ["clean", file], [file, "--cues", "0", "--length", "8"]]) {
+      const r = run([...args, "--out", path.join(dir, `layout-${layout.replace("+", "")}-${args[0] === file ? "fit" : args[0]}`)]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(r.stderr.includes(`voiceoverfit: ${said}`), r.stderr);
+      assert.doesNotMatch(r.stderr, /refused something voiceoverfit asks of it|install a newer one/);
+    }
+  }
+  // The way out the message gives: the same sound as mono, or laid out as
+  // left and right.
+  const one = path.join(dir, "layout-mono.wav");
+  ffmpeg(["-i", path.join(dir, "layout-SLSR.wav"), "-af", "pan=mono|c0=0.5*c0+0.5*c1", one]);
+  const lr = path.join(dir, "layout-lr.wav");
+  ffmpeg(["-i", path.join(dir, "layout-SLSR.wav"), "-af", "channelmap=map=0-FL|1-FR:channel_layout=stereo", lr]);
+  for (const file of [one, lr]) assert.equal(run(["check", file, "--out", path.join(dir, `layout-out-${path.basename(file, ".wav")}`)]).status, 0, file);
+  // ffmpeg's own line, read with the name taken out: refused as the file's
+  // whatever closing line follows it, and a refusal of what voiceoverfit
+  // asks stays one.
+  const err = (said) => Object.assign(new Error("Invalid argument"), { said, pipeIn: false });
+  const line = "[auto_resampler_0 @ 0x55] [SWR @ 0x56] Input channel layout '2 channels (SL+SR)' is not supported\n[auto_resampler_0 @ 0x55] Failed to configure output pad on auto_resampler_0\nError reinitializing filters!\nFailed to inject frame into filter network: Invalid argument";
+  assert.equal(readError("/x/stem.wav", err(line)).exitCode, 2);
+  assert.match(readError("/x/stem.wav", err(line)).message, /^Cannot read stem\.wav: ffmpeg will not mix its channels, laid out as SL\+SR, down to the one or two channels voiceoverfit reads/);
+  assert.equal(readError("/x/stem.wav", err("[af#0:0 @ 0x55] Error reinitializing filters!")), null);
+});
+
 test("a file of more than two channels has its clipping and true peak read on each channel as recorded and the channel named: the near microphone of three clipped while the others hold the voice with a room of their own is found clipped, in check and in clean's note and VOICE.md, whose true peak before is check's, and a 3.0 file whose channels hold one voice near full scale, no channel clipped, is not, its downmix staying under full scale (A30, A34, the sixth fix round)", () => {
   const synth = require("./synth");
   const spans = [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]];
