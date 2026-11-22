@@ -1577,8 +1577,13 @@ function checkMarkdown(r) {
     // named "the music video.mp4" lost the clause; and only for a mix on
     // the fit's timeline, as those stretches are, where a mix trimmed in
     // place since had them too (v12 fourth round, items 3, 7 and 11 of the
-    // v12 third rechecks).
-    const allowed = m === t && m.ownSound ? ", with the `--allow` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence" : "";
+    // v12 third rechecks). A mix known by its mark alone, with no cues.json
+    // beside it to vouch for it by its size and hash, gets them as the
+    // fit's times that hold only while it is as the fit wrote it, which its
+    // mark cannot tell (D26 of the v11 decisions), where such a copy trimmed
+    // at its head was sent to them as surely as one beside its cues.json
+    // (v12 fifth round, items 9 and 17 of the v12 fourth rechecks).
+    const allowed = m === t && m.ownSound ? `, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence${m.report ? "" : ". Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since"}` : "";
     const also = m.report
       ? `\`voiceoverfit check ${beside("voice.wav")}\` checks the voice alone${video ? `, and \`npx launch-film@latest check ${video}\` the finished video's sound and picture${allowed}` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; \`npx launch-film@latest check ${video}\` measures the finished video's sound and picture${allowed}` : ""}`;

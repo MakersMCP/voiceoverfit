@@ -251,12 +251,28 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   run(["check", path.join(away, "final.mp4"), "--lufs", "-14", "--out", path.join(dir, "checked-away")]);
   const awayMd = fs.readFileSync(path.join(dir, "checked-away", "CHECK.md"), "utf8");
   assert.match(awayMd, /It is a fit's mix \(the mark voiceoverfit wrote on the file says so\)/);
-  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), awayMd);
+  // Known by its mark alone, with no cues.json to vouch for it by its size
+  // and hash, it gets the stretches as the fit's times, which hold only
+  // while it is as the fit wrote it, where a copy trimmed at its head was
+  // sent to them as surely as one beside its cues.json (v12 fifth round,
+  // items 9 and 17 of the v12 fourth rechecks).
+  const canForm = "Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since.";
+  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence. ${canForm}`), awayMd);
+  // Trimmed at its head away from its cues.json, the mark is all it has,
+  // and the stretches are given in that form all the same.
+  const awayCut = path.join(away, "cut.mp4");
+  ffmpeg(["-ss", "2", "-i", path.join(away, "final.mp4"), "-map", "0", "-c", "copy", "-movflags", "+faststart", awayCut]);
+  run(["check", awayCut, "--lufs", "-14", "--out", path.join(dir, "checked-away-cut")]);
+  const awayCutMd = fs.readFileSync(path.join(dir, "checked-away-cut", "CHECK.md"), "utf8");
+  assert.match(awayCutMd, /It is a fit's mix \(the mark voiceoverfit wrote on the file says so\)/);
+  assert.ok(awayCutMd.includes(canForm), awayCutMd);
   // Over the music and the video's own sound, the music plays between the
   // lines: no stretch is pointed to.
   const { checkMarkdown } = require("../skills/voiceoverfit/scripts/lib/voice-check");
   const mixMd = (bed, ownSound, report = "cues.json") => checkMarkdown({ file: "mix.mp4", path: path.join("f", "mix.mp4"), pass: true, warnings: [], failed: [], audio: { seconds: 14, channels: 2, sampleRate: 48000, video: true, clipping: { places: 0, first: [] }, integrated: -16 }, timeline: { by: "fit", report, bed, video: true, ...(ownSound ? { ownSound } : {}) }, checks: [{ key: "speech", name: "voice", status: "info", expected: "", found: `a fit's mix: the voice over ${bed}` }] });
   assert.match(mixMd("cut.mp4's own sound", true), /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives where the video's own sound is silent/);
+  assert.doesNotMatch(mixMd("cut.mp4's own sound", true), /Those stretches are the fit's times/);
+  assert.ok(mixMd("cut.mp4's own sound", true, null).includes(canForm));
   for (const bed of ["the music and cut.mp4's own sound", "the music and the video's own sound", "the music", "another sound"]) assert.doesNotMatch(mixMd(bed, false), /--allow/, bed);
   assert.doesNotMatch(awayMd, /voiceoverfit check /);
   // What is under the voice is told by what the fit's cues.json or its
