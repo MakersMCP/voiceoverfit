@@ -1023,13 +1023,15 @@ function humMeasured(a) {
 // line files, where a clean gave "not found" beside check's "not measured"
 // of the same voice.wav.
 // `fit` can be given as a function of what probe reads of the file. Where
-// the ffmpeg in use will not open the file, which the run wrote, as one
-// kept to formats without WAV will not open a voice.wav (readError's
-// `readBack`), check of it through that ffmpeg reads nothing: both are not
-// measured, and `unread` says why, where a clean and a fit stopped on it
-// with exit code 1 though a0b6d21 cleaned and fitted the same take there
-// (v12 fifth round, item 0 of the v12 fourth rechecks).
-const UNREAD = { room: null, digital: false, hum: { found: false, measured: false }, unread: true };
+// the ffmpeg or ffprobe in use will not open the file, which the run wrote,
+// as one kept to formats without WAV will not open a voice.wav (readError's
+// `readBack`), check of it through them reads nothing: both are not
+// measured, and `unread` says why, naming the program that refused it,
+// "ffmpeg" or "ffprobe", where a clean and a fit stopped on it with exit
+// code 1 though a0b6d21 cleaned and fitted the same take there (v12 fifth
+// round, item 0 of the v12 fourth rechecks; v12 sixth round, item 4 of the
+// v12 fifth rechecks).
+const UNREAD = { room: null, digital: false, hum: { found: false, measured: false }, unread: "ffmpeg" };
 async function roomReadOf(file, { made = null, fit = null } = {}) {
   let info;
   let a;
@@ -1037,7 +1039,7 @@ async function roomReadOf(file, { made = null, fit = null } = {}) {
     info = await probe(file);
     a = await analyse(file, { info, fit: typeof fit === "function" ? fit(info) : fit, ...readOptions(made) });
   } catch (err) {
-    if (err && err.readBack) return { ...UNREAD, hum: { ...UNREAD.hum } };
+    if (err && err.readBack) return { ...UNREAD, hum: { ...UNREAD.hum }, unread: err.tool === "ffprobe" ? "ffprobe" : "ffmpeg" };
     throw err;
   }
   const r = roomOf(a, made);

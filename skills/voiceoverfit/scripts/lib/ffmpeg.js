@@ -304,16 +304,17 @@ const RAW_REFUSED = 'the ffmpeg this run uses will not open f32le, the raw float
 // How a call given `args` that failed ended, as an error: a refusal (see
 // refusal), else its last line that says something, with `stderr` as it
 // printed it, `said`, its own lines with the names taken out, which
-// readError reads, and `pipeIn`, the format of a pipe it read, as the
+// readError reads, `pipeIn`, the format of a pipe it read, as the
 // second of two ffmpegs reads what the first hands on (see soundFrom), or
-// false where it read none. A call that read raw floats and was refused
-// them by a whitelist says so (RAW_REFUSED).
-function failure(program, stderr, code, args) {
+// false where it read none, and `tool`, which of the two programs the call
+// ran, "ffmpeg" or "ffprobe", as the call says it. A call that read raw
+// floats and was refused them by a whitelist says so (RAW_REFUSED).
+function failure(program, stderr, code, args, tool = "ffmpeg") {
   const names = namesOf(args);
   const pipeIn = pipeFormat(args);
   const said = ownWords(ownLines(stderr, names));
   const raw = pipeIn === "f32le" && /Format not on whitelist/.test(said);
-  return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(raw ? RAW_REFUSED : lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said }), { pipeIn });
+  return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(raw ? RAW_REFUSED : lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said }), { pipeIn, tool });
 }
 
 // What a call printed on stderr, kept as text: decoded as UTF-8 as it
@@ -335,7 +336,9 @@ function keepStderr(stream) {
 
 // Runs a program. stdin is a Buffer, a typed array, an async generator of
 // them, or nothing; onData gets each chunk of stdout, else stdout is kept.
-function exec(program, args, { input = null, onData = null, missing = null } = {}) {
+// `tool` says which program it is, "ffmpeg" or "ffprobe", for a failure to
+// name (see failure).
+function exec(program, args, { input = null, onData = null, missing = null, tool = "ffmpeg" } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -370,7 +373,7 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
     child.on("close", (code) => {
       if (failed) return reject(failed);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: stderr.text });
-      else reject(failure(program, stderr.text, code, args));
+      else reject(failure(program, stderr.text, code, args, tool));
     });
     if (input) {
       // ffmpeg may stop reading early when it fails; the error that follows
@@ -415,6 +418,12 @@ function exec(program, args, { input = null, onData = null, missing = null } = {
 
 function ffmpeg(args, options = {}) {
   return exec(ffmpegPath(), ["-hide_banner", ...(options.input ? [] : ["-nostdin"]), ...args], { ...options, missing: `voiceoverfit needs ffmpeg. ${HOW}` });
+}
+
+// Every call of ffprobe, so a failure of one says it was the ffprobe's (see
+// failure's `tool`).
+function ffprobeCall(args, options = {}) {
+  return exec(ffprobePath(), args, { ...options, tool: "ffprobe" });
 }
 
 // ffmpeg's output as a stream, for another ffmpeg to read in turn: `stdout`
@@ -837,6 +846,13 @@ function readError(file, from, { given = false } = {}) {
     const fmt = kept[1];
     const pipe = from && typeof from.pipeIn === "string" ? from.pipeIn : null;
     const quote = '"Format not on whitelist"';
+    // The program whose call refused it, as the call says (see failure):
+    // an ffprobe kept so, as FFPROBE_PATH can name one beside an ffmpeg
+    // that opens the file, was said to be the ffmpeg, and the way out sent
+    // the user to FFMPEG_PATH, which changes nothing there (v12 sixth round,
+    // item 4 of the v12 fifth rechecks).
+    const tool = from && from.tool === "ffprobe" ? "ffprobe" : "ffmpeg";
+    const variable = tool === "ffprobe" ? "FFPROBE_PATH" : "FFMPEG_PATH";
     if (pipe === "f32le") return new Error(RAW_REFUSED);
     if (pipe) return new Error(`Cannot read ${name}: the ffmpeg this run uses will not open ${pipe}, the format voiceoverfit hands ${pipe === PIPE ? "a video's" : "a file's"} sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens ${pipe} with FFMPEG_PATH.`);
     const format = fmt ? `the ${fmt.split(",")[0]} format` : "its format";
@@ -847,13 +863,18 @@ function readError(file, from, { given = false } = {}) {
     // third rechecks). Marked as such (`readBack`), so a clean and a fit,
     // which read their voice.wav back only for what check of it reads, give
     // that as not measured and finish (see voice-check's roomReadOf).
-    if (WRITTEN.has(path.resolve(file))) return Object.assign(new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`), { readBack: true });
+    if (WRITTEN.has(path.resolve(file))) return Object.assign(new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ${tool} this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ${tool} is set up, not a fault of the file: ${tool === "ffprobe" ? "a clean and a fit read back the WAV they write, so give voiceoverfit an ffprobe that opens WAV with FFPROBE_PATH" : "a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH"}.`), { readBack: true, tool });
     // No example of a format it opens, as one could be the format refused.
     // The file in another format, which a video given with --video is as
     // much as a take, where it said to give the sound so, which no fit over
     // that video takes (v12 fifth round, item 10 of the v12 fourth
-    // rechecks).
-    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`);
+    // rechecks). A clean or a fit with a video writes an MP4 and reads it
+    // back through that ffmpeg, so for them another format of the video is
+    // no way out where the ffmpeg will not open MP4, and the message says
+    // what they need, where it sent such a video to another format alone,
+    // and the run then stopped on its own clean.mp4 or mix.mp4 once the work
+    // was done (v12 sixth round, item 11 of the v12 fifth rechecks).
+    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ${tool} this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ${tool} is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ${tool} that opens this one with ${variable}${tool === "ffmpeg" ? "; a clean or a fit with a video also needs one that opens MP4, which they write and read back" : ""}.`);
     // What ffmpeg printed, with no call to say whether it read the file or
     // a pipe, naming no demuxer: either, and the message holds both ways.
     return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
@@ -891,7 +912,7 @@ async function probe(file) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await exec(ffprobePath(), ["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1030,7 +1051,7 @@ async function firstSound(file, fallback, zero = 0) {
 // earliest start, `zero` on the file's own clock), and how many packets it
 // has: for a file that states no length.
 async function packetEnd(file, index, zero) {
-  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await ffprobeCall(["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
@@ -1050,7 +1071,7 @@ async function packetsUpTo(file, index, most) {
   let carry = "";
   const enough = new Error("enough packets");
   try {
-    await exec(ffprobePath(), ["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
+    await ffprobeCall(["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
       onData: (chunk) => {
         const lines = (carry + chunk.toString("utf8")).split("\n");
         carry = lines.pop();
@@ -1074,7 +1095,7 @@ async function soundGaps(file, info) {
   const gaps = [];
   if (!info.audio || !info.video) return gaps;
   if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await exec(ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
+  const { stdout } = await ffprobeCall(["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);

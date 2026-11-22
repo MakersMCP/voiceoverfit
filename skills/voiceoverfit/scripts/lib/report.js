@@ -270,13 +270,16 @@ const afterCell = (after, digital = Number.isFinite(after) && after <= -100) => 
 // check of it does.
 const checkedAfter = (after, digital = Number.isFinite(after) && after <= -100, unread = false) => (unread ? "and voice.wav was not read back to measure it, as a note below says" : !Number.isFinite(after) ? "and check of voice.wav does not measure the room tone" : digital ? "and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard" : "beside the room tone check of voice.wav reads");
 
-// The note of a clean or a fit whose voice.wav the ffmpeg in use will not
-// open, as one kept to formats without WAV (see voice-check's roomReadOf):
-// what that leaves not measured, the hum where the run reports one
-// (`hum`), "after" for a clean (`after`), and what a check of voice.wav
-// needs (v12 fifth round, item 0 of the v12 fourth rechecks: such a clean
-// and fit stopped with exit code 1, where a0b6d21 wrote them).
-const unreadNote = ({ hum = false, after = true } = {}) => `The ffmpeg this run uses will not open WAV, as its whitelist of formats leaves it out ("Format not on whitelist"), so voice.wav was not read back to measure it: its room tone${hum ? " and its hum" : ""}${after ? " after" : ""} ${hum ? "are" : "is"} not measured, and a check of voice.wav needs an ffmpeg that opens WAV.`;
+// The note of a clean or a fit whose voice.wav the ffmpeg or ffprobe in
+// use will not open, as one kept to formats without WAV (see voice-check's
+// roomReadOf): which of them refused it (`tool`, as the call says), what
+// that leaves not measured, the hum where the run reports one (`hum`),
+// "after" for a clean (`after`), and what a check of voice.wav needs, both
+// of them opening WAV (v12 fifth round, item 0 of the v12 fourth rechecks:
+// such a clean and fit stopped with exit code 1, where a0b6d21 wrote them;
+// v12 sixth round, item 4 of the v12 fifth rechecks: an ffprobe kept so was
+// said to be the ffmpeg).
+const unreadNote = ({ hum = false, after = true, tool = "ffmpeg" } = {}) => `The ${tool === "ffprobe" ? "ffprobe" : "ffmpeg"} this run uses will not open WAV, as its whitelist of formats leaves it out ("Format not on whitelist"), so voice.wav was not read back to measure it: its room tone${hum ? " and its hum" : ""}${after ? " after" : ""} ${hum ? "are" : "is"} not measured, and a check of voice.wav needs an ffmpeg and an ffprobe that open WAV.`;
 
 // Whether what a clean's or a fit's Room tone row says of a room that changes
 // level (see roomChange) goes after After: where check of voice.wav reads it

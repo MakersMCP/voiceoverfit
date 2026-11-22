@@ -1179,11 +1179,12 @@ async function cleanVoice(input, options) {
     // gave digital silence after where check read a room at -91 dBFS and
     // passed it.
     const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(JSON.parse(JSON.stringify(result))), fit: (written) => fitOf(out.file("voice.wav"), written) });
-    // An ffmpeg that will not open the voice.wav this clean wrote, as one
-    // kept to formats without WAV, gives check of it nothing to read: the
-    // room tone and the hum after are not measured, and a note says why
-    // (v12 fifth round, item 0 of the v12 fourth rechecks).
-    if (said.unread) notes.push(unreadNote({ hum: Boolean(result.hum) }));
+    // An ffmpeg or ffprobe that will not open the voice.wav this clean
+    // wrote, as one kept to formats without WAV, gives check of it nothing
+    // to read: the room tone and the hum after are not measured, and a note
+    // says why, naming the program that refused it (v12 fifth round, item 0
+    // of the v12 fourth rechecks; v12 sixth round, item 4 of the v12 fifth).
+    if (said.unread) notes.push(unreadNote({ hum: Boolean(result.hum), tool: said.unread }));
     const roomRead = said.room === null ? null : said.room <= -100 ? -120 : said.room;
     result.room.after = roomRead === null ? null : r1(roomRead);
     // Where check hears a hum after on the other base than the one this

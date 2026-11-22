@@ -2114,11 +2114,12 @@ async function fitVoice(inputs, options) {
     const notchedOf = takes.filter((t) => t.st.notches.length);
     const fitBases = humBases(notchedOf.length ? notchedOf : takes.filter((t) => t.a.hum.found));
     if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(read.hum.found && !(fitBases.length === 1 && fitBases[0] === read.hum.base) ? { afterBase: read.hum.base } : {}), ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
-    // An ffmpeg that will not open the voice.wav this fit wrote, as one kept
-    // to formats without WAV, gives check of it nothing to read: its room
-    // tone and hum are not measured, and a note says why (v12 fifth round,
-    // item 0 of the v12 fourth rechecks).
-    if (read.unread) result.notes.push(unreadNote({ hum: Boolean(heardHum), after: false }));
+    // An ffmpeg or ffprobe that will not open the voice.wav this fit wrote,
+    // as one kept to formats without WAV, gives check of it nothing to read:
+    // its room tone and hum are not measured, and a note says why, naming
+    // the program that refused it (v12 fifth round, item 0 of the v12 fourth
+    // rechecks; v12 sixth round, item 4 of the v12 fifth).
+    if (read.unread) result.notes.push(unreadNote({ hum: Boolean(heardHum), after: false, tool: read.unread }));
     // VOICE.md shows check's own readings rounded once, as check's rows show
     // them, cues.json keeping them to the tenth: rounded from that tenth, a
     // room check read at -58.53 dBFS read -58 here beside check's -59 (v11
