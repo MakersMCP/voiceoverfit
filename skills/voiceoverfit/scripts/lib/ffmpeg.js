@@ -849,7 +849,11 @@ function readError(file, from, { given = false } = {}) {
     // that as not measured and finish (see voice-check's roomReadOf).
     if (WRITTEN.has(path.resolve(file))) return Object.assign(new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`), { readBack: true });
     // No example of a format it opens, as one could be the format refused.
-    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`);
+    // The file in another format, which a video given with --video is as
+    // much as a take, where it said to give the sound so, which no fit over
+    // that video takes (v12 fifth round, item 10 of the v12 fourth
+    // rechecks).
+    if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`);
     // What ffmpeg printed, with no call to say whether it read the file or
     // a pipe, naming no demuxer: either, and the message holds both ways.
     return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);

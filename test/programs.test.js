@@ -468,8 +468,8 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   // for each, by the version of the ffmpeg this test runs (the twenty-first
   // fix round, where it took either message on every ffmpeg).
   const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync(real("ffmpeg"), ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
-  if (major < 9) assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/m);
-  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/m);
+  if (major < 9) assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/m);
+  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/m);
   // What it says of what ffmpeg printed with no call to tell whose format
   // it refused, naming no demuxer, whatever runs the test.
   assert.match(readError("/x/clip.mp4", "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n", { given: true }).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out/);
@@ -642,14 +642,14 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   assert.notEqual(ownError.exitCode, 2);
   assert.equal(ownError.readBack, true);
   assert.equal(readError(path.join(root, "other", "voice.wav"), said("[wav @ 0x55d0] Format not on whitelist 'mp3'"), { given: true }).readBack, undefined);
-  assert.match(readError(path.join(root, "other", "voice.wav"), said("[wav @ 0x55d0] Format not on whitelist 'mp3'"), { given: true }).message, /^Cannot read voice\.wav: the ffmpeg this run uses will not open the wav format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/);
+  assert.match(readError(path.join(root, "other", "voice.wav"), said("[wav @ 0x55d0] Format not on whitelist 'mp3'"), { given: true }).message, /^Cannot read voice\.wav: the ffmpeg this run uses will not open the wav format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH\.$/);
   for (const name of ["nomkv-take.mkv", "nomkv-take-as.mp4"]) {
     const file = path.join(root, name);
     assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", "-f", "matroska", file]).status, 0);
     const k = run(["check", file, "--out", path.join(root, `${name}-check`)], { env });
     assert.equal(k.status, 1, k.stderr);
     const format = major < 9 ? "the matroska format" : "its format";
-    assert.ok(k.stderr.includes(`voiceoverfit: Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`), k.stderr);
+    assert.ok(k.stderr.includes(`voiceoverfit: Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`), k.stderr);
   }
 });
 
