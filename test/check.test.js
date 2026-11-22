@@ -2151,6 +2151,17 @@ test("a file of more than two channels in a layout voiceoverfit has no mixdown f
   const r = run(["check", file, "--out", path.join(dir, "unmixed-check")]);
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
   assert.equal(read(path.join(dir, "unmixed-check", "check.json")).checks.find((c) => c.key === "channels").found, "4 channels in a layout voiceoverfit has no mixdown for: all of them read as one");
+  // CHECK.md says how its loudness was read, as that average, where it said
+  // the downmix's beside a channels row that said all of them were read as
+  // one; a 5.1 in ffmpeg's own order is its downmix by that layout (v12 fifth
+  // round, item 11 of the v12 fourth rechecks).
+  const how = (out) => /^- Loudness and peaks with ffmpeg's EBU R128 meter;[^\n]*$/m.exec(fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8"))[0];
+  assert.match(how("unmixed-check"), /while the loudness is that of the average of all of its channels\./);
+  const s51 = path.join(dir, "unmixed-s51.wav");
+  ffmpeg(["-i", voice, "-filter_complex", "[0:a]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1", s51]);
+  const r51 = run(["check", s51, "--out", path.join(dir, "unmixed-check-s51")]);
+  assert.ok(r51.status === 0 || r51.status === 1, r51.stderr);
+  assert.match(how("unmixed-check-s51"), /while the loudness is the downmix's\./);
   const c = run(["clean", file, "--out", path.join(dir, "unmixed-clean")]);
   assert.equal(c.status, 0, c.stderr);
   assert.ok(read(path.join(dir, "unmixed-clean", "clean.json")).notes.includes("The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one."));
