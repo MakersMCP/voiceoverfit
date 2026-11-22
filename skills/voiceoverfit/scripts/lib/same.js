@@ -31,8 +31,11 @@ const HELD = RATE;
 // both, so a take cleaned of them and the video's sound that still holds
 // them compare alike too. `timeline` reads a video's sound on its timeline
 // (see decode); `until` (seconds) stops reading there; `seconds`, how long
-// the sound is about, sizes the samples' array.
-async function envelope(file, { timeline = false, until = null, seconds = null } = {}) {
+// the sound is about, sizes the samples' array; `filter`, the downmix to
+// two a file of more than two channels is read through (see scan's
+// downmixOf), as a video's sound on its timeline comes through Matroska,
+// which keeps no layout.
+async function envelope(file, { timeline = false, until = null, seconds = null, filter = "" } = {}) {
   const levels = [];
   let wave = new Int16Array(Math.max(RATE, Math.ceil((until || seconds || 60) * RATE) + RATE));
   let n = 0;
@@ -42,6 +45,7 @@ async function envelope(file, { timeline = false, until = null, seconds = null }
   await decode(file, {
     channels: 1,
     rate: RATE,
+    filter,
     timeline,
     until,
     onChunk: (x) => {

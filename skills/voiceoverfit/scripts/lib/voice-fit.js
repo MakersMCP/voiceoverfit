@@ -20,7 +20,7 @@ const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { keptOf, unionOf } = require("./edit");
 const { Raw } = require("./raw");
-const { speech, spansOf, humPieces, pieceOf, clockOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
@@ -1138,7 +1138,9 @@ async function fitVoice(inputs, options) {
     // for past it.
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match, bedUnder } = require("./same");
-      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10 }), { within: picture });
+      // Each of more than two channels read through the downmix every
+      // reading of it takes, as the mix reads the video's (see below).
+      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration, filter: await downmixOf(files[0], infos[0]) }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10, filter: await downmixOf(videoFile, videoInfo) }), { within: picture });
       const name = path.basename(videoFile);
       const pct = (x) => Math.max(1, Math.round(x * 100));
       // A take voiceoverfit clean made (its clean.json next to it, or the
@@ -1779,11 +1781,15 @@ async function fitVoice(inputs, options) {
       const videoSoundHow = options.videoSound || (options.music || fromVideo ? "drop" : "duck");
       let cut = 0;
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
-        const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo));
+        // A sound of more than two channels is mixed down to two as check
+        // reads it, by its layout (see scan's downmixOf), where through
+        // Matroska ffmpeg took a 3.0 for 2.1 and left its centre out.
+        const stereo = await downmixOf(videoFile, videoInfo);
+        const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo), stereo);
         // Never louder than the voice's target; a quiet one stays quiet.
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
-        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration });
+        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration, stereo });
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
       } else if (videoInfo && videoInfo.audio) {
         const why = options.videoSound ? "asked" : options.music ? "music" : "voice";

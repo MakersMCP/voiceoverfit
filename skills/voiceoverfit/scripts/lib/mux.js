@@ -71,19 +71,23 @@ function duck(stereo, spans, depth) {
 }
 
 // The loudness of a video's own sound on its timeline (`start` is the start
-// of its clock, see soundFrom), the first `seconds` of it, as stereo.
-function videoLoudness(file, seconds, start = 0) {
-  return loudness(file, { timeline: start, until: seconds, filter: `atrim=end=${seconds.toFixed(6)},aformat=channel_layouts=stereo` });
+// of its clock, see soundFrom), the first `seconds` of it, as stereo: one
+// of more than two channels by `stereo`, the downmix every reading of it
+// takes (see scan's downmixOf), as on the timeline it comes through
+// Matroska, which keeps no layout.
+function videoLoudness(file, seconds, start = 0, stereo = "") {
+  return loudness(file, { timeline: start, until: seconds, filter: `atrim=end=${seconds.toFixed(6)},${stereo || "aformat=channel_layouts=stereo"}` });
 }
 
 // Adds the video's own sound, read on the video's timeline (`start` is the
-// start of its clock) as stereo at 48 kHz, into `bed` (a Raw of interleaved
+// start of its clock) as stereo at 48 kHz, one of more than two channels
+// through `stereo` (see videoLoudness), into `bed` (a Raw of interleaved
 // stereo, in memory or in a file, `seconds` long) as it is read: at `gain`,
 // ducked `depth` dB under the voice's `spans`, and left out over `mute`
 // ({ from, to } in seconds), where the voice comes from it. A sound that
 // starts after the picture, or stops before it ends, is silence there; one
 // longer than the timeline is read no further. Nothing of it is held whole.
-async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10, mute = null }) {
+async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10, mute = null, stereo = "" }) {
   const frames = bed.frames;
   const ducked = ducking(spans, depth);
   const muted = mute ? muting(mute) : null;
@@ -97,6 +101,7 @@ async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = 
   try {
     await decode(file, {
       channels: 2,
+      filter: stereo,
       timeline: start,
       until: seconds,
       onChunk: (x) => {

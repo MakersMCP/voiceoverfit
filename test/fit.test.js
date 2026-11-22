@@ -1295,6 +1295,49 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
   assert.equal(read(path.join(dir, "fit-narrated-kept", "cues.json")).videoSound.duck, 10);
 });
 
+test("a video's own sound of three channels laid out as 3.0, as a film keeps its dialogue on its centre, is mixed under the voice with its centre in, by its layout as check reads it, and VOICE.md gives its loudness as check reads it, where through Matroska, which keeps no layout, ffmpeg took the three channels for 2.1 and left the centre out as the LFE, mix.wav holding the silent sides alone; and a take that is that centre's sound is found in it and left out of the mix, where it was not found and stayed (v12 sixth round, items 0 and 9 of the v12 fifth rechecks)", () => {
+  const { spawnSync } = require("node:child_process");
+  const narration = take("thirty-narration.wav", { seconds: 20, spans: [[0.5, 3.2], [4, 7.1], [8, 9.5], [10.6, 13.9], [15, 16.2], [17, 19.4]], seed: 23, noise: 0.003 });
+  // AAC 3.0 in MP4: the narration on FC, FL and FR digital silence.
+  const film = path.join(dir, "thirty.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20", "-i", narration, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-filter_complex", "[2:a][3:a][1:a]join=inputs=3:channel_layout=3.0:map=0.0-FL|1.0-FR|2.0-FC[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-t", "20", film]);
+  assert.equal(probe(film).audio.channels, 3);
+  const line = take("thirty-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  const out = path.join(dir, "fit-thirty");
+  const r = run([line, "--cues", "0.2", "--video", film, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  // Each side of mix.wav where no line lies holds the centre's narration.
+  const side = (file, k) => {
+    const d = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-af", `pan=mono|c0=c${k}`, "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 28 });
+    assert.equal(d.status, 0, String(d.stderr));
+    return new Float32Array(d.stdout.buffer, d.stdout.byteOffset, d.stdout.length / 4);
+  };
+  for (const k of [0, 1]) assert.ok(rms(side(path.join(out, "mix.wav"), k), 4, 19) > -40, `side ${k} holds ${rms(side(path.join(out, "mix.wav"), k), 4, 19)} dB`);
+  // Its loudness as check of the video reads it.
+  const checked = path.join(dir, "check-thirty");
+  run(["check", film, "--out", checked]);
+  const loudness = read(path.join(checked, "check.json")).audio.integrated;
+  assert.ok(Number.isFinite(loudness), JSON.stringify(loudness));
+  const c = read(path.join(out, "cues.json"));
+  assert.equal(c.videoSound.loudness, loudness);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /`mix\.wav` has the voice over the video's own sound, ducked 10 dB under the voice/);
+  // The narration itself, given as the take, is found in that sound.
+  const own = path.join(dir, "fit-thirty-own");
+  const o = run([narration, "--cues", "0,4,8,10.6,15,17", "--script", "One.\nTwo.\nThree.\nFour.\nFive.\nSix.", "--video", film, "--out", own]);
+  assert.equal(o.status, 0, o.stderr);
+  assert.deepEqual(read(path.join(own, "cues.json")).videoSound, { left: true, why: "voice" });
+  assert.equal(read(path.join(own, "cues.json")).source.fromVideoBy, "sound");
+  // So is a copy of that video given as the take, its sound read on its
+  // own timeline through the same downmix.
+  const copy = path.join(dir, "thirty-copy.mp4");
+  fs.copyFileSync(film, copy);
+  const fromCopy = path.join(dir, "fit-thirty-copy");
+  const k = run([copy, "--cues", "0,4,8,10.6,15,17", "--script", "One.\nTwo.\nThree.\nFour.\nFive.\nSix.", "--video", film, "--out", fromCopy]);
+  assert.equal(k.status, 0, k.stderr);
+  assert.deepEqual(read(path.join(fromCopy, "cues.json")).videoSound, { left: true, why: "voice" });
+  assert.equal(read(path.join(fromCopy, "cues.json")).source.fromVideoBy, "sound");
+});
+
 test("a video's own sound is read only as far as the timeline goes, and a long timeline is mixed in the work folder, each raw file going once the next is made from it", async () => {
   const voice = take("long-mix-take.wav", { seconds: 8, spans: SPANS });
   // A 12 s picture with 600 s of sound.

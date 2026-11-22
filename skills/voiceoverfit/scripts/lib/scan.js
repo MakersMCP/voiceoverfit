@@ -191,6 +191,26 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
   return { places: finder.done(), bad: bad.bad, peaks: finder.peaks() };
 }
 
+// The downmix to two a file of more than two channels is read through, as
+// scan reads it (see toStereo): by the layout ffprobe gives it, or all of
+// its channels averaged where it has none voiceoverfit mixes down, with the
+// peaks of its channels read first where scan has not read them, and kept
+// with its facts. "" for one or two channels. A fit reads a video's own
+// sound so: on the video's timeline it goes through Matroska, which keeps
+// no layout, and the second ffmpeg then took three channels for 2.1, six
+// for 5.1 and seven for 6.1, so the channel that landed on the LFE, as a
+// 3.0's centre, was left out of the mix (v12 sixth round, items 0 and 9 of
+// the v12 fifth rechecks).
+async function downmixOf(file, info) {
+  if (!info.audio || !(info.audio.channels > 2)) return "";
+  if (!Array.isArray(info.audio.peaks)) {
+    const rate = info.audio.sampleRate;
+    const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
+    info.audio.peaks = (await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, clockOf(info))).peaks;
+  }
+  return toStereo(info.audio);
+}
+
 // Which 10 ms frames fall where the file has no sound, from its gaps.
 function absentFrames(gaps, frames) {
   if (!gaps.length) return null;
@@ -2233,4 +2253,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf, speechFrom };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, downmixOf, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf, speechFrom };
