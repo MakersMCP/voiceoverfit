@@ -187,11 +187,14 @@ the ffmpeg, ffprobe or musicfit it would run is not there, is no program
 this machine can start or does not answer as itself. A file ffprobe
 opens that ffmpeg then cannot read, as one an ffmpeg kept to some
 formats will not open or one whose sound it cannot decode at all, ends
-the run with 1, and one it decodes only in part is read as that part.
-An ffmpeg, ffprobe or musicfit the system has too few open files,
-processes or memory to start, or that gives no answer in time, ends the
-run with 1, as another try can work, and so does an environment too
-large to start one with, which needs fewer or shorter environment
+the run with 1, and one it decodes only in part is read as that part,
+or refused so where a stretch the run reads lies in the damage. Music
+given with --music that ffprobe opens is musicfit's to read, so music
+with no sound in it, or with samples that are not numbers, ends the run
+with 1. An ffmpeg, ffprobe or musicfit the system has too few open
+files, processes or memory to start, or that gives no answer in time,
+ends the run with 1, as another try can work, and so does an environment
+too large to start one with, which needs fewer or shorter environment
 variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
