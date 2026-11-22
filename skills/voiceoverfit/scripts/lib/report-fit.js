@@ -128,8 +128,9 @@ const scriptName = (c) => (c.source.script === "--script" ? "the script given as
 // where not measured), which cues.json keeps to the tenth (`room`,
 // `hum.after`): shown rounded once, as check's rows show them, where the
 // tenth rounded again read a dB apart from check (v11 round, item 2 of its
-// first rechecks).
-function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null } = {}) {
+// first rechecks). `unread`: the ffmpeg in use would not open that
+// voice.wav (see report's checkedAfter).
+function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false } = {}) {
   // The names in it as its prose writes them.
   const s = fit.source;
   const c = {
@@ -248,7 +249,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     // sentence left to no word before it.
     // Digital silence is no room tone, so nothing is shown as one (D17).
     const changes = c.clean && ranDenoise(c.clean.steps) ? ` ${ROOM_CHANGES}` : "";
-    const room = silentAsRecorded(b.room, b.roomRecorded) ? `${b.fitSilence ? fitSilenceSaid({ of: "take", sure: b.fitSilence === "laid", many: b.laidLines > 1 }) : silenceAfter(b.where, roomShown)}${changes}` : b.room !== null && b.room !== undefined ? `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, Number.isFinite(b.roomRecorded) ? b.roomRecorded : b.room, c.notes)} It is shown as it would be at the new loudness had only the level changed, ${checkedAfter(roomShown, roomDigital)}.${changes}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? (b.fitSilence ? fitSilenceSaid({ only: true, sure: b.fitSilence === "laid" }) : "The take's only pauses are digital silence, so its room tone is not measured.") : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : b.longPause ? NOT_MEASURED : NOT_READ;
+    const room = silentAsRecorded(b.room, b.roomRecorded) ? `${b.fitSilence ? fitSilenceSaid({ of: "take", sure: b.fitSilence === "laid", many: b.laidLines > 1 }) : silenceAfter(b.where, roomShown)}${changes}` : b.room !== null && b.room !== undefined ? `${roomSentence(b.levelFrom === "edges" ? "edges" : b.where, Number.isFinite(b.roomRecorded) ? b.roomRecorded : b.room, c.notes)} It is shown as it would be at the new loudness had only the level changed, ${checkedAfter(roomShown, roomDigital, unread)}.${changes}` : b.bed !== undefined ? "The quiet moments between the words hold music or another sound under the voice, as a warning below says, so the room tone is not measured." : b.onlySilence ? (b.fitSilence ? fitSilenceSaid({ only: true, sure: b.fitSilence === "laid" }) : "The take's only pauses are digital silence, so its room tone is not measured.") : b.faint ? "No voice in the take rises 10 dB over the steady sound under it, so the room cannot be told from the words and its room tone is not measured." : b.longPause ? NOT_MEASURED : NOT_READ;
     const denoised = Boolean(c.clean && ranDenoise(c.clean.steps));
     // Line files whose room is not measured are named, as one take's room
     // not measured is said.

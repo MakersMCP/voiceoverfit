@@ -1022,9 +1022,24 @@ function humMeasured(a) {
 // (`a.hum.under`), and where the fit notched a hum out of only some of its
 // line files, where a clean gave "not found" beside check's "not measured"
 // of the same voice.wav.
+// `fit` can be given as a function of what probe reads of the file. Where
+// the ffmpeg in use will not open the file, which the run wrote, as one
+// kept to formats without WAV will not open a voice.wav (readError's
+// `readBack`), check of it through that ffmpeg reads nothing: both are not
+// measured, and `unread` says why, where a clean and a fit stopped on it
+// with exit code 1 though a0b6d21 cleaned and fitted the same take there
+// (v12 fifth round, item 0 of the v12 fourth rechecks).
+const UNREAD = { room: null, digital: false, hum: { found: false, measured: false }, unread: true };
 async function roomReadOf(file, { made = null, fit = null } = {}) {
-  const info = await probe(file);
-  const a = await analyse(file, { info, fit, ...readOptions(made) });
+  let info;
+  let a;
+  try {
+    info = await probe(file);
+    a = await analyse(file, { info, fit: typeof fit === "function" ? fit(info) : fit, ...readOptions(made) });
+  } catch (err) {
+    if (err && err.readBack) return { ...UNREAD, hum: { ...UNREAD.hum } };
+    throw err;
+  }
   const r = roomOf(a, made);
   const some = Boolean(r.byFit && r.byFit.hum && r.byFit.hum.notched && r.byFit.hum.unnotched);
   // A trace beside a hum the fit notched out of only some of its line

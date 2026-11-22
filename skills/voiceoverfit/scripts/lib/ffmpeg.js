@@ -844,8 +844,10 @@ function readError(file, from, { given = false } = {}) {
     // voice.wav: no sound in another format helps, where the message sent
     // the user to give the sound in a format it opens, such as WAV, the one
     // it had just refused (v12 fourth round, items 1, 10 and 16 of the v12
-    // third rechecks).
-    if (WRITTEN.has(path.resolve(file))) return new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    // third rechecks). Marked as such (`readBack`), so a clean and a fit,
+    // which read their voice.wav back only for what check of it reads, give
+    // that as not measured and finish (see voice-check's roomReadOf).
+    if (WRITTEN.has(path.resolve(file))) return Object.assign(new Error(`Cannot read ${name}, a file this run wrote and reads back to measure it: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: a clean and a fit read back the WAV they write, and for a video the MP4, so give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`), { readBack: true });
     // No example of a format it opens, as one could be the format refused.
     if (fmt || (from && from.pipeIn === false)) return new As(`Cannot read ${name}: the ffmpeg this run uses will not open ${format}, as its whitelist of formats leaves it out (${quote}). That is how that ffmpeg is set up, not a fault of the file: give the sound in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH.`);
     // What ffmpeg printed, with no call to say whether it read the file or

@@ -264,7 +264,19 @@ const afterCell = (after, digital = Number.isFinite(after) && after <= -100) => 
 
 // What After is beside the take's room tone, in the sentence under the
 // table, as check of voice.wav reads it (D23).
-const checkedAfter = (after, digital = Number.isFinite(after) && after <= -100) => (!Number.isFinite(after) ? "and check of voice.wav does not measure the room tone" : digital ? "and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard" : "beside the room tone check of voice.wav reads");
+// `unread`: the ffmpeg in use would not open the voice.wav the run wrote,
+// so nothing was read of it (see voice-check's roomReadOf), where this said
+// check of voice.wav does not measure the room tone, which another ffmpeg's
+// check of it does.
+const checkedAfter = (after, digital = Number.isFinite(after) && after <= -100, unread = false) => (unread ? "and voice.wav was not read back to measure it, as a note below says" : !Number.isFinite(after) ? "and check of voice.wav does not measure the room tone" : digital ? "and check of voice.wav reads its quiet stretches as digital silence, in which no room can be heard" : "beside the room tone check of voice.wav reads");
+
+// The note of a clean or a fit whose voice.wav the ffmpeg in use will not
+// open, as one kept to formats without WAV (see voice-check's roomReadOf):
+// what that leaves not measured, the hum where the run reports one
+// (`hum`), "after" for a clean (`after`), and what a check of voice.wav
+// needs (v12 fifth round, item 0 of the v12 fourth rechecks: such a clean
+// and fit stopped with exit code 1, where a0b6d21 wrote them).
+const unreadNote = ({ hum = false, after = true } = {}) => `The ffmpeg this run uses will not open WAV, as its whitelist of formats leaves it out ("Format not on whitelist"), so voice.wav was not read back to measure it: its room tone${hum ? " and its hum" : ""}${after ? " after" : ""} ${hum ? "are" : "is"} not measured, and a check of voice.wav needs an ffmpeg that opens WAV.`;
 
 // Whether what a clean's or a fit's Room tone row says of a room that changes
 // level (see roomChange) goes after After: where check of voice.wav reads it
@@ -441,7 +453,9 @@ const NOT_MEASURED = "The take's room tone is not measured.";
 // the tenth (`room.after`): shown rounded once, as check's row shows it.
 // `recorded`: the take's room as read, which clean.json keeps to the tenth
 // (`room.recorded`), shown rounded once too, as check of the take shows it.
-function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.after, recorded: roomRecorded = given.room.recorded } = {}) {
+// `unread`: the ffmpeg in use would not open that voice.wav (see
+// checkedAfter).
+function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.after, recorded: roomRecorded = given.room.recorded, unread = false } = {}) {
   // The names in it as its prose writes them.
   const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
   const lines = [];
@@ -509,7 +523,7 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   // cues.json says and the track does not show.
   else if (c.room.byFit) lines.push(`${inLine ? "The room tone is not measured." : "No pause inside a line here is long enough to hear the room in, so the room tone is not measured."} Loudness is measured on the voice as it comes out of two speakers.`, "");
   // Keyed on the take's own reading, as its row is, so the two agree (D25).
-  else if (c.room.before !== null) lines.push(`${silentBefore ? silenceAfter(c.room.where, roomAfter) : roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)}${silentBefore ? "" : ` As recorded it was ${dbfs(roomRecorded)}; the table shows it as it would be at the new loudness had only the level changed, ${checkedAfter(roomAfter)}.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
+  else if (c.room.before !== null) lines.push(`${silentBefore ? silenceAfter(c.room.where, roomAfter) : roomSentence(c.room.levelFrom === "edges" ? "edges" : c.room.where, c.room.recorded, c.notes)}${silentBefore ? "" : ` As recorded it was ${dbfs(roomRecorded)}; the table shows it as it would be at the new loudness had only the level changed, ${checkedAfter(roomAfter, undefined, unread)}.`}${c.room.underWords !== undefined ? ` A sound sits under the words at about ${dbfs(c.room.underWords)}, as a note below says.` : ""}${c.denoise && !c.denoise.left ? ` ${ROOM_CHANGES}` : ""} Loudness is measured on the voice as it comes out of two speakers.`, "");
   else if (c.room.bed !== undefined) lines.push("The quiet moments between the words hold music or another sound under the voice, as the notes say, so the room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else if (c.room.onlySilence) lines.push("The take's only pauses are digital silence, so its room tone is not measured. Loudness is measured on the voice as it comes out of two speakers.", "");
   else lines.push(`${c.pauses.longestBefore >= STRETCH ? NOT_MEASURED : NOT_READ} Loudness is measured on the voice as it comes out of two speakers.`, "");
@@ -573,4 +587,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

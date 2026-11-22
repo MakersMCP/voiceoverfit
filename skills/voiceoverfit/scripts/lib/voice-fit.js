@@ -29,7 +29,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -2108,11 +2108,16 @@ async function fitVoice(inputs, options) {
     const notchedOf = takes.filter((t) => t.st.notches.length);
     const fitBases = humBases(notchedOf.length ? notchedOf : takes.filter((t) => t.a.hum.found));
     if (heardHum) result.hum = { after: read.hum.found ? r1(read.hum.level) : null, ...(read.hum.found && !(fitBases.length === 1 && fitBases[0] === read.hum.base) ? { afterBase: read.hum.base } : {}), ...(!read.hum.found && !read.hum.measured ? { afterNotMeasured: true } : {}) };
+    // An ffmpeg that will not open the voice.wav this fit wrote, as one kept
+    // to formats without WAV, gives check of it nothing to read: its room
+    // tone and hum are not measured, and a note says why (v12 fifth round,
+    // item 0 of the v12 fourth rechecks).
+    if (read.unread) result.notes.push(unreadNote({ hum: Boolean(heardHum), after: false }));
     // VOICE.md shows check's own readings rounded once, as check's rows show
     // them, cues.json keeping them to the tenth: rounded from that tenth, a
     // room check read at -58.53 dBFS read -58 here beside check's -59 (v11
     // round, item 2 of its first rechecks).
-    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null }));
+    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
     const voicePeaks = peaksOf(voiceOut);

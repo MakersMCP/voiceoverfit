@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, edgeNote, streamsLine, clippingOf, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
 const { timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
@@ -1178,7 +1178,12 @@ async function cleanVoice(input, options) {
     // nothing cut from it, read -89 dBFS, and a bound of its own, -85 dBFS,
     // gave digital silence after where check read a room at -91 dBFS and
     // passed it.
-    const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(JSON.parse(JSON.stringify(result))), fit: fitOf(out.file("voice.wav"), await probe(out.file("voice.wav"))) });
+    const said = await roomReadOf(out.file("voice.wav"), { made: cleanMade(JSON.parse(JSON.stringify(result))), fit: (written) => fitOf(out.file("voice.wav"), written) });
+    // An ffmpeg that will not open the voice.wav this clean wrote, as one
+    // kept to formats without WAV, gives check of it nothing to read: the
+    // room tone and the hum after are not measured, and a note says why
+    // (v12 fifth round, item 0 of the v12 fourth rechecks).
+    if (said.unread) notes.push(unreadNote({ hum: Boolean(result.hum) }));
     const roomRead = said.room === null ? null : said.room <= -100 ? -120 : said.room;
     result.room.after = roomRead === null ? null : r1(roomRead);
     // Where check hears a hum after on the other base than the one this
@@ -1199,7 +1204,7 @@ async function cleanVoice(input, options) {
     // take reads too, rounded once as well, where it read -39 dBFS from
     // clean.json's -39.5 beside check's -40 (v12 round, item 3 of the v11
     // second rechecks).
-    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a), after: roomRead, recorded: Number.isFinite(result.room.recorded) && Number.isFinite(a.noise) && result.room.recorded === r1(a.noise) ? a.noise : undefined }));
+    fs.writeFileSync(out.file("VOICE.md"), cleanMarkdown(result, { inLine: inLinePause(a), after: roomRead, unread: Boolean(said.unread), recorded: Number.isFinite(result.room.recorded) && Number.isFinite(a.noise) && result.room.recorded === r1(a.noise) ? a.noise : undefined }));
     const joints = [];
     let shift = 0;
     for (const c of cuts) {
