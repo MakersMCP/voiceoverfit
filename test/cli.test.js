@@ -70,7 +70,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // v8 rechecks: it said 2 of every program that "cannot be run").
   // So does an environment too large to start one with, which it named
   // nowhere (v9 round).
-  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. One the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work, and so does an environment too large to start one with, which needs fewer or shorter environment variables\./);
+  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. .* An ffmpeg, ffprobe or musicfit the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work, and so does an environment too large to start one with, which needs fewer or shorter environment variables\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);
@@ -78,9 +78,13 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // max pause let through (the fourteenth fix round).
   assert.match(flat, /a fit's mix\.wav or mix\.mp4 with music or the video's own sound under the voice is refused as the voice, as that sound would go into the lines: give the take that fit was made from, or move it out of a folder of line files\./);
   // A named pipe is refused as no file (item 9 of the v9 rechecks).
-  // A file ffmpeg opens that turns out damaged only once decoded ends the
-  // run with 1 (v12 fourth round, item 5 of the v12 third rechecks).
-  assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffmpeg cannot open,/);
+  // A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg
+  // kept to some formats will not open, or whose sound it cannot decode at
+  // all, ends the run with 1, and one it decodes only in part is read as
+  // that part, where --help gave 2 for any file ffmpeg cannot open (v12
+  // fifth round, items 1, 5 and 10 of the v12 fourth rechecks).
+  assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffprobe cannot open,/);
+  assert.match(flat, /A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg kept to some formats will not open or one whose sound it cannot decode at all, ends the run with 1, and one it decodes only in part is read as that part\./);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
   // that run's, or its report, changed since (D10 of the v7 round), as the
