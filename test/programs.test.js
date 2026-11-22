@@ -635,6 +635,19 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   const pw = run(["check", voice, "--out", path.join(root, "nowav-probe-only-check")], { env: probeOnly });
   assert.equal(pw.status, 2, pw.stderr);
   assert.match(pw.stderr, /^voiceoverfit: Cannot read nomkv\.wav: the ffprobe this run uses will not open (the wav format|its format), as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffprobe is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffprobe that opens this one with FFPROBE_PATH\.$/m);
+  // A read of that voice.wav that fails in another way, as a disk's error,
+  // stops the clean, exit 1 and nothing written, and says nothing of an
+  // ffmpeg that will not open WAV: the clean finishes with it not measured
+  // only on readError's mark of a whitelist's refusal (v12 sixth round,
+  // item 7 of the v12 fifth rechecks, where a catch of any error passed every
+  // test).
+  const eio = path.join(root, "eio", "ffmpeg");
+  fs.mkdirSync(path.dirname(eio), { recursive: true });
+  fs.writeFileSync(eio, `#!/bin/bash\nprev=\nfor a in "$@"; do\n  if [ "$prev" = "-i" ]; then case "$a" in */.voiceoverfit-*/voice.wav) echo "[in#0 @ 0x55d0] Error opening input: Input/output error" >&2; exit 1;; esac; fi\n  prev="$a"\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`, { mode: 0o755 });
+  const io = run(["clean", mp3, "--out", path.join(root, "eio-clean")], { env: { ...env, FFMPEG_PATH: eio } });
+  assert.equal(io.status, 1, io.stdout + io.stderr);
+  assert.ok(!fs.existsSync(path.join(root, "eio-clean")));
+  assert.doesNotMatch(io.stdout + io.stderr, /will not open WAV|Format not on whitelist/);
   const under = run([mp3, "--cues", "0,3", "--video", video, "--out", path.join(root, "nowav-own-video")], { env: { ...env, FFMPEG_PATH: noWav } });
   assert.equal(under.status, 1, under.stderr);
   assert.ok(under.stderr.includes('voiceoverfit: Could not put the sound under nomkv.mp4: the ffmpeg this run uses will not open the format of that video, or WAV, the format of the mix.wav this run wrote to put under it, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the files: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.'), under.stderr);

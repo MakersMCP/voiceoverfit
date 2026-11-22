@@ -2162,6 +2162,19 @@ test("a file of more than two channels in a layout voiceoverfit has no mixdown f
   const r51 = run(["check", s51, "--out", path.join(dir, "unmixed-check-s51")]);
   assert.ok(r51.status === 0 || r51.status === 1, r51.stderr);
   assert.match(how("unmixed-check-s51"), /while the loudness is the downmix's\./);
+  // A stereo take whose voice is on one channel alone: its channels row
+  // warns and gives that channel (its `used`), and the loudness is the
+  // downmix's, where a gate on any `used` gave it as the average of all of
+  // its channels (v12 sixth round, item 8 of the v12 fifth rechecks).
+  const right = take("unmixed-right.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002, stereo: "left" });
+  const flipped = path.join(dir, "unmixed-right-only.wav");
+  ffmpeg(["-i", right, "-af", "pan=stereo|c0=c1|c1=c0", flipped]);
+  const rr = run(["check", flipped, "--out", path.join(dir, "unmixed-check-right")]);
+  assert.ok(rr.status === 0 || rr.status === 1, rr.stderr);
+  const rc = read(path.join(dir, "unmixed-check-right", "check.json")).checks.find((x) => x.key === "channels");
+  assert.equal(rc.status, "warn");
+  assert.match(rc.found, /^Only the right channel carries the voice/);
+  assert.match(how("unmixed-check-right"), /while the loudness is the downmix's\./);
   const c = run(["clean", file, "--out", path.join(dir, "unmixed-clean")]);
   assert.equal(c.status, 0, c.stderr);
   assert.ok(read(path.join(dir, "unmixed-clean", "clean.json")).notes.includes("The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one."));
