@@ -301,6 +301,27 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   assert.match(trimmedMd, /npx launch-film@latest check [^`]+` the finished video's sound and picture\./);
   assert.doesNotMatch(trimmedMd, /--allow/);
   assert.equal(read(path.join(trimmedOut, "check.json")).mix.ownSound, true);
+  // Over the music and the video's own sound, the music plays between the
+  // lines, and the fit's VOICE.md gives no stretch: neither CHECK.md of its
+  // mix.mp4 beside its cues.json nor of a copy away from it, known by its
+  // mark, points to any, and check.json's timeline holds no ownSound, where
+  // a gate that took either half of what is under the voice back passed
+  // every test (v12 fifth round, item 4 of the v12 fourth rechecks).
+  const both = path.join(dir, "check-mix-both");
+  assert.equal(run([voice, "--cues", "0,6,10", "--video", film, "--music", track, "--musicfit", FAKE, "--video-sound", "duck", "--out", both]).status, 0);
+  assert.doesNotMatch(fs.readFileSync(path.join(both, "VOICE.md"), "utf8"), /--allow/);
+  const bothAway = path.join(dir, "check-mix-both-away");
+  fs.mkdirSync(bothAway, { recursive: true });
+  fs.copyFileSync(path.join(both, "mix.mp4"), path.join(bothAway, "final.mp4"));
+  for (const [file, out, known] of [[path.join(both, "mix.mp4"), "checked-mix-both", /the fit's cues\.json is next to it/], [path.join(bothAway, "final.mp4"), "checked-mix-both-away", /the mark voiceoverfit wrote on the file says so/]]) {
+    run(["check", file, "--lufs", "-14", "--out", path.join(dir, out)]);
+    const md = fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8");
+    assert.match(md, known, out);
+    assert.match(md, /the voice over the music and (?:the video's|check-mix-film\.mp4's) own sound/, out);
+    assert.match(md, /npx launch-film@latest check [^`]+` (?:measures )?the finished video's sound and picture\./, out);
+    assert.doesNotMatch(md, /--allow/, out);
+    assert.equal(read(path.join(dir, out, "check.json")).timeline.ownSound, undefined, out);
+  }
 });
 
 test("a fit's voice.wav copied away from its cues.json is still known by the mark on it", () => {
