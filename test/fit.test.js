@@ -2033,7 +2033,7 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // rechecks).
   assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Leave launch-film's --lufs out: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
   const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
-  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\` gives them as meant, where the table above has them,`), voiceMd);
+  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\`, where the table above has no line, passes them,`), voiceMd);
   assert.doesNotMatch(voiceMd, /--lufs -16/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.
@@ -2693,7 +2693,11 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     const [a, b] = c.lines;
     return { c, allow: [`0.00-${a.start.toFixed(2)}`, `${a.end.toFixed(2)}-${b.start.toFixed(2)}`, `${b.end.toFixed(2)}-${c.length.toFixed(2)}`].join(",") };
   };
-  const pictures = "as it does a black or still picture in them, which launch-film's check without `--allow` shows";
+  // --allow passes whatever the stretches hold, the end of a video cut
+  // short among it, where they were given as meant, which the fit cannot
+  // tell of such an end (v12 sixth round, item 13 of the v12 fifth
+  // rechecks).
+  const passes = "passes them, and whatever they hold: a black or still picture, which launch-film's check without `--allow` shows, or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends";
   const out = path.join(dir, "fit-allow");
   const r = run([lines, "--cues", "3,8", "--video", picture, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
@@ -2701,7 +2705,8 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.ok(md.includes(`- \`npx launch-film@latest check mix.mp4 --allow ${allow}\`, run in this folder,`), md);
   assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
-  assert.ok(md.includes(`\`--allow\` gives them as meant, ${pictures}.`), md);
+  assert.ok(md.includes(`\`--allow\` ${passes}.`), md);
+  assert.doesNotMatch(md, /as meant/);
   // Over a sound of the video's own, loud enough that the mix is at the
   // loudness asked for, and over one of digital silence: the command with
   // --lufs and no --allow, and the stretches where no line was laid for a
@@ -2719,7 +2724,8 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     assert.ok(!(s.c.loudness.mix && s.c.loudness.mix.quietVideoSound), name);
     const smd = fs.readFileSync(path.join(at, "VOICE.md"), "utf8");
     assert.ok(smd.includes("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture; add launch-film's `--lufs -16` to hold its sound to the loudness asked for here."), smd);
-    assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\` gives them as meant, where the table above has them, ${pictures}.`), smd);
+    assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\`, where the table above has no line, ${passes}.`), smd);
+    assert.doesNotMatch(smd, /as meant/);
     assert.doesNotMatch(smd, /holds the voice alone|check mix\.mp4 --allow/, name);
   }
   // Music under the voice and the video's own sound kept with it: the
