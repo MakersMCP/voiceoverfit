@@ -17,7 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, edgeNote, streamsLine, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { writtenSumOf } = require("./cues");
 const { timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
@@ -797,7 +797,7 @@ async function cleanVoice(input, options) {
     // picture keeps its place after it in clean.mp4.
     const early = isVideo && info.video.offset >= Math.max(0.02, frame) - 1e-6 ? info.video.offset : 0;
     if (early) notes.push(`The sound starts ${r2(early)} s before the picture, so voice.wav does too, and in clean.mp4 the picture starts ${r2(early)} s in, where ${name} has it.`);
-    if (gaps.length) notes.push(`The sound has ${gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((s, g) => s + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`}, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.`);
+    if (gaps.length) notes.push(gapsNote(gaps, a.duration));
     if (words && !english) {
       notes.push(`${path.basename(options.words)} ${words.language ? `says the take is in ${words.language}` : "does not read as English"}, so no filler was cut: um and er are words in German and Portuguese, and er in Danish and Norwegian. Only an English take has its fillers cut.`);
     } else if (words) {
@@ -979,7 +979,7 @@ async function cleanVoice(input, options) {
     // the picture is in voice.wav whole, and said so.
     const pictureEnd = isVideo ? info.video.end || info.duration : null;
     const beyond = isVideo && a.duration > pictureEnd + Math.max(0.1, frame) ? pictureEnd : null;
-    if (beyond !== null) notes.push(`The picture ends at ${sec(beyond)} and the sound runs on to ${sec(a.duration)}: clean.mp4 ends with the picture, and voice.wav has all of the sound.`);
+    if (beyond !== null) notes.push(pictureEndNote(beyond, a.duration, gaps));
     // A still's chapters mark times in the recording: once something is cut
     // before the end, or the tempo is raised, they no longer hold, and
     // clean.mp4 leaves them out. A video's sound keeps its timeline, and

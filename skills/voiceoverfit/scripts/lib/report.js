@@ -120,6 +120,25 @@ function streamsLine(name, info, mp4 = null) {
   return `${parts.join(": ")}.`;
 }
 
+// The notes of a clean of a video's sound read on its timeline: where the
+// file holds no sound (`gaps`, see ffmpeg's soundGaps, after its start),
+// and where its picture ends (`end`) before the sound as read (`length`,
+// voice.wav's). A gap that runs past the end of what was read, as where
+// ffmpeg could not get the memory to fill a jump in a damaged file's times
+// and went on, leaves the sound after it out of voice.wav, which ends
+// inside it: the notes said that sound stayed in step and that voice.wav
+// had all of it (item 13 of the v12 eighth rechecks). Null where there is
+// nothing to say.
+const cutShort = (gaps, length) => gaps.length > 0 && gaps[gaps.length - 1].to > length + 0.1;
+function gapsNote(gaps, length) {
+  if (!gaps.length) return null;
+  const which = gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((t, g) => t + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`;
+  return `The sound has ${which}, where the file holds no sound; voice.wav has silence there${cutShort(gaps, length) ? `, and ends at ${sec(length)}, inside ${gaps.length === 1 ? "that gap" : "the last of them"}, so the sound after it is not in voice.wav.` : ", so what comes after stays in step with the picture."}`;
+}
+function pictureEndNote(end, length, gaps = []) {
+  return `The picture ends at ${sec(end)} and the sound runs on to ${sec(length)}: clean.mp4 ends with the picture${cutShort(gaps, length) ? "" : ", and voice.wav has all of the sound"}.`;
+}
+
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
   return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}${clipping.channels ? `, in ${channelsIn(clipping)}` : ""}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
@@ -590,4 +609,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
