@@ -525,13 +525,18 @@ const STEADY_PIPE = "wav";
 // silence where that sound was. A seek this much earlier leaves that loss
 // before the stretch, on every ffmpeg, and the first frames decoded after
 // it, which a codec's overlap with the frame before leaves inexact, are
-// cut off with it.
+// cut off with it. A stretch within that of the file's start is read from
+// its start, with no seek: a seek into an MPEG-TS or an MP4, even to 0,
+// lands on its picture's first frame, so a sound that starts before the
+// picture lost what came before that frame, the stretch came back empty
+// and the video was refused, on 8.0.1, 9.0.2 and 4.4.2 alike (v12 seventh
+// round, item 1 of the v12 sixth rechecks).
 const EARLY = 5;
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
   const at = seek !== null ? Number(seek) : null;
   const from = at !== null ? Math.max(0, at - EARLY) : null;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
-  const input = [...(from !== null ? ["-ss", from.toFixed(6)] : []), ...span];
+  const input = [...(from !== null && from > 0 ? ["-ss", from.toFixed(6)] : []), ...span];
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
@@ -699,7 +704,10 @@ async function readSound(file, options, rest, more = {}) {
 
 async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, raw = false, level = ["-v", "error"], layout = "" }, rest, options = {}) {
   const from = soundFrom(file, { timeline, seek, length, until, steady });
-  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.`), { pipe: true });
+  // No other ffmpeg is named as the way out: none read such a stretch
+  // where this one gave none (v12 seventh round, item 1 of the v12 sixth
+  // rechecks).
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.`), { pipe: true });
   const count = { bytes: 0 };
   let w = null;
   try {

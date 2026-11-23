@@ -566,7 +566,7 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   const meter = `require(${JSON.stringify(path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib/ffmpeg.js"))}).loudness(process.argv[1], {}).then((r) => console.log(JSON.stringify(r)), (e) => console.log(e.message));`;
   for (const ff of [noWav, real("ffmpeg")]) {
     const m = spawnSync(process.execPath, ["-e", meter, empty], { encoding: "utf8", env: { ...env, FFMPEG_PATH: ff } });
-    assert.equal(m.stdout.trim(), "Cannot read nowav-empty.flac: the ffmpeg this run uses read the stretch of its sound from 0.00 s without an error, but gave no sound for it. Another ffmpeg, given with FFMPEG_PATH, may read it.", `${ff}: ${m.stdout}${m.stderr}`);
+    assert.equal(m.stdout.trim(), "Cannot read nowav-empty.flac: the ffmpeg this run uses read the stretch of its sound from 0.00 s without an error, but gave no sound for it.", `${ff}: ${m.stdout}${m.stderr}`);
   }
   // A clean and a fit read back the WAV they write, which such an ffmpeg
   // will not open, only for what check of it reads: they write their files,

@@ -4679,6 +4679,11 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   assert.equal(plain.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
   assert.equal(soundFrom("take.wav", { seek: 2, length: 1 }).head, "atrim=start=2.000000:end=3.000000,asetpts=PTS-STARTPTS");
   assert.equal(soundFrom("take.wav", {}).head, "");
+  // A stretch within that of the start is read from the start, with no
+  // seek, as one to 0 lands on an MPEG-TS's or an MP4's first picture (v12
+  // seventh round, item 1 of the v12 sixth rechecks).
+  assert.deepEqual(soundFrom("take.wav", { seek: 2, length: 1 }).input, ["-t", "3.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom("take.wav", { seek: 5, length: 1 }).input, ["-t", "6.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   const at = path.join(dir, "seek-edit");
   fs.mkdirSync(at, { recursive: true });
   // A picture every 10 s and a sound at 48 kHz, cut 2 s in with -c copy:
@@ -4705,7 +4710,7 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   // that the file is damaged, whatever its name holds.
   const named = path.join(at, "End of file.mp4");
   fs.copyFileSync(cut, named);
-  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it/.test(err.message) && !/damaged/.test(err.message));
+  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\.$/.test(err.message) && !/damaged|FFMPEG_PATH/.test(err.message));
 });
 
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {

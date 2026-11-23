@@ -1329,6 +1329,31 @@ test("a float take with samples that are not numbers is refused with where the f
   assert.match(r.stderr, /not-numbers-44k\.wav holds 1 sample that is not a number \(NaN or infinite\), the first at 1\.50 s/);
 });
 
+test("a video whose sound starts before its picture, as an MPEG-TS can have it, is checked and cleaned with that sound read from its start, as the same sound under a picture that starts with it reads, where a seek to 0 landed on the picture's first frame, a stretch before it came back empty and the video was refused with exit code 1, its message sending the user to another ffmpeg, which read it no better; a fit takes it as the voice too (v12 seventh round, item 1 of the v12 sixth rechecks)", () => {
+  const sound = take("before-picture.wav", { seconds: 14, spans: [[1.2, 3.2], [4, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 33 });
+  // The same sound under a picture that starts with it.
+  const plain = path.join(dir, "before-picture-plain.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=16", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", plain]);
+  assert.equal(run(["check", plain, "--out", path.join(dir, "check-before-plain")]).status, 0);
+  const rows = (at) => read(path.join(at, "check.json")).checks.filter((c) => ["voice", "room tone", "hum"].includes(c.name)).map((c) => [c.name, c.status, c.found]);
+  for (const ext of ["mp4", "ts"]) {
+    // Its picture 3 s late.
+    const video = path.join(dir, `before-picture.${ext}`);
+    ffmpeg(["-itsoffset", "3", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=13", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", ...(ext === "ts" ? ["-f", "mpegts"] : []), video]);
+    const checked = path.join(dir, `check-before-${ext}`);
+    const c = run(["check", video, "--out", checked]);
+    assert.equal(c.status, 0, c.stdout + c.stderr);
+    if (ext === "mp4") assert.deepEqual(rows(checked), rows(path.join(dir, "check-before-plain")));
+    const out = path.join(dir, `clean-before-${ext}`);
+    const k = run(["clean", video, "--out", out]);
+    assert.equal(k.status, 0, k.stderr);
+    // voice.wav starts with the sound, before the picture's first frame.
+    assert.ok(rms(decode(path.join(out, "voice.wav")), 1.3, 3.1) > -40);
+    const f = run([video, "--cues", "0,4,8,11", "--out", path.join(dir, `fit-before-${ext}`)]);
+    assert.equal(f.status, 0, f.stderr);
+  }
+});
+
 test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
   const file = take("two-streams-voice.wav");
   const system = path.join(dir, "two-streams-system.wav");
