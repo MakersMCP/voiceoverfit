@@ -713,8 +713,15 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
   const from = soundFrom(file, { timeline, seek, length, until, steady });
   // No other ffmpeg is named as the way out: none read such a stretch
   // where this one gave none (v12 seventh round, item 1 of the v12 sixth
-  // rechecks).
-  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.`), { pipe: true });
+  // rechecks). A video's sound, read on its timeline, can come back so
+  // where it starts more than EARLY seconds before the picture, as a seek
+  // lands on the picture's first frame: the way out tried on such a video,
+  // its sound as a file of its own, is given as a can, as it holds
+  // whatever made it, where the refusal named none (v12 eighth round, items
+  // 3, 7, 8 and 13 of the v12 seventh rechecks, kit-lessons 3.22).
+  const clock = timeline === true ? 0 : timeline;
+  const video = typeof clock === "number" && Number.isFinite(clock);
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound starts more than ${EARLY} s before its picture can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix.mp4 over such a video, check its mix.wav.` : ""}`), { pipe: true });
   const count = { bytes: 0 };
   let w = null;
   try {

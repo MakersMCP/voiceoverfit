@@ -608,7 +608,8 @@ test("what ffmpeg's loudness meter prints is read in its own lines, of a sound h
       header.write("data", 36, "latin1");
       header.writeUInt32LE(0, 40);
       fs.writeFileSync(empty, header);
-      await assert.rejects(loudness(empty), /^Error: Cannot read d29-meter-empty\.wav: the ffmpeg this run uses read the stretch of its sound from 0\.00 s without an error, but gave no sound for it\./);
+      // A file with no picture gets no word of one (v12 eighth round).
+      await assert.rejects(loudness(empty), /^Error: Cannot read d29-meter-empty\.wav: the ffmpeg this run uses read the stretch of its sound from 0\.00 s without an error, but gave no sound for it\.$/);
     });
 });
 
