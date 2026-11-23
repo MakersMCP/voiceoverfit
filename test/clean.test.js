@@ -1354,6 +1354,41 @@ test("a video whose sound starts before its picture, as an MPEG-TS can have it, 
   }
 });
 
+test("a video whose picture starts later after its sound than ffprobe and ffmpeg read by default to learn its streams, 7 s in an MPEG-TS and 5 s in a Matroska file, is read with its picture's own start, size and rate: clean.mp4 copies that picture in its place and whole, the summary says the sound starts first, and a fit lays the voice where that sound starts, where the picture was taken to start with the sound, an MPEG-TS's with no size and 90000 frames a second, so clean.mp4 and mix.mp4 kept it only as long as the sound ran and VOICE.md said the voice started at its first frame (v12 eighth round, item 0 of the v12 seventh rechecks)", () => {
+  // Its pauses at 0 to 1.2 s, 3.2 to 3.8 s, 7.1 to 8 s and later: none
+  // starts between 5 s and the picture, where a read can come back empty
+  // (README's Limits).
+  const sound = take("late-picture.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 35 });
+  const line = take("late-picture-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  // A stream's start, as ffprobe gives it read far enough; an MPEG-TS
+  // lists its streams under its program too.
+  const startOf = (file, stream) => Number(require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-analyzeduration", "100000000", "-probesize", "100000000", "-select_streams", stream, "-show_entries", "stream=start_time", "-of", "csv=p=0", file], { encoding: "utf8" }).stdout.trim().split("\n")[0]);
+  for (const [ext, offset] of [["ts", 8], ["mkv", 6]]) {
+    // Its 13 s picture that many seconds late, at 25 frames a second.
+    const video = path.join(dir, `late-picture.${ext}`);
+    ffmpeg(["-itsoffset", String(offset), "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=13", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", ...(ext === "ts" ? ["-f", "mpegts"] : []), video]);
+    const late = startOf(video, "v:0") - startOf(video, "a:0");
+    assert.ok(Math.abs(late - offset) < 0.1, `${ext}: ${late}`);
+    const out = path.join(dir, `clean-late-${ext}`);
+    const k = run(["clean", video, "--out", out]);
+    assert.equal(k.status, 0, k.stderr);
+    assert.match(k.stdout, /Video {3}clean\.mp4, its picture copied as it was/, k.stdout);
+    // ffmpeg 9 starts the picture on the offset, 8 and 4.4 a frame's delay later.
+    assert.match(k.stdout, new RegExp(`The sound starts ${offset}(\\.0\\d)? s before the picture, so voice\\.wav does too, and in clean\\.mp4 the picture starts ${offset}(\\.0\\d)? s in`), k.stdout);
+    // The picture in its place, all of it, at its own rate.
+    const made = probe(path.join(out, "clean.mp4"));
+    assert.equal(made.video.r_frame_rate, "25/1");
+    assert.ok(Math.abs(Number(made.video.duration) - 13) < 0.1, `${ext}: ${made.video.duration}`);
+    assert.ok(Math.abs(startOf(path.join(out, "clean.mp4"), "v:0") - late) < 0.05, `${ext}: ${startOf(path.join(out, "clean.mp4"), "v:0")}`);
+    assert.ok(Math.abs(made.duration - (late + 13)) < 0.2, `${ext}: ${made.duration}`);
+    const fitted = path.join(dir, `fit-late-${ext}`);
+    const f = run([line, "--cues", "10", "--video", video, "--out", fitted]);
+    assert.equal(f.status, 0, f.stderr);
+    assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), new RegExp(`It starts where late-picture\\.${ext}'s own sound does, ${offset}(\\.0\\d)? s before its first frame`));
+    assert.ok(Math.abs(Number(probe(path.join(fitted, "mix.mp4")).video.duration) - 13) < 0.1);
+  }
+});
+
 test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
   const file = take("two-streams-voice.wav");
   const system = path.join(dir, "two-streams-system.wav");

@@ -894,6 +894,20 @@ function readError(file, from, { given = false } = {}) {
   return null;
 }
 
+// How far ffprobe, and ffmpeg where it copies or encodes a picture, read a
+// file to learn its streams: 100 s of it, or 100 MB, where their own
+// defaults are 5 s (7 s in an MPEG-TS) and 5 MB. A picture that starts
+// later than that after its sound, as one can in an MPEG-TS or a Matroska
+// file, was not found: the picture was taken to start with the sound, in an
+// MPEG-TS with no size and 90000 frames a second, so VOICE.md said the
+// voice started at its first frame, clean.mp4 and mix.mp4 kept the picture
+// only as long as the sound ran, and ffmpeg 4.4 held its first frame still
+// at 90000 frames a second until it started, 21 minutes for a picture 8 s
+// late (v12 eighth round, item 0 of the v12 seventh rechecks). A file whose
+// streams are all known at its start is read no further; one with no
+// header, as an MPEG-TS, is read as far as these allow, at most 100 MB.
+const ANALYZE = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+
 // What a file holds: its length, its first sound stream and its first
 // picture stream (with the frame rate and any rotation). The times are on
 // the file's own timeline, where 0 is the earliest start of any stream: a
@@ -920,7 +934,7 @@ async function probe(file) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...ANALYZE, "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1349,4 +1363,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file);
 }
 
-module.exports = { RATE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
+module.exports = { RATE, ANALYZE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
