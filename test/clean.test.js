@@ -1451,7 +1451,7 @@ test("a video whose picture starts 6 s after six channels of float sound, which 
   assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), /It starts where six-before\.mkv's own sound does, 6(\.0\d)? s before its first frame/);
 });
 
-test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets, and ffmpeg's to find where the sound starts, read it and put a picture under it, but a read of a stretch that seeks, as ffmpeg seeks by a picture it has learned, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks)", () => {
+test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets and to find a stream's end, and ffmpeg's to find where the sound starts, read it and put a picture under it, but a read of a stretch that seeks, as ffmpeg seeks by a picture it has learned, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks)", () => {
   // ffmpeg and ffprobe that write each call's arguments, one a line, into a
   // file of the call's own, ended by a line of its own: two calls at once,
   // as the two ends of a pipe are, wrote their lines into one log mixed,
@@ -1468,8 +1468,12 @@ test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a f
   const wav = take("window-calls.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, hum: 0.004, seed: 43 });
   const video = path.join(dir, "window-calls.ts");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=24", "-itsoffset", "8", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", video]);
+  // The same in an FLV, whose streams state no length, so each one's end
+  // is read from its packets.
+  const flv = path.join(dir, "window-calls.flv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=24", "-itsoffset", "8", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", flv]);
   const line = take("window-calls-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
-  for (const [name, args] of [["check", ["check", video]], ["clean", ["clean", video]], ["fit-voice", [video, "--cues", "8,14.5,21"]], ["fit-video", [line, "--cues", "3", "--video", video]]]) {
+  for (const [name, args] of [["check", ["check", video]], ["clean", ["clean", video]], ["fit-voice", [video, "--cues", "8,14.5,21"]], ["fit-video", [line, "--cues", "3", "--video", video]], ["check-flv", ["check", flv]]]) {
     const r = run([...args, "--out", path.join(dir, `window-calls-${name}`)], { env });
     assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
   }
@@ -1512,6 +1516,71 @@ test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a f
   }
   // ffprobe's look, its packet lists, and ffmpeg's reads, seeks and copies.
   assert.ok(probes >= 10 && opened >= 30 && seeks >= 10, `${probes} ffprobe calls, ${opened} files opened, ${seeks} seeks`);
+  // ffprobe's list of the FLV's packets, for each stream's end.
+  assert.ok(logged().includes("packet=pts_time,dts_time,duration_time"));
+});
+
+test("a video whose sound starts 14 s before its picture in an MPEG-TS has its stretches read by seeks with ffmpeg's own window, which goes by that sound, and is cleaned as 992b98b cleaned it, where a window that learned the picture first had a seek before it land on its first frame and the clean refused; check of its clean.mp4, which keeps both starts, can be refused so, and the message names the clean's voice.wav, which check reads whole (beside D31 of the v13 decisions; items 3 and 12 of the v12 eighth rechecks)", () => {
+  const sound = take("before-picture-14.wav", { seconds: 30, spans: [[0.6, 2.4], [3, 5.6], [6.3, 8], [8.7, 11.2], [12, 13.4], [14.2, 16.8], [17.6, 19.5], [20.2, 22.6], [23.4, 25.1], [25.9, 28.6]], noise: 0.003, seed: 47 });
+  const video = path.join(dir, "before-picture-14.ts");
+  ffmpeg(["-itsoffset", "14", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=16", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", video]);
+  const out = path.join(dir, "clean-before-picture-14");
+  const k = run(["clean", video, "--out", out]);
+  assert.equal(k.status, 0, k.stderr);
+  assert.match(k.stdout, /The sound starts 14(\.0\d)? s before the picture/, k.stdout);
+  const mp4 = run(["check", path.join(out, "clean.mp4"), "--out", path.join(dir, "check-before-picture-14-mp4")]);
+  assert.equal(mp4.status, 1, mp4.stdout + mp4.stderr);
+  assert.match(mp4.stderr, /gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: .*; to check a fit's mix\.mp4 over such a video, or a clean's clean\.mp4 of one, check its mix\.wav or voice\.wav\.\n$/, mp4.stderr);
+  const wav = run(["check", path.join(out, "voice.wav"), "--out", path.join(dir, "check-before-picture-14-wav")]);
+  assert.equal(wav.status, 0, wav.stdout + wav.stderr);
+});
+
+test("a video whose picture states no length of its own, as an MPEG-TS's or an MPEG-PS's that stops before its sound, ends with its picture's last packet, timed by its presentation or else its decoding time: clean.mp4 ends with that picture, and the summary says so, and a fit refuses a cue past it as it does over the same video in MP4, where the picture was taken to run as long as the file; an FLV so made stays refused where a stretch read with a seek past its picture's end comes back empty, the message saying so, and its sound as a file of its own is read whole (D32 of the v13 decisions, item 1 of the v12 eighth rechecks)", () => {
+  // 40 s of noisy speech at a rate that fills the file's last quarter of a
+  // megabyte with sound alone, so ffprobe finds no length for the picture.
+  const wav = take("short-picture.wav", { seconds: 40, spans: Array.from({ length: 12 }, (_, i) => [0.5 + 3.3 * i, 2.9 + 3.3 * i]), noise: 0.01, seed: 45 });
+  const line = take("short-picture-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  // A 6 s picture, the sound running on 34 s past it.
+  const mp4 = path.join(dir, "short-picture.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=6", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", mp4]);
+  const ts = path.join(dir, "short-picture.ts");
+  ffmpeg(["-i", mp4, "-c", "copy", "-f", "mpegts", ts]);
+  const flv = path.join(dir, "short-picture.flv");
+  ffmpeg(["-i", mp4, "-c", "copy", flv]);
+  // At 30 frames a second the MPEG-PS muxer gives its last packets of the
+  // picture no presentation time, so they are timed by their decoding time.
+  const mpg = path.join(dir, "short-picture.mpg");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=30:duration=6", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "mpeg2video", "-c:a", "mp2", "-b:a", "384k", "-f", "vob", mpg]);
+  const stated = (file) => require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "default=nw=1:nk=1", file], { encoding: "utf8" }).stdout.trim().split("\n")[0];
+  for (const file of [ts, mpg, flv]) assert.equal(stated(file), "N/A", path.basename(file));
+  // Its picture's end, as a report gives it: within a frame or two of 6 s.
+  const near6 = (text, re) => {
+    const m = re.exec(text);
+    return Boolean(m) && Math.abs(Number(m[1]) - 6) < 0.1;
+  };
+  for (const file of [mp4, ts, mpg]) {
+    const f = run([line, "--cues", "10", "--video", file, "--out", path.join(dir, `fit-${path.basename(file)}`)]);
+    assert.equal(f.status, 2, `${path.basename(file)}: ${f.stdout}`);
+    assert.ok(near6(f.stderr, /Cue 1 starts at 10 s, past the end of the video \((\d+(?:\.\d+)?) s\)/), f.stderr);
+  }
+  for (const file of [ts, mpg]) {
+    const out = path.join(dir, `clean-${path.basename(file)}`);
+    const k = run(["clean", file, "--out", out]);
+    assert.equal(k.status, 0, k.stderr);
+    assert.ok(near6(k.stdout, /clean\.mp4, its picture copied as it was, ending with the picture at (\d+\.\d\d) s/), k.stdout);
+    assert.ok(near6(k.stdout, /The picture ends at (\d+\.\d\d) s and the sound runs on to 40\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./), k.stdout);
+    assert.ok(probe(path.join(out, "clean.mp4")).duration < 6.2, `${path.basename(file)}: ${probe(path.join(out, "clean.mp4")).duration}`);
+    assert.ok(probe(path.join(out, "voice.wav")).duration > 39.9);
+  }
+  const c = run(["check", flv, "--out", path.join(dir, "check-short-picture-flv")]);
+  assert.equal(c.status, 1, c.stdout + c.stderr);
+  assert.match(c.stderr, /gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: give its sound as a file of its own/, c.stderr);
+  const own = path.join(dir, "short-picture-flv-sound.m4a");
+  ffmpeg(["-i", flv, "-vn", "-c:a", "copy", own]);
+  // Read whole: its noisy room fails, as a check that ran does.
+  const w = run(["check", own, "--out", path.join(dir, "check-short-picture-flv-sound")]);
+  assert.ok([0, 1].includes(w.status) && !/Cannot read/.test(w.stderr), w.stdout + w.stderr);
+  assert.match(read(path.join(dir, "check-short-picture-flv-sound", "check.json")).checks.find((r) => r.name === "voice").found, /in 12 stretches/);
 });
 
 test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {

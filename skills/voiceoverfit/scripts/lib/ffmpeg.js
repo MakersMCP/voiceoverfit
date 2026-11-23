@@ -725,13 +725,18 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
   // where this one gave none (v12 seventh round, item 1 of the v12 sixth
   // rechecks). A video's sound, read on its timeline, can come back so
   // where it starts more than EARLY seconds before the picture, as a seek
-  // lands on the picture's first frame: the way out tried on such a video,
-  // its sound as a file of its own, is given as a can, as it holds
-  // whatever made it, where the refusal named none (v12 eighth round, items
-  // 3, 7, 8 and 13 of the v12 seventh rechecks, kit-lessons 3.22).
+  // lands on the picture's first frame, or where it runs on more than that
+  // past the picture's end, as a seek into an MPEG-TS or an FLV past it
+  // lands past the stretch: the way out tried on such videos, the sound as
+  // a file of its own, is given as a can, as it holds whatever made it,
+  // where the refusal named none (v12 eighth round, items 3, 7, 8 and 13 of
+  // the v12 seventh rechecks, kit-lessons 3.22), and the voice.wav of a
+  // clean for its clean.mp4 beside a fit's mix.wav for its mix.mp4, as a
+  // clean puts the picture in its place after such a sound since cebe9f1
+  // (D32 of the v13 decisions, items 3 and 12 of the v12 eighth rechecks).
   const clock = timeline === true ? 0 : timeline;
   const video = typeof clock === "number" && Number.isFinite(clock);
-  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound starts more than ${EARLY} s before its picture can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix.mp4 over such a video, check its mix.wav.` : ""}`), { pipe: true });
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound starts more than ${EARLY} s before its picture, or runs on more than ${EARLY} s past its end, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix.mp4 over such a video, or a clean's clean.mp4 of one, check its mix.wav or voice.wav.` : ""}`), { pipe: true });
   const count = { bytes: 0 };
   let w = null;
   try {
@@ -1028,16 +1033,21 @@ async function probe(file) {
     const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(String((s.tags && (s.tags.DURATION || s.tags.duration)) || "").trim());
     return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   };
-  // A file written as it records (a browser's WebM screen recording, say)
-  // states no length at all: each stream's end then comes from its last
-  // packet, and the picture's frames are counted on the way.
+  // A stream that states no length of its own ends with its last packet,
+  // and the picture's frames are counted on the way: a file written as it
+  // records (a browser's WebM screen recording, say) states no length at
+  // all, and an MPEG-TS, an MPEG-PS or an FLV none for each stream, where
+  // ffprobe gives a stream that stops before the file's last packets none,
+  // so a 10 s picture over 60 s of sound was taken to run as long as the
+  // file, clean.mp4 and VOICE.md giving its end at the file's, and a fit
+  // laid lines past it where the same video in MP4 refused that cue (D32
+  // of the v13 decisions, item 1 of the v12 eighth rechecks). A file that
+  // states no length at all is as long as its longest stream.
   const ends = {};
-  if (!(Number(format.duration) > 0)) {
-    for (const [key, s] of [["video", video], ["audio", audio]]) {
-      if (s && !own(s)) ends[key] = await packetEnd(at, s.index, zero);
-    }
-    duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
+  for (const [key, s] of [["video", video], ["audio", audio]]) {
+    if (s && !own(s)) ends[key] = await packetEnd(at, s.index, zero);
   }
+  if (!(Number(format.duration) > 0)) duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
   const fromPackets = (key, s) => (ends[key] && ends[key].end !== null ? Math.max(0, ends[key].end - offset(s)) : null);
   // How many frames the picture has: as the file states it, else as its
   // packets were counted, else (Matroska and WebM state none) counted now,
@@ -1110,14 +1120,18 @@ async function firstSound(file, fallback, zero = 0) {
 
 // Where a stream's last packet ends on the file's timeline (0 is the
 // earliest start, `zero` on the file's own clock), and how many packets it
-// has: for a file that states no length, read with the window that times
-// every packet (see ANALYZE).
+// has: for a stream that states no length of its own (see probe), read
+// with the window that times every packet (see ANALYZE). A packet's time is
+// its presentation time, else its decoding time: an MPEG-PS gives the
+// first to some packets of its picture alone, so its last ones, with none,
+// were left out and its picture ended a quarter of a second early.
 async function packetEnd(file, index, zero) {
-  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", file]);
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
-    const [at, length] = line.split(",").map(Number);
+    const [pts, dts, length] = line.split(",").map(Number);
+    const at = Number.isFinite(pts) ? pts : dts;
     if (!Number.isFinite(at)) continue;
     count++;
     end = Math.max(end === null ? -Infinity : end, at - zero + (Number.isFinite(length) ? length : 0));

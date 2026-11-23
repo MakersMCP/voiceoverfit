@@ -4715,9 +4715,12 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   const named = path.join(at, "End of file.mp4");
   fs.copyFileSync(cut, named);
   // A video's, read on its timeline, with the way out tried on a video
-  // whose sound starts more than 5 s before its picture, as a can (v12
-  // eighth round, items 3, 7, 8 and 13 of the v12 seventh rechecks).
-  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound starts more than 5 s before its picture can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix\.mp4 over such a video, check its mix\.wav\.$/.test(err.message) && !/damaged|FFMPEG_PATH/.test(err.message));
+  // whose sound starts more than 5 s before its picture, or runs on more
+  // than 5 s past its end, as a can, a clean's voice.wav for its clean.mp4
+  // beside a fit's mix.wav for its mix.mp4 (v12 eighth round, items 3, 7,
+  // 8 and 13 of the v12 seventh rechecks; D32 of the v13 decisions, items
+  // 3 and 12 of the v12 eighth rechecks).
+  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix\.mp4 over such a video, or a clean's clean\.mp4 of one, check its mix\.wav or voice\.wav\.$/.test(err.message) && !/damaged|FFMPEG_PATH/.test(err.message));
 });
 
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {
