@@ -1435,6 +1435,54 @@ test("a video's own sound of more than two channels has its channels' peaks read
   }
 });
 
+test("a fit over a video whose own sound holds samples that are not numbers is refused as check refuses that video, with check's count of them, exit code 2 and nothing written, where the meter read no further than the first, so VOICE.md and cues.json gave the loudness of that sound and of the mix from the part before it while the samples went into mix.wav at full scale; with --video-sound drop the fit leaves that sound out and is made (v12 seventh round, item 0 of the v12 sixth rechecks)", () => {
+  const synth = require("./synth");
+  const line = take("nan-video-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  const x = synth.voice(10, [[0.5, 3], [4, 9.5]], { seed: 31 });
+  for (let i = 0; i < 50; i++) x[Math.round(5 * 48000) + i] = NaN;
+  const wav = path.join(dir, "nan-video-sound.wav");
+  synth.wav(wav, [x, x], { float: true });
+  // Under a picture as floats, copied as they are: in stereo, in mono,
+  // which the mix reads as two channels and check as one, at 44.1 kHz
+  // (below), and as the sides of a 3.0 whose centre is silent, a layout the
+  // downmix takes the channels' peaks for.
+  const stereo = path.join(dir, "nan-video.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", stereo]);
+  const monoWav = path.join(dir, "nan-video-mono.wav");
+  synth.wav(monoWav, [x], { float: true });
+  const mono = path.join(dir, "nan-video-mono.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", monoWav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", mono]);
+  // At 44.1 kHz, which check counts at that rate and the mix reads at 48.
+  const y = synth.voice(10, [[0.5, 3], [4, 9.5]], { seed: 31, rate: 44100 });
+  for (let i = 0; i < 50; i++) y[Math.round(5 * 44100) + i] = NaN;
+  const ownWav = path.join(dir, "nan-video-44k.wav");
+  synth.wav(ownWav, [y, y], { rate: 44100, float: true });
+  const own = path.join(dir, "nan-video-44k.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", ownWav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", own]);
+  const three = path.join(dir, "nan-video-30.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", wav, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-filter_complex", "[1:a][2:a]join=inputs=2:channel_layout=3.0:map=0.0-FL|0.1-FR|1.0-FC[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", "-t", "10", three]);
+  assert.equal(probe(three).audio.channels, 3);
+  for (const [video, count] of [[stereo, 100], [mono, 50], [own, 100], [three, 100]]) {
+    const name = path.basename(video);
+    const checked = run(["check", video, "--out", path.join(dir, `check-${name}`)]);
+    assert.equal(checked.status, 2, checked.stderr);
+    const said = /holds (\d+) samples that are not numbers \(NaN or infinite\), the first at 5\.00 s/.exec(checked.stderr);
+    assert.ok(said, checked.stderr);
+    assert.equal(Number(said[1]), count, checked.stderr);
+    for (const how of [[], ["--video-sound", "duck"]]) {
+      const out = path.join(dir, `fit-nan-${name}-${how.length}`);
+      const r = run([line, "--cues", "0.2", "--video", video, ...how, "--out", out]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(r.stderr.includes(`voiceoverfit: ${name} holds ${said[1]} samples that are not numbers (NaN or infinite), the first at 5.00 s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples. --video-sound drop leaves that sound out of the mix.\n`), r.stderr);
+      assert.ok(!fs.existsSync(out), out);
+      assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
+    }
+    const dropped = run([line, "--cues", "0.2", "--video", video, "--video-sound", "drop", "--out", path.join(dir, `fit-nan-${name}-drop`)]);
+    assert.equal(dropped.status, 0, dropped.stderr);
+    assert.deepEqual(read(path.join(dir, `fit-nan-${name}-drop`, "cues.json")).videoSound, { left: true, why: "asked" });
+  }
+});
+
 test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

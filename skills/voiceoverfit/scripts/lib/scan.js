@@ -220,6 +220,24 @@ async function downmixOf(file, info, until = null) {
   return toStereo(info.audio);
 }
 
+// What check says of a file whose sound holds samples that are not numbers
+// (see scan), `broken` their count and the time of the first, and `more`
+// after it.
+function notNumbersError(name, broken, more = "") {
+  return new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite), the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.${more ? ` ${more}` : ""}`);
+}
+
+// The samples that are not numbers in a file's sound, as scan counts them:
+// every channel of more than two as recorded, else the one or two it reads,
+// at the file's own rate where it reads it so, else at 48 kHz.
+async function notNumbers(file, info) {
+  const rate = info.audio.sampleRate;
+  const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
+  const many = info.audio.channels > 2;
+  const channels = many ? info.audio.channels : Math.min(2, Math.max(1, info.audio.channels || 1));
+  return (await clipsAtOwnRate(file, channels, own ? rate : RATE, clockOf(info))).bad;
+}
+
 // Which 10 ms frames fall where the file has no sound, from its gaps.
 function absentFrames(gaps, frames) {
   if (!gaps.length) return null;
@@ -327,7 +345,7 @@ async function scan(file, info) {
   // Counted at the file's own rate where it was read so, since resampling
   // spreads one such sample over many.
   const broken = atOwn && (atOwn.bad.count || !bad.bad.count) ? atOwn.bad : bad.bad;
-  if (broken.count) throw new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite), the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.`);
+  if (broken.count) throw notNumbersError(name, broken);
   const gaps = timeline !== false ? await soundGaps(file, info) : [];
   return {
     channels,
@@ -2262,4 +2280,4 @@ async function whereHeard(file, runs, hz, ref, { map = null, timeline = false } 
   return { from: sorted[a].from, to: sorted[b].to, whole: a === 0 && b === sorted.length - 1 };
 }
 
-module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, downmixOf, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf, speechFrom };
+module.exports = { HOP, STEP, PAUSE_UNDER_VOICE, NEAR_VOICE, RISE, STEP_UP, UNDER_ROOM, briefMask, roomSteps, louderNear, nearRoom, nearSilence, nearEdges, scan, downmixOf, notNumbers, notNumbersError, highpass80, voiceBand, clipFinder, channelMap, speech, spansOf, quietRuns, ownQuiet, whereHeard, silenceMask, silenceIn, fadesInto, dipsBetween, takeRoom, levelIn, fitRoom, heldIn, heldSteady, hum, humInBlocks, humPieces, levelOfLines, pieceOf, bothWays, roomUnderHum, sibilance, clockOf, speechFrom };

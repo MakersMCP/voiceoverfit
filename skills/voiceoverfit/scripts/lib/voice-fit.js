@@ -20,7 +20,7 @@ const { readWords } = require("./words");
 const { normalize } = require("./level");
 const { keptOf, unionOf } = require("./edit");
 const { Raw } = require("./raw");
-const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
+const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, notNumbers, notNumbersError, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
@@ -1791,7 +1791,17 @@ async function fitVoice(inputs, options) {
         // Never louder than the voice's target; a quiet one stays quiet.
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
         // Added in as it is read, ducked under the lines, never held whole.
-        await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration, stereo });
+        const added = await addVideoSound(bed, videoFile, { seconds, start: clockOf(videoInfo), gain: 10 ** (cut / 20), spans, depth: options.duck, mute: narration, stereo });
+        // Samples that are not numbers in it stop the fit as check stops on
+        // that video, with its count of them, before anything is moved into
+        // the out folder: the meter read no further than the first, so the
+        // loudness of that sound and of the mix came from the part before
+        // it, and they went into mix.wav at full scale (v12 seventh round,
+        // item 0 of the v12 sixth rechecks).
+        if (added.bad.count) {
+          const counted = await notNumbers(videoFile, videoInfo);
+          throw notNumbersError(path.basename(videoFile), counted.count ? counted : added.bad, "--video-sound drop leaves that sound out of the mix.");
+        }
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
       } else if (videoInfo && videoInfo.audio) {
         const why = options.videoSound ? "asked" : options.music ? "music" : "voice";

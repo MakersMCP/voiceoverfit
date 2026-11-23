@@ -87,6 +87,11 @@ function videoLoudness(file, seconds, start = 0, stereo = "") {
 // ({ from, to } in seconds), where the voice comes from it. A sound that
 // starts after the picture, or stops before it ends, is silence there; one
 // longer than the timeline is read no further. Nothing of it is held whole.
+// Returns how many of the samples added are not numbers (NaN or infinite),
+// and where the first is (`bad`, see voice-fit): one poisons every meter
+// after it, and a fit took the mix's loudness and true peak from the part
+// before it while the samples went into mix.wav at full scale (v12 seventh
+// round, item 0 of the v12 sixth rechecks).
 async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = [], depth = 10, mute = null, stereo = "" }) {
   const frames = bed.frames;
   const ducked = ducking(spans, depth);
@@ -96,6 +101,7 @@ async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = 
     if (muted) muted(at, out);
   };
   const fd = bed.data ? null : fs.openSync(bed.file, "r+");
+  const bad = { count: 0, first: null };
   let at = 0;
   let g = new Float32Array(0);
   try {
@@ -113,8 +119,14 @@ async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = 
         const into = bed.data ? bed.data.subarray(2 * at, 2 * (at + n)) : bed.read(at, n);
         for (let i = 0; i < n; i++) {
           const k = gain * block[i];
-          into[2 * i] += x[2 * i] * k;
-          into[2 * i + 1] += x[2 * i + 1] * k;
+          const l = x[2 * i];
+          const r = x[2 * i + 1];
+          if (!(l < Infinity && l > -Infinity && r < Infinity && r > -Infinity)) {
+            if (bad.first === null) bad.first = (at + i) / RATE;
+            bad.count += (l < Infinity && l > -Infinity ? 0 : 1) + (r < Infinity && r > -Infinity ? 0 : 1);
+          }
+          into[2 * i] += l * k;
+          into[2 * i + 1] += r * k;
         }
         if (fd !== null) fs.writeSync(fd, Buffer.from(into.buffer, into.byteOffset, into.byteLength), 0, into.byteLength, 8 * at);
         at += n;
@@ -123,6 +135,7 @@ async function addVideoSound(bed, file, { seconds, start = 0, gain = 1, spans = 
   } finally {
     if (fd !== null) fs.closeSync(fd);
   }
+  return { bad };
 }
 
 // The bed the mix is made on, as interleaved stereo `frames` long: the voice
