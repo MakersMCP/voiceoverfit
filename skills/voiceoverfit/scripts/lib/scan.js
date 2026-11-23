@@ -166,8 +166,9 @@ function badCounter(rate) {
 // of more than two channels is read with all of them as recorded, before
 // any downmix, so a clip in one of them is found where the others hold
 // something else, and each place names the channels it is in; with `peaks`
-// set, each channel's peak comes back too.
-async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
+// set, each channel's peak comes back too. With `until` (seconds), the
+// sound is read no further.
+async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until = null) {
   const finder = clipFinder(channels, rate);
   const bad = badCounter(rate);
   let at = 0;
@@ -177,6 +178,7 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
     timeline,
     filter: stereo,
     asIs: channels > 2,
+    until,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++, at++) {
@@ -194,19 +196,26 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "") {
 // The downmix to two a file of more than two channels is read through, as
 // scan reads it (see toStereo): by the layout ffprobe gives it, or all of
 // its channels averaged where it has none voiceoverfit mixes down, with the
-// peaks of its channels read first where scan has not read them, and kept
-// with its facts. "" for one or two channels. A fit reads a video's own
-// sound so: on the video's timeline it goes through Matroska, which keeps
-// no layout, and the second ffmpeg then took three channels for 2.1, six
-// for 5.1 and seven for 6.1, so the channel that landed on the LFE, as a
-// 3.0's centre, was left out of the mix (v12 sixth round, items 0 and 9 of
-// the v12 fifth rechecks).
-async function downmixOf(file, info) {
+// peaks of its channels read first where scan has not read them and that
+// mixdown takes them, and kept with its facts. "" for one or two channels.
+// A fit reads a video's own sound so: on the video's timeline it goes
+// through Matroska, which keeps no layout, and the second ffmpeg then took
+// three channels for 2.1, six for 5.1 and seven for 6.1, so the channel
+// that landed on the LFE, as a 3.0's centre, was left out of the mix (v12
+// sixth round, items 0 and 9 of the v12 fifth rechecks). With `until`
+// (seconds), the peaks are read no further, as a fit reads a video's own
+// sound only as far as the picture goes and the ten seconds past it a
+// stretch of the voice is looked for in: read to the end of that sound,
+// a sound that ran on past the picture was all decoded, and a timestamp
+// that jumps far on, as in a damaged file, had ffmpeg fill the jump with
+// silence, over a gigabyte for ten minutes of it (v12 seventh round, item
+// 4 of the v12 sixth rechecks).
+async function downmixOf(file, info, until = null) {
   if (!info.audio || !(info.audio.channels > 2)) return "";
-  if (!Array.isArray(info.audio.peaks)) {
+  if (!averaged(info.audio) && !Array.isArray(info.audio.peaks)) {
     const rate = info.audio.sampleRate;
     const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
-    info.audio.peaks = (await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, clockOf(info))).peaks;
+    info.audio.peaks = (await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, clockOf(info), "", until)).peaks;
   }
   return toStereo(info.audio);
 }

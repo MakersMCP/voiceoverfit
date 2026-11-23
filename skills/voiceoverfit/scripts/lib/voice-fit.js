@@ -1139,8 +1139,9 @@ async function fitVoice(inputs, options) {
     if (!fromVideo && videoInfo && videoInfo.audio && !options.videoSound && !options.music) {
       const { envelope, match, bedUnder } = require("./same");
       // Each of more than two channels read through the downmix every
-      // reading of it takes, as the mix reads the video's (see below).
-      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration, filter: await downmixOf(files[0], infos[0]) }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10, filter: await downmixOf(videoFile, videoInfo) }), { within: picture });
+      // reading of it takes, as the mix reads the video's (see below), the
+      // video's peaks read as far as its sound is here.
+      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration, filter: await downmixOf(files[0], infos[0]) }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10, filter: await downmixOf(videoFile, videoInfo, picture + 10) }), { within: picture });
       const name = path.basename(videoFile);
       const pct = (x) => Math.max(1, Math.round(x * 100));
       // A take voiceoverfit clean made (its clean.json next to it, or the
@@ -1783,8 +1784,9 @@ async function fitVoice(inputs, options) {
       if (videoInfo && videoInfo.audio && videoSoundHow !== "drop") {
         // A sound of more than two channels is mixed down to two as check
         // reads it, by its layout (see scan's downmixOf), where through
-        // Matroska ffmpeg took a 3.0 for 2.1 and left its centre out.
-        const stereo = await downmixOf(videoFile, videoInfo);
+        // Matroska ffmpeg took a 3.0 for 2.1 and left its centre out; its
+        // peaks are read only as far as the search for the voice reads it.
+        const stereo = await downmixOf(videoFile, videoInfo, picture + 10);
         const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo), stereo);
         // Never louder than the voice's target; a quiet one stays quiet.
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;

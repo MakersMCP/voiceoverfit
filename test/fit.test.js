@@ -1404,6 +1404,37 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   assert.equal(fs.readdirSync(out).filter((n) => n.startsWith(".")).length, 0, "no work files are left");
 });
 
+test("a video's own sound of more than two channels has its channels' peaks read for the downmix only as far as the fit reads that sound, its picture and ten seconds past it, and not at all where the downmix averages its channels, where they were read to the end of that sound, so a sound that ran on past the picture was all decoded and a timestamp that jumps far on, as in a damaged file, had ffmpeg fill the jump with silence (v12 seventh round, item 4 of the v12 sixth rechecks)", () => {
+  const voice = take("six-take.wav", { seconds: 8, spans: SPANS });
+  // A 12 s picture over 600 s of 5.1, a layout the downmix takes the
+  // channels' peaks for.
+  const named = path.join(dir, "six-named.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=8000:duration=600", "-filter_complex", "[1:a]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", named]);
+  assert.equal(probe(named).audio.channels, 6);
+  // Six channels of PCM in Matroska, which names no layout, so the downmix
+  // averages them; its timestamps jump 600 s on at 6 s.
+  const jump = path.join(dir, "six-jump.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=8000:duration=12", "-filter_complex", "[1:a]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0,asetpts=if(gte(T\\,6)\\,PTS+600/TB\\,PTS)[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", jump]);
+  assert.equal(probe(jump).audio.channels, 6);
+  // With --video-sound duck no stretch of the voice is looked for in it,
+  // and the mix is the first to read it.
+  for (const [file, how, peaksRead] of [[named, [], 1], [named, ["--video-sound", "duck"], 1], [jump, [], 0]]) {
+    const name = `${path.basename(file, ".mkv")}${how.length ? "-duck" : ""}`;
+    const log = path.join(dir, `${name}.log`);
+    const r = run([voice, "--cues", "0,4", "--video", file, ...how, "--out", path.join(dir, `fit-${name}`)], { env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
+    assert.equal(r.status, 0, r.stderr);
+    const lines = fs.readFileSync(log, "utf8").split("\n");
+    const reads = lines.filter((l) => l.includes(file) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+    const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
+    assert.ok(reads.length >= 3 && laid.length >= 2, lines.join("\n"));
+    // The AAC's clock starts 0.128 s before its picture, at its priming.
+    for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.(0|128)0+ /, l);
+    // The peaks are read in the one read that keeps every channel as
+    // recorded, with no -ac.
+    assert.equal(laid.filter((l) => !/ -ac /.test(l)).length, peaksRead, laid.join("\n"));
+  }
+});
+
 test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
