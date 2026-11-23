@@ -1473,7 +1473,7 @@ test("a fit over a video whose own sound holds samples that are not numbers is r
       const out = path.join(dir, `fit-nan-${name}-${how.length}`);
       const r = run([line, "--cues", "0.2", "--video", video, ...how, "--out", out]);
       assert.equal(r.status, 2, r.stderr);
-      assert.ok(r.stderr.includes(`voiceoverfit: ${name} holds ${said[1]} samples that are not numbers (NaN or infinite), the first at 5.00 s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples. --video-sound drop leaves that sound out of the mix.\n`), r.stderr);
+      assert.ok(r.stderr.includes(`voiceoverfit: ${name} holds ${said[1]} samples that are not numbers (NaN or infinite) up to the end of its picture at 10.00 s, the first at 5.00 s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples. --video-sound drop leaves that sound out of the mix.\n`), r.stderr);
       assert.ok(!fs.existsSync(out), out);
       assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
     }
@@ -1481,6 +1481,53 @@ test("a fit over a video whose own sound holds samples that are not numbers is r
     assert.equal(dropped.status, 0, dropped.stderr);
     assert.deepEqual(read(path.join(dir, `fit-nan-${name}-drop`, "cues.json")).videoSound, { left: true, why: "asked" });
   }
+});
+
+test("a fit counts the samples that are not numbers in a video's own sound only up to the end of its picture, the part it mixes, and says so, where it counted them to the end of that sound, so a sound that held more past the picture was given check's whole count and a timestamp that jumps far on had ffmpeg fill the jump with silence, about 2 MB a second of it; one whose such samples lie only past its picture is fitted, as check refuses it (v12 eighth round, items 1, 2, 5, 6 and 15 of the v12 seventh rechecks)", () => {
+  const synth = require("./synth");
+  const line = take("nan-past-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  // 16 s of stereo floats under a 10 s picture, with 50 NaN samples per
+  // channel at 13 s, past the picture, and at 5 s too in the first.
+  const video = (name, at) => {
+    const x = synth.voice(16, [[0.5, 3], [4, 9.5], [11, 15.5]], { seed: 32 });
+    for (const t of at) for (let i = 0; i < 50; i++) x[Math.round(t * 48000) + i] = NaN;
+    const wav = path.join(dir, `${name}.wav`);
+    synth.wav(wav, [x, x], { float: true });
+    const file = path.join(dir, `${name}.mov`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", file]);
+    return file;
+  };
+  const both = video("nan-both", [5, 13]);
+  const past = video("nan-past", [13]);
+  for (const [file, whole, first] of [[both, 200, "5.00"], [past, 100, "13.00"]]) {
+    const checked = run(["check", file, "--out", path.join(dir, `check-${path.basename(file)}`)]);
+    assert.equal(checked.status, 2, checked.stderr);
+    assert.match(checked.stderr, new RegExp(`holds ${whole} samples that are not numbers \\(NaN or infinite\\), the first at ${first.replace(".", "\\.")} s`), checked.stderr);
+  }
+  const r = run([line, "--cues", "0.2", "--video", both, "--out", path.join(dir, "fit-nan-both")]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.ok(r.stderr.includes("voiceoverfit: nan-both.mov holds 100 samples that are not numbers (NaN or infinite) up to the end of its picture at 10.00 s, the first at 5.00 s, and no filter or meter reads past one."), r.stderr);
+  const p = run([line, "--cues", "0.2", "--video", past, "--out", path.join(dir, "fit-nan-past")]);
+  assert.equal(p.status, 0, p.stderr);
+  assert.ok(loud(path.join(dir, "fit-nan-past", "mix.wav")).truePeak < 0);
+  // Six channels with no layout, NaN at 2 s, whose timestamps jump 600 s
+  // on at 6 s: every read of that sound stops by the end of the picture or
+  // the 10 s past it the search for the voice reads, the count's too.
+  const x = synth.voice(12, [[0.5, 5.5], [6.5, 11.5]], { seed: 33 });
+  for (let i = 0; i < 50; i++) x[Math.round(2 * 48000) + i] = NaN;
+  const wav = path.join(dir, "nan-jump.wav");
+  synth.wav(wav, [x, x], { float: true });
+  const jump = path.join(dir, "nan-jump.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=12", "-i", wav, "-filter_complex", "[1:a]pan=5.1|c0=c0|c1=c1|c2=c0|c3=c1|c4=c0|c5=c1,asetpts=if(gte(T\\,6)\\,PTS+600/TB\\,PTS)[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", jump]);
+  const log = path.join(dir, "nan-jump.log");
+  const j = run([line, "--cues", "0.5", "--video", jump, "--out", path.join(dir, "fit-nan-jump")], { env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
+  assert.equal(j.status, 2, j.stderr);
+  assert.match(j.stderr, /nan-jump\.mkv holds 300 samples that are not numbers \(NaN or infinite\) up to the end of its picture at 12\.00 s, the first at 2\.00 s/);
+  const lines = fs.readFileSync(log, "utf8").split("\n");
+  const reads = lines.filter((l) => l.includes(jump) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+  const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
+  assert.ok(reads.length >= 2 && laid.length >= 2, lines.join("\n"));
+  for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.0+ /, l);
 });
 
 test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", async () => {

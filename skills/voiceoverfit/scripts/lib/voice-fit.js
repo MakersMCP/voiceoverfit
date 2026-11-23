@@ -1798,9 +1798,12 @@ async function fitVoice(inputs, options) {
         // loudness of that sound and of the mix came from the part before
         // it, and they went into mix.wav at full scale (v12 seventh round,
         // item 0 of the v12 sixth rechecks).
+        // They are counted as far as the mix takes that sound, to the end
+        // of the picture (v12 eighth round, items 1 and 5 of the v12 seventh
+        // rechecks).
         if (added.bad.count) {
-          const counted = await notNumbers(videoFile, videoInfo);
-          throw notNumbersError(path.basename(videoFile), counted.count ? counted : added.bad, "--video-sound drop leaves that sound out of the mix.");
+          const counted = await notNumbers(videoFile, videoInfo, seconds);
+          throw notNumbersError(path.basename(videoFile), counted.count ? counted : added.bad, "--video-sound drop leaves that sound out of the mix.", seconds);
         }
         videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
       } else if (videoInfo && videoInfo.audio) {

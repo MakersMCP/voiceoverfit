@@ -222,20 +222,28 @@ async function downmixOf(file, info, until = null) {
 
 // What check says of a file whose sound holds samples that are not numbers
 // (see scan), `broken` their count and the time of the first, and `more`
-// after it.
-function notNumbersError(name, broken, more = "") {
-  return new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite), the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.${more ? ` ${more}` : ""}`);
+// after it. With `picture` (seconds), they were counted only up to the end
+// of the file's picture there, as a fit counts those of a video's own sound
+// in the part it mixes (see notNumbers).
+function notNumbersError(name, broken, more = "", picture = null) {
+  return new ArgumentError(`${name} holds ${broken.count} ${broken.count === 1 ? "sample that is not a number" : "samples that are not numbers"} (NaN or infinite)${picture === null ? "" : ` up to the end of its picture at ${picture.toFixed(2)} s`}, the first at ${broken.first.toFixed(2)} s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples.${more ? ` ${more}` : ""}`);
 }
 
 // The samples that are not numbers in a file's sound, as scan counts them:
 // every channel of more than two as recorded, else the one or two it reads,
-// at the file's own rate where it reads it so, else at 48 kHz.
-async function notNumbers(file, info) {
+// at the file's own rate where it reads it so, else at 48 kHz. With `until`
+// (seconds), the sound is read no further, as a fit counts those of a
+// video's own sound only in the part it mixes, up to the end of the
+// picture: read to the end of that sound, a timestamp that jumps far on had
+// ffmpeg fill the jump with silence, about 2 MB a second of it, and a
+// video's sound that held such samples past its picture was counted whole
+// (v12 eighth round, items 1 and 5 of the v12 seventh rechecks).
+async function notNumbers(file, info, until = null) {
   const rate = info.audio.sampleRate;
   const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
   const many = info.audio.channels > 2;
   const channels = many ? info.audio.channels : Math.min(2, Math.max(1, info.audio.channels || 1));
-  return (await clipsAtOwnRate(file, channels, own ? rate : RATE, clockOf(info))).bad;
+  return (await clipsAtOwnRate(file, channels, own ? rate : RATE, clockOf(info), "", until)).bad;
 }
 
 // Which 10 ms frames fall where the file has no sound, from its gaps.
