@@ -2472,3 +2472,29 @@ test("a fit's cues.json of many lines that names many lines as notched, or as la
   assert.deepEqual(fitFromCues({ ...fit, clean: { ...fit.clean, hum: "50 and 60 Hz" } }, "voice.wav").hum.base, [50, 60]);
   assert.equal(fitFromCues({ ...fit, clean: { ...fit.clean, hum: "60 and 50 Hz" } }, "voice.wav").hum, null);
 });
+
+test("a sound whose channels and rate ffprobe does not give, as one that starts 110 s after its picture in an MPEG-TS, past the 100 s it reads to learn the streams, has its channels row say what ffprobe gives, where it said \"0 channels at 0 Hz\" of a sound in stereo at 48 kHz (item 7 of the v12 eighth rechecks)", () => {
+  const sound = take("very-late-sound.wav", { seconds: 8, spans: [[0.5, 3], [3.6, 7.4]], noise: 0.003, seed: 51, stereo: "both" });
+  const video = path.join(dir, "very-late-sound.ts");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=120", "-itsoffset", "110", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", video]);
+  const out = path.join(dir, "check-very-late-sound");
+  const r = run(["check", video, "--out", out]);
+  assert.ok([0, 1].includes(r.status), r.stdout + r.stderr);
+  const row = read(path.join(out, "check.json")).checks.find((c) => c.key === "channels");
+  assert.equal(row.found, "no channels and no rate, as ffprobe gives the sound");
+  assert.equal(row.status, "info");
+  const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+  assert.match(md, /no channels and no rate, as ffprobe gives the sound/);
+  assert.match(md, /^\d+\.\d\d s of sound, from a video, no channels and no rate as ffprobe gives it\.$/m);
+  assert.doesNotMatch(md, /\b0 channels|\b0 Hz/);
+  // Where it reads no voice, the fix says why it can be so and the way out,
+  // never that the file can be muted.
+  if (!/^- No voice was found/m.test(md)) return;
+  assert.match(md, /^- No voice was found, and ffprobe gives the sound no channels and no rate, which its reading goes by: decode its sound into a WAV of its own with ffmpeg, naming its sound stream \(`-map 0:a:0`\), and check that\.$/m);
+  assert.doesNotMatch(md, /muted/);
+  const own = path.join(dir, "very-late-sound-own.wav");
+  ffmpeg(["-i", video, "-map", "0:a:0", own]);
+  const w = run(["check", own, "--out", path.join(dir, "check-very-late-sound-own")]);
+  assert.ok([0, 1].includes(w.status), w.stdout + w.stderr);
+  assert.match(read(path.join(dir, "check-very-late-sound-own", "check.json")).checks.find((c) => c.key === "speech").found, /in 2 stretches/);
+});

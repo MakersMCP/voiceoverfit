@@ -1443,6 +1443,11 @@ async function checkVoice(input, options = {}) {
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
   else if (a.map.summed && !mix) add("channels", "channels", "info", "", `${a.map.summed} channels ${a.map.unmixed ? "in a layout voiceoverfit has no mixdown for" : "with no layout that says which is which"}: all of them read as one`, { used: "all" });
+  // A sound whose channels or rate ffprobe does not give, as one that
+  // starts more than 100 s after its picture (see ffmpeg's ANALYZE), is
+  // given as ffprobe gives it, where the row said "0 channels at 0 Hz" of
+  // a stereo sound at 48 kHz (item 7 of the v12 eighth rechecks).
+  else if (!(info.audio.channels > 0) || !(info.audio.sampleRate > 0)) add("channels", "channels", "info", "", `${info.audio.channels > 0 ? (info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`) : "no channels"} and ${info.audio.sampleRate > 0 ? `${info.audio.sampleRate} Hz` : "no rate"}, as ffprobe gives the sound`);
   else add("channels", "channels", "info", "", `${info.audio.channels === 1 ? "mono" : info.audio.channels === 2 ? "stereo" : `${info.audio.channels} channels`} at ${info.audio.sampleRate} Hz`);
 
   const failed = checks.filter((c) => c.status === "fail");
@@ -1532,7 +1537,13 @@ function checkMarkdown(r) {
   const lines = [];
   const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
   lines.push(`# ${prose(r.file)}: ${verdict}`, "");
-  lines.push(`${sec(r.audio.seconds)} of sound, ${r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : `${r.audio.channels} channels`} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
+  // Where ffprobe gives the sound no channels or rate, as for one that
+  // starts more than 100 s after its picture, what it gives (see the
+  // channels row), where it said "0 channels at 0 Hz" (item 7 of the v12
+  // eighth rechecks).
+  const ch = r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : r.audio.channels > 0 ? `${r.audio.channels} channels` : "no channels";
+  const heard = r.audio.channels > 0 && r.audio.sampleRate > 0 ? `, ${ch} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}` : `${r.audio.video ? ", from a video" : ""}, ${ch} and ${r.audio.sampleRate > 0 ? `${r.audio.sampleRate} Hz` : "no rate"} as ffprobe gives it`;
+  lines.push(`${sec(r.audio.seconds)} of sound${heard}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
   // Names as a shell takes them (see shellArg). A name no quoting holds in
   // every shell here, one with a backtick, which would end the code it is
@@ -1908,6 +1919,14 @@ function checkMarkdown(r) {
       const how = made && made.skipped.includes("denoise") ? `${run} left one in on request (\`--skip denoise\`): ${again} without that, unless that sound is music to keep` : !made ? "the fit cleaned nothing (`--no-clean`): run the fit again without that flag" : made.denoised === true ? `${its} noise reduction left one in${made.left ? ", as loud as it was, and was left out for it" : ""}: a quieter room leaves less of it${newer}` : made.denoised === false ? `no noise reduction ran, since ${why}` : `${run} cleaned it and left one in: a quieter room leaves less of it`;
       fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), but nothing in it rises 10 dB over its own background. Words can sit that near a loud steady sound under them, and ${how}. The VOICE.md of the run that made it gives that sound's level.`);
     } else if (by.speech && by.speech.faint && sounding) fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), and its sound rises over the steady sound under it in places, but nothing in it rises 10 dB over that sound, as words can sit that near a loud fan or noise. A quieter room, or a speech model made for it, gives words that stand out.`);
+    // A sound whose channels and rate ffprobe does not give, as one that
+    // starts more than 100 s after its picture, can be read as silent or
+    // full of gaps: the way out tried on such a video, its sound decoded
+    // into a file of its own, which ffmpeg writes only with that stream
+    // named, as it leaves out a stream it has not learned, where the fix
+    // sent the user to check that the file was not muted (item 7 of the
+    // v12 eighth rechecks).
+    else if (!(r.audio.channels > 0) || !(r.audio.sampleRate > 0)) fixes.push(`No voice was found, and ffprobe gives the sound no ${!(r.audio.channels > 0) ? `channels${r.audio.sampleRate > 0 ? "" : " and no rate"}` : "rate"}, which its reading goes by: decode its sound into a WAV of its own with ffmpeg, naming its sound stream (\`-map 0:a:0\`), and check that.`);
     else fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
   }
   // A fit's line whose file held no voice that stands out, laid whole.
