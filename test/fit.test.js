@@ -2760,7 +2760,7 @@ test("a new recording saved where an earlier fit's take was, or a clean of that 
   assert.equal(stale.status, 2, stale.stdout + stale.stderr);
 });
 
-test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gives the same stretches for a sound of the video's that is silent or under launch-film's bound for silence there, which it failed with no word of them; and both say that --allow passes a black or still picture in them too (v12 round, items 2, 8 and 14 of the v11 second rechecks; v12 second round, items 3, 10, 13, 20 and 21 of the v12 first rechecks)", () => {
+test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gives the same stretches for a sound of the video's that is silent or under launch-film's bound for silence there, which it failed with no word of them; and both say that --allow passes a black or still picture in them too, and the end of a video cut short only where the last of them runs to the video's end (v12 round, items 2, 8 and 14 of the v11 second rechecks; v12 second round, items 3, 10, 13, 20 and 21 of the v12 first rechecks; v12 seventh round, item 6 of the v12 sixth rechecks)", () => {
   const lines = path.join(dir, "allow-lines");
   fs.mkdirSync(lines, { recursive: true });
   take("01.wav", { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, at: lines });
@@ -2786,6 +2786,21 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
   assert.ok(md.includes(`\`--allow\` ${passes}.`), md);
   assert.doesNotMatch(md, /as meant/);
+  // Where the last line runs to the video's end, the last stretch lies
+  // between two lines, and the clause on a video cut short, which puts that
+  // video's end where the last of them ends, is left out (v12 seventh
+  // round, item 6 of the v12 sixth rechecks).
+  const short = path.join(dir, "allow-short.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", short]);
+  const toEnd = path.join(dir, "fit-allow-to-end");
+  const te = run([lines, "--cues", "0.2,3.2", "--video", short, "--out", toEnd]);
+  assert.equal(te.status, 0, te.stderr);
+  const e = read(path.join(toEnd, "cues.json"));
+  assert.ok(e.lines[1].end >= e.length - 0.005, JSON.stringify(e.lines));
+  const emd = fs.readFileSync(path.join(toEnd, "VOICE.md"), "utf8");
+  assert.ok(emd.includes(`check mix.mp4 --allow 0.00-${e.lines[0].start.toFixed(2)},${e.lines[0].end.toFixed(2)}-${e.lines[1].start.toFixed(2)}\``), emd);
+  assert.ok(emd.includes("and `--allow` passes them, and whatever they hold: a black or still picture, which launch-film's check without `--allow` shows. Add launch-film's"), emd);
+  assert.doesNotMatch(emd, /cut short/);
   // Over a sound of the video's own, loud enough that the mix is at the
   // loudness asked for, and over one of digital silence: the command with
   // --lufs and no --allow, and the stretches where no line was laid for a

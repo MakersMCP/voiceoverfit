@@ -43,8 +43,9 @@ const voiceAlone = (c) => Boolean(c.mix) && !c.music && !(c.videoSound && !c.vid
 // end, where launch-film's check of it warned of the first and of those
 // between the lines and failed it where they filled half of it (v12
 // round, items 2, 8 and 14 of the v11 second rechecks). "" where there is
-// none.
-function silentStretches(c) {
+// none. With `toEnd`, whether the last of them runs to the timeline's end,
+// where the last line ends before it does.
+function silentStretches(c, { toEnd = false } = {}) {
   const heard = c.lines.filter((l) => Number.isFinite(l.start) && Number.isFinite(l.end)).sort((a, b) => a.start - b.start);
   const out = [];
   let from = 0;
@@ -52,8 +53,9 @@ function silentStretches(c) {
     if (l.start - from >= 0.005) out.push(`${from.toFixed(2)}-${l.start.toFixed(2)}`);
     from = Math.max(from, l.end);
   }
-  if (Number.isFinite(c.length) && c.length - from >= 0.005) out.push(`${from.toFixed(2)}-${c.length.toFixed(2)}`);
-  return out.join(",");
+  const last = Number.isFinite(c.length) && c.length - from >= 0.005;
+  if (last) out.push(`${from.toFixed(2)}-${c.length.toFixed(2)}`);
+  return toEnd ? last : out.join(",");
 }
 
 // A table cell, from the script's words: as VOICE.md quotes them (see
@@ -350,9 +352,12 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // last stretch runs to: they were given "as meant", which the fit cannot
   // tell of such an end, and launch-film then passed a download cut short
   // that it failed with no --allow (v12 sixth round, item 13 of the v12
-  // fifth rechecks).
+  // fifth rechecks). That end is named only where the last stretch runs to
+  // the timeline's end: where the last line does, the last stretch lies
+  // between two lines, and the sentence put a video's end there (v12
+  // seventh round, item 6 of the v12 sixth rechecks).
   const gaps = c.video ? silentStretches(c) : "";
-  const passes = "passes them, and whatever they hold: a black or still picture, which launch-film's check without `--allow` shows, or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends";
+  const passes = `passes them, and whatever they hold: a black or still picture, which launch-film's check without \`--allow\` shows${c.video && silentStretches(c, { toEnd: true }) ? ", or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends" : ""}`;
   // Over a sound of the video's own that is silent between the lines, or
   // under launch-film's own bound for silence, as a screen recording's
   // muted track is, its mix is as silent there as one of the voice alone,
