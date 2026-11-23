@@ -189,13 +189,16 @@ opens that ffmpeg then cannot read, as one an ffmpeg kept to some
 formats will not open or one whose sound it cannot decode at all, ends
 the run with 1, and one it decodes only in part is read as that part,
 or refused so where a stretch the run reads lies in the damage. Music
-given with --music that ffprobe opens is musicfit's to read, so music
-with no sound in it, or with samples that are not numbers, ends the run
-with 1. An ffmpeg, ffprobe or musicfit the system has too few open
-files, processes or memory to start, or that gives no answer in time,
-ends the run with 1, as another try can work, and so does an environment
-too large to start one with, which needs fewer or shorter environment
-variables.`;
+given with --music with no sound stream is refused with 2, in the dry
+run too; music whose sound stream ffprobe finds is musicfit's to read,
+so music whose sound holds no samples, or only silence, ends the run
+with 1, and music with samples that are not numbers is not refused:
+musicfit can stop on it with 1, or fit it, such samples in the part it
+uses then clicks in music/ and the mix. An ffmpeg, ffprobe or musicfit
+the system has too few open files, processes or memory to start, or that
+gives no answer in time, ends the run with 1, as another try can work,
+and so does an environment too large to start one with, which needs
+fewer or shorter environment variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);

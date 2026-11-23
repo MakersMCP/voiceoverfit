@@ -88,9 +88,13 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // file is read as that part, of every one; and music given with --music,
   // musicfit's to read, ends the run with 1 where it has no sound or
   // samples that are not numbers, which "one that does not suit the run"
-  // gave 2 (v12 sixth round, items 3 and 5 of the v12 fifth rechecks).
+  // gave 2 (v12 sixth round, items 3 and 5 of the v12 fifth rechecks);
+  // music with no sound stream is refused with 2, as a take is, and music
+  // with samples that are not numbers can be fitted, those samples then
+  // clicks in the music and the mix, where it said both end the run with 1
+  // (v12 seventh round, items 2, 7, 8 and 9 of the v12 sixth rechecks).
   assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffprobe cannot open,/);
-  assert.match(flat, /A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg kept to some formats will not open or one whose sound it cannot decode at all, ends the run with 1, and one it decodes only in part is read as that part, or refused so where a stretch the run reads lies in the damage\. Music given with --music that ffprobe opens is musicfit's to read, so music with no sound in it, or with samples that are not numbers, ends the run with 1\./);
+  assert.match(flat, /A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg kept to some formats will not open or one whose sound it cannot decode at all, ends the run with 1, and one it decodes only in part is read as that part, or refused so where a stretch the run reads lies in the damage\. Music given with --music with no sound stream is refused with 2, in the dry run too; music whose sound stream ffprobe finds is musicfit's to read, so music whose sound holds no samples, or only silence, ends the run with 1, and music with samples that are not numbers is not refused: musicfit can stop on it with 1, or fit it, such samples in the part it uses then clicks in music\/ and the mix\./);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
   // that run's, or its report, changed since (D10 of the v7 round), as the
