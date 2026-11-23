@@ -543,7 +543,17 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const at = seek !== null ? Number(seek) : null;
   const from = at !== null ? Math.max(0, at - EARLY) : null;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
-  const input = [...(from !== null && from > 0 ? ["-ss", from.toFixed(6)] : []), ...span];
+  const seeks = from !== null && from > 0;
+  const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
+  // The file as this read opens it: with the window (see ANALYZE), but for
+  // a read that seeks, as ffmpeg seeks by a picture it has learned before a
+  // sound: a seek into an MPEG-TS whose picture starts more than 7 s after
+  // its sound landed on that picture's first frame once the window had
+  // learned it, past a stretch before it, and the stretch came back empty,
+  // the clean refused, where 992b98b and a0b6d21 read it with ffmpeg's own
+  // window, which had not learned that picture (vidP14.ts's clean, beside
+  // D31 of the v13 decisions).
+  const opened = seeks ? [...input, "-i", file] : INPUT(file, input);
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
@@ -552,7 +562,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
   const start = onTimeline ? zero : at !== null ? at - from : 0;
   const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
-  if (!onTimeline && !steady) return { input: [...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
+  if (!onTimeline && !steady) return { input: [...opened, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
   // Off the timeline in WAV (see STEADY_PIPE), on it in Matroska. Neither
   // the rate nor the channels are set: what the first writes is what the
@@ -560,7 +570,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const format = onTimeline ? PIPE : STEADY_PIPE;
   // It hands on none of the file's tags or chapters: the second lists its
   // input, and a meter's lines are read in what it prints (see loudness).
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...input, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...opened, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
   return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at, format };
 }
 
@@ -908,19 +918,34 @@ function readError(file, from, { given = false } = {}) {
   return null;
 }
 
-// How far ffprobe, and ffmpeg where it copies or encodes a picture, read a
-// file to learn its streams: 100 s of it, or 100 MB, where their own
-// defaults are 5 s (7 s in an MPEG-TS) and 5 MB. A picture that starts
-// later than that after its sound, as one can in an MPEG-TS or a Matroska
-// file, was not found: the picture was taken to start with the sound, in an
-// MPEG-TS with no size and 90000 frames a second, so VOICE.md said the
-// voice started at its first frame, clean.mp4 and mix.mp4 kept the picture
-// only as long as the sound ran, and ffmpeg 4.4 held its first frame still
-// at 90000 frames a second until it started, 21 minutes for a picture 8 s
-// late (v12 eighth round, item 0 of the v12 seventh rechecks). A file whose
-// streams are all known at its start is read no further; one with no
-// header, as an MPEG-TS, is read as far as these allow, at most 100 MB.
+// How far ffprobe and ffmpeg read a file to learn its streams: 100 s of
+// it, or 100 MB, where their own defaults are 5 s (7 s in an MPEG-TS) and
+// 5 MB. A picture that starts later than that after its sound, as one can
+// in an MPEG-TS or a Matroska file, was not found: the picture was taken to
+// start with the sound, in an MPEG-TS with no size and 90000 frames a
+// second, so VOICE.md said the voice started at its first frame, clean.mp4
+// and mix.mp4 kept the picture only as long as the sound ran, and ffmpeg
+// 4.4 held its first frame still at 90000 frames a second until it
+// started, 21 minutes for a picture 8 s late (v12 eighth round, item 0 of
+// the v12 seventh rechecks). A file whose streams are all known at its
+// start is read no further; one with no header, as an MPEG-TS, is read as
+// far as these allow, at most 100 MB. It is also how far ffprobe reads to
+// time a sound's packets: an MPEG-TS packs several AAC frames into one
+// packet with one time, and where ffprobe has not learned the sound's rate
+// by then it gives the frames after the first no time, so a sound that
+// starts 8 s after its picture, or 2 s after one at 30 Mb/s, was read as a
+// sound full of gaps, its room and hum not measured and a fit of it as the
+// voice refused, where every call but probe()'s and the mux's read it with
+// the defaults (D31 of the v13 decisions, items 0, 5 and 10 of the v12
+// eighth rechecks). So every call that opens a file takes it before its
+// -i (see INPUT), ffprobe's every call too, but a read of a stretch that
+// seeks (see soundFrom); a pipe of the run's own, whose first bytes give
+// its stream whole (Matroska or WAV), and raw floats, whose rate and
+// channels the call gives, have none to learn.
 const ANALYZE = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+// A file as one input of ffmpeg's, the window before it (see ANALYZE),
+// after the input options a call gives (`before`, as -t or -itsoffset).
+const INPUT = (file, before = []) => [...before, ...ANALYZE, "-i", file];
 
 // What a file holds: its length, its first sound stream and its first
 // picture stream (with the frame rate and any rotation). The times are on
@@ -1070,7 +1095,7 @@ async function probe(file) {
 // rechecks). A time ffmpeg does not know (its NOPTS) is none.
 async function firstSound(file, fallback, zero = 0) {
   try {
-    const { stdout } = await ffmpeg(["-v", "error", "-copyts", "-i", file, "-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
+    const { stdout } = await ffmpeg(["-v", "error", ...INPUT(file, ["-copyts"]), "-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
     const text = stdout.toString("utf8");
     const tb = /^#tb 0: (\d+)\/(\d+)$/m.exec(text);
     const packet = text.split("\n").find((l) => /^0,/.test(l));
@@ -1085,9 +1110,10 @@ async function firstSound(file, fallback, zero = 0) {
 
 // Where a stream's last packet ends on the file's timeline (0 is the
 // earliest start, `zero` on the file's own clock), and how many packets it
-// has: for a file that states no length.
+// has: for a file that states no length, read with the window that times
+// every packet (see ANALYZE).
 async function packetEnd(file, index, zero) {
-  const { stdout } = await ffprobeCall(["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
@@ -1107,7 +1133,7 @@ async function packetsUpTo(file, index, most) {
   let carry = "";
   const enough = new Error("enough packets");
   try {
-    await ffprobeCall(["-v", "error", "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
+    await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
       onData: (chunk) => {
         const lines = (carry + chunk.toString("utf8")).split("\n");
         carry = lines.pop();
@@ -1131,7 +1157,7 @@ async function soundGaps(file, info) {
   const gaps = [];
   if (!info.audio || !info.video) return gaps;
   if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await ffprobeCall(["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);
@@ -1377,4 +1403,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file);
 }
 
-module.exports = { RATE, ANALYZE, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
+module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };

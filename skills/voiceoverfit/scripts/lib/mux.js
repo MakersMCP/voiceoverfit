@@ -7,7 +7,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, ANALYZE, ffmpeg, decode, loudness, wrote } = require("./ffmpeg");
+const { RATE, INPUT, ffmpeg, decode, loudness, wrote } = require("./ffmpeg");
 const { Raw, Sink } = require("./raw");
 const { rename } = require("./out");
 
@@ -232,7 +232,7 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${path.basename(video)} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
-  const head = (from) => ["-v", "error", ...(from === video ? ANALYZE : []), ...clock(from), "-i", from, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   let picture = null;
   try {

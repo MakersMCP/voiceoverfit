@@ -4681,9 +4681,13 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   assert.equal(soundFrom("take.wav", {}).head, "");
   // A stretch within that of the start is read from the start, with no
   // seek, as one to 0 lands on an MPEG-TS's or an MP4's first picture (v12
-  // seventh round, item 1 of the v12 sixth rechecks).
-  assert.deepEqual(soundFrom("take.wav", { seek: 2, length: 1 }).input, ["-t", "3.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
-  assert.deepEqual(soundFrom("take.wav", { seek: 5, length: 1 }).input, ["-t", "6.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  // seventh round, item 1 of the v12 sixth rechecks), and with the window
+  // that reads 100 s or 100 MB of the file to learn its streams, which a
+  // read that seeks goes without (D31 of the v13 decisions).
+  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  assert.deepEqual(soundFrom("take.wav", { seek: 2, length: 1 }).input, ["-t", "3.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom("take.wav", { seek: 5, length: 1 }).input, ["-t", "6.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom("take.wav", {}).input, [...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   const at = path.join(dir, "seek-edit");
   fs.mkdirSync(at, { recursive: true });
   // A picture every 10 s and a sound at 48 kHz, cut 2 s in with -c copy:

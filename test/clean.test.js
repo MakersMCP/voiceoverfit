@@ -1389,6 +1389,131 @@ test("a video whose picture starts later after its sound than ffprobe and ffmpeg
   }
 });
 
+test("a video whose sound starts later after its picture than ffprobe reads by default to time its packets, 8 s in an MPEG-TS, or 2 s after a picture that fills 5 MB sooner, is read as the same sound in Matroska: check counts its speech and pauses as there, a clean measures its room and takes it down with no note of gaps, and a fit takes it as the voice and lays its lines as there, where ffprobe gave the AAC frames after the first of each packet no time, so the sound was read as full of gaps, its room not measured, the clean's note said the file held no sound there and a fit of it was refused (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks)", () => {
+  // One sound and one picture, copied into each file, so each reads the
+  // same samples.
+  const wav = take("late-sound.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 37 });
+  const sound = path.join(dir, "late-sound.m4a");
+  ffmpeg(["-i", wav, "-c:a", "aac", "-b:a", "128k", sound]);
+  const plain = path.join(dir, "late-sound-plain.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=23", "-c:v", "libx264", "-pix_fmt", "yuv420p", plain]);
+  // Its first 2 s full of noise, kept whole: 5 MB and more before the sound.
+  const heavy = path.join(dir, "late-sound-heavy.mkv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30:duration=17,noise=alls=100:allf=t+u:enable='lt(t,2)'", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p", heavy]);
+  const rows = (at) => read(path.join(at, "check.json")).checks.filter((c) => ["voice", "room tone", "hum", "longest pause"].includes(c.name)).map((c) => [c.name, c.status, c.found]);
+  for (const [name, picture, offset] of [["late-sound8", plain, 8], ["late-sound-heavy2", heavy, 2]]) {
+    const made = {};
+    for (const ext of ["ts", "mkv"]) {
+      const video = path.join(dir, `${name}.${ext}`);
+      ffmpeg(["-i", picture, "-itsoffset", String(offset), "-i", sound, "-map", "0:v", "-map", "1:a", "-c", "copy", ...(ext === "ts" ? ["-f", "mpegts"] : []), video]);
+      const checked = path.join(dir, `check-${name}-${ext}`);
+      const c = run(["check", video, "--out", checked]);
+      assert.equal(c.status, 0, c.stdout + c.stderr);
+      const out = path.join(dir, `clean-${name}-${ext}`);
+      const k = run(["clean", video, "--out", out]);
+      assert.equal(k.status, 0, k.stderr);
+      const fitted = path.join(dir, `fit-${name}-${ext}`);
+      const f = run([video, "--cues", `${offset},${offset + 6.5},${offset + 13}`, "--out", fitted]);
+      assert.equal(f.status, 0, `${name}.${ext}: ${f.stderr}`);
+      made[ext] = { rows: rows(checked), clean: read(path.join(out, "clean.json")), said: k.stdout, lines: read(path.join(fitted, "cues.json")).lines.map((l) => [l.start, l.end, l.source.from, l.source.to]) };
+    }
+    assert.deepEqual(made.ts.rows, made.mkv.rows, name);
+    assert.match(made.ts.rows.find((r) => r[0] === "voice")[2], /in 4 stretches/, name);
+    // Its room read and taken down, and no gap where the file has sound.
+    assert.deepEqual(made.ts.clean.room, made.mkv.clean.room, name);
+    assert.ok(made.ts.clean.denoise && made.ts.clean.denoise.learnedFrom, `${name}: ${JSON.stringify(made.ts.clean.denoise)}`);
+    assert.doesNotMatch(made.ts.said, /gaps?\b[^\n]*where the file holds no sound/, made.ts.said);
+    // As the Matroska's, its AAC's priming a few hundredths before.
+    const late = /The sound starts (\d+(?:\.\d+)?) s after the picture/.exec(made.ts.said);
+    assert.ok(late && Math.abs(Number(late[1]) - offset) < 0.05, made.ts.said);
+    // Its lines as the Matroska's, each time within an AAC frame of
+    // theirs: ffmpeg 9 starts the Matroska's sound after its priming, 21 ms
+    // after the MPEG-TS's, so a split can fall a hundredth apart.
+    assert.equal(made.ts.lines.length, made.mkv.lines.length, name);
+    made.ts.lines.forEach((l, i) => l.forEach((t, j) => assert.ok(Math.abs(t - made.mkv.lines[i][j]) < 0.03, `${name}: ${JSON.stringify(made.ts.lines)} against ${JSON.stringify(made.mkv.lines)}`)));
+  }
+});
+
+test("a video whose picture starts 6 s after six channels of float sound, which fill 5 MB first, is read with its picture's own start, as ffprobe and ffmpeg read 100 MB of it as well as 100 s: the clean keeps the picture in its place and says the sound starts first, and a fit lays the voice where that sound starts, where a window of 100 s alone, the test above holding no more, missed that picture (item 6 of the v12 eighth rechecks)", () => {
+  const voice = take("six-before.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 39 });
+  const line = take("six-before-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  // 1.15 MB of sound a second, its voice in the centre and at the front.
+  const video = path.join(dir, "six-before.mkv");
+  ffmpeg(["-itsoffset", "6", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=8", "-i", voice, "-map", "0:v", "-map", "1:a", "-af", "pan=5.1|FL=0.5*c0|FR=0.5*c0|FC=c0|LFE=0*c0|BL=0.3*c0|BR=0.3*c0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", video]);
+  const out = path.join(dir, "clean-six-before");
+  const k = run(["clean", video, "--out", out]);
+  assert.equal(k.status, 0, k.stderr);
+  // ffmpeg 9 starts the picture on the offset, 8 and 4.4 a frame's delay later.
+  assert.match(k.stdout, /The sound starts 6(\.0\d)? s before the picture, so voice\.wav does too, and in clean\.mp4 the picture starts 6(\.0\d)? s in/, k.stdout);
+  const fitted = path.join(dir, "fit-six-before");
+  const f = run([line, "--cues", "8", "--video", video, "--out", fitted]);
+  assert.equal(f.status, 0, f.stderr);
+  assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), /It starts where six-before\.mkv's own sound does, 6(\.0\d)? s before its first frame/);
+});
+
+test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets, and ffmpeg's to find where the sound starts, read it and put a picture under it, but a read of a stretch that seeks, as ffmpeg seeks by a picture it has learned, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks)", () => {
+  // ffmpeg and ffprobe that write each call's arguments, one a line, into a
+  // file of the call's own, ended by a line of its own: two calls at once,
+  // as the two ends of a pipe are, wrote their lines into one log mixed,
+  // and the test read the mix as one call.
+  const wrap = path.join(dir, "window-calls");
+  fs.mkdirSync(wrap, { recursive: true });
+  const calls = path.join(dir, "window-calls.log");
+  fs.mkdirSync(calls, { recursive: true });
+  for (const program of ["ffmpeg", "ffprobe"]) {
+    fs.writeFileSync(path.join(wrap, program), `#!/bin/sh\nf=$(mktemp "$WINDOW_LOG/call.XXXXXXXX") || exit 1\n{ for a in "$@"; do printf '%s\\n' "$a"; done; printf '%s\\n' '--end of ${program}--'; } > "$f"\nexec ${program} "$@"\n`, { mode: 0o755 });
+  }
+  const logged = () => fs.readdirSync(calls).sort().map((f) => fs.readFileSync(path.join(calls, f), "utf8")).join("");
+  const env = { ...process.env, FFMPEG_PATH: path.join(wrap, "ffmpeg"), WINDOW_LOG: calls };
+  const wav = take("window-calls.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, hum: 0.004, seed: 43 });
+  const video = path.join(dir, "window-calls.ts");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=24", "-itsoffset", "8", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", video]);
+  const line = take("window-calls-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  for (const [name, args] of [["check", ["check", video]], ["clean", ["clean", video]], ["fit-voice", [video, "--cues", "8,14.5,21"]], ["fit-video", [line, "--cues", "3", "--video", video]]]) {
+    const r = run([...args, "--out", path.join(dir, `window-calls-${name}`)], { env });
+    assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
+  }
+  // The window, as ffprobe's look at a file has it.
+  const has = (opts) => opts.includes("-analyzeduration") && opts[opts.indexOf("-analyzeduration") + 1] === "100000000" && opts.includes("-probesize") && opts[opts.indexOf("-probesize") + 1] === "100000000";
+  const pipe = /^(-|pipe:\d*|fd:\d*)$/;
+  let probes = 0;
+  let opened = 0;
+  let seeks = 0;
+  let args = [];
+  for (const a of logged().split("\n").slice(0, -1)) {
+    const end = /^--end of (ffmpeg|ffprobe)--$/.exec(a);
+    if (!end) {
+      args.push(a);
+      continue;
+    }
+    const call = args;
+    args = [];
+    if (call.includes("-version") || call.includes("-h")) continue;
+    if (end[1] === "ffprobe") {
+      probes++;
+      assert.ok(has(call), `ffprobe ${call.join(" ")}`);
+      continue;
+    }
+    // Each input's options: from the input before it, or the start.
+    let from = 0;
+    call.forEach((x, i) => {
+      if (call[i - 1] !== "-i") return;
+      const opts = call.slice(from, i - 1);
+      from = i + 1;
+      if (pipe.test(x) || opts.includes("f32le")) return;
+      if (opts.includes("-ss")) {
+        seeks++;
+        assert.ok(!has(opts), `a read that seeks: ffmpeg ${call.join(" ")}`);
+        return;
+      }
+      opened++;
+      assert.ok(has(opts), `ffmpeg ${call.join(" ")}`);
+    });
+  }
+  // ffprobe's look, its packet lists, and ffmpeg's reads, seeks and copies.
+  assert.ok(probes >= 10 && opened >= 30 && seeks >= 10, `${probes} ffprobe calls, ${opened} files opened, ${seeks} seeks`);
+});
+
 test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
   const file = take("two-streams-voice.wav");
   const system = path.join(dir, "two-streams-system.wav");
