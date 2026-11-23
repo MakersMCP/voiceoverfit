@@ -635,6 +635,30 @@ test("a failed ffmpeg's message is its last own line, whole: a character it writ
   assert.doesNotMatch(b.stderr, /all went well/, b.stderr);
 });
 
+test("an ffmpeg a signal ends is said to have been stopped by it, SIGKILL with memory as one reason the system sends it, whatever it printed before, and its lines are no word on the file, where the run said \"ffmpeg exited with null\" (v12 eighth round, items 4 and 14 of the v12 seventh rechecks)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
+  const voice = take("signal-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  // An ffmpeg whose meter prints a line of its own that would call the
+  // file damaged, and is then ended by a signal.
+  for (const signal of ["KILL", "TERM"]) {
+    const at = path.join(dir, `signal-${signal}`);
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, "ffmpeg"), `#!/bin/sh\ncase "$*" in *ebur128*) printf '[Parsed_ebur128_0 @ 0x5] Invalid data found when processing input\\n' >&2; kill -${signal} $$ ;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 });
+    const r = run(["check", voice, "--out", path.join(dir, `signal-check-${signal}`)], { env: { ...process.env, FFMPEG_PATH: path.join(at, "ffmpeg") } });
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(r.stderr.includes(`voiceoverfit: ffmpeg was stopped by SIG${signal}${signal === "KILL" ? ", as the system stops a program that runs out of memory, among other reasons" : ""}\n`), r.stderr);
+    assert.doesNotMatch(r.stderr, /exited with|damaged|does not know/, r.stderr);
+  }
+  // The ffmpeg that streams the take into the clean's chain, stopped so.
+  const at = path.join(dir, "signal-stream");
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(path.join(at, "ffmpeg"), `#!/bin/sh\ncase "$*" in *"-dn -af aformat=channel_layouts=mono,aresample"*) kill -KILL $$ ;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 });
+  const out = path.join(dir, "signal-clean");
+  const k = run(["clean", voice, "--out", out], { env: { ...process.env, FFMPEG_PATH: path.join(at, "ffmpeg") } });
+  assert.equal(k.status, 1, k.stderr);
+  assert.ok(k.stderr.includes("voiceoverfit: ffmpeg was stopped by SIGKILL, as the system stops a program that runs out of memory, among other reasons\n"), k.stderr);
+  assert.ok(!fs.existsSync(out), out);
+});
+
 test("a folder that cannot be written is told before any work, and a failed run leaves no folder behind", () => {
   const file = take("plain2.wav");
   const blocked = run(["clean", file, "--out", path.join(file, "out")]);

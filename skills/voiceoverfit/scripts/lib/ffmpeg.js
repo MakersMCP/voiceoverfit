@@ -308,10 +308,17 @@ const RAW_REFUSED = 'the ffmpeg this run uses will not open f32le, the raw float
 // second of two ffmpegs reads what the first hands on (see soundFrom), or
 // false where it read none, and `tool`, which of the two programs the call
 // ran, "ffmpeg" or "ffprobe", as the call says it. A call that read raw
-// floats and was refused them by a whitelist says so (RAW_REFUSED).
-function failure(program, stderr, code, args, tool = "ffmpeg") {
+// floats and was refused them by a whitelist says so (RAW_REFUSED). A call
+// a signal ended (`signal`, where `code` is null) says that, whatever it
+// printed before, as the system ends one that runs out of memory with
+// SIGKILL: it said "ffmpeg exited with null" (v12 eighth round, items 4
+// and 14 of the v12 seventh rechecks, kit-lessons 5.20). Its lines are no
+// word on the file (`said` is empty, see readError), as it was cut off.
+function failure(program, stderr, code, args, tool = "ffmpeg", signal = null) {
   const names = namesOf(args);
   const pipeIn = pipeFormat(args);
+  const name = path.basename(program).replace(/\.exe$/i, "");
+  if (code === null && signal) return Object.assign(new Error(`${name} was stopped by ${signal}${signal === "SIGKILL" ? ", as the system stops a program that runs out of memory, among other reasons" : ""}`), { stderr, code, signal, said: "", pipeIn, tool });
   const said = ownWords(ownLines(stderr, names));
   const raw = pipeIn === "f32le" && /Format not on whitelist/.test(said);
   return Object.assign(refusal(program, stderr, names) || Object.assign(new Error(raw ? RAW_REFUSED : lastLine(stderr, `${path.basename(program)} exited with ${code}`, names)), { stderr, code, said }), { pipeIn, tool });
@@ -370,10 +377,10 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
     });
     const stderr = keepStderr(child.stderr);
     child.on("error", (error) => reject(startError(program, error, missing)));
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (failed) return reject(failed);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: stderr.text });
-      else reject(failure(program, stderr.text, code, args, tool));
+      else reject(failure(program, stderr.text, code, args, tool, signal));
     });
     if (input) {
       // ffmpeg may stop reading early when it fails; the error that follows
@@ -455,10 +462,10 @@ function ffmpegStream(args, { input = null } = {}) {
       ended = true;
       reject(startError(program, error, `voiceoverfit needs ffmpeg. ${HOW}`));
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       ended = true;
       if (code === 0) resolve({ stderr: stderr.text });
-      else reject(Object.assign(failure(program, stderr.text, code, args), stopped ? { stopped } : {}));
+      else reject(Object.assign(failure(program, stderr.text, code, args, "ffmpeg", signal), stopped ? { stopped } : {}));
     });
   });
   // Whoever reads the stream waits for it; one stopped early is not.
