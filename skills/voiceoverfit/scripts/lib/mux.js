@@ -245,13 +245,22 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     // input: Invalid argument" (v12 fourth round, beside items 1, 10 and 16
     // of the v12 third rechecks).
     if (/Format not on whitelist/.test(typeof err.said === "string" ? err.said : "")) throw new Error(`Could not put the sound under ${path.basename(video)}: the ffmpeg this run uses will not open the format of that video, or WAV, the format of the ${path.basename(wav)} this run wrote to put under it, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the files: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    // An ffmpeg a signal stopped, as the system stops one that runs out of
+    // memory with SIGKILL, says so, and no encoder is tried after it, each
+    // needing more memory than a copy (kit-lessons 5.20): a copy so stopped
+    // was taken for a picture an MP4 cannot carry, and the summary said the
+    // picture was encoded again for that (item 9 of the v12 eighth
+    // rechecks).
+    const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${path.basename(video)}: ${e.message}`) : null);
+    if (stopped(err)) throw stopped(err);
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
       try {
         await ffmpeg([...head(video), "-c:v", ...encoder, ...sound(0)]);
         picture = encoder[0];
         break;
-      } catch {
+      } catch (e) {
+        if (stopped(e)) throw stopped(e);
         // the next encoder
       }
     }

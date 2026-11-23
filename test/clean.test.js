@@ -1583,6 +1583,30 @@ test("a video whose picture states no length of its own, as an MPEG-TS's or an M
   assert.match(read(path.join(dir, "check-short-picture-flv-sound", "check.json")).checks.find((r) => r.name === "voice").found, /in 12 stretches/);
 });
 
+test("an ffmpeg stopped by SIGKILL while it copies a picture under the sound, or encodes one an MP4 cannot carry again, as the system stops one that runs out of memory, ends a clean and a fit with exit code 1, saying so, and writes nothing, where the picture was taken for one an MP4 cannot carry, encoded again by each encoder in turn, each needing more memory, and the summary said it was encoded again for that (item 9 of the v12 eighth rechecks)", () => {
+  // ffmpeg, but stopped by SIGKILL when asked to copy a picture into an MP4.
+  const stand = path.join(dir, "kill-copy");
+  fs.mkdirSync(stand, { recursive: true });
+  fs.writeFileSync(path.join(stand, "ffmpeg"), '#!/bin/sh\ncase " $* " in\n  *" -c:v copy "*"+faststart"*) kill -9 $$ ;;\nesac\nexec ffmpeg "$@"\n', { mode: 0o755 });
+  // And one whose copy fails as for a picture an MP4 cannot carry, and
+  // which is stopped by SIGKILL when asked to encode it again with libx264.
+  const encoder = path.join(dir, "kill-encoder");
+  fs.mkdirSync(encoder, { recursive: true });
+  fs.writeFileSync(path.join(encoder, "ffmpeg"), '#!/bin/sh\ncase " $* " in\n  *" -c:v copy "*"+faststart"*) echo "Could not find tag for codec h264 in stream #0, codec not currently supported in container" >&2; exit 1 ;;\n  *" libx264 "*) kill -9 $$ ;;\nesac\nexec ffmpeg "$@"\n', { mode: 0o755 });
+  const sound = take("kill-copy.wav", { seconds: 8, spans: [[0.5, 3], [3.6, 7.4]], noise: 0.003, seed: 49 });
+  const video = path.join(dir, "kill-copy.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=8", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", video]);
+  const line = take("kill-copy-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  for (const [name, args, at] of [["clean", ["clean", video], stand], ["fit", [line, "--cues", "1", "--video", video], stand], ["clean-encoder", ["clean", video], encoder]]) {
+    const out = path.join(dir, `kill-copy-${name}`);
+    const r = run([...args, "--out", out], { env: { ...process.env, FFMPEG_PATH: path.join(at, "ffmpeg"), FFPROBE_PATH: "ffprobe" } });
+    assert.equal(r.status, 1, `${name}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /^voiceoverfit: Could not put the sound under kill-copy\.mp4: ffmpeg was stopped by SIGKILL, as the system stops a program that runs out of memory, among other reasons\n$/m, r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, /encoded again/);
+    assert.ok(!fs.existsSync(out) || !fs.readdirSync(out).length, `${name}: ${fs.existsSync(out) ? fs.readdirSync(out) : ""}`);
+  }
+});
+
 test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
   const file = take("two-streams-voice.wav");
   const system = path.join(dir, "two-streams-system.wav");
