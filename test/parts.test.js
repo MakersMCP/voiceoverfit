@@ -4721,8 +4721,13 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   // D32 of the v13 decisions), and no word of a sound that starts before
   // its picture, which is read from the file's start, nor of a clean's
   // clean.mp4 or a fit's mix.mp4 over one (D31 of the v13 decisions, items
-  // 3, 5, 11 and 12 of the v13 first rechecks).
-  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses\.$/.test(err.message) && !/damaged|FFMPEG_PATH|before its picture|mix\.mp4/.test(err.message));
+  // 3, 5, 11 and 12 of the v13 first rechecks); and a picture missed past
+  // the window, which probe() takes to start with the file, so a stretch
+  // before it is read with a seek that lands on it, as a Matroska or WebM
+  // picture that starts more than 100 s after its sound is, named beside
+  // it (items 3 and 6 of the v13 second rechecks, D36 of the v13
+  // decisions).
+  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end, or whose picture starts more than 100 s after its sound or past the file's first 100 MB, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses\.$/.test(err.message) && !/damaged|FFMPEG_PATH|before its picture|mix\.mp4/.test(err.message));
 });
 
 test("a stretch of a video whose seek would start before its picture, as probe() last read the file, is read from the file's start with no seek, and one further in with a seek, as ffmpeg seeks a video by its picture, which every read learns in the window, and a seek before that picture lands on its first frame, past the sound before it, where a read that seeks went without the window, so an MPEG-PS whose sound starts after its first 5 MB had no sound stream to read (D31 of the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks)", async () => {

@@ -1660,7 +1660,7 @@ test("a video whose picture states no length of its own, as an MPEG-TS's or an M
   }
   const c = run(["check", flv, "--out", path.join(dir, "check-short-picture-flv")]);
   assert.equal(c.status, 1, c.stdout + c.stderr);
-  assert.match(c.stderr, /gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end can be refused so: give its sound as a file of its own/, c.stderr);
+  assert.match(c.stderr, /gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end, or whose picture starts more than 100 s after its sound or past the file's first 100 MB, can be refused so: give its sound as a file of its own/, c.stderr);
   const own = path.join(dir, "short-picture-flv-sound.m4a");
   ffmpeg(["-i", flv, "-vn", "-c:a", "copy", own]);
   // Read whole: its noisy room fails, as a check that ran does.

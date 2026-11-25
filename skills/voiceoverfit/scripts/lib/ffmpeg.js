@@ -758,10 +758,16 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
   // soundFrom), so the refusal names it no more, nor a clean's clean.mp4 or
   // a fit's mix.mp4 over such a video, which a seek before the picture
   // made empty too (D31 of the v13 decisions, items 3, 5, 11 and 12 of the
-  // v13 first rechecks).
+  // v13 first rechecks). That holds where probe() learned where the picture
+  // starts: a Matroska or WebM picture that starts more than 100 s after
+  // its sound, or past the file's first 100 MB, is listed from the file's
+  // start, so a stretch before it is read with a seek, which lands on its
+  // first frame, and the refusal names that cause too, where it named a
+  // sound past the picture's end alone, which such a video need not have
+  // (items 3 and 6 of the v13 second rechecks, D36 of the v13 decisions).
   const clock = timeline === true ? 0 : timeline;
   const video = typeof clock === "number" && Number.isFinite(clock);
-  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound runs on more than ${EARLY} s past its picture's end can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses.` : ""}`), { pipe: true });
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound runs on more than ${EARLY} s past its picture's end, or whose picture starts more than 100 s after its sound or past the file's first 100 MB, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses.` : ""}`), { pipe: true });
   const count = { bytes: 0 };
   let w = null;
   try {
