@@ -4754,6 +4754,44 @@ test("a stretch of a video whose seek would start before its picture, as probe()
   assert.deepEqual(soundFrom(late, { seek: 8, length: 1 }).input.slice(0, 4), ["-ss", "3.000000", "-t", "6.000000"]);
 });
 
+test("a stretch of a sound read off any timeline, as a still picture's over a recording is, is sought and cut on that sound's own clock, moved on by where the sound starts after the file's start as probe() last read it, as ffmpeg's -ss counts from the file's start and the whole sound is read from its first sample, and a refusal gives the stretch as it was asked for (item 8 of the v13 second rechecks, D36 of the v13 decisions)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const at = path.join(dir, "seek-sound-late");
+  fs.mkdirSync(at, { recursive: true });
+  // One frame at 0 over 20 s of sound from 3 s, in a MOV whose sound is
+  // PCM, which keeps both starts as given on ffmpeg 4.4 and 8 alike.
+  const cover = path.join(at, "cover.png");
+  make(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=1", "-frames:v", "1", cover]);
+  const still = path.join(at, "still-late-sound.mov");
+  make(["-i", cover, "-itsoffset", "3", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=20:sample_rate=48000", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", still]);
+  const info = await probe(still);
+  assert.equal(info.video.still, true);
+  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  // Off the timeline: 3 s on, a seek 5 s before the stretch where that is
+  // past the picture's start, from the file's start where not.
+  const far = soundFrom(still, { seek: 8, length: 1 });
+  assert.deepEqual(far.input, ["-ss", "6.000000", "-t", "6.000000", ...window, "-i", still, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.equal(far.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
+  const near = soundFrom(still, { seek: 1, length: 1 });
+  assert.deepEqual(near.input, ["-t", "5.000000", ...window, "-i", still, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.equal(near.head, "atrim=start=4.000000:end=5.000000,asetpts=PTS-STARTPTS");
+  // A read through two ffmpegs off the timeline gives the stretch as asked,
+  // for its refusal.
+  const steady = soundFrom(still, { seek: 8, length: 1, steady: true });
+  steady.first.stop();
+  await steady.first.done.catch(() => {});
+  assert.equal(steady.at, 8);
+  // The same file, probed again with no sound: not moved.
+  make(["-i", cover, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mov", still]);
+  assert.equal((await probe(still)).audio, null);
+  assert.deepEqual(soundFrom(still, { seek: 8, length: 1 }).input.slice(0, 4), ["-ss", "3.000000", "-t", "6.000000"]);
+});
+
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {
   const { fitSilenceSaid } = require(path.join(lib, "report"));
   assert.equal(fitSilenceSaid({ only: true }), "The take holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured.");

@@ -542,8 +542,24 @@ const EARLY = 5;
 // Where each file's picture starts on its timeline, as probe() last read
 // the file, by its full path (see soundFrom): 0 for a file with no picture.
 const PICTURE_AT = new Map();
+// Where each file's first sound stream starts on its timeline, as probe()
+// last read the file, by its full path: that stream's start time less the
+// file's, as ffprobe gives them (see soundFrom).
+const SOUND_AT = new Map();
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
-  const at = seek !== null ? Number(seek) : null;
+  // true is a clock that starts at 0.
+  const clock = timeline === true ? 0 : timeline;
+  const onTimeline = typeof clock === "number" && Number.isFinite(clock);
+  // A read off any timeline takes the sound from its first sample, as a
+  // recording's, so a stretch of it (`seek`) is on the sound's own clock,
+  // where ffmpeg's -ss counts from the file's start: it lies on the file's
+  // clock as much later as the sound starts after the file does. A still
+  // picture over a recording whose sound starts 3 s after it had every
+  // stretch read with a seek, the room's quiet stretches and the noise
+  // sample, read 3 s early, in a word or before the sound, so its room was
+  // read louder than it is, or as digital silence, and its noise learned in
+  // a word (item 8 of the v13 second rechecks, D36 of the v13 decisions).
+  const at = seek !== null ? Number(seek) + (onTimeline ? 0 : SOUND_AT.get(path.resolve(file)) || 0) : null;
   // ffmpeg seeks a video by its picture, the stream it learned, as every
   // read learns it in the window (see ANALYZE): a seek to a time before
   // that picture starts lands on its first frame, past the sound before
@@ -564,9 +580,6 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
   // The file as this read opens it, with the window, a read that seeks too.
   const opened = INPUT(file, input);
-  // true is a clock that starts at 0.
-  const clock = timeline === true ? 0 : timeline;
-  const onTimeline = typeof clock === "number" && Number.isFinite(clock);
   // The stretch by its times: on the file's own clock (-copyts), else from
   // where the seek landed, which ffmpeg takes for 0.
   const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
@@ -581,7 +594,8 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // It hands on none of the file's tags or chapters: the second lists its
   // input, and a meter's lines are read in what it prints (see loudness).
   const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...opened, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at, format };
+  // `at`, for a refusal, is the stretch as it was asked for.
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at: seek !== null ? Number(seek) : null, format };
 }
 
 // The speaker positions a WAV header's channel mask names, bit by bit, by
@@ -1030,9 +1044,12 @@ async function probe(file) {
   const zero = Number(format.start_time) || 0;
   const offset = (s) => (s && Number.isFinite(Number(s.start_time)) ? Math.max(0, Number(s.start_time) - zero) : 0);
   // Where the picture starts, for every read of this file that seeks (see
-  // soundFrom).
+  // soundFrom), and where the sound does, for every such read off any
+  // timeline.
   if (video) PICTURE_AT.set(at, offset(video));
   else PICTURE_AT.delete(at);
+  if (audio) SOUND_AT.set(at, offset(audio));
+  else SOUND_AT.delete(at);
   // Where a video's sound starts: its first decoded frame, which is where
   // a decode's first sample is once any priming the file marks is skipped,
   // as ffmpeg sees it on the file's timeline when it decodes the sound.

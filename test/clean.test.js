@@ -1311,6 +1311,51 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
 });
 
+test("a still picture over a recording whose sound starts 3 s after it has every stretch read again with a seek, the room's quiet stretches and the noise sample, on its sound's own clock, as its whole sound is read, so check and a clean read its room as they read that sound alone, where those stretches were read 3 s early, in a word or before the sound (item 8 of the v13 second rechecks, D36 of the v13 decisions)", () => {
+  const cover = path.join(dir, "late-cover.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
+  // A take whose room is read between its words, and one whose quieter
+  // room before its first word is the one read: each as its sound alone (an
+  // M4A) and under one frame, its AAC copied, from 3 s after that frame.
+  const shapes = [
+    ["between", [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], 12, 0],
+    ["lead", [[2.5, 4.6], [5.3, 7.8], [8.6, 10.1], [11.2, 13.4]], 14, 2],
+  ];
+  const level = (row) => Number(/^(-\d+) dBFS/.exec(row.found)[1]);
+  for (const [name, spans, seconds, lead] of shapes) {
+    const x = synth.voice(seconds, spans, { seed: 11 });
+    synth.addNoise(x.subarray(0, lead * 48000), { level: 0.0004 });
+    synth.addNoise(x.subarray(lead * 48000), { level: 0.004 });
+    const wav = path.join(dir, `late-${name}.wav`);
+    synth.wav(wav, [x]);
+    const alone = path.join(dir, `late-${name}.m4a`);
+    ffmpeg(["-i", wav, "-c:a", "aac", alone]);
+    const still = path.join(dir, `late-${name}.mp4`);
+    ffmpeg(["-i", cover, "-itsoffset", "3", "-i", alone, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", still]);
+    const rows = {};
+    const cleans = {};
+    for (const [side, file] of [["alone", alone], ["still", still]]) {
+      const c = run(["check", file, "--out", path.join(dir, `check-late-${name}-${side}`)]);
+      assert.equal(c.status, 0, c.stderr);
+      const checks = read(path.join(dir, `check-late-${name}-${side}`, "check.json")).checks;
+      rows[side] = Object.fromEntries(checks.map((k) => [k.key, k]));
+      const k = run(["clean", file, "--out", path.join(dir, `clean-late-${name}-${side}`)]);
+      assert.equal(k.status, 0, k.stderr);
+      cleans[side] = read(path.join(dir, `clean-late-${name}-${side}`, "clean.json"));
+    }
+    assert.equal(cleans.still.video.still, true, name);
+    // The room row and the hum row as of the sound alone: read as digital
+    // silence, the hum not measured, where the lead's stretch was read before
+    // the sound, and 3 dB louder where the stretches between the words were
+    // read in words.
+    for (const key of ["room", "hum"]) assert.equal(rows.still[key].status, rows.alone[key].status, `${name}: ${key}: ${rows.still[key].found} where the sound alone gives ${rows.alone[key].found}`);
+    assert.ok(Math.abs(level(rows.still.room) - level(rows.alone.room)) <= 1, `${name}: ${rows.still.room.found} where the sound alone gives ${rows.alone.room.found}`);
+    assert.ok(Math.abs(cleans.still.room.recorded - cleans.alone.room.recorded) <= 0.5, `${name}: the clean's room ${JSON.stringify(cleans.still.room)} where the sound alone's is ${JSON.stringify(cleans.alone.room)}`);
+    // The noise learned in the same stretch of the sound, not in a word.
+    assert.deepEqual(cleans.still.denoise && cleans.still.denoise.bands, cleans.alone.denoise && cleans.alone.denoise.bands, name);
+  }
+});
+
 test("a float take with samples that are not numbers is refused with where the first one is, before any filter runs on it", () => {
   const synth = require("./synth");
   const x = synth.voice(12, [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], { seed: 11 });
