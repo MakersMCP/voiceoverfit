@@ -1303,7 +1303,12 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.ok(chapters(path.join(dir, "clean-short-picture", "clean.mp4")) >= 1);
   assert.doesNotMatch(s.stdout, /chapter/);
   assert.match(s.stdout, /Note    The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
-  assert.match(fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8"), /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s, while voice\.wav has all of the sound/);
+  // VOICE.md's opening says where clean.mp4 ends and no more; its notes
+  // say that voice.wav has all of the sound (item 0 of the v13 first
+  // rechecks).
+  const shortMd = fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8");
+  assert.match(shortMd, /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s; its picture was copied as it was\./);
+  assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
 });
 
 test("a float take with samples that are not numbers is refused with where the first one is, before any filter runs on it", () => {

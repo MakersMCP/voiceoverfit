@@ -4781,18 +4781,46 @@ test("the sentences on an earlier voiceoverfit fit's silence name it the silence
   for (const o of [{ only: true }, { only: true, many: true }]) assert.doesNotMatch(fitSilenceSaid(o), /lays|laid|between/);
 });
 
-test("a clean's notes on a video's sound say that voice.wav ends inside a gap that runs past the end of what was read, and that the sound after it is not in it, with no word that what comes after stays in step or that voice.wav has all of the sound, as a damaged AVI whose times jump far on gave them where ffmpeg could not get the memory to fill the jump and went on (item 13 of the v12 eighth rechecks)", () => {
+test("a clean's notes on a video's sound say that voice.wav ends inside the first gap that runs past the end of what was read, the gap named where there are more, that the sound after that gap is not in it and that voice.wav, not the sound, runs on to where it ends, with no word that what comes after stays in step or that voice.wav has all of the sound, as a damaged AVI whose times jump far on gave them where ffmpeg could not get the memory to fill the jump and went on (item 13 of the v12 eighth rechecks), and with two jumps the notes named the last and the sound after it alone (items 1, 7 and 9 of the v13 first rechecks)", () => {
   const { gapsNote, pictureEndNote } = require(path.join(lib, "report"));
   // talk-s150.avi through ffmpeg held to 1 GiB: a gap from 2.74 s to
   // 2889.34 s, and 321.48 s of sound read.
   const jump = [{ from: 2.74, to: 2889.336 }];
   assert.equal(gapsNote(jump, 321.476), "The sound has a gap of 2886.6 s at 2.74 s, where the file holds no sound; voice.wav has silence there, and ends at 321.48 s, inside that gap, so the sound after it is not in voice.wav.");
-  assert.equal(pictureEndNote(17.56, 321.476, jump), "The picture ends at 17.56 s and the sound runs on to 321.48 s: clean.mp4 ends with the picture.");
-  assert.equal(gapsNote([{ from: 1, to: 2 }, ...jump], 321.476), "The sound has 2 gaps, 2887.6 s in all, the first at 1 s, where the file holds no sound; voice.wav has silence there, and ends at 321.48 s, inside the last of them, so the sound after it is not in voice.wav.");
+  // voice.wav runs on to where it ends, the file's sound further (items 1,
+  // 7 and 9 of the v13 first rechecks).
+  assert.equal(pictureEndNote(17.56, 321.476, jump), "The picture ends at 17.56 s and voice.wav runs on to 321.48 s: clean.mp4 ends with the picture.");
+  assert.equal(gapsNote([{ from: 1, to: 2 }, ...jump], 321.476), "The sound has 2 gaps, 2887.6 s in all, the first at 1 s, where the file holds no sound; voice.wav has silence there up to its end at 321.48 s, inside the gap at 2.74 s, so the sound after that gap is not in voice.wav.");
+  // Two jumps, the first past what was read, as s143.avi gave them through
+  // ffmpeg held to 1 GiB: voice.wav ends inside the first, and holds none
+  // of the second, nor of the sound between them, where the note named the
+  // last of them and the sound after it alone (items 1, 7 and 9 of the v13
+  // first rechecks).
+  const two = [{ from: 2.09, to: 28129.56 }, { from: 28141.56, to: 36165.29 }];
+  assert.equal(gapsNote(two, 280.946), "The sound has 2 gaps, 36151.2 s in all, the first at 2.09 s, where the file holds no sound; voice.wav has silence there up to its end at 280.95 s, inside the gap at 2.09 s, so the sound after that gap is not in voice.wav.");
+  assert.equal(pictureEndNote(17.56, 280.946, two), "The picture ends at 17.56 s and voice.wav runs on to 280.95 s: clean.mp4 ends with the picture.");
+  // A read that ends before a gap that runs past it says nothing of
+  // silence it does not reach.
+  assert.equal(gapsNote(two, 1.5), "The sound has 2 gaps, 36151.2 s in all, the first at 2.09 s, where the file holds no sound; voice.wav ends at 1.50 s, before the gap at 2.09 s, so the sound after 1.50 s is not in voice.wav.");
+  assert.equal(gapsNote(jump, 2.5), "The sound has a gap of 2886.6 s at 2.74 s, where the file holds no sound; voice.wav ends at 2.50 s, before that gap, so the sound after 2.50 s is not in voice.wav.");
   // Read whole, as with the memory to fill it, and a gap inside the sound.
   assert.equal(gapsNote(jump, 2895.91), "The sound has a gap of 2886.6 s at 2.74 s, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.");
   assert.equal(pictureEndNote(17.56, 2895.91, jump), "The picture ends at 17.56 s and the sound runs on to 2895.91 s: clean.mp4 ends with the picture, and voice.wav has all of the sound.");
   assert.equal(gapsNote([{ from: 4.5, to: 5.5 }], 20), "The sound has a gap of 1 s at 4.5 s, where the file holds no sound; voice.wav has silence there, so what comes after stays in step with the picture.");
   assert.equal(pictureEndNote(10.04, 60.07), "The picture ends at 10.04 s and the sound runs on to 60.07 s: clean.mp4 ends with the picture, and voice.wav has all of the sound.");
   assert.equal(gapsNote([], 20), null);
+});
+
+test("VOICE.md's opening says where clean.mp4 ends with its picture and no more, leaving what voice.wav holds of the sound past it to the notes, where it said voice.wav had all of the sound of a voice.wav that ended inside a jump in the sound's times, which the notes in the same file said it did not (item 0 of the v13 first rechecks)", () => {
+  const { cleanMarkdown, gapsNote, pictureEndNote } = require(path.join(lib, "report"));
+  const clean = (length, gaps) => ({ input: "talk.avi", length: { before: length, after: length }, video: { file: "clean.mp4", picture: "copied", lowered: 0, ends: 17.56 }, loudness: { target: -16, before: { integrated: -20, truePeak: -3 }, after: { integrated: -16, truePeak: -1 }, limited: false }, room: { recorded: -60, before: -56, after: -60, where: "between" }, hum: null, sibilance: null, clipping: { places: 0, first: [] }, steps: [], skipped: [], denoise: null, cuts: [], pauses: { max: 1, longestBefore: 1, longestAfter: 1, removed: 0 }, fillers: null, fit: null, channels: { used: "mono" }, warnings: [], notes: [gapsNote(gaps, length), pictureEndNote(17.56, length, gaps)].filter(Boolean) });
+  // talk-s150.avi through ffmpeg held to 1 GiB, and a picture that ends
+  // before a sound read whole.
+  for (const [length, gaps, all] of [[321.476, [{ from: 2.74, to: 2889.336 }], false], [60.07, [], true]]) {
+    const md = cleanMarkdown(clean(length, gaps));
+    assert.ok(md.split("\n")[2].endsWith("`clean.mp4` is the video with this sound under it, and ends with its picture at 17.56 s; its picture was copied as it was."), md.split("\n")[2]);
+    assert.doesNotMatch(md.split("\n")[2], /all of the sound/);
+    // The notes say it where it holds.
+    assert.equal(/- The picture ends at 17\.56 s and the sound runs on to 60\.07 s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./.test(md), all, md);
+  }
 });

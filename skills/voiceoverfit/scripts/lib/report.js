@@ -127,16 +127,28 @@ function streamsLine(name, info, mp4 = null) {
 // ffmpeg could not get the memory to fill a jump in a damaged file's times
 // and went on, leaves the sound after it out of voice.wav, which ends
 // inside it: the notes said that sound stayed in step and that voice.wav
-// had all of it (item 13 of the v12 eighth rechecks). Null where there is
-// nothing to say.
-const cutShort = (gaps, length) => gaps.length > 0 && gaps[gaps.length - 1].to > length + 0.1;
+// had all of it (item 13 of the v12 eighth rechecks). It is the first gap
+// that runs past what was read, as the gaps are in order, and voice.wav
+// holds none of the sound after it and none of the gaps after it: with two
+// jumps, voice.wav ended inside the first, and the notes said it ended
+// inside the last, that it had silence in both and that the sound ran on
+// to where voice.wav ends (items 1, 7 and 9 of the v13 first rechecks). Null
+// where there is nothing to say.
+const cutAt = (gaps, length) => gaps.find((g) => g.to > length + 0.1) || null;
 function gapsNote(gaps, length) {
   if (!gaps.length) return null;
   const which = gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((t, g) => t + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`;
-  return `The sound has ${which}, where the file holds no sound; voice.wav has silence there${cutShort(gaps, length) ? `, and ends at ${sec(length)}, inside ${gaps.length === 1 ? "that gap" : "the last of them"}, so the sound after it is not in voice.wav.` : ", so what comes after stays in step with the picture."}`;
+  const head = `The sound has ${which}, where the file holds no sound`;
+  const cut = cutAt(gaps, length);
+  if (!cut) return `${head}; voice.wav has silence there, so what comes after stays in step with the picture.`;
+  const gap = gaps.length === 1 ? "that gap" : `the gap at ${r2(cut.from)} s`;
+  if (!(cut.from < length)) return `${head}; voice.wav ends at ${sec(length)}, before ${gap}, so the sound after ${sec(length)} is not in voice.wav.`;
+  if (gaps.length === 1) return `${head}; voice.wav has silence there, and ends at ${sec(length)}, inside that gap, so the sound after it is not in voice.wav.`;
+  return `${head}; voice.wav has silence there up to its end at ${sec(length)}, inside ${gap}, so the sound after that gap is not in voice.wav.`;
 }
 function pictureEndNote(end, length, gaps = []) {
-  return `The picture ends at ${sec(end)} and the sound runs on to ${sec(length)}: clean.mp4 ends with the picture${cutShort(gaps, length) ? "" : ", and voice.wav has all of the sound"}.`;
+  const cut = cutAt(gaps, length);
+  return `The picture ends at ${sec(end)} and ${cut ? "voice.wav" : "the sound"} runs on to ${sec(length)}: clean.mp4 ends with the picture${cut ? "" : ", and voice.wav has all of the sound"}.`;
 }
 
 function clippingLine(clipping) {
@@ -487,7 +499,11 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   const est = c.loudness.estimated && c.loudness.after.integrated === null ? c.loudness.estimated : null;
   const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : est ? `, at about ${Math.round(est.after)} LUFS by its power (it is too short for an integrated loudness) with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
   const how = c.video ? (c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`) : "";
-  const mp4 = !c.video ? "" : c.video.still ? ` \`clean.mp4\` is the still picture of ${c.input} with this sound under it, as long as voice.wav; the picture was ${how}.` : ` \`clean.mp4\` is the video with this sound under it${c.video.ends !== undefined ? `, and ends with its picture at ${sec(c.video.ends)}, while voice.wav has all of the sound` : ""}; its picture was ${how}.`;
+  // Where clean.mp4 ends, and no more: the notes say what voice.wav holds
+  // of the sound past it, where the opening said voice.wav had all of it
+  // of a voice.wav that ended inside a jump in the sound's times, which
+  // the notes said it did not (item 0 of the v13 first rechecks).
+  const mp4 = !c.video ? "" : c.video.still ? ` \`clean.mp4\` is the still picture of ${c.input} with this sound under it, as long as voice.wav; the picture was ${how}.` : ` \`clean.mp4\` is the video with this sound under it${c.video.ends !== undefined ? `, and ends with its picture at ${sec(c.video.ends)}` : ""}; its picture was ${how}.`;
   lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${mp4}${c.video ? mp4Peak(c.video.lowered, c.video.over ? c.video.truePeak : null, "voice.wav") : ""}`, "");
   if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
 
