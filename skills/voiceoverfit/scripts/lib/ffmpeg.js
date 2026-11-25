@@ -539,21 +539,31 @@ const STEADY_PIPE = "wav";
 // and the video was refused, on 8.0.1, 9.0.2 and 4.4.2 alike (v12 seventh
 // round, item 1 of the v12 sixth rechecks).
 const EARLY = 5;
+// Where each file's picture starts on its timeline, as probe() last read
+// the file, by its full path (see soundFrom): 0 for a file with no picture.
+const PICTURE_AT = new Map();
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
   const at = seek !== null ? Number(seek) : null;
-  const from = at !== null ? Math.max(0, at - EARLY) : null;
+  // ffmpeg seeks a video by its picture, the stream it learned, as every
+  // read learns it in the window (see ANALYZE): a seek to a time before
+  // that picture starts lands on its first frame, past the sound before
+  // it. So a stretch whose seek would start before the picture is read
+  // from the file's start too, with no seek, as one within EARLY of that
+  // start is; the window that learned the picture holds its start. Read
+  // with ffmpeg's own window, a seek into an MPEG-PS whose sound starts
+  // after its first 5 MB found no sound stream to read, and check, a clean
+  // and a fit of it as the voice were refused as if the ffmpeg refused an
+  // option, or the file said to have no sound; given the window, a seek
+  // into an MPEG-TS whose picture starts 14 s after its sound landed on
+  // that picture, past the stretch, and the clean was refused (D31 of the
+  // v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks).
+  const picture = PICTURE_AT.get(path.resolve(file)) || 0;
+  const from = at === null ? null : at - EARLY < picture ? 0 : at - EARLY;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
-  // The file as this read opens it: with the window (see ANALYZE), but for
-  // a read that seeks, as ffmpeg seeks by a picture it has learned before a
-  // sound: a seek into an MPEG-TS whose picture starts more than 7 s after
-  // its sound landed on that picture's first frame once the window had
-  // learned it, past a stretch before it, and the stretch came back empty,
-  // the clean refused, where 992b98b and a0b6d21 read it with ffmpeg's own
-  // window, which had not learned that picture (vidP14.ts's clean, beside
-  // D31 of the v13 decisions).
-  const opened = seeks ? [...input, "-i", file] : INPUT(file, input);
+  // The file as this read opens it, with the window, a read that seeks too.
+  const opened = INPUT(file, input);
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
@@ -724,19 +734,20 @@ async function readSoundOnce(file, { timeline = false, seek = null, length = nul
   // No other ffmpeg is named as the way out: none read such a stretch
   // where this one gave none (v12 seventh round, item 1 of the v12 sixth
   // rechecks). A video's sound, read on its timeline, can come back so
-  // where it starts more than EARLY seconds before the picture, as a seek
-  // lands on the picture's first frame, or where it runs on more than that
-  // past the picture's end, as a seek into an MPEG-TS or an FLV past it
-  // lands past the stretch: the way out tried on such videos, the sound as
-  // a file of its own, is given as a can, as it holds whatever made it,
-  // where the refusal named none (v12 eighth round, items 3, 7, 8 and 13 of
-  // the v12 seventh rechecks, kit-lessons 3.22), and the voice.wav of a
-  // clean for its clean.mp4 beside a fit's mix.wav for its mix.mp4, as a
-  // clean puts the picture in its place after such a sound since cebe9f1
-  // (D32 of the v13 decisions, items 3 and 12 of the v12 eighth rechecks).
+  // where it runs on more than EARLY seconds past the picture's end, as a
+  // seek into an MPEG-TS or an FLV past it lands past the stretch: the way
+  // out tried on such videos, the sound as a file of its own, is given as a
+  // can, as it holds whatever made it, where the refusal named none (v12
+  // eighth round, items 3, 7, 8 and 13 of the v12 seventh rechecks,
+  // kit-lessons 3.22; D32 of the v13 decisions). A sound that starts before
+  // the picture is read from the file's start up to the picture (see
+  // soundFrom), so the refusal names it no more, nor a clean's clean.mp4 or
+  // a fit's mix.mp4 over such a video, which a seek before the picture
+  // made empty too (D31 of the v13 decisions, items 3, 5, 11 and 12 of the
+  // v13 first rechecks).
   const clock = timeline === true ? 0 : timeline;
   const video = typeof clock === "number" && Number.isFinite(clock);
-  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound starts more than ${EARLY} s before its picture, or runs on more than ${EARLY} s past its end, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix.mp4 over such a video, or a clean's clean.mp4 of one, check its mix.wav or voice.wav.` : ""}`), { pipe: true });
+  const none = () => Object.assign(new Error(`Cannot read ${path.basename(file)}: the ffmpeg this run uses read the stretch of its sound from ${Number(from.at || 0).toFixed(2)} s without an error, but gave no sound for it.${video ? ` A video whose sound runs on more than ${EARLY} s past its picture's end can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses.` : ""}`), { pipe: true });
   const count = { bytes: 0 };
   let w = null;
   try {
@@ -943,10 +954,11 @@ function readError(file, from, { given = false } = {}) {
 // voice refused, where every call but probe()'s and the mux's read it with
 // the defaults (D31 of the v13 decisions, items 0, 5 and 10 of the v12
 // eighth rechecks). So every call that opens a file takes it before its
-// -i (see INPUT), ffprobe's every call too, but a read of a stretch that
-// seeks (see soundFrom); a pipe of the run's own, whose first bytes give
-// its stream whole (Matroska or WAV), and raw floats, whose rate and
-// channels the call gives, have none to learn.
+// -i (see INPUT), ffprobe's every call too, a read of a stretch that seeks
+// among them, which goes by the picture the window learned (see
+// soundFrom); a pipe of the run's own, whose first bytes give its stream
+// whole (Matroska or WAV), and raw floats, whose rate and channels the call
+// gives, have none to learn.
 const ANALYZE = ["-analyzeduration", "100000000", "-probesize", "100000000"];
 // A file as one input of ffmpeg's, the window before it (see ANALYZE),
 // after the input options a call gives (`before`, as -t or -itsoffset).
@@ -1017,6 +1029,10 @@ async function probe(file) {
   let duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
   const zero = Number(format.start_time) || 0;
   const offset = (s) => (s && Number.isFinite(Number(s.start_time)) ? Math.max(0, Number(s.start_time) - zero) : 0);
+  // Where the picture starts, for every read of this file that seeks (see
+  // soundFrom).
+  if (video) PICTURE_AT.set(at, offset(video));
+  else PICTURE_AT.delete(at);
   // Where a video's sound starts: its first decoded frame, which is where
   // a decode's first sample is once any priming the file marks is skipped,
   // as ffmpeg sees it on the file's timeline when it decodes the sound.

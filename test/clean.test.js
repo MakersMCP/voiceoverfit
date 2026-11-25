@@ -1355,9 +1355,7 @@ test("a video whose sound starts before its picture, as an MPEG-TS can have it, 
 });
 
 test("a video whose picture starts later after its sound than ffprobe and ffmpeg read by default to learn its streams, 7 s in an MPEG-TS and 5 s in a Matroska file, is read with its picture's own start, size and rate: clean.mp4 copies that picture in its place and whole, the summary says the sound starts first, and a fit lays the voice where that sound starts, where the picture was taken to start with the sound, an MPEG-TS's with no size and 90000 frames a second, so clean.mp4 and mix.mp4 kept it only as long as the sound ran and VOICE.md said the voice started at its first frame (v12 eighth round, item 0 of the v12 seventh rechecks)", () => {
-  // Its pauses at 0 to 1.2 s, 3.2 to 3.8 s, 7.1 to 8 s and later: none
-  // starts between 5 s and the picture, where a read can come back empty
-  // (README's Limits).
+  // Its pauses at 0 to 1.2 s, 3.2 to 3.8 s, 7.1 to 8 s and later.
   const sound = take("late-picture.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 35 });
   const line = take("late-picture-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
   // A stream's start, as ffprobe gives it read far enough; an MPEG-TS
@@ -1434,6 +1432,41 @@ test("a video whose sound starts later after its picture than ffprobe reads by d
   }
 });
 
+test("a video in MPEG-PS whose MP2 sound starts after the first 5 MB of the file and stops before its end, so ffprobe's own look at it finds no sound, is read as the same video in Matroska: check counts its speech and pauses as there, a clean measures its room and takes it down, and a fit takes it as the voice and lays its lines as there, where a read of a stretch with a seek kept ffmpeg's own window, found no sound stream, and each was refused, exit 1, saying the ffmpeg refused an option it was given, or on ffmpeg 4.4, exit 2, that the file had no sound (D31 of the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks)", () => {
+  const { spawnSync } = require("node:child_process");
+  const wav = take("late-ps.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 51 });
+  // A flat picture with noise in its first 1.2 s, more than 5 MB of it, and
+  // in its last 0.3 s, which ffmpeg reads to find where a file ends; the
+  // sound from 1.4 s to 15.4 s between them.
+  const ps = path.join(dir, "late-ps.mpg");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=gray:size=720x576:rate=25:duration=18,noise=alls=80:allf=t+u:enable='lt(t,1.2)+gte(t,17.7)'", "-itsoffset", "1.4", "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "mpeg2video", "-q:v", "2", "-c:a", "mp2", "-b:a", "192k", "-f", "vob", ps]);
+  const kinds = (args) => spawnSync("ffprobe", ["-v", "error", ...args, "-show_entries", "stream=codec_type", "-of", "default=nw=1:nk=1", ps], { encoding: "utf8" }).stdout.trim().split("\n");
+  assert.deepEqual(kinds([]), ["video"], "ffprobe's own look finds the picture alone");
+  assert.deepEqual(kinds(["-analyzeduration", "100000000", "-probesize", "100000000"]), ["video", "audio"]);
+  const mkv = path.join(dir, "late-ps.mkv");
+  ffmpeg(["-fflags", "+genpts", "-analyzeduration", "100000000", "-probesize", "100000000", "-i", ps, "-map", "0", "-c", "copy", mkv]);
+  const rows = (at) => read(path.join(at, "check.json")).checks.filter((c) => ["voice", "room tone", "hum", "longest pause"].includes(c.name)).map((c) => [c.name, c.status, c.found]);
+  const made = {};
+  for (const [ext, video] of [["mpg", ps], ["mkv", mkv]]) {
+    const checked = path.join(dir, `check-late-ps-${ext}`);
+    const c = run(["check", video, "--out", checked]);
+    assert.equal(c.status, 0, `${ext}: ${c.stdout}${c.stderr}`);
+    const out = path.join(dir, `clean-late-ps-${ext}`);
+    const k = run(["clean", video, "--out", out]);
+    assert.equal(k.status, 0, `${ext}: ${k.stderr}`);
+    const fitted = path.join(dir, `fit-late-ps-${ext}`);
+    const f = run([video, "--cues", "1.5,8,14.5", "--out", fitted]);
+    assert.equal(f.status, 0, `${ext}: ${f.stderr}`);
+    made[ext] = { rows: rows(checked), clean: read(path.join(out, "clean.json")), lines: read(path.join(fitted, "cues.json")).lines.map((l) => [l.start, l.end, l.source.from, l.source.to]) };
+  }
+  assert.deepEqual(made.mpg.rows, made.mkv.rows);
+  assert.match(made.mpg.rows.find((r) => r[0] === "voice")[2], /in 4 stretches/);
+  assert.deepEqual(made.mpg.clean.room, made.mkv.clean.room);
+  assert.ok(made.mpg.clean.denoise && made.mpg.clean.denoise.learnedFrom, JSON.stringify(made.mpg.clean.denoise));
+  assert.equal(made.mpg.lines.length, made.mkv.lines.length);
+  made.mpg.lines.forEach((l, i) => l.forEach((t, j) => assert.ok(Math.abs(t - made.mkv.lines[i][j]) < 0.03, `${JSON.stringify(made.mpg.lines)} against ${JSON.stringify(made.mkv.lines)}`)));
+});
+
 test("a video whose picture starts 6 s after six channels of float sound, which fill 5 MB first, is read with its picture's own start, as ffprobe and ffmpeg read 100 MB of it as well as 100 s: the clean keeps the picture in its place and says the sound starts first, and a fit lays the voice where that sound starts, where a window of 100 s alone, the test above holding no more, missed that picture (item 6 of the v12 eighth rechecks)", () => {
   const voice = take("six-before.wav", { seconds: 14, spans: [[1.2, 3.2], [3.8, 7.1], [8, 9.5], [10.6, 13.2]], noise: 0.003, seed: 39 });
   const line = take("six-before-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
@@ -1451,7 +1484,7 @@ test("a video whose picture starts 6 s after six channels of float sound, which 
   assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), /It starts where six-before\.mkv's own sound does, 6(\.0\d)? s before its first frame/);
 });
 
-test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets and to find a stream's end, and ffmpeg's to find where the sound starts, read it and put a picture under it, but a read of a stretch that seeks, as ffmpeg seeks by a picture it has learned, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks)", () => {
+test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets and to find a stream's end, and ffmpeg's to find where the sound starts, read it, a stretch of it with a seek too, and put a picture under it, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks), and then every call but a read that seeks (items 3, 5, 11 and 12 of the v13 first rechecks)", () => {
   // ffmpeg and ffprobe that write each call's arguments, one a line, into a
   // file of the call's own, ended by a line of its own: two calls at once,
   // as the two ends of a pipe are, wrote their lines into one log mixed,
@@ -1505,12 +1538,8 @@ test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a f
       const opts = call.slice(from, i - 1);
       from = i + 1;
       if (pipe.test(x) || opts.includes("f32le")) return;
-      if (opts.includes("-ss")) {
-        seeks++;
-        assert.ok(!has(opts), `a read that seeks: ffmpeg ${call.join(" ")}`);
-        return;
-      }
-      opened++;
+      if (opts.includes("-ss")) seeks++;
+      else opened++;
       assert.ok(has(opts), `ffmpeg ${call.join(" ")}`);
     });
   }
@@ -1520,7 +1549,7 @@ test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a f
   assert.ok(logged().includes("packet=pts_time,dts_time,duration_time"));
 });
 
-test("a video whose sound starts 14 s before its picture in an MPEG-TS has its stretches read by seeks with ffmpeg's own window, which goes by that sound, and is cleaned as 992b98b cleaned it, where a window that learned the picture first had a seek before it land on its first frame and the clean refused; check of its clean.mp4, which keeps both starts, can be refused so, and the message names the clean's voice.wav, which check reads whole (beside D31 of the v13 decisions; items 3 and 12 of the v12 eighth rechecks)", () => {
+test("a video whose sound starts 14 s before its picture in an MPEG-TS has its stretches before the picture read from the file's start, with no seek, and is cleaned as 992b98b cleaned it, where a window that learned the picture first had a seek before it land on its first frame and the clean refused; check of its clean.mp4, which keeps both starts, reads it as check of its voice.wav does, where it was refused so (D31 of the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks; items 3 and 12 of the v12 eighth rechecks)", () => {
   const sound = take("before-picture-14.wav", { seconds: 30, spans: [[0.6, 2.4], [3, 5.6], [6.3, 8], [8.7, 11.2], [12, 13.4], [14.2, 16.8], [17.6, 19.5], [20.2, 22.6], [23.4, 25.1], [25.9, 28.6]], noise: 0.003, seed: 47 });
   const video = path.join(dir, "before-picture-14.ts");
   ffmpeg(["-itsoffset", "14", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=16", "-i", sound, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", video]);
@@ -1529,10 +1558,12 @@ test("a video whose sound starts 14 s before its picture in an MPEG-TS has its s
   assert.equal(k.status, 0, k.stderr);
   assert.match(k.stdout, /The sound starts 14(\.0\d)? s before the picture/, k.stdout);
   const mp4 = run(["check", path.join(out, "clean.mp4"), "--out", path.join(dir, "check-before-picture-14-mp4")]);
-  assert.equal(mp4.status, 1, mp4.stdout + mp4.stderr);
-  assert.match(mp4.stderr, /gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: .*; to check a fit's mix\.mp4 over such a video, or a clean's clean\.mp4 of one, check its mix\.wav or voice\.wav\.\n$/, mp4.stderr);
+  assert.equal(mp4.status, 0, mp4.stdout + mp4.stderr);
   const wav = run(["check", path.join(out, "voice.wav"), "--out", path.join(dir, "check-before-picture-14-wav")]);
   assert.equal(wav.status, 0, wav.stdout + wav.stderr);
+  // Its speech read as voice.wav's is, its stretches before the picture too.
+  const voice = (at) => read(path.join(at, "check.json")).checks.find((c) => c.name === "voice").found;
+  assert.equal(voice(path.join(dir, "check-before-picture-14-mp4")), voice(path.join(dir, "check-before-picture-14-wav")));
 });
 
 test("a video whose picture states no length of its own, as an MPEG-TS's or an MPEG-PS's that stops before its sound, ends with its picture's last packet, timed by its presentation or else its decoding time: clean.mp4 ends with that picture, and the summary says so, and a fit refuses a cue past it as it does over the same video in MP4, where the picture was taken to run as long as the file; an FLV so made stays refused where a stretch read with a seek past its picture's end comes back empty, the message saying so, and its sound as a file of its own is read whole (D32 of the v13 decisions, item 1 of the v12 eighth rechecks)", () => {
@@ -1574,7 +1605,7 @@ test("a video whose picture states no length of its own, as an MPEG-TS's or an M
   }
   const c = run(["check", flv, "--out", path.join(dir, "check-short-picture-flv")]);
   assert.equal(c.status, 1, c.stdout + c.stderr);
-  assert.match(c.stderr, /gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: give its sound as a file of its own/, c.stderr);
+  assert.match(c.stderr, /gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end can be refused so: give its sound as a file of its own/, c.stderr);
   const own = path.join(dir, "short-picture-flv-sound.m4a");
   ffmpeg(["-i", flv, "-vn", "-c:a", "copy", own]);
   // Read whole: its noisy room fails, as a check that ran does.

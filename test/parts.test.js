@@ -4673,18 +4673,19 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
     assert.equal(r.status, 0, r.stderr);
   };
   // The read seeks EARLY seconds before the stretch and cuts it out by its
-  // times, as ffmpeg's own seek does.
+  // times, as ffmpeg's own seek does, with the window that reads 100 s or
+  // 100 MB of the file to learn its streams, as every read has it (D31 of
+  // the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks: a
+  // read that seeks went without it).
+  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
   const plain = soundFrom("take.wav", { seek: 12, length: 1 });
-  assert.deepEqual(plain.input, ["-ss", "7.000000", "-t", "6.000000", "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(plain.input, ["-ss", "7.000000", "-t", "6.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   assert.equal(plain.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
   assert.equal(soundFrom("take.wav", { seek: 2, length: 1 }).head, "atrim=start=2.000000:end=3.000000,asetpts=PTS-STARTPTS");
   assert.equal(soundFrom("take.wav", {}).head, "");
   // A stretch within that of the start is read from the start, with no
   // seek, as one to 0 lands on an MPEG-TS's or an MP4's first picture (v12
-  // seventh round, item 1 of the v12 sixth rechecks), and with the window
-  // that reads 100 s or 100 MB of the file to learn its streams, which a
-  // read that seeks goes without (D31 of the v13 decisions).
-  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  // seventh round, item 1 of the v12 sixth rechecks).
   assert.deepEqual(soundFrom("take.wav", { seek: 2, length: 1 }).input, ["-t", "3.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   assert.deepEqual(soundFrom("take.wav", { seek: 5, length: 1 }).input, ["-t", "6.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   assert.deepEqual(soundFrom("take.wav", {}).input, [...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
@@ -4715,12 +4716,42 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   const named = path.join(at, "End of file.mp4");
   fs.copyFileSync(cut, named);
   // A video's, read on its timeline, with the way out tried on a video
-  // whose sound starts more than 5 s before its picture, or runs on more
-  // than 5 s past its end, as a can, a clean's voice.wav for its clean.mp4
-  // beside a fit's mix.wav for its mix.mp4 (v12 eighth round, items 3, 7,
-  // 8 and 13 of the v12 seventh rechecks; D32 of the v13 decisions, items
-  // 3 and 12 of the v12 eighth rechecks).
-  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound starts more than 5 s before its picture, or runs on more than 5 s past its end, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses; to check a fit's mix\.mp4 over such a video, or a clean's clean\.mp4 of one, check its mix\.wav or voice\.wav\.$/.test(err.message) && !/damaged|FFMPEG_PATH/.test(err.message));
+  // whose sound runs on more than 5 s past its picture's end, as a can
+  // (v12 eighth round, items 3, 7, 8 and 13 of the v12 seventh rechecks;
+  // D32 of the v13 decisions), and no word of a sound that starts before
+  // its picture, which is read from the file's start, nor of a clean's
+  // clean.mp4 or a fit's mix.mp4 over one (D31 of the v13 decisions, items
+  // 3, 5, 11 and 12 of the v13 first rechecks).
+  await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses\.$/.test(err.message) && !/damaged|FFMPEG_PATH|before its picture|mix\.mp4/.test(err.message));
+});
+
+test("a stretch of a video whose seek would start before its picture, as probe() last read the file, is read from the file's start with no seek, and one further in with a seek, as ffmpeg seeks a video by its picture, which every read learns in the window, and a seek before that picture lands on its first frame, past the sound before it, where a read that seeks went without the window, so an MPEG-PS whose sound starts after its first 5 MB had no sound stream to read (D31 of the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const at = path.join(dir, "seek-picture");
+  fs.mkdirSync(at, { recursive: true });
+  // 30 s of sound, and a picture from 14 s, in Matroska, which keeps both
+  // starts on every ffmpeg (ffmpeg 4.4 writes an MP4's picture from 0).
+  const late = path.join(at, "late-picture.mkv");
+  make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=30:sample_rate=48000", "-itsoffset", "14", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=8", "-map", "0:a", "-map", "1:v", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", late]);
+  const pictureAt = (await probe(late)).video.offset;
+  assert.ok(Math.abs(pictureAt - 14) < 0.1, String(pictureAt));
+  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  for (const t of [8, 18.9]) {
+    const r = soundFrom(late, { seek: t, length: 1 });
+    assert.deepEqual(r.input, ["-t", (t + 1).toFixed(6), ...window, "-i", late, "-map", "0:a:0", "-vn", "-sn", "-dn"], String(t));
+    assert.equal(r.head, `atrim=start=${t.toFixed(6)}:end=${(t + 1).toFixed(6)},asetpts=PTS-STARTPTS`);
+  }
+  assert.deepEqual(soundFrom(late, { seek: 20, length: 1 }).input, ["-ss", "15.000000", "-t", "6.000000", ...window, "-i", late, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  // The same file, probed again with no picture: a stretch more than
+  // EARLY into it seeks again.
+  make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=30:sample_rate=48000", "-c:a", "aac", "-b:a", "128k", "-f", "matroska", late]);
+  assert.equal((await probe(late)).video, null);
+  assert.deepEqual(soundFrom(late, { seek: 8, length: 1 }).input.slice(0, 4), ["-ss", "3.000000", "-t", "6.000000"]);
 });
 
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {
