@@ -4784,13 +4784,18 @@ test("a stretch of a sound read off any timeline, as a still picture's over a re
   assert.equal(info.video.still, true);
   const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
   // Off the timeline: 3 s on, a seek 5 s before the stretch where that is
-  // past the picture's start, from the file's start where not.
+  // past the sound's start, from the file's start where not, cut from the
+  // read's first sample (fix step 2 of the lead's last step of v13, items
+  // 0 and 3 of its review).
   const far = soundFrom(still, { seek: 8, length: 1 });
   assert.deepEqual(far.input, ["-ss", "6.000000", "-t", "6.000000", ...window, "-i", still, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   assert.equal(far.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
   const near = soundFrom(still, { seek: 1, length: 1 });
   assert.deepEqual(near.input, ["-t", "5.000000", ...window, "-i", still, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
-  assert.equal(near.head, "atrim=start=4.000000:end=5.000000,asetpts=PTS-STARTPTS");
+  assert.equal(near.head, "asetpts=PTS-STARTPTS,atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS");
+  const before = soundFrom(still, { seek: 3, length: 1 });
+  assert.deepEqual(before.input, ["-t", "7.000000", ...window, "-i", still, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.equal(before.head, "asetpts=PTS-STARTPTS,atrim=start=3.000000:end=4.000000,asetpts=PTS-STARTPTS");
   // A read through two ffmpegs off the timeline gives the stretch as asked,
   // for its refusal.
   const steady = soundFrom(still, { seek: 8, length: 1, steady: true });
@@ -4801,6 +4806,53 @@ test("a stretch of a sound read off any timeline, as a still picture's over a re
   make(["-i", cover, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mov", still]);
   assert.equal((await probe(still)).audio, null);
   assert.deepEqual(soundFrom(still, { seek: 8, length: 1 }).input.slice(0, 4), ["-ss", "3.000000", "-t", "6.000000"]);
+});
+
+test("a stretch of a still picture's sound in an MPEG-TS or an FLV, read off any timeline, is that sound's own samples there, whether the sound starts 3 s after the picture or with it, where ffmpeg 8 and 9 put an MPEG-TS's sound read after a seek before its start, and ffmpeg 4.4, 8 and 9 one read with no seek, on the sound's own clock, so a stretch came out up to 3 s late, and a seek into such an FLV gave no sound, so a stretch came out empty (fix step 2 of the lead's last step of v13, items 0 and 3 of its review)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe, decodeAll, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const at = path.join(dir, "still-seek");
+  fs.mkdirSync(at, { recursive: true });
+  const cover = path.join(at, "cover.png");
+  make(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=1", "-frames:v", "1", cover]);
+  // The frame as H.264 too, which an FLV takes copied: ffmpeg 4.4 stops on
+  // an FLV whose sound starts 3 s after a frame it encodes in the same run,
+  // "Packets are not in the proper order with respect to DTS".
+  const frame = path.join(at, "cover.mp4");
+  make(["-i", cover, "-c:v", "libx264", "-pix_fmt", "yuv420p", frame]);
+  // 12 s of noise as AAC, copied under one frame; ffmpeg 4.4 writes the
+  // MPEG-TS with its picture where its sound starts, so it is read there as
+  // one whose sound starts with its picture.
+  const noise = path.join(at, "noise.m4a");
+  make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=12:sample_rate=48000", "-c:a", "aac", "-b:a", "128k", noise]);
+  for (const [name, lead] of [["late.ts", 3], ["late.flv", 3], ["with.flv", 0]]) {
+    const file = path.join(at, name);
+    const flv = name.endsWith(".flv");
+    make(["-i", flv ? frame : cover, "-itsoffset", String(lead), "-i", noise, "-map", "0:v", "-map", "1:a", ...(flv ? ["-c", "copy"] : ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy"]), file]);
+    assert.equal((await probe(file)).video.still, true, name);
+    const whole = await decodeAll(file, { channels: 1, timeline: false });
+    for (const t of [1, 3, 7.5]) {
+      const piece = await decodeAll(file, { channels: 1, seek: t, length: 0.5, timeline: false });
+      assert.equal(piece.length, 24000, `${name} at ${t}`);
+      // Where it lies against the whole read: within 16 samples, as an
+      // FLV's times are whole milliseconds.
+      let best = Infinity;
+      for (let lag = -16; lag <= 16; lag++) {
+        const from = Math.round(t * 48000) + lag;
+        let most = 0;
+        for (let i = 0; i < piece.length; i++) most = Math.max(most, Math.abs(piece[i] - whole[from + i]));
+        best = Math.min(best, most);
+      }
+      assert.ok(best < 0.01, `${name} at ${t}: ${best}`);
+    }
+  }
+  // An FLV with a picture is read off any timeline with no seek, as a seek
+  // into it gives no sound.
+  assert.equal(soundFrom(path.join(at, "with.flv"), { seek: 7.5, length: 0.5 }).input.includes("-ss"), false);
 });
 
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {

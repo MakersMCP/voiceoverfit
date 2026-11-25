@@ -1311,18 +1311,26 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
 });
 
-test("a still picture over a recording whose sound starts 3 s after it has every stretch read again with a seek, the room's quiet stretches and the noise sample, on its sound's own clock, as its whole sound is read, so check and a clean read its room as they read that sound alone, where those stretches were read 3 s early, in a word or before the sound (item 8 of the v13 second rechecks, D36 of the v13 decisions)", () => {
+test("a still picture over a recording whose sound starts 3 s after it, in an MP4, an MPEG-TS or an FLV, or with it in an FLV, has every stretch read again, the room's quiet stretches and the noise sample, on its sound's own clock, as its whole sound is read, so check and a clean read its room as they read that sound alone, where those stretches were read 3 s early, in a word or before the sound, or in an MPEG-TS up to 3 s late, or in an FLV, past 5 s, as no sound (item 8 of the v13 second rechecks, D36 of the v13 decisions; fix step 2 of the lead's last step of v13, items 0 and 3 of its review)", () => {
   const cover = path.join(dir, "late-cover.png");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
+  // The frame as H.264 too, which an FLV takes copied: ffmpeg 4.4 stops on
+  // an FLV whose sound starts 3 s after a frame it encodes in the same run,
+  // "Packets are not in the proper order with respect to DTS".
+  const frame = path.join(dir, "late-cover.mp4");
+  ffmpeg(["-i", cover, "-c:v", "libx264", "-pix_fmt", "yuv420p", frame]);
   // A take whose room is read between its words, and one whose quieter
   // room before its first word is the one read: each as its sound alone (an
-  // M4A) and under one frame, its AAC copied, from 3 s after that frame.
+  // M4A) and under one frame, its AAC copied, from 3 s after that frame in
+  // an MP4 and an MPEG-TS; and one whose pauses all lie past its first 5 s,
+  // under one frame in an FLV, from 3 s after it and from it.
   const shapes = [
-    ["between", [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], 12, 0],
-    ["lead", [[2.5, 4.6], [5.3, 7.8], [8.6, 10.1], [11.2, 13.4]], 14, 2],
+    ["between", [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], 12, 0, [["mp4", 3], ["ts", 3]]],
+    ["lead", [[2.5, 4.6], [5.3, 7.8], [8.6, 10.1], [11.2, 13.4]], 14, 2, [["mp4", 3], ["ts", 3]]],
+    ["past", [[0.3, 6.2], [7, 9.5], [10.3, 12.6], [13.4, 15.5]], 16, 0, [["flv", 3], ["flv", 0]]],
   ];
   const level = (row) => Number(/^(-\d+) dBFS/.exec(row.found)[1]);
-  for (const [name, spans, seconds, lead] of shapes) {
+  for (const [name, spans, seconds, lead, stills] of shapes) {
     const x = synth.voice(seconds, spans, { seed: 11 });
     synth.addNoise(x.subarray(0, lead * 48000), { level: 0.0004 });
     synth.addNoise(x.subarray(lead * 48000), { level: 0.004 });
@@ -1330,11 +1338,15 @@ test("a still picture over a recording whose sound starts 3 s after it has every
     synth.wav(wav, [x]);
     const alone = path.join(dir, `late-${name}.m4a`);
     ffmpeg(["-i", wav, "-c:a", "aac", alone]);
-    const still = path.join(dir, `late-${name}.mp4`);
-    ffmpeg(["-i", cover, "-itsoffset", "3", "-i", alone, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", still]);
+    const sides = [["alone", alone]];
+    for (const [ext, offset] of stills) {
+      const still = path.join(dir, `late-${name}-${offset}.${ext}`);
+      ffmpeg(["-i", ext === "flv" ? frame : cover, "-itsoffset", String(offset), "-i", alone, "-map", "0:v", "-map", "1:a", ...(ext === "flv" ? ["-c", "copy"] : ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy"]), still]);
+      sides.push([`${ext}-${offset}`, still, ext]);
+    }
     const rows = {};
     const cleans = {};
-    for (const [side, file] of [["alone", alone], ["still", still]]) {
+    for (const [side, file] of sides) {
       const c = run(["check", file, "--out", path.join(dir, `check-late-${name}-${side}`)]);
       assert.equal(c.status, 0, c.stderr);
       const checks = read(path.join(dir, `check-late-${name}-${side}`, "check.json")).checks;
@@ -1343,16 +1355,28 @@ test("a still picture over a recording whose sound starts 3 s after it has every
       assert.equal(k.status, 0, k.stderr);
       cleans[side] = read(path.join(dir, `clean-late-${name}-${side}`, "clean.json"));
     }
-    assert.equal(cleans.still.video.still, true, name);
-    // The room row and the hum row as of the sound alone: read as digital
-    // silence, the hum not measured, where the lead's stretch was read before
-    // the sound, and 3 dB louder where the stretches between the words were
-    // read in words.
-    for (const key of ["room", "hum"]) assert.equal(rows.still[key].status, rows.alone[key].status, `${name}: ${key}: ${rows.still[key].found} where the sound alone gives ${rows.alone[key].found}`);
-    assert.ok(Math.abs(level(rows.still.room) - level(rows.alone.room)) <= 1, `${name}: ${rows.still.room.found} where the sound alone gives ${rows.alone.room.found}`);
-    assert.ok(Math.abs(cleans.still.room.recorded - cleans.alone.room.recorded) <= 0.5, `${name}: the clean's room ${JSON.stringify(cleans.still.room)} where the sound alone's is ${JSON.stringify(cleans.alone.room)}`);
-    // The noise learned in the same stretch of the sound, not in a word.
-    assert.deepEqual(cleans.still.denoise && cleans.still.denoise.bands, cleans.alone.denoise && cleans.alone.denoise.bands, name);
+    const bands = (c) => (c.denoise ? c.denoise.bands : null);
+    for (const [side, , ext] of sides.slice(1)) {
+      const what = `${name} in ${side}`;
+      assert.equal(cleans[side].video.still, true, what);
+      // The room row and the hum row as of the sound alone: read as digital
+      // silence, the hum not measured, where the lead's stretch was read
+      // before the sound, or an FLV's past 5 s gave no sound, and 3 dB
+      // louder where the stretches between the words were read in words.
+      for (const key of ["room", "hum"]) assert.equal(rows[side][key].status, rows.alone[key].status, `${what}: ${key}: ${rows[side][key].found} where the sound alone gives ${rows.alone[key].found}`);
+      assert.ok(Math.abs(level(rows[side].room) - level(rows.alone.room)) <= 1, `${what}: ${rows[side].room.found} where the sound alone gives ${rows.alone.room.found}`);
+      assert.ok(Math.abs(cleans[side].room.recorded - cleans.alone.room.recorded) <= 0.5, `${what}: the clean's room ${JSON.stringify(cleans[side].room)} where the sound alone's is ${JSON.stringify(cleans.alone.room)}`);
+      // The noise learned in the same stretch of the sound, not in a word:
+      // band by band as the sound alone's, or within a dB in an MPEG-TS or
+      // an FLV, which keep AAC's priming as sound, so their stretches lie
+      // 0.02 s on from an M4A's, an FLV's times in whole milliseconds too,
+      // where on 9.0.2 an FLV's still learned it a dB apart in a band.
+      if (ext === "mp4") assert.deepEqual(bands(cleans[side]), bands(cleans.alone), what);
+      else {
+        assert.equal(Boolean(bands(cleans[side])), Boolean(bands(cleans.alone)), `${what}: noise learned ${JSON.stringify(cleans[side].denoise)} where the sound alone's is ${JSON.stringify(cleans.alone.denoise)}`);
+        if (bands(cleans.alone)) assert.ok(bands(cleans[side]).length === bands(cleans.alone).length && bands(cleans[side]).every((b, i) => Math.abs(b - bands(cleans.alone)[i]) <= 1), `${what}: ${bands(cleans[side])} where the sound alone learned ${bands(cleans.alone)}`);
+      }
+    }
   }
 });
 

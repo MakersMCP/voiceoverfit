@@ -546,20 +546,26 @@ const PICTURE_AT = new Map();
 // last read the file, by its full path: that stream's start time less the
 // file's, as ffprobe gives them (see soundFrom).
 const SOUND_AT = new Map();
+// The FLV files with a picture, as probe() last read them, by their full
+// paths (see soundFrom).
+const FLV_PICTURE = new Set();
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
+  const full = path.resolve(file);
   // A read off any timeline takes the sound from its first sample, as a
   // recording's, so a stretch of it (`seek`) is on the sound's own clock,
   // where ffmpeg's -ss counts from the file's start: it lies on the file's
-  // clock as much later as the sound starts after the file does. A still
-  // picture over a recording whose sound starts 3 s after it had every
-  // stretch read with a seek, the room's quiet stretches and the noise
-  // sample, read 3 s early, in a word or before the sound, so its room was
-  // read louder than it is, or as digital silence, and its noise learned in
-  // a word (item 8 of the v13 second rechecks, D36 of the v13 decisions).
-  const at = seek !== null ? Number(seek) + (onTimeline ? 0 : SOUND_AT.get(path.resolve(file)) || 0) : null;
+  // clock as much later as the sound starts after the file does (`lead`).
+  // A still picture over a recording whose sound starts 3 s after it had
+  // every stretch read with a seek, the room's quiet stretches and the
+  // noise sample, read 3 s early, in a word or before the sound, so its
+  // room was read louder than it is, or as digital silence, and its noise
+  // learned in a word (item 8 of the v13 second rechecks, D36 of the v13
+  // decisions).
+  const lead = onTimeline ? 0 : SOUND_AT.get(full) || 0;
+  const at = seek !== null ? Number(seek) + lead : null;
   // ffmpeg seeks a video by its picture, the stream it learned, as every
   // read learns it in the window (see ANALYZE): a seek to a time before
   // that picture starts lands on its first frame, past the sound before
@@ -573,18 +579,35 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // into an MPEG-TS whose picture starts 14 s after its sound landed on
   // that picture, past the stretch, and the clean was refused (D31 of the
   // v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks).
-  const picture = PICTURE_AT.get(path.resolve(file)) || 0;
-  const from = at === null ? null : at - EARLY < picture ? 0 : at - EARLY;
+  // Off any timeline, a stretch whose seek would start before the sound
+  // does is read from the file's start too, and so is every stretch of an
+  // FLV with a picture, a still's over a recording: ffmpeg 8 and 9 put the
+  // sound of an MPEG-TS or an MPEG-PS read after a seek before its start on
+  // the sound's own clock, where a seek past its start goes by the file's,
+  // and a seek into such an FLV gives no sound at all, on 4.4.2, 8.0.1 and
+  // 9.0.2 alike, so a still in an MPEG-TS whose sound starts 3 s after it
+  // had its noise learned 1.8 s late, and a still in an FLV had every
+  // stretch more than 5 s in read empty, so its room was given as digital
+  // silence, no noise reduction ran and its hum could go unmeasured (fix
+  // step 2 of the lead's last step of v13, items 0 and 3 of its review).
+  const picture = PICTURE_AT.get(full) || 0;
+  const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && FLV_PICTURE.has(full)) ? 0 : at - EARLY;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
   // The file as this read opens it, with the window, a read that seeks too.
   const opened = INPUT(file, input);
   // The stretch by its times: on the file's own clock (-copyts), else from
-  // where the seek landed, which ffmpeg takes for 0.
+  // where the seek landed, which ffmpeg takes for 0. A read off any
+  // timeline with no seek of a sound that starts after the file does is
+  // cut from its first sample, as the whole sound is read, since ffmpeg
+  // starts such a read of an MPEG-TS or an MPEG-PS at that sound's first
+  // packet, and of an MP4, a MOV, an FLV or a WebM where the sound starts
+  // on the file's clock.
+  const own = !onTimeline && !seeks && at !== null && lead > 0;
   const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
-  const start = onTimeline ? zero : at !== null ? at - from : 0;
-  const cut = at !== null ? `atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
+  const start = onTimeline ? zero : own ? Number(seek) : at !== null ? at - from : 0;
+  const cut = at !== null ? `${own ? "asetpts=PTS-STARTPTS," : ""}atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
   if (!onTimeline && !steady) return { input: [...opened, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
   // Off the timeline in WAV (see STEADY_PIPE), on it in Matroska. Neither
@@ -1056,6 +1079,8 @@ async function probe(file) {
   else PICTURE_AT.delete(at);
   if (audio) SOUND_AT.set(at, offset(audio));
   else SOUND_AT.delete(at);
+  if (video && /(^|,)flv(,|$)/.test(format.format_name || "")) FLV_PICTURE.add(at);
+  else FLV_PICTURE.delete(at);
   // Where a video's sound starts: its first decoded frame, which is where
   // a decode's first sample is once any priming the file marks is skipped,
   // as ffmpeg sees it on the file's timeline when it decodes the sound.
