@@ -1146,7 +1146,15 @@ async function packetEnd(file, index, zero) {
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
-    const [pts, dts, length] = line.split(",").map(Number);
+    // An empty field is no time, as on the line after the last packet,
+    // which Number reads as 0: it was counted as one more packet, so a
+    // picture of one frame in an FLV or an MPEG-TS, a podcast's cover given
+    // once, was taken for a video of two frames, the FLV refused as giving
+    // no sound and the MPEG-TS's sound cleaned on its timeline with no
+    // pause cut, where 992b98b and a0b6d21 cleaned both as recordings
+    // (beside D32 of the v13 decisions and item 6 of the v13 first
+    // rechecks).
+    const [pts, dts, length] = line.split(",").map((v) => (v.trim() === "" ? NaN : Number(v)));
     const at = Number.isFinite(pts) ? pts : dts;
     if (!Number.isFinite(at)) continue;
     count++;

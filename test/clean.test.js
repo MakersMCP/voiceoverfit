@@ -1272,9 +1272,14 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\.mp4 leaves out podcast\.mp4's 2 chapters/);
   // A length to fit is a recording's, so it is taken too.
   assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
-  // The same cover in Matroska and WebM, which state no frame count: its
-  // one frame is counted, and it is cleaned as a recording too.
-  for (const [ext, codecs] of [["mkv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]], ["webm", ["-c:v", "libvpx-vp9", "-c:a", "libopus"]]]) {
+  // The same cover in Matroska and WebM, which state no frame count, and
+  // in FLV and MPEG-TS, which state no length for it: its one frame is
+  // counted, and it is cleaned as a recording too, where the line after the
+  // last of an FLV's or an MPEG-TS's packets was counted as one more, so
+  // their cover was taken for a video of two frames, its sound cleaned on
+  // its timeline with no pause cut or refused (item 6 of the v13 first
+  // rechecks, beside D32 of the v13 decisions).
+  for (const [ext, codecs] of [["mkv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]], ["webm", ["-c:v", "libvpx-vp9", "-c:a", "libopus"]], ["flv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]], ["ts", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]]]) {
     const other = path.join(dir, `podcast.${ext}`);
     ffmpeg(["-i", cover, "-i", file, "-map", "0:v", "-map", "1:a", ...codecs, other]);
     const o = run(["clean", other, "--out", path.join(dir, `clean-podcast-${ext}`)]);
