@@ -1619,6 +1619,34 @@ test("a video whose picture states no length of its own, as an MPEG-TS's or an M
   assert.match(read(path.join(dir, "check-short-picture-flv-sound", "check.json")).checks.find((r) => r.name === "voice").found, /in 12 stretches/);
 });
 
+test("a picture in Matroska that starts after its sound and stops before it ends with its own last packet, as its MP4 copy does: the clean's clean.mp4 ends with that picture and the summary says so, and a fit refuses a cue past it, where the stream's DURATION tag, which ffmpeg writes as where the stream ends on the file's timeline, was taken for its length and the picture's start added to it, so a 6 s picture from 4 s was taken to run to 14 s, clean.mp4 carried the sound past its last frame and a fit laid a line there (D32 of the v13 decisions, item 6 of the v13 first rechecks)", () => {
+  const wav = take("late-short.wav", { seconds: 17.5, spans: [[0.6, 2.4], [3, 5.6], [6.3, 8], [8.7, 11.2], [12, 13.4], [14.2, 16.8]], noise: 0.003, seed: 53 });
+  const line = take("late-short-line.wav", { seconds: 3, spans: [[0.3, 2.6]], seed: 24, noise: 0.002 });
+  // A 6 s picture from 4 s over 17.5 s of sound, and the same streams
+  // copied into MP4.
+  const mkv = path.join(dir, "late-short.mkv");
+  ffmpeg(["-i", wav, "-itsoffset", "4", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=6", "-map", "1:v", "-map", "0:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", mkv]);
+  const mp4 = path.join(dir, "late-short.mp4");
+  ffmpeg(["-i", mkv, "-map", "0", "-c", "copy", mp4]);
+  const ends = {};
+  for (const [ext, video] of [["mkv", mkv], ["mp4", mp4]]) {
+    const out = path.join(dir, `clean-late-short-${ext}`);
+    const k = run(["clean", video, "--out", out]);
+    assert.equal(k.status, 0, `${ext}: ${k.stderr}`);
+    const m = /clean\.mp4, its picture copied as it was, ending with the picture at (\d+\.\d\d) s/.exec(k.stdout);
+    assert.ok(m && Math.abs(Number(m[1]) - 10) < 0.1, `${ext}: ${k.stdout}`);
+    assert.match(k.stdout, new RegExp(`The picture ends at ${m[1].replace(".", "\\.")} s and the sound runs on to 17\\.\\d\\d s: clean\\.mp4 ends with the picture, and voice\\.wav has all of the sound\\.`), k.stdout);
+    // Its sound as long as its picture runs.
+    assert.ok(probe(path.join(out, "clean.mp4")).duration < 10.2, `${ext}: ${probe(path.join(out, "clean.mp4")).duration}`);
+    ends[ext] = m[1];
+    const f = run([line, "--cues", "11", "--video", video, "--out", path.join(dir, `fit-late-short-${ext}`)]);
+    assert.equal(f.status, 2, `${ext}: ${f.stdout}`);
+    const past = /Cue 1 starts at 11 s, past the end of the video \((\d+(?:\.\d+)?) s\)/.exec(f.stderr);
+    assert.ok(past && Math.abs(Number(past[1]) - Number(m[1])) < 0.006, f.stderr);
+  }
+  assert.equal(ends.mkv, ends.mp4);
+});
+
 test("an ffmpeg stopped by SIGKILL while it copies a picture under the sound, or encodes one an MP4 cannot carry again, as the system stops one that runs out of memory, ends a clean and a fit with exit code 1, saying so, and writes nothing, where the picture was taken for one an MP4 cannot carry, encoded again by each encoder in turn, each needing more memory, and the summary said it was encoded again for that (item 9 of the v12 eighth rechecks)", () => {
   // ffmpeg, but stopped by SIGKILL when asked to copy a picture into an MP4.
   const stand = path.join(dir, "kill-copy");

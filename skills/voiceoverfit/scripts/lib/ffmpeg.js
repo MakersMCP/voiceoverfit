@@ -1042,10 +1042,19 @@ async function probe(file) {
   if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(at, soundAt, zero);
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
-  // taken for as long as the sound.
+  // taken for as long as the sound. Where the stream starts after the
+  // file's start, that tag states no length the kit can tell: ffmpeg writes
+  // there where the stream ends on the file's timeline, mkvmerge how long
+  // it runs, which agree only for a stream that starts with the file. Such
+  // a stream ends with its last packet (see below), where a 6 s picture
+  // from 4.02 s over 17.54 s of sound was taken to run to 14.04 s, clean.mp4
+  // carrying the sound past its last frame and a fit laying a line there,
+  // where the same video in MP4 refused that cue (D32 of the v13 decisions,
+  // item 6 of the v13 first rechecks).
   const own = (s) => {
     if (!s) return null;
     if (Number(s.duration) > 0) return Number(s.duration);
+    if (offset(s) > 0) return null;
     const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(String((s.tags && (s.tags.DURATION || s.tags.duration)) || "").trim());
     return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   };
