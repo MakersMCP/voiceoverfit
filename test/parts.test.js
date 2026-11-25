@@ -36,6 +36,12 @@ test("an ffmpeg that fails is named by the line that says why, in what ffmpeg 4.
   assert.equal(lastLine("Conversion failed!\n", "ffmpeg exited with 1"), "ffmpeg exited with 1");
 });
 
+test("a reading of a file in which ffprobe finds no sound says that, and no more, as every refusal of such a file does, where it said the file had no sound, which an MPEG-PS whose sound starts past the 100 MB ffprobe reads of it has (items 0 and 7 of the v13 second rechecks, D36 of the v13 decisions)", async () => {
+  const { analyse } = require(path.join(lib, "clean"));
+  const file = path.join(dir, "no-sound-found.mpg");
+  await assert.rejects(analyse(file, { info: { file, duration: 70, audio: null, video: null } }), (err) => err.message === "ffprobe finds no sound in no-sound-found.mpg" && err.exitCode === 2);
+});
+
 test("a hum heard under the speech alone within 16 dB of the voice is the voice's own only where its strongest line swings 3 dB or more from one part of the speech to the next (rule 10, G22, G24)", () => {
   const { heldPitch } = require(path.join(lib, "clean"));
   assert.equal(heldPitch({ level: -30, swing: 6 }, -18), true);

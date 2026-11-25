@@ -406,7 +406,7 @@ async function planClean(input, options) {
   const name = path.basename(file);
   const most = maxSeconds();
   const info = await probe(file);
-  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   // The track by the sum the report beside it keeps, hashed without holding
   // the main thread, before anything reads it by that report (see
   // voice-check's primeSums).

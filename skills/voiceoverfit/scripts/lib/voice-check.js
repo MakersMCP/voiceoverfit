@@ -904,7 +904,7 @@ async function planCheck(input, options = {}) {
     throw new ArgumentError(`${name} is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check. musicfit's FIT.md next to it says how it was fitted and how loud it is; check that fit's mix.wav for the voice over the music, or its voice.wav for the voice.`);
   }
   const info = await probe(file);
-  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || checkDir(file);
   return { file, name, info, dir, plan: await claim(dir, { kind: "check", inputs: [file] }) };

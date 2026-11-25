@@ -677,7 +677,7 @@ const asJson = (r) => JSON.stringify(r.folder && (r.folder.removed.length || r.f
 // the kit itself first, as "voiceoverfit needs ffmpeg" does, where it
 // printed "voiceoverfit: voiceoverfit could not start ffmpeg" (v9 round).
 // That is told by what made the error, never by its words: a message that
-// starts with a file's name, as "<name> has no sound" does, always comes
+// starts with a file's name, as "<name> holds no voice" does, always comes
 // after the kit's name, where a soundless video named "voiceoverfit needs
 // ffmpeg.mp4" printed a line that reads as a missing ffmpeg's (v12 third
 // round, items 4, 7 and 12 of the v12 second rechecks). --json gives the

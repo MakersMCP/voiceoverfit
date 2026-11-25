@@ -831,7 +831,7 @@ async function planFit(inputs, options) {
   const infos = [];
   for (const f of files) infos.push(await probe(f));
   infos.forEach((info, i) => {
-    if (!info.audio) throw new ArgumentError(`${path.basename(files[i])} has no sound`);
+    if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(files[i])}`);
   });
   // Each voice file by the sum the report beside it keeps, hashed without
   // holding the main thread, before anything reads it by that report; and a
@@ -1020,7 +1020,7 @@ function wordsInside(read, plan, { words: name, take, duration }) {
 // voice is cleaned and placed.
 async function musicTrack(file) {
   const info = await probe(file);
-  if (!info.audio) throw new ArgumentError(`${path.basename(file)} has no sound; --music takes a music track`);
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(file)}; --music takes a music track`);
   return info;
 }
 

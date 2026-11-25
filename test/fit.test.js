@@ -2218,9 +2218,16 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.match(md, /The captions, from the script given as text, are in/);
   assert.match(md, /\d\. Matched the lines of the script given as text to the cues given\./);
   assert.doesNotMatch(md, /from --script|of --script|in --cues/);
+  // The film has no sound stream: VOICE.md says what was read, that
+  // ffprobe finds none, which holds too of an MPEG-PS whose sound starts
+  // past the 100 MB ffprobe reads, where it said the video had no sound of
+  // its own (items 0 and 7 of the v13 second rechecks, D36 of the v13
+  // decisions).
+  assert.match(md, /`mix\.wav` is the voice alone, as ffprobe finds no sound in words-film\.mp4, at -16\.0 LUFS\./);
+  assert.doesNotMatch(md, /no sound of its own/);
   // The command, as typed in this folder, takes no flag of voiceoverfit's:
-  // launch-film's own --allow, for a mix of the voice alone, as the film
-  // here has no sound of its own, and its --lufs.
+  // launch-film's own --allow, for a mix of the voice alone, as ffprobe
+  // finds no sound in the film here, and its --lufs.
   assert.match(md, /- `npx launch-film@latest check mix\.mp4 --allow [\d.,-]+`, run in this folder, measures the finished video's sound and picture\. [^\n]* Add launch-film's `--lufs -16` to hold its sound to the loudness asked for here\./);
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.

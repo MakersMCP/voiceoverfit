@@ -428,7 +428,7 @@ test("a file that is not sound, a video with no sound and a missing file get a c
   const b = run(["check", film]);
   // A file with no sound does not suit the run: a wrong argument.
   assert.equal(b.status, 2);
-  assert.match(b.stderr, /silent-film\.mp4 has no sound/);
+  assert.match(b.stderr, /^voiceoverfit: ffprobe finds no sound in silent-film\.mp4\n/);
   // A file that is not there is a wrong argument.
   const c = run(["nobody.wav", "--cues", "0,2"]);
   assert.equal(c.status, 2);
@@ -477,7 +477,7 @@ test("a message is printed after \"voiceoverfit: \" but for one about a program 
   const silent = path.join(dir, "voiceoverfit needs ffprobe.wav");
   ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "3", silent]);
   const cases = [
-    [["check", video], 2, "voiceoverfit needs ffmpeg.mp4 has no sound"],
+    [["check", video], 2, "ffprobe finds no sound in voiceoverfit needs ffmpeg.mp4"],
     [["clean", silent], 1, "voiceoverfit needs ffprobe.wav holds no voice: it is silent, or nothing in it rises above its own background"],
     [[silent, "--cues", "0,1.5"], 1, "voiceoverfit needs ffprobe.wav holds no voice"],
   ];
@@ -1478,7 +1478,7 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   const text = path.join(dir, "early-music.md");
   fs.writeFileSync(text, "Not a sound.\n");
   const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
-  for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: ffmpeg does not know this format/], [film, /early\.mp4 has no sound; --music takes a music track/]]) {
+  for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: ffmpeg does not know this format/], [film, /ffprobe finds no sound in early\.mp4; --music takes a music track/]]) {
     for (const dry of [[], ["--dry-run"]]) {
       const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", music, "--musicfit", fake, "--out", path.join(dir, "early-music"), ...dry]);
       assert.equal(r.status, 2, r.stderr);
@@ -1754,7 +1754,7 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
   for (const args of [["clean", poster], ["clean", mute], ["clean", mute, "--dry-run"], ["check", mute], ["check", mute, "--dry-run"], [mute, "--cues", "0,2"]]) {
     const r = run([...args, "--out", path.join(dir, "dry-none")]);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
-    assert.match(r.stderr, /has no sound/, args.join(" "));
+    assert.match(r.stderr, /ffprobe finds no sound in dry-(poster\.png|mute\.mp4)\n/, args.join(" "));
   }
   // A steps.json that states 14 s, with no video next to it, and a drop past it.
   const steps = path.join(dir, "dry-steps.json");

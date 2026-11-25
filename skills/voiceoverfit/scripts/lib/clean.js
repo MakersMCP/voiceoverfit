@@ -43,7 +43,7 @@ const EDGE_SLACK = 0.1;
 async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false, madeRise = null } = {}) {
   info = info || (await probe(file));
   const name = path.basename(file);
-  if (!info.audio) throw new ArgumentError(`${name} has no sound`);
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   log(`Reading ${name}`);
   const s = await scan(file, info);
   const map = channelMap(s);
