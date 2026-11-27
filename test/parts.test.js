@@ -4855,6 +4855,44 @@ test("a stretch of a still picture's sound in an MPEG-TS or an FLV, read off any
   assert.equal(soundFrom(path.join(at, "with.flv"), { seek: 7.5, length: 0.5 }).input.includes("-ss"), false);
 });
 
+test("a stretch of a WMA sound read off any timeline, a take's or that of a still picture in a WMV, is that sound's own samples there, where ffmpeg 8 and 9 decode such a sound from 0.086 s after the start ffprobe gives it, so a stretch cut on the file's clock, with a seek or without, came out that much early, in the end of the word before a pause (fix step 3 of the lead's last step of v13, item 1 of its review)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe, decodeAll, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const at = path.join(dir, "wma-seek");
+  fs.mkdirSync(at, { recursive: true });
+  const take = path.join(at, "take.wma");
+  make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=11:duration=12:sample_rate=48000", "-c:a", "wmav2", "-b:a", "128k", take]);
+  const cover = path.join(at, "cover.png");
+  make(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=1", "-frames:v", "1", cover]);
+  const still = path.join(at, "still.wmv");
+  make(["-i", cover, "-i", take, "-map", "0:v", "-map", "1:a", "-c:v", "wmv2", "-c:a", "copy", still]);
+  for (const file of [take, still]) {
+    const name = path.basename(file);
+    await probe(file);
+    const whole = await decodeAll(file, { channels: 1, timeline: false });
+    for (const t of [1, 3, 7.5]) {
+      const piece = await decodeAll(file, { channels: 1, seek: t, length: 0.5, timeline: false });
+      assert.equal(piece.length, 24000, `${name} at ${t}`);
+      // Where it lies against the whole read: within 16 samples, as its
+      // times are whole milliseconds.
+      let best = Infinity;
+      for (let lag = -16; lag <= 16; lag++) {
+        const from = Math.round(t * 48000) + lag;
+        let most = 0;
+        for (let i = 0; i < piece.length; i++) most = Math.max(most, Math.abs(piece[i] - whole[from + i]));
+        best = Math.min(best, most);
+      }
+      assert.ok(best < 0.01, `${name} at ${t}: ${best}`);
+    }
+    // It is read with no seek.
+    assert.equal(soundFrom(file, { seek: 7.5, length: 0.5 }).input.includes("-ss"), false, name);
+  }
+});
+
 test("the sentences on an earlier voiceoverfit fit's silence name it the silence between that fit's lines only where that fit laid more than one line, and a take whose only pauses are digital silence has that said with no fit named as what laid them, for every report that gives them (D22 of the v10 decisions, v10 round)", () => {
   const { fitSilenceSaid } = require(path.join(lib, "report"));
   assert.equal(fitSilenceSaid({ only: true }), "The take holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room tone is not measured.");

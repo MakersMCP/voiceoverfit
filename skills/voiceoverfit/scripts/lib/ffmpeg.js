@@ -549,6 +549,9 @@ const SOUND_AT = new Map();
 // The FLV files with a picture, as probe() last read them, by their full
 // paths (see soundFrom).
 const FLV_PICTURE = new Set();
+// The files whose first sound stream is WMA, as probe() last read them, by
+// their full paths (see soundFrom).
+const WMA_SOUND = new Set();
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
@@ -590,8 +593,17 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // stretch more than 5 s in read empty, so its room was given as digital
   // silence, no noise reduction ran and its hum could go unmeasured (fix
   // step 2 of the lead's last step of v13, items 0 and 3 of its review).
+  // So is every stretch of a WMA sound off any timeline, cut from the read's
+  // first sample (`own`): ffmpeg 8 and 9 decode such a sound from 0.086 s
+  // after the start ffprobe gives it, so a stretch cut on the file's clock,
+  // with a seek or without, lay that much before where the read of the
+  // whole sound has it, and a take whose pauses are short had its room read
+  // in the end of the word before each, 1 dB louder than the same samples
+  // in WAV, and its noise learned in part in that word (fix step 3 of the
+  // lead's last step of v13, item 1 of its review).
+  const wma = !onTimeline && WMA_SOUND.has(full);
   const picture = PICTURE_AT.get(full) || 0;
-  const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && FLV_PICTURE.has(full)) ? 0 : at - EARLY;
+  const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && FLV_PICTURE.has(full)) || wma ? 0 : at - EARLY;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
@@ -603,8 +615,9 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // cut from its first sample, as the whole sound is read, since ffmpeg
   // starts such a read of an MPEG-TS or an MPEG-PS at that sound's first
   // packet, and of an MP4, a MOV, an FLV or a WebM where the sound starts
-  // on the file's clock.
-  const own = !onTimeline && !seeks && at !== null && lead > 0;
+  // on the file's clock; and so is every read of a WMA sound off any
+  // timeline, which starts where its decode does.
+  const own = !onTimeline && !seeks && at !== null && (lead > 0 || wma);
   const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
   const start = onTimeline ? zero : own ? Number(seek) : at !== null ? at - from : 0;
   const cut = at !== null ? `${own ? "asetpts=PTS-STARTPTS," : ""}atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
@@ -1081,6 +1094,8 @@ async function probe(file) {
   else SOUND_AT.delete(at);
   if (video && /(^|,)flv(,|$)/.test(format.format_name || "")) FLV_PICTURE.add(at);
   else FLV_PICTURE.delete(at);
+  if (audio && /^wma/.test(audio.codec_name || "")) WMA_SOUND.add(at);
+  else WMA_SOUND.delete(at);
   // Where a video's sound starts: its first decoded frame, which is where
   // a decode's first sample is once any priming the file marks is skipped,
   // as ffmpeg sees it on the file's timeline when it decodes the sound.
