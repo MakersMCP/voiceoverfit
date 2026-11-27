@@ -770,7 +770,12 @@ async function planFit(inputs, options) {
   const missingVideo = !options.video && !first.video && first.named ? first.named : null;
   const video = videoFile ? await probe(videoFile) : null;
   if (video && !video.video) {
-    if (options.video) throw new ArgumentError(`${path.basename(videoFile)} has no picture; give the video with --video`);
+    // What was read, as ffprobe gives it: an FLV whose Sorenson Spark
+    // picture starts more than 100 s after its sound has that picture missed
+    // altogether (see ANALYZE), and the refusal said such a file had none
+    // and sent the user to give the video with --video, as the run had
+    // (fix step 3 of the lead's last step of v13).
+    if (options.video) throw new ArgumentError(`ffprobe finds no picture in ${path.basename(videoFile)}; --video takes a video`);
     videoFile = null;
   }
   const videoInfo = video && video.video ? video : null;

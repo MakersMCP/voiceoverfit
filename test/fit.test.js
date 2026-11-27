@@ -1103,6 +1103,20 @@ test("a still picture given as the video is refused before any sound is read", (
   assert.match(named.stderr, /still-steps\.json names poster\.png as its video, and it is a still picture/);
 });
 
+test("a sound given as the video is refused before any sound is read, saying ffprobe finds no picture in it, as of an FLV whose picture it misses (fix step 3 of the lead's last step of v13)", () => {
+  const voice = take("nopic-take.wav", { seconds: 8, spans: SPANS });
+  const sound = take("nopic-video.wav", { seconds: 12, spans: SPANS });
+  const out = path.join(dir, "fit-nopic");
+  const r = run([voice, "--cues", "0,3", "--video", sound, "--out", out]);
+  assert.equal(r.status, 2, r.stderr);
+  // It says what was read: of an FLV whose picture ffprobe misses, the
+  // refusal said it had none and to give the video with --video, as the run
+  // had.
+  assert.match(r.stderr, /^voiceoverfit: ffprobe finds no picture in nopic-video\.wav; --video takes a video$/m);
+  assert.doesNotMatch(r.stderr, /has no picture|Reading/);
+  assert.ok(!fs.existsSync(out));
+});
+
 test("line files are reported at the loudness they were given at, before cleaning", () => {
   const folder = path.join(dir, "loud-lines");
   fs.mkdirSync(folder, { recursive: true });
