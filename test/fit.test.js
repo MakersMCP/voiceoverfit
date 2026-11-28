@@ -1130,6 +1130,43 @@ test("a sound given as the video is refused before any sound is read, saying ffp
   assert.ok(!fs.existsSync(path.join(dir, "fit-nopic-cover")));
 });
 
+test("a sound a cues file names as its video is refused before any sound is read, as a still so named is, where the fit laid the voice on the cues alone with no word of it; a launch-film timeline is said to be the timeline of its film (fix step 4 of the lead's last step of v13)", () => {
+  const voice = take("named-nopic-take.wav", { seconds: 8, spans: SPANS });
+  const folder = path.join(dir, "named-nopic");
+  fs.mkdirSync(folder, { recursive: true });
+  const sound = take(path.join("named-nopic", "demo.wav"), { seconds: 12, spans: SPANS });
+  const steps = path.join(folder, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "demo.wav", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 4, note: "Two." }] }));
+  const out = path.join(dir, "fit-named-nopic");
+  const r = run([voice, "--cues", steps, "--out", out]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /^voiceoverfit: steps\.json names demo\.wav as its video, and ffprobe finds no moving picture in it; give the video with --video$/m);
+  assert.doesNotMatch(r.stderr, /Reading/);
+  assert.ok(!fs.existsSync(out));
+  const dry = run([voice, "--cues", steps, "--dry-run"]);
+  assert.equal(dry.status, 2, dry.stderr);
+  assert.match(dry.stderr, /^voiceoverfit: steps\.json names demo\.wav as its video, and ffprobe finds no moving picture in it; give the video with --video$/m);
+  // The way out it gives: the video, given with --video.
+  const moving = path.join(folder, "demo-moving.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", moving]);
+  const given = run([voice, "--cues", steps, "--video", moving, "--dry-run"]);
+  assert.equal(given.status, 0, given.stderr);
+  // A launch-film timeline names no film: it sits next to the one it is
+  // named after, here an MP4 of sound alone, and then a still.
+  const film = path.join(folder, "film.mp4");
+  ffmpeg(["-i", sound, "-c:a", "aac", "-b:a", "128k", film]);
+  const timeline = path.join(folder, "film.timeline.json");
+  fs.writeFileSync(timeline, JSON.stringify({ seconds: 12, clips: [{ index: 1, kind: "scene", start: 0, seconds: 4 }, { index: 2, kind: "screen", start: 4, seconds: 8 }] }));
+  const t = run([voice, "--cues", timeline, "--out", path.join(dir, "fit-named-nopic-film")]);
+  assert.equal(t.status, 2, t.stderr);
+  assert.match(t.stderr, /^voiceoverfit: film\.timeline\.json is the timeline of film\.mp4, and ffprobe finds no moving picture in it; give the video with --video$/m);
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const still = run([voice, "--cues", timeline, "--out", path.join(dir, "fit-named-still-film")]);
+  assert.equal(still.status, 2, still.stderr);
+  assert.match(still.stderr, /^voiceoverfit: film\.timeline\.json is the timeline of film\.mp4, and it is a still picture; give the video with --video$/m);
+  assert.ok(!fs.existsSync(path.join(dir, "fit-named-nopic-film")) && !fs.existsSync(path.join(dir, "fit-named-still-film")));
+});
+
 test("line files are reported at the loudness they were given at, before cleaning", () => {
   const folder = path.join(dir, "loud-lines");
   fs.mkdirSync(folder, { recursive: true });

@@ -763,12 +763,15 @@ async function planFit(inputs, options) {
   // The cues first: they may name the video, and its frame rate is what
   // frames count at. This first reading is made before that rate is known.
   const first = readCues(options.cues, { fps: fps0, ordered: false });
-  let videoFile = options.video ? path.resolve(options.video) : first.video;
+  const videoFile = options.video ? path.resolve(options.video) : first.video;
   const videoFound = !options.video && Boolean(videoFile);
   // A video steps.json names that is not next to it: said, and the folder
   // is still named after it, as it will be once the video is there.
   const missingVideo = !options.video && !first.video && first.named ? first.named : null;
   const video = videoFile ? await probe(videoFile) : null;
+  // How the cues file goes with the video it names, in words: a launch-film
+  // timeline sits next to the film it is named after (see missingVideoNote).
+  const namedAs = (name) => (first.kind === "timeline" ? `${path.basename(first.file)} is the timeline of ${name}` : `${path.basename(first.file)} names ${name} as its video`);
   if (video && !video.video) {
     // What was read, as ffprobe gives it: an FLV whose Sorenson Spark
     // picture starts more than 100 s after its sound has that picture missed
@@ -780,7 +783,11 @@ async function planFit(inputs, options) {
     // such a file (fix step 4 of the lead's last step of v13, item 0 of its
     // review).
     if (options.video) throw new ArgumentError(`ffprobe finds no moving picture in ${path.basename(videoFile)}; --video takes a video`);
-    videoFile = null;
+    // Named by the cues file, it is refused as a still so named is, where
+    // the fit laid the voice on the cues alone with no word of that file,
+    // and so of no mix.wav or mix.mp4 (fix step 4 of the lead's last step of
+    // v13, item 1 of its review).
+    throw new ArgumentError(`${namedAs(path.basename(videoFile))}, and ffprobe finds no moving picture in it; give the video with --video`);
   }
   const videoInfo = video && video.video ? video : null;
   // A video whose frame rate varies (a screen recording, often) is counted
@@ -802,7 +809,7 @@ async function planFit(inputs, options) {
   // demo.mp4.
   if (videoInfo && videoInfo.video.still) {
     const name = path.basename(videoFile);
-    throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${path.basename(cueSet.file)} names ${name} as its video, and it is a still picture; give the video with --video`);
+    throw new ArgumentError(options.video ? `${name} is a still picture, not a video, so it has no timeline for the lines: give the moving video with --video, or leave --video out and lay voice.wav under the picture` : `${namedAs(name)}, and it is a still picture; give the video with --video`);
   }
   if (videoInfo && !(picture > 0)) throw new ArgumentError(`${path.basename(videoFile)} has a picture, but ffprobe finds no length for it`);
   // A fit's mix.mp4 as the video (see voice-check's fitMix), given as
