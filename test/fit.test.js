@@ -1103,7 +1103,7 @@ test("a still picture given as the video is refused before any sound is read", (
   assert.match(named.stderr, /still-steps\.json names poster\.png as its video, and it is a still picture/);
 });
 
-test("a sound given as the video is refused before any sound is read, saying ffprobe finds no picture in it, as of an FLV whose picture it misses (fix step 3 of the lead's last step of v13)", () => {
+test("a sound given as the video is refused before any sound is read, saying ffprobe finds no moving picture in it, as of an FLV whose picture it misses and of an MP3 with a cover (fix steps 3 and 4 of the lead's last step of v13)", () => {
   const voice = take("nopic-take.wav", { seconds: 8, spans: SPANS });
   const sound = take("nopic-video.wav", { seconds: 12, spans: SPANS });
   const out = path.join(dir, "fit-nopic");
@@ -1112,9 +1112,22 @@ test("a sound given as the video is refused before any sound is read, saying ffp
   // It says what was read: of an FLV whose picture ffprobe misses, the
   // refusal said it had none and to give the video with --video, as the run
   // had.
-  assert.match(r.stderr, /^voiceoverfit: ffprobe finds no picture in nopic-video\.wav; --video takes a video$/m);
+  assert.match(r.stderr, /^voiceoverfit: ffprobe finds no moving picture in nopic-video\.wav; --video takes a video$/m);
   assert.doesNotMatch(r.stderr, /has no picture|Reading/);
   assert.ok(!fs.existsSync(out));
+  // An MP3 with a cover, which ffprobe lists as a picture: the refusal said
+  // ffprobe finds no picture in it (item 0 of the review of fix step 3).
+  const cover = path.join(dir, "nopic-cover.png");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=1", "-frames:v", "1", cover]);
+  const covered = path.join(dir, "nopic-covered.mp3");
+  ffmpeg(["-i", sound, "-i", cover, "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-b:a", "128k", "-c:v", "png", "-disposition:v:0", "attached_pic", "-id3v2_version", "3", covered]);
+  const listed = require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic", "-of", "json", covered], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(listed.stdout).streams.map((s) => [s.codec_type, s.disposition.attached_pic]), [["audio", 0], ["video", 1]], listed.stderr);
+  const c = run([voice, "--cues", "0,3", "--video", covered, "--out", path.join(dir, "fit-nopic-cover")]);
+  assert.equal(c.status, 2, c.stderr);
+  assert.match(c.stderr, /^voiceoverfit: ffprobe finds no moving picture in nopic-covered\.mp3; --video takes a video$/m);
+  assert.doesNotMatch(c.stderr, /Reading/);
+  assert.ok(!fs.existsSync(path.join(dir, "fit-nopic-cover")));
 });
 
 test("line files are reported at the loudness they were given at, before cleaning", () => {

@@ -774,8 +774,12 @@ async function planFit(inputs, options) {
     // picture starts more than 100 s after its sound has that picture missed
     // altogether (see ANALYZE), and the refusal said such a file had none
     // and sent the user to give the video with --video, as the run had
-    // (fix step 3 of the lead's last step of v13).
-    if (options.video) throw new ArgumentError(`ffprobe finds no picture in ${path.basename(videoFile)}; --video takes a video`);
+    // (fix step 3 of the lead's last step of v13). A cover in an MP3 or an
+    // M4A, which probe leaves out, is a picture ffprobe lists, so the words
+    // are of a moving picture, where they said ffprobe finds no picture in
+    // such a file (fix step 4 of the lead's last step of v13, item 0 of its
+    // review).
+    if (options.video) throw new ArgumentError(`ffprobe finds no moving picture in ${path.basename(videoFile)}; --video takes a video`);
     videoFile = null;
   }
   const videoInfo = video && video.video ? video : null;
