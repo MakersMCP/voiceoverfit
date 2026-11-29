@@ -546,9 +546,11 @@ const PICTURE_AT = new Map();
 // last read the file, by its full path: that stream's start time less the
 // file's, as ffprobe gives them (see soundFrom).
 const SOUND_AT = new Map();
-// The FLV files with a picture, as probe() last read them, by their full
-// paths (see soundFrom).
-const FLV_PICTURE = new Set();
+// The files whose sound off any timeline is read with no seek, as probe()
+// last read them, by their full paths (see soundFrom): an FLV or an
+// MPEG-TS with a picture, and an MPEG-TS whose sound starts after the
+// file's start.
+const NO_SEEK = new Set();
 // The files whose first sound stream is WMA, as probe() last read them, by
 // their full paths (see soundFrom).
 const WMA_SOUND = new Set();
@@ -593,6 +595,23 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // stretch more than 5 s in read empty, so its room was given as digital
   // silence, no noise reduction ran and its hum could go unmeasured (fix
   // step 2 of the lead's last step of v13, items 0 and 3 of its review).
+  // So is every stretch of an MPEG-TS with a picture, and of an MPEG-TS
+  // whose sound starts after the file's start. A seek into a still's
+  // MPEG-TS lands where ffmpeg's search for the picture's one frame ends,
+  // whatever the time asked, on 8.0.1 and 9.0.2 alike: every seek into
+  // 60 s of sound under one frame, from it or from 3 s after it, landed
+  // 8.2 s into that sound, so a stretch came back empty, short or from
+  // another place in it, and check and a clean read the room of a still
+  // over a 60 s take 3 dB louder than in that take alone, and learned its
+  // noise in its words. And
+  // ffmpeg 6.1 takes the start of a read after a seek into an MPEG-TS whose
+  // sound starts after the file's start as the seek's time alone, where 8
+  // and 9 add the file's start to it (correct_input_start_times in 6.1.1's
+  // fftools/ffmpeg_opt.c, as in 6.0, 7.0 and 7.1), so the stretch 7.5 s
+  // into a still's sound from 3 s after its frame came out 1.4 s early,
+  // where that file's clock starts, and check read the room between its
+  // words 3 dB louder than in that sound alone (Ubuntu 24.04's ffmpeg 6.1.1
+  // in the 0.1.0 release's CI).
   // So is every stretch of a WMA sound off any timeline, cut from the read's
   // first sample (`own`): ffmpeg 8 and 9 decode such a sound from 0.086 s
   // after the start ffprobe gives it, so a stretch cut on the file's clock,
@@ -603,7 +622,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // lead's last step of v13, item 1 of its review).
   const wma = !onTimeline && WMA_SOUND.has(full);
   const picture = PICTURE_AT.get(full) || 0;
-  const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && FLV_PICTURE.has(full)) || wma ? 0 : at - EARLY;
+  const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && NO_SEEK.has(full)) || wma ? 0 : at - EARLY;
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
@@ -1092,8 +1111,8 @@ async function probe(file) {
   else PICTURE_AT.delete(at);
   if (audio) SOUND_AT.set(at, offset(audio));
   else SOUND_AT.delete(at);
-  if (video && /(^|,)flv(,|$)/.test(format.format_name || "")) FLV_PICTURE.add(at);
-  else FLV_PICTURE.delete(at);
+  if ((video && /(^|,)(flv|mpegts)(,|$)/.test(format.format_name || "")) || (audio && offset(audio) > 0 && /(^|,)mpegts(,|$)/.test(format.format_name || ""))) NO_SEEK.add(at);
+  else NO_SEEK.delete(at);
   if (audio && /^wma/.test(audio.codec_name || "")) WMA_SOUND.add(at);
   else WMA_SOUND.delete(at);
   // Where a video's sound starts: its first decoded frame, which is where

@@ -4855,6 +4855,56 @@ test("a stretch of a still picture's sound in an MPEG-TS or an FLV, read off any
   assert.equal(soundFrom(path.join(at, "with.flv"), { seek: 7.5, length: 0.5 }).input.includes("-ss"), false);
 });
 
+test("a stretch of a still picture's sound in an MPEG-TS, whether the sound starts with the picture or after it, or of an MPEG-TS's sound that starts after the file's start, read off any timeline, is read with no seek and is that sound's own samples there, where a seek into such a still landed where ffmpeg's search for its one frame ended, whatever the time asked, so a stretch came back empty, short or from another place in that sound, on 8.0.1 and 9.0.2, and ffmpeg 6.1, which takes the start of a read after a seek into an MPEG-TS whose sound starts after the file's start as the seek's time alone, put a still's stretch 1.4 s early (Ubuntu 24.04's ffmpeg 6.1.1 in the 0.1.0 release's CI)", async () => {
+  const { spawnSync } = require("node:child_process");
+  const { probe, decodeAll, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const make = (args) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const at = path.join(dir, "ts-no-seek");
+  fs.mkdirSync(at, { recursive: true });
+  const cover = path.join(at, "cover.png");
+  make(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=1", "-frames:v", "1", cover]);
+  const noise = path.join(at, "noise.m4a");
+  make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=60:sample_rate=48000", "-c:a", "aac", "-b:a", "128k", noise]);
+  const other = path.join(at, "other.m4a");
+  make(["-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.2:seed=5:duration=63:sample_rate=48000", "-c:a", "aac", "-b:a", "96k", other]);
+  // 60 s of noise, its AAC copied: under one H.264 frame from 3 s after it,
+  // under one MPEG-2 frame from it, and from 3 s after another sound, the
+  // file's second sound stream. ffmpeg 4.4 writes the first with its
+  // picture where its sound starts (see above); an ffmpeg that writes the
+  // last with its two sounds from its start has it read as sound alone.
+  const shapes = [
+    ["late.ts", ["-i", cover, "-itsoffset", "3", "-i", noise, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy"]],
+    ["with.ts", ["-i", cover, "-i", noise, "-map", "0:v", "-map", "1:a", "-c:v", "mpeg2video", "-c:a", "copy"]],
+    ["two.ts", ["-itsoffset", "3", "-i", noise, "-i", other, "-map", "0:a", "-map", "1:a", "-c", "copy"]],
+  ];
+  for (const [name, args] of shapes) {
+    const file = path.join(at, name);
+    make([...args, "-f", "mpegts", file]);
+    const info = await probe(file);
+    if (name === "two.ts") assert.equal(info.video, null, name);
+    else assert.equal(info.video.still, true, name);
+    const whole = await decodeAll(file, { channels: 1, timeline: false });
+    for (const t of [5.5, 8, 20, 40]) {
+      const piece = await decodeAll(file, { channels: 1, seek: t, length: 0.5, timeline: false });
+      assert.equal(piece.length, 24000, `${name} at ${t}`);
+      const from = Math.round(t * 48000);
+      let most = 0;
+      for (let i = 0; i < piece.length; i++) most = Math.max(most, Math.abs(piece[i] - whole[from + i]));
+      assert.ok(most < 1e-6, `${name} at ${t}: ${most}`);
+    }
+    // With no seek, but where the file is sound alone from its start.
+    assert.equal(soundFrom(file, { seek: 40, length: 0.5 }).input.includes("-ss"), name === "two.ts" && !(info.audio.offset > 0), name);
+  }
+  // An MPEG-TS of sound alone is read with a seek, as before.
+  const alone = path.join(at, "alone.ts");
+  make(["-i", noise, "-map", "0:a", "-c", "copy", "-f", "mpegts", alone]);
+  await probe(alone);
+  assert.equal(soundFrom(alone, { seek: 40, length: 0.5 }).input.includes("-ss"), true);
+});
+
 test("a stretch of a WMA sound read off any timeline, a take's or that of a still picture in a WMV, is that sound's own samples there, where ffmpeg 8 and 9 decode such a sound from 0.086 s after the start ffprobe gives it, so a stretch cut on the file's clock, with a seek or without, came out that much early, in the end of the word before a pause (fix step 3 of the lead's last step of v13, item 1 of its review)", async () => {
   const { spawnSync } = require("node:child_process");
   const { probe, decodeAll, soundFrom } = require(path.join(lib, "ffmpeg"));
