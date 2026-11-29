@@ -1,6 +1,6 @@
 {
   "name": "voiceoverfit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fit a voice to a video: clean and level a recording or a text-to-speech take, place each line on its step or scene so it ends before the next one, and write captions from the script.",
   "author": {
     "name": "Emin Budak",
