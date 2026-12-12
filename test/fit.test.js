@@ -1282,13 +1282,15 @@ test("the musicfit that runs is an installed musicfit package's alone (V08): --m
     [other, `VOICEOVERFIT_MUSICFIT ${other} is no musicfit package: its package.json names "not-musicfit"; ${takes}`],
     [nameless, `VOICEOVERFIT_MUSICFIT ${nameless} is no musicfit package: its package.json names none; ${takes}`],
     [path.join(good, "beside.js"), `VOICEOVERFIT_MUSICFIT ${path.join(good, "beside.js")} is not the script of the musicfit package it lies in, ${path.join(fs.realpathSync(good), "musicfit.js")}; ${takes}`],
-    [evil, `VOICEOVERFIT_MUSICFIT ${evil} lies in ${fs.realpathSync(path.resolve(__dirname, ".."))}, which is no musicfit package: its package.json names "voiceoverfit"; ${takes}`],
+    // Which package.json lies above the test's folder is this machine's.
+    [evil, new RegExp(`^voiceoverfit: VOICEOVERFIT_MUSICFIT ${evil.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} lies in (no package: no folder above it holds a package\\.json|\\S+, which is no musicfit package: [^;]+); it takes the folder of an installed musicfit package`)],
   ]) {
     for (const dry of [["--dry-run"], []]) {
       const out = path.join(dir, "fit-planted");
       const r = run([voice, "--cues", "0,4,8", "--music", track, "--out", out, ...dry], { env: musicfitEnv(process.env, value) });
       assert.equal(r.status, 2, r.stderr);
-      assert.equal(r.stderr.split("\n")[0], `voiceoverfit: ${said}`);
+      if (said instanceof RegExp) assert.match(r.stderr.split("\n")[0], said);
+      else assert.equal(r.stderr.split("\n")[0], `voiceoverfit: ${said}`);
       assert.ok(!fs.existsSync(out));
     }
   }
