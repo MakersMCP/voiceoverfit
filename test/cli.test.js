@@ -8,7 +8,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read, plainDir, vouched } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE } = require("./helpers");
+const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -107,27 +108,12 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /So is musicfit's music\/fitted\.wav in a fit's folder, the music alone\./);
   assert.match(flat, /Another take's words whose pauses fall where this take pauses can get through, and their fillers are then cut out of this take's words: give its own/);
   assert.match(flat, /Music there that stands only a few dB over the room, as a soft bed does, reads as the room and is cut with it unless this is 0/);
-  for (const [args, bound] of [[["clean", "take.wav", "--length", "14401"], /1 second to 4 hours/], [["take.wav", "--cues", "0,1", "--length", "1801"], /1 second to 30 minutes/]]) {
+  for (const [args, bound] of LENGTHS) {
     const r = run([...args, "--dry-run"]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, bound);
   }
-  const cases = [
-    [[], /Give the voice/],
-    [["take.wav"], /Give --cues/],
-    [["take.wav", "--cues", "0,5,3"], /go back in time/],
-    [["take.wav", "--cues", "0,4", "--lufs", "-4"], /--lufs takes -40 to -5/],
-    [["take.wav", "--cues", "0,4", "--max-speed", "1.3"], /--max-speed takes 1 to 1.25/],
-    [["take.wav", "--cues", "0,4", "--hit", "3"], /give the music with --music/],
-    [["take.wav", "--cues", "0,4", "--skip", "reverb"], /--skip takes any of/],
-    [["take.wav", "--cues", "0,4", "--video-sound", "voice"], /--video-sound takes duck \(or keep, as musicfit says it\) or drop/],
-    [["take.wav", "--cues", "0,4", "--wat"], /Unknown option: --wat/],
-    [["clean"], /Give one recording/],
-    [["clean", "a.wav", "--cues", "0"], /Cannot read clean: no such file; voiceoverfit clean takes no --cues, so with --cues clean is taken for the voice/],
-    [["clean", "a.wav", "--max-pause", "11"], /--max-pause takes 0 to 10/],
-    [["check", "a.wav", "--script", "s.md"], /--script is not an option of voiceoverfit check/],
-    [["take.wav", "--cues"], /--cues needs a value/],
-  ];
+  const cases = REFUSALS;
   for (const [args, message] of cases) {
     const r = run(args);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
@@ -142,7 +128,7 @@ test("a number written in exponent form, as makersmcp writes one under a million
   assert.equal(o.duck, 1e-7);
   assert.equal(parse(["clean", "a.wav", "--max-pause", "5e-7"]).maxPause, 5e-7);
   assert.equal(run(["clean", "a.wav", "--max-pause", "5e-7", "--dry-run"]).status, 0);
-  for (const [args, said] of [[["a.wav", "--cues", "0,4", "--lead", "1e3"], /--lead takes 0 to 2 seconds, not 1e3/], [["a.wav", "--cues", "0,4", "--gap", "Infinity"], /--gap takes 0 to 2 seconds, not Infinity/], [["a.wav", "--cues", "0,4", "--lead", "0x1"], /--lead takes 0 to 2 seconds, not 0x1/]]) {
+  for (const [args, said] of EXPONENTS) {
     const r = run([...args, "--dry-run"]);
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, said);
@@ -191,7 +177,7 @@ test("one reading of a time for the command line and the cues files, in seconds,
   const typed = run(["no.wav", "--cues", "0,0:04s,0:08", "--dry-run"]);
   assert.equal(typed.status, 0, typed.stderr);
   // A minute holds 60 seconds: 1:99 and 0:75 are mistyped, not 159 and 75 s.
-  for (const [wrong, item] of [["0,0:04f", "0:04f"], ["0,1:123", "1:123"], ["1:99,200", "1:99"], ["0,0:75", "0:75"]]) {
+  for (const [wrong, item] of MISTYPED) {
     const r = run(["no.wav", "--cues", wrong, "--dry-run"]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f, 1:05 or 1:30:00, not ${item}\n`));
@@ -233,21 +219,19 @@ test("times in seconds, frames and minutes, and options in both spellings", () =
   assert.equal(parse(["a.wav", "--cues", "0"]).lufs, -16);
   assert.equal(parse(["check", "a.wav"]).lufs, undefined);
   assert.deepEqual(parse(["clean", "a.wav", "--skip", "Hum,deess"]).skip, ["hum", "deess"]);
-  // makersmcp passes the musicfit it has with every call, music or not.
-  assert.equal(parse(["a.wav", "--cues", "0", "--musicfit", "/opt/musicfit/scripts/musicfit.js"]).musicfit, "/opt/musicfit/scripts/musicfit.js");
+  // --musicfit is no option: the musicfit a run uses is the one installed
+  // with voiceoverfit, or the package VOICEOVERFIT_MUSICFIT names (V08).
+  assert.throws(() => parse(["a.wav", "--cues", "0", "--musicfit", "/opt/musicfit/scripts/musicfit.js"]), /Unknown option: --musicfit$/);
 });
 
 test("a dry run reads nothing, takes every number at its bounds, and lists what is missing", () => {
-  const bounds = [
-    ["--lufs", "-40"], ["--lufs", "-5"], ["--lead", "0"], ["--lead", "2"], ["--gap", "0"], ["--gap", "2"],
-    ["--max-speed", "1"], ["--max-speed", "1.25"], ["--duck", "0"], ["--duck", "40"], ["--fps", "1"], ["--fps", "240"],
-  ];
+  const bounds = BOUNDS.fit;
   for (const extra of bounds) {
     const r = run(["no-voice.wav", "--cues", path.join(dir, "no-cues"), ...extra, "--dry-run"]);
     assert.equal(r.status, 0, `${extra.join(" ")}: ${r.stderr}`);
   }
-  for (const extra of [["--max-pause", "0"], ["--max-pause", "10"], ["--lufs", "-40"], ["--max-speed", "1.25"]]) assert.equal(run(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
-  for (const extra of [["--lufs", "-5"], ["--max-pause", "10"]]) assert.equal(run(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.clean) assert.equal(run(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.check) assert.equal(run(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
   const json = run(["no-voice.wav", "--cues", "easyscreenshotkit-demo-acme.com/steps.json", "--video", "demo.mp4", "--dry-run", "--json"]);
   const d = JSON.parse(json.stdout);
   assert.equal(d.dryRun, true);
@@ -739,13 +723,13 @@ test("a fit into a folder that is there keeps the user's files and music/, and r
   assert.equal(fs.readFileSync(path.join(proj, "mix.mp4"), "utf8"), "keep me\n");
   assert.equal(fs.readFileSync(path.join(proj, "captions.srt"), "utf8"), "my captions\n");
   // With the music: the track is in music/ (and so are the user's notes).
-  const inside = run([voice, "--cues", "0,3,6,9", "--music", theme, "--musicfit", FAKE_MUSICFIT, "--out", proj]);
+  const inside = run([voice, "--cues", "0,3,6,9", "--music", theme, "--out", proj], { env: musicfitEnv() });
   assert.equal(inside.status, 2, inside.stderr);
   assert.match(inside.stderr, /proj\/music is not musicfit's: it holds licence\.txt and theme\.wav, which musicfit does not write/);
   assert.doesNotMatch(inside.stderr, /Reading/);
   const outside = path.join(dir, "outside-track.wav");
   fs.copyFileSync(theme, outside);
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", outside, "--musicfit", FAKE_MUSICFIT, "--out", proj]).status, 2);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", outside, "--out", proj], { env: musicfitEnv() }).status, 2);
   assert.deepEqual(fs.readdirSync(path.join(proj, "music")).sort(), ["licence.txt", "theme.wav"]);
   assert.deepEqual(fs.readdirSync(proj).filter((n) => n.startsWith(".voiceoverfit-")), []);
 });
@@ -755,20 +739,20 @@ test("a run removes only what an earlier run wrote and it does not write again, 
   const track = path.join(dir, "rerun-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const out = path.join(dir, "rerun");
-  const first = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  const first = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--out", out], { env: musicfitEnv() });
   assert.equal(first.status, 0, first.stderr);
   assert.ok(fs.existsSync(path.join(out, "captions.srt")) && fs.existsSync(path.join(out, "music", "mix.wav")));
   // The music again: musicfit's files are replaced.
-  const again = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  const again = run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--out", out], { env: musicfitEnv() });
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(fs.readdirSync(path.join(out, "music")).sort(), ["FIT.md", "cues.json", "fitted.wav", "mix.wav", "seams.png"]);
   // An earlier run's music track as the input: it would be replaced.
-  const own = run([voice, "--cues", "0,3,6,9", "--music", path.join(out, "music", "mix.wav"), "--musicfit", FAKE_MUSICFIT, "--out", out]);
+  const own = run([voice, "--cues", "0,3,6,9", "--music", path.join(out, "music", "mix.wav"), "--out", out], { env: musicfitEnv() });
   assert.equal(own.status, 2, own.stderr);
   assert.match(own.stderr, /is a file this run writes|is in .*music, which this run fills/);
   // A run of the same files again removes nothing, as its dry run says.
-  assert.deepEqual(JSON.parse(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out, "--dry-run", "--json"]).stdout).removes, []);
-  assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out, "--dry-run"]).stdout, /removes/);
+  assert.deepEqual(JSON.parse(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--out", out, "--dry-run", "--json"], { env: musicfitEnv() }).stdout).removes, []);
+  assert.doesNotMatch(run([voice, "--cues", "0,3,6,9", "--script", "One two.\nThree four.\nFive six.\nSeven eight.", "--music", track, "--out", out, "--dry-run"], { env: musicfitEnv() }).stdout, /removes/);
   // No music and no script this time: those files go, the user's note stays.
   // The dry run says so first, as the run's summary does after it, and a
   // clean there would remove the fit's files too.
@@ -857,7 +841,7 @@ test("files of the user's or another tool's under the names a run writes are kep
   const direct = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, track, "--length", "30", "--voice", voice, "--fps", "30", "--out", path.join(own, "music")], { encoding: "utf8" });
   assert.equal(direct.status, 0, direct.stderr);
   const before = fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8");
-  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", own]);
+  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", own], { env: musicfitEnv() });
   assert.equal(music.status, 2, music.stderr);
   assert.match(music.stderr, /own-music holds musicfit's files in music\/, which this run would write over, and no voiceoverfit report there lists them/);
   assert.equal(fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8"), before);
@@ -877,7 +861,7 @@ test("a music/ that is a link is never written through, with the music or withou
   const p3 = path.join(dir, "p3");
   fs.mkdirSync(p3, { recursive: true });
   fs.symlinkSync(shared, path.join(p3, "music"));
-  const linked = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", p3]);
+  const linked = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", p3], { env: musicfitEnv() });
   assert.equal(linked.status, 2, linked.stderr);
   assert.match(linked.stderr, /p3\/music is a link to .*shared-music, and this run puts musicfit's fit of the track in music\/\. voiceoverfit does not write through a link/);
   assert.deepEqual(snapshot(), before);
@@ -885,7 +869,7 @@ test("a music/ that is a link is never written through, with the music or withou
   // removes the earlier run's other files and leaves the link and what it
   // points to as they are.
   const p4 = path.join(dir, "p4");
-  const first = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", p4]);
+  const first = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", p4], { env: musicfitEnv() });
   assert.equal(first.status, 0, first.stderr);
   fs.rmSync(path.join(p4, "music"), { recursive: true });
   fs.symlinkSync(shared, path.join(p4, "music"));
@@ -977,41 +961,42 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
-test("on Windows a musicfit.cmd that PATH gives runs the script npm put behind it with this node, never through cmd.exe, and one with no script behind it is not run (L8)", () => {
+test("on Windows the musicfit installed with voiceoverfit runs with this node, never through cmd.exe, and npm's musicfit.cmd on PATH is no musicfit the run takes (L8, V08)", () => {
   const { spawnSync } = require("node:child_process");
-  const { CLI } = require("./helpers");
+  const { fakePackage } = require("./helpers");
   const home = plainDir("cmd");
   const voice = take("cmd-take.wav", { at: home });
   const track = path.join(home, "cmd-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   // A PATH with ffmpeg and ffprobe, npm's musicfit.cmd and a cmd.exe that
-  // fails the run if anything goes through it.
+  // fail the run if either runs.
   const bin = path.join(home, "cmd-bin");
   const tools = path.join(home, "cmd-tools");
-  const behind = path.join(bin, "node_modules", "musicfit", "skills", "musicfit", "scripts");
-  fs.mkdirSync(behind, { recursive: true });
+  fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(tools, { recursive: true });
   for (const tool of ["ffmpeg", "ffprobe"]) fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(tools, tool));
-  const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
-  fs.copyFileSync(fake, path.join(behind, "musicfit.js"));
   fs.writeFileSync(path.join(bin, "musicfit.cmd"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "cmd.exe"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+  fakePackage(path.join(bin, "node_modules", "musicfit"));
   const env = { ...process.env, PATH: [bin, tools].join(path.delimiter), PATHEXT: ".cmd", comspec: path.join(bin, "cmd.exe") };
   delete env.VOICEOVERFIT_MUSICFIT;
   const win32 = path.join(__dirname, "fixtures", "win32.js");
-  // From PATH, and given as --musicfit.
-  for (const [name, extra] of [["path", []], ["given", ["--musicfit", path.join(bin, "musicfit.cmd")]]]) {
-    const out = path.join(home, `cmd-${name}`);
-    const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, ...extra, "--out", out], { cwd: home, encoding: "utf8", timeout: 300000, env });
-    if (r.status === 2 && /none is installed/.test(r.stderr)) assert.fail(`${name}: ${r.stderr}`);
-    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
-    assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")), name);
-  }
-  // A musicfit.cmd with no script behind it is no musicfit this runs.
-  fs.rmSync(path.join(bin, "node_modules"), { recursive: true });
-  const r = spawnSync(process.execPath, ["--require", win32, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(bin, "musicfit.cmd"), "--out", path.join(home, "cmd-none")], { cwd: home, encoding: "utf8", timeout: 300000, env });
-  assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /musicfit\.cmd: no script of musicfit's/);
+  // A copy of the kit as npm installs it, with musicfit in its node_modules.
+  const kit = path.join(home, "cmd-kit");
+  fs.cpSync(path.join(__dirname, "..", "skills"), path.join(kit, "skills"), { recursive: true });
+  fs.writeFileSync(path.join(kit, "package.json"), JSON.stringify({ name: "voiceoverfit", version: "0.0.0" }));
+  const cli = path.join(kit, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");
+  fakePackage(path.join(kit, "node_modules", "musicfit"));
+  const fit = (out) => spawnSync(process.execPath, ["--require", win32, cli, voice, "--cues", "0,3,6,9", "--music", track, "--out", out], { cwd: home, encoding: "utf8", timeout: 300000, env });
+  const r = fit(path.join(home, "cmd-installed"));
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(home, "cmd-installed", "music", "mix.wav")));
+  // Without it, the musicfit.cmd on PATH and the package npm put behind it
+  // are not run: refused before any work.
+  fs.rmSync(path.join(kit, "node_modules"), { recursive: true });
+  const none = fit(path.join(home, "cmd-none"));
+  assert.equal(none.status, 2, none.stderr);
+  assert.match(none.stderr, /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is\./);
 });
 
 test("on Windows a rename refused for a moment, as a virus scanner holds a file just written, is tried again, into a new folder and into one that is there", () => {
@@ -1033,7 +1018,10 @@ test("a file another program writes into the output folder under a name the run 
   const { CLI } = require("./helpers");
   const voice = take("came-take.wav");
   const preload = path.join(__dirname, "fixtures", "came.js");
-  for (const [command, name] of [[["clean", voice], "wave.png"], [[voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."], "captions.srt"]]) {
+  // The script as a file, as the command line takes it.
+  const script = path.join(dir, "came-script.md");
+  fs.writeFileSync(script, "One.\nTwo.\nThree.\nFour.\n");
+  for (const [command, name] of [[["clean", voice], "wave.png"], [[voice, "--cues", "0,3,6,9", "--script", script], "captions.srt"]]) {
     const folder = path.join(dir, `came-${command[0] === "clean" ? "clean" : "fit"}`);
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, "notes.txt"), "my notes");
@@ -1052,7 +1040,7 @@ test("a file another program writes into the output folder under a name the run 
   const withMusic = path.join(dir, "came-music");
   fs.mkdirSync(withMusic, { recursive: true });
   fs.writeFileSync(path.join(withMusic, "notes.txt"), "my notes");
-  const m = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"), "--out", withMusic], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, CAME_NAME: path.join("music", "mix.wav") } });
+  const m = spawnSync(process.execPath, ["--require", preload, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--out", withMusic], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), CAME_NAME: path.join("music", "mix.wav") } });
   assert.equal(m.status, 2, m.stderr);
   assert.ok(m.stderr.includes(`${path.join(withMusic, "music")}: musicfit's files came there while the run worked. ${withMusic} is as it was.`), m.stderr);
   assert.deepEqual(fs.readdirSync(path.join(withMusic, "music")), ["mix.wav"]);
@@ -1110,7 +1098,7 @@ test("a file an earlier run wrote that changed since, its report included, is ne
   const refusal = (...files) => `${files.length === 1 ? files[0] : `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}`} changed since voiceoverfit wrote ${files.length === 1 ? "it" : "them"}. ${files.some((x) => /(cues|clean|check)\.json$/.test(x)) ? `Give the run another folder with --out, or move that run's files elsewhere first, with ${files.length === 1 ? "it" : "them"}.` : `Move ${files.length === 1 ? "it" : "them"} elsewhere first, or give the run another folder with --out.`}`;
   const refused = (args, ...files) => {
     for (const dry of [["--dry-run"], []]) {
-      const r = run([...args, ...dry]);
+      const r = run([...args, ...dry], { env: musicfitEnv() });
       assert.equal(r.status, 2, r.stdout + r.stderr);
       assert.ok(r.stderr.includes(refusal(...files)), r.stderr);
       assert.doesNotMatch(r.stderr, /Reading/);
@@ -1222,8 +1210,8 @@ test("a file an earlier run wrote that changed since, its report included, is ne
   const track = path.join(dir, "edited-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const m = path.join(dir, "edited-music");
-  const withMusic = [voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", m];
-  assert.equal(run(withMusic).status, 0);
+  const withMusic = [voice, "--cues", "0,3,6,9", "--music", track, "--out", m];
+  assert.equal(run(withMusic, { env: musicfitEnv() }).status, 0);
   assert.ok(Object.keys(read(path.join(m, "cues.json")).sums).includes("music/mix.wav"));
   fs.appendFileSync(path.join(m, "music", "mix.wav"), Buffer.alloc(10));
   refused(withMusic, path.join(m, "music", "mix.wav"));
@@ -1258,7 +1246,11 @@ test("a file of an earlier run's whose report no longer vouches for it, as that 
   const { CLI } = require("./helpers");
   const voice = take("gone-take.wav");
   const came = path.join(__dirname, "fixtures", "came.js");
-  const fit = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."];
+  // The script as a file, as the runs with a preload below take it on the
+  // command line.
+  const script = path.join(dir, "vouch-script.md");
+  fs.writeFileSync(script, "One.\nTwo.\nThree.\nFour.\n");
+  const fit = [voice, "--cues", "0,3,6,9", "--script", script];
   const f = path.join(dir, "gone-fit");
   assert.equal(run([...fit, "--out", f]).status, 0);
   const c = path.join(dir, "gone-check");
@@ -1467,11 +1459,12 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   assert.match(farJson.stderr, /Cue 4 is at 7200 s/);
   assert.doesNotMatch(farJson.stderr, /Reading/);
   // Any file with sound stands in for the music here.
-  const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", voice, "--musicfit", path.join(dir, "nope", "musicfit.js")]);
+  const nope = musicfitEnv(process.env, path.join(dir, "nope", "musicfit.js"));
+  const noMusicfit = run([voice, "--cues", "0,3,6,9", "--music", voice], { env: nope });
   assert.equal(noMusicfit.status, 2);
-  assert.match(noMusicfit.stderr, /--musicfit .*musicfit\.js: no such file/);
+  assert.match(noMusicfit.stderr, /VOICEOVERFIT_MUSICFIT .*musicfit\.js: no such file or folder/);
   assert.doesNotMatch(noMusicfit.stderr, /Reading/);
-  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", voice, "--musicfit", path.join(dir, "nope", "musicfit.js"), "--dry-run"]).status, 2);
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", voice, "--dry-run"], { env: nope }).status, 2);
   // The music is read as the voice and the video are, before any work and
   // in the dry run: a folder, a file ffmpeg cannot read and a video with no
   // sound are an argument's mistakes, not musicfit's error once the voice
@@ -1480,10 +1473,9 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   fs.mkdirSync(folder, { recursive: true });
   const text = path.join(dir, "early-music.md");
   fs.writeFileSync(text, "Not a sound.\n");
-  const fake = path.join(__dirname, "fixtures", "fake-musicfit.js");
   for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: ffmpeg does not know this format/], [film, /ffprobe finds no sound in early\.mp4; --music takes a music track/]]) {
     for (const dry of [[], ["--dry-run"]]) {
-      const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", music, "--musicfit", fake, "--out", path.join(dir, "early-music"), ...dry]);
+      const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", music, "--out", path.join(dir, "early-music"), ...dry], { env: musicfitEnv() });
       assert.equal(r.status, 2, r.stderr);
       assert.match(r.stderr, said);
       assert.doesNotMatch(r.stderr, /Reading|musicfit failed/);
@@ -1497,7 +1489,7 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   fs.mkdirSync(dashed, { recursive: true });
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=14", "-ac", "2", "-f", "wav", path.join(dashed, "-report")]);
   for (const dry of [["--dry-run"], []]) {
-    const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", "-report", "--musicfit", fake, "--out", "fit", ...dry], { cwd: dashed });
+    const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", "-report", "--out", "fit", ...dry], { cwd: dashed, env: musicfitEnv() });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(fs.readdirSync(dashed).filter((f) => /\.log$/.test(f)), []);
   }
@@ -1506,7 +1498,7 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   assert.equal(noWords.status, 2);
   assert.match(noWords.stderr, /Cannot read .*nope\.json: no such file/);
   assert.doesNotMatch(noWords.stderr, /Reading/);
-  const noMusic = run([voice, "--cues", "0,3,6,9", "--music", path.join(dir, "nope.mp3"), "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js")]);
+  const noMusic = run([voice, "--cues", "0,3,6,9", "--music", path.join(dir, "nope.mp3")], { env: musicfitEnv() });
   assert.equal(noMusic.status, 2);
   assert.match(noMusic.stderr, /Cannot read .*nope\.mp3: no such file/);
   // clean refuses to cut a video's sound, as a fit refuses --length next to one.
@@ -1645,26 +1637,29 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   // is refused before any sound is read, in the run and the dry run.
   const track = path.join(dir, "old-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  const refusedMusic = /--music runs musicfit 0\.1\.2 \(node \S*fake-musicfit\.js\), and that musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer \(FFMPEG_PATH picks it\) or a musicfit newer than 0\.1\.2/;
+  const refusedMusic = /--music runs musicfit 0\.1\.2 \(node \S*fixtures\/musicfit\/musicfit\.js\), and that musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer \(FFMPEG_PATH picks it\) or a musicfit newer than 0\.1\.2 \(VOICEOVERFIT_MUSICFIT picks it\)/;
   for (const extra of [[], ["--dry-run"]]) {
-    const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, ...extra, "--out", path.join(dir, "old-music")], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.1.2" } });
+    const music = run([voice, "--cues", "0,3,6,9", "--music", track, ...extra, "--out", path.join(dir, "old-music")], { env: { ...musicfitEnv(env), FAKE_MUSICFIT_VERSION: "0.1.2" } });
     assert.equal(music.status, 2, music.stderr);
     assert.match(music.stderr, refusedMusic);
     assert.doesNotMatch(music.stderr, /Reading|Placing|Loudness/);
   }
   assert.ok(!fs.existsSync(path.join(dir, "old-music")));
   // A newer musicfit asks the meter for nothing such an ffmpeg lacks, and runs.
-  const newer = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", path.join(dir, "old-music-newer")], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.2.0" } });
+  const newer = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", path.join(dir, "old-music-newer")], { env: { ...musicfitEnv(env), FAKE_MUSICFIT_VERSION: "0.2.0" } });
   assert.equal(newer.status, 0, newer.stderr);
   assert.ok(fs.existsSync(path.join(dir, "old-music-newer", "music", "mix.wav")));
   // So does one whose own lib/audio.js asks for framelog=verbose, and one
   // whose lib/audio.js asks for quiet is refused, whatever it says it is.
   for (const [meter, status] of [["verbose", 0], ["quiet", 2]]) {
-    const copy = path.join(dir, `musicfit-${meter}`, "scripts");
+    // A musicfit package with the stand-in as its script and that lib/audio.js beside it.
+    const pkg = path.join(dir, `musicfit-${meter}`);
+    const copy = path.join(pkg, "scripts");
     fs.mkdirSync(path.join(copy, "lib"), { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.1.0", bin: { musicfit: "scripts/musicfit.js" } }));
     fs.copyFileSync(FAKE_MUSICFIT, path.join(copy, "musicfit.js"));
     fs.writeFileSync(path.join(copy, "lib", "audio.js"), `const METER = "ebur128=peak=true:framelog=${meter}";\n`);
-    const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", path.join(copy, "musicfit.js"), "--out", path.join(dir, `old-music-${meter}`)], { env: { ...env, FAKE_MUSICFIT_VERSION: "0.1.0" } });
+    const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", path.join(dir, `old-music-${meter}`)], { env: { ...musicfitEnv(env, pkg), FAKE_MUSICFIT_VERSION: "0.1.0" } });
     assert.equal(r.status, status, `${meter}: ${r.stderr}`);
   }
 });
@@ -1764,7 +1759,7 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "dry-none.mp4", fps: 30, duration: 14 }, steps: [{ n: 1, start: 0, note: "One." }, { n: 2, start: 3, note: "Two." }] }));
   const track = path.join(dir, "dry-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  const hit = run([voice, "--cues", steps, "--music", track, "--musicfit", FAKE_MUSICFIT, "--hit", "100", "--dry-run"]);
+  const hit = run([voice, "--cues", steps, "--music", track, "--hit", "100", "--dry-run"], { env: musicfitEnv() });
   assert.equal(hit.status, 2, hit.stdout);
   assert.match(hit.stderr, /--hit lands at 100 s and has to leave at least half a second before the end \(14 s\)/);
   // A video: its length against the cues, and clean's --length and folder.
@@ -1901,7 +1896,7 @@ test("on a disk that keeps letter case, a file in music/ whose name differs from
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const out = path.join(dir, "case-fit");
   const darwin = ["--require", path.join(__dirname, "fixtures", "darwin.js")];
-  const fit = () => spawnSync(process.execPath, [...darwin, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  const fit = () => spawnSync(process.execPath, [...darwin, CLI, voice, "--cues", "0,3,6,9", "--music", track, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
   assert.equal(fit().status, 0);
   fs.writeFileSync(path.join(out, "music", "Mix.wav"), "mine\n");
   const again = fit();
@@ -1982,7 +1977,7 @@ test("with --json, a wrong argument found while the arguments are read prints it
   assert.equal(run(["clean", voice, "--lufs", "-3"]).stdout, "");
 });
 
-test("--musicfit takes an installed musicfit's package folder, running the script its package.json names, and says a folder that holds none is no musicfit, with the path to give instead (L8, the fifth fix round)", () => {
+test("VOICEOVERFIT_MUSICFIT takes an installed musicfit's package folder, running the script its package.json names, given as a string too, and says a folder that holds none, or holds another package, is no musicfit package (L8, the fifth and sixth fix rounds)", () => {
   const home = plainDir("musicfit-folder");
   const voice = take("folder-take.wav", { at: home });
   const track = path.join(home, "folder-track.wav");
@@ -1992,25 +1987,28 @@ test("--musicfit takes an installed musicfit's package folder, running the scrip
   fs.mkdirSync(path.join(pkg, "skills", "musicfit", "scripts"), { recursive: true });
   fs.copyFileSync(FAKE_MUSICFIT, path.join(pkg, "skills", "musicfit", "scripts", "musicfit.js"));
   fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
-  const dry = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", pkg, "--dry-run"], { cwd: home });
+  const dry = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, pkg) });
   assert.equal(dry.status, 0, dry.stderr);
   const out = path.join(home, "folder-fit");
-  const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", pkg, "--out", out], { cwd: home });
+  const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", out], { cwd: home, env: musicfitEnv(process.env, pkg) });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
-  // A folder with no musicfit package in it.
-  const none = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", home, "--dry-run"], { cwd: home });
+  // Its one script given as a string, as package.json may give it.
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: "skills/musicfit/scripts/musicfit.js" }));
+  assert.equal(run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, pkg) }).status, 0);
+  // A folder with no package in it.
+  const none = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, home) });
   assert.equal(none.status, 2, none.stderr);
-  assert.match(none.stderr, /--musicfit \S+ is a folder that holds no musicfit package; give the path of its skills\/musicfit\/scripts\/musicfit\.js/);
+  assert.match(none.stderr, /^voiceoverfit: VOICEOVERFIT_MUSICFIT \S+ holds no package\.json to read; it takes the folder of an installed musicfit package, or the skills\/musicfit\/scripts\/musicfit\.js in it\n/);
   // A package of another name whose package.json gives its one script as
-  // a string, which is no musicfit's (the sixth fix round).
+  // a string, which is no musicfit's.
   const other = path.join(home, "node_modules", "other");
   fs.mkdirSync(path.join(other, "bin"), { recursive: true });
   fs.copyFileSync(FAKE_MUSICFIT, path.join(other, "bin", "other.js"));
   fs.writeFileSync(path.join(other, "package.json"), JSON.stringify({ name: "other", version: "1.0.0", bin: "bin/other.js" }));
-  const named = run([voice, "--cues", "0,3,6,9", "--music", track, "--musicfit", other, "--dry-run"], { cwd: home });
+  const named = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, other) });
   assert.equal(named.status, 2, named.stderr);
-  assert.match(named.stderr, /--musicfit \S+ is a folder that holds no musicfit package/);
+  assert.match(named.stderr, /^voiceoverfit: VOICEOVERFIT_MUSICFIT \S+ is no musicfit package: its package\.json names "other"/);
 });
 
 test("a run into a folder an earlier run wrote hashes that run's files without holding the main thread, before any work and again at the move-in, and so does the report it writes of its own files, and a fit given a fit's mix.wav, or line files a clean.json beside them names, hashes them by that report so too, where each read in one go held a stop off (kit-lessons 3.8, v7 round 2)", () => {
@@ -2064,8 +2062,8 @@ test("a named pipe where a run reads a file is refused before any read, with exi
   };
   const p = pipe(path.join(at, "pipe"));
   // Each refused at once: no run waits on a pipe nothing writes to.
-  const refused = (args, said) => {
-    const r = run(args, { timeout: 30000 });
+  const refused = (args, said, env = musicfitEnv()) => {
+    const r = run(args, { timeout: 30000, env });
     assert.equal(r.signal, null, `${args.join(" ")}: killed`);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);
@@ -2077,13 +2075,13 @@ test("a named pipe where a run reads a file is refused before any read, with exi
   refused(["clean", voice, "--words", p, "--out", path.join(at, "o4")], cannot);
   refused(["check", p, "--out", path.join(at, "o5")], `${p} is a named pipe, not a file`);
   refused([voice, "--cues", "0", "--video", p, "--out", path.join(at, "o6")], `${p} is a named pipe, not a file`);
-  refused([voice, "--cues", "0", "--music", p, "--musicfit", FAKE_MUSICFIT, "--length", "8", "--out", path.join(at, "o10")], `${p} is a named pipe, not a file`);
+  refused([voice, "--cues", "0", "--music", p, "--length", "8", "--out", path.join(at, "o10")], `${p} is a named pipe, not a file`);
   // A musicfit package folder whose package.json is a named pipe holds no
   // musicfit package to run.
   const folder = path.join(at, "musicfit-folder");
   fs.mkdirSync(folder, { recursive: true });
   pipe(path.join(folder, "package.json"));
-  refused([voice, "--cues", "0", "--music", voice, "--musicfit", folder, "--length", "8", "--out", path.join(at, "o11")], `--musicfit ${folder} is a folder that holds no musicfit package`);
+  refused([voice, "--cues", "0", "--music", voice, "--length", "8", "--out", path.join(at, "o11")], `VOICEOVERFIT_MUSICFIT ${folder} holds no package.json to read`, musicfitEnv(process.env, folder));
   // A folder of line files whose 03.wav is a named pipe, the dry run too.
   const lines = path.join(at, "lines");
   fs.mkdirSync(lines, { recursive: true });
@@ -2127,8 +2125,8 @@ test("a socket where a run reads a file is refused before any read, with exit 2 
     process.chdir(cwd);
   }
   assert.ok(fs.statSync(sock).isSocket(), sock);
-  const refused = (args, said) => {
-    const r = run(args, { timeout: 30000 });
+  const refused = (args, said, env = musicfitEnv()) => {
+    const r = run(args, { timeout: 30000, env });
     assert.equal(r.signal, null, `${args.join(" ")}: killed`);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);
@@ -2144,7 +2142,7 @@ test("a socket where a run reads a file is refused before any read, with exit 2 
   const p = path.join(at, "musicfit.js");
   const r = require("node:child_process").spawnSync("mkfifo", [p], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  refused([voice, "--cues", "0", "--length", "8", "--music", voice, "--musicfit", p, "--out", path.join(at, "m1")], `--musicfit ${p} is a named pipe, not a file`);
+  refused([voice, "--cues", "0", "--length", "8", "--music", voice, "--out", path.join(at, "m1")], `VOICEOVERFIT_MUSICFIT ${p} is a named pipe, not a file`, musicfitEnv(process.env, p));
 });
 
 test("a named pipe as the clean.json beside a checked track, as the check.json of check's own folder, or as the cues.json above a fit's music/mix.wav, is no report, and holds no run, each read as a regular file alone, where one read whole by its name held the run until it was killed (kit-lessons 3.2, item 9 of the v9 rechecks)", { skip: process.platform === "win32" }, () => {

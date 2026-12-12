@@ -387,9 +387,11 @@ test("the musicfit --music runs is asked its version before any work, and one th
   fs.copyFileSync(voice, track);
   const script = path.join(root, "musicfit.js");
   fs.writeFileSync(script, 'process.stderr.write("Error: Cannot find module \'./lib/audio\'\\n");\nprocess.exit(1);\n');
+  // A package that names musicfit and this script, as voiceoverfit asks of the musicfit it runs.
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "musicfit", bin: { musicfit: "musicfit.js" } }));
   const refused = refuser(root, voice);
-  refused({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
-  refused({ VOICEOVERFIT_MUSICFIT: script }, ["--cues", "0,2", "--music", track, "--dry-run"], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${script}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+  refused({ VOICEOVERFIT_MUSICFIT: root }, ["--cues", "0,2", "--music", track], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${fs.realpathSync(script)}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`);
+  refused({ VOICEOVERFIT_MUSICFIT: script }, ["--cues", "0,2", "--music", track, "--dry-run"], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${fs.realpathSync(script)}, which did not run as musicfit: it printed "Error: Cannot find module './lib/audio'" and exited with 1. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`);
 });
 
 test("a program that prints a line of its own on its output before its version, as a wrapper can, stops a run before any work, since that line would go into every sound and report the run reads from it; one that prints the version and exits with an error does too, and one that says something on its error output goes ahead (the seventh fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
@@ -437,7 +439,9 @@ test("a musicfit for --music that exits with 0 and prints no version is refused 
   fs.copyFileSync(voice, track);
   const script = path.join(root, "musicfit.js");
   fs.writeFileSync(script, "process.exit(0);\n");
-  refuser(root, voice)({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed nothing and exited with 0. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+  // A package that names musicfit and this script, as voiceoverfit asks of the musicfit it runs.
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "musicfit", bin: { musicfit: "musicfit.js" } }));
+  refuser(root, voice)({ VOICEOVERFIT_MUSICFIT: root }, ["--cues", "0,2", "--music", track], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${fs.realpathSync(script)}, which did not run as musicfit: it printed nothing and exited with 0. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`);
 });
 
 test("an ffmpeg kept to the formats users' files come in, as a hosted service's guard keeps it, reads a video's sound, which goes from one ffmpeg to the next in Matroska, and a file of a format it will not open is said to be that, never damaged (the seventh fix round)", { skip: (!hasFfmpeg && "needs ffmpeg") || (!linux && "the stand-ins are Linux shell scripts") }, () => {
@@ -712,5 +716,7 @@ test("a musicfit for --music that prints a line of its own before its version is
   fs.copyFileSync(voice, track);
   const script = path.join(root, "musicfit.js");
   fs.writeFileSync(script, 'process.stdout.write("Using musicfit\\n0.2.1\\n");\n');
-  refuser(root, voice)({}, ["--cues", "0,2", "--music", track, "--musicfit", script], `voiceoverfit needs musicfit for --music, and --musicfit points to ${script}, which did not run as musicfit: it printed "Using musicfit" and exited with 0. Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.`);
+  // A package that names musicfit and this script, as voiceoverfit asks of the musicfit it runs.
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "musicfit", bin: { musicfit: "musicfit.js" } }));
+  refuser(root, voice)({ VOICEOVERFIT_MUSICFIT: root }, ["--cues", "0,2", "--music", track], `voiceoverfit needs musicfit for --music, and VOICEOVERFIT_MUSICFIT points to ${fs.realpathSync(script)}, which did not run as musicfit: it printed "Using musicfit" and exited with 0. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`);
 });

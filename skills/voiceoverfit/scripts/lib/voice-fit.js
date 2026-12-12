@@ -23,7 +23,7 @@ const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, notNumbers, notNumbersError, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
-const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
+const { runMusicfit, musicfitRuns, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
@@ -756,8 +756,8 @@ async function planFit(inputs, options) {
   if (options.music) await musicTrack(options.music);
   // The musicfit that would run, there and able to run on this ffmpeg.
   if (options.music) {
-    commands(options.musicfit);
-    await musicfitRuns(options.musicfit);
+    command();
+    await musicfitRuns();
   }
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
@@ -834,7 +834,7 @@ async function planFit(inputs, options) {
   if (past.length) throw new ArgumentError(`Cue ${past[0].n} starts at ${r2(past[0].time)} s, past the end of the ${videoInfo ? "video" : "timeline"} (${r2(length)} s)`);
   const hit = options.hit !== undefined ? toSeconds("--hit", options.hit, fps) : undefined;
   if (hit !== undefined && length && hit > length - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end (${r2(length)} s)`);
-  const script = options.script ? readScript(options.script) : null;
+  const script = options.script ? readScript(options.script, { text: options.scriptText !== false }) : null;
   const plan = assign(script, cueSet, { voices: files.length > 1 ? files.length : null, names: files.map((f) => path.basename(f)) });
   // A rate frames do not count at, and the one they count at instead.
   const bounds = `the ${FPS_LOW} to ${FPS_HIGH} fps voiceoverfit counts frames at`;
@@ -1791,7 +1791,7 @@ async function fitVoice(inputs, options) {
       const bedFile = onDisk ? out.tempFile("bed.f32") : null;
       if (options.music) {
         const musicDir = out.file("music");
-        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, command: options.musicfit, log });
+        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, temp: (name) => out.tempFile(name), log });
         music = { dir: "music", track: path.basename(options.music), musicfit: { version: m.version, from: m.from }, cues: m.cues };
         bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });

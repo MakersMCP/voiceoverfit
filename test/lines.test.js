@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dir, run, read, decode, rms, ffmpeg, pngPixels } = require("./helpers");
+const { dir, run, read, decode, rms, ffmpeg, pngPixels, musicfitEnv } = require("./helpers");
 const synth = require("./synth");
 
 const write = (name, x) => {
@@ -32,8 +32,10 @@ function clean(file, name, ...flags) {
 }
 
 function fit(inputs, name, ...flags) {
+  // Options for the run, as the last argument, where it is an object.
+  const options = flags.length && typeof flags[flags.length - 1] === "object" ? flags.pop() : {};
   const out = path.join(dir, name);
-  const r = run([...inputs, ...flags, "--out", out]);
+  const r = run([...inputs, ...flags, "--out", out], options);
   assert.equal(r.status, 0, r.stderr);
   return { ...read(path.join(out, "cues.json")), stdout: r.stdout, md: fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), voice: path.join(out, "voice.wav") };
 }
@@ -1350,7 +1352,7 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   assert.ok(c.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, as long as cues\.json says, 12 s, and no mix was made\./.test(n)), c.notes.join("\n"));
   const track = path.join(dir, "narr-music.wav");
   synth.wav(track, [Float32Array.from({ length: 48000 * 20 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000))]);
-  const m = fit([narr], "fit-narr-music", "--cues", "0,3,6", "--music", track, "--musicfit", path.join(__dirname, "fixtures", "fake-musicfit.js"));
+  const m = fit([narr], "fit-narr-music", "--cues", "0,3,6", "--music", track, { env: musicfitEnv() });
   assert.ok(m.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and mix\.wav has the voice over the music alone, with no mix\.mp4\./.test(n)), m.notes.join("\n"));
   assert.match(m.md, /- `mix\.wav` follows the cues' timeline, not narr\.mp4's/);
 });

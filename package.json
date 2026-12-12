@@ -45,6 +45,6 @@
     "cursor"
   ],
   "dependencies": {
-    "musicfit": "^0.2.0"
+    "musicfit": "^0.2.3"
   }
 }

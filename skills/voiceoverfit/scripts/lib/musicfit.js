@@ -3,12 +3,15 @@
 // The music goes through musicfit: it fits the original track to the
 // video's length and ducks it under voice.wav (musicfit --voice), so the
 // ducking stays in one place and the track is fitted once. musicfit is a
-// script, run with this node: the one --musicfit names, else
-// VOICEOVERFIT_MUSICFIT, as the path of its scripts/musicfit.js or of an
-// installed musicfit that leads to it; else the musicfit installed with
-// voiceoverfit, its one dependency; else a musicfit on PATH. Nothing runs
-// through a shell, nothing is split on spaces, and nothing is fetched while
-// a run works: with none of them, --music is refused before any work.
+// script run with this node, and only one of two: the musicfit installed
+// with voiceoverfit, in node_modules where npm puts voiceoverfit's
+// dependency, or the one VOICEOVERFIT_MUSICFIT, the person's own setting,
+// names. Either is held to its package before anything of it is read or
+// run: a package.json that names musicfit, and a bin for musicfit that lies
+// inside that package, real paths and all. A musicfit on PATH alone, or one
+// the current folder or a project above holds, is never run, nothing runs
+// through a shell, and nothing is fetched while a run works: with none,
+// --music is refused before any work, in the dry run too.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,79 +20,97 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 
-const WINDOWS = process.platform === "win32";
 const SCRIPT = /\.(c?js|mjs)$/i;
-const BATCH = /\.(cmd|bat)$/i;
+// voiceoverfit's own package folder, four folders above this one
+// (skills/voiceoverfit/scripts/lib).
+const OWN = path.resolve(__dirname, "..", "..", "..", "..");
 
-function onPath(name) {
-  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
-    if (!dir) continue;
-    const file = path.join(dir, name);
-    try {
-      if (!WINDOWS) fs.accessSync(file, fs.constants.X_OK);
-      if (fs.statSync(file).isFile()) return file;
-    } catch {
-      // Not here.
-    }
-  }
-  return null;
+const HOW = "Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.";
+
+// Whether `file` lies inside `folder`, both real paths.
+function inside(folder, file) {
+  const rel = path.relative(folder, file);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-// npm puts a package's .cmd next to its node_modules folder.
-function scriptBehind(cmd) {
-  const script = path.join(path.dirname(cmd), "node_modules", "musicfit", "skills", "musicfit", "scripts", "musicfit.js");
-  return fs.existsSync(script) ? script : null;
-}
-
-// The script a file given for musicfit leads to: itself when it is a
-// JavaScript file, the file it links to (npm's link to musicfit.js), or, on
-// Windows, the script behind npm's musicfit.cmd. Null for anything else, a
-// program of another kind or a shell script, which is not run.
-function scriptAt(file) {
-  const full = path.resolve(file);
-  if (SCRIPT.test(full)) return full;
-  let real = null;
+// A folder's package.json, read as a regular file of a megabyte at most, or
+// null where there is none to read.
+function packageOf(folder) {
   try {
-    real = fs.realpathSync(full);
+    const meta = JSON.parse(readRegular(path.join(folder, "package.json"), { most: 1048576 }));
+    return meta && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
   } catch {
     return null;
   }
-  if (SCRIPT.test(real)) return real;
-  return WINDOWS && BATCH.test(full) ? scriptBehind(full) : null;
 }
 
-// The script of the musicfit package in `folder`: the one its package.json
-// names as musicfit's, where it is a JavaScript file that is there. Null
-// for a folder that holds no such package.
+// The musicfit package in `folder`: { script, folder } with real paths, or
+// { why } in words that follow the folder's name. Its package.json names
+// musicfit, and its bin for musicfit is a JavaScript file inside it once
+// every link on the way is followed, so a bin that climbs out of the
+// package, or a link in it that leads out, is never run.
 function packageScript(folder) {
-  let meta = null;
+  let real;
   try {
-    meta = JSON.parse(readRegular(path.join(folder, "package.json")));
+    real = fs.realpathSync(folder);
   } catch {
-    return null;
+    return { why: "is not there" };
   }
-  const bin = meta && (typeof meta.bin === "string" && meta.name === "musicfit" ? meta.bin : meta.bin && typeof meta.bin === "object" ? meta.bin.musicfit : null);
-  const script = typeof bin === "string" ? path.join(folder, bin) : null;
-  return script && SCRIPT.test(script) && fs.existsSync(script) ? script : null;
+  if (!fs.statSync(real).isDirectory()) return { why: "is no folder" };
+  const meta = packageOf(real);
+  if (!meta) return { why: "holds no package.json to read" };
+  if (meta.name !== "musicfit") return { why: `is no musicfit package: its package.json names ${typeof meta.name === "string" ? JSON.stringify(meta.name.slice(0, 80)) : "none"}` };
+  const bin = typeof meta.bin === "string" ? meta.bin : meta.bin && typeof meta.bin === "object" && Object.hasOwn(meta.bin, "musicfit") && typeof meta.bin.musicfit === "string" ? meta.bin.musicfit : null;
+  if (!bin) return { why: "names no musicfit script in its package.json" };
+  let script;
+  try {
+    script = fs.realpathSync(path.resolve(real, bin));
+  } catch {
+    return { why: "names a musicfit script in its package.json that is not there" };
+  }
+  if (!inside(real, script)) return { why: `names a musicfit script that lies outside it, ${script}` };
+  if (!SCRIPT.test(script) || !fs.statSync(script).isFile()) return { why: "names a musicfit script that is no JavaScript file" };
+  return { script, folder: real };
 }
 
-// The musicfit installed with voiceoverfit, found as Node finds a package
-// from here: in voiceoverfit's own node_modules, or in the one npm put it in
-// beside voiceoverfit. Its script is the one its package.json names.
+// A script given by its path: the bin of the musicfit package it lies in,
+// the nearest folder above it with a package.json.
+function scriptPackage(file) {
+  const real = fs.realpathSync(file);
+  for (let at = path.dirname(real); ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, "package.json"))) {
+      const p = packageScript(at);
+      if (p.why) return { why: `lies in ${at}, which ${p.why}` };
+      return p.script === real ? p : { why: `is not the script of the musicfit package it lies in, ${p.script}` };
+    }
+    if (path.dirname(at) === at) return { why: "lies in no package: no folder above it holds a package.json" };
+  }
+}
+
+// The musicfit installed with voiceoverfit, found from voiceoverfit's own
+// package folder, the one whose package.json names voiceoverfit: in its
+// node_modules, or beside it in the node_modules that holds it, as npm puts
+// a dependency, never in the current folder or one above. { script } where
+// it is one, { folder, why } where it is no musicfit, {} where there is none.
 function installed() {
-  for (const dir of require.resolve.paths("musicfit") || []) {
-    const script = packageScript(path.join(dir, "musicfit"));
-    if (script) return script;
+  const own = packageOf(OWN);
+  if (!own || own.name !== "voiceoverfit") return {};
+  const places = [path.join(OWN, "node_modules", "musicfit")];
+  if (path.basename(path.dirname(OWN)) === "node_modules") places.push(path.join(path.dirname(OWN), "musicfit"));
+  for (const folder of places) {
+    if (!fs.existsSync(folder)) continue;
+    const p = packageScript(folder);
+    return p.why ? { folder, why: p.why } : p;
   }
-  return null;
+  return {};
 }
 
-// The command to run, as [program, ...arguments]: this node and musicfit's
-// script. A value that names no file, or a file that leads to no script, is
-// told now, before any work, by the name the value came from.
-function commands(given = "") {
-  const from = given ? "--musicfit" : "VOICEOVERFIT_MUSICFIT";
-  const raw = String(given || process.env.VOICEOVERFIT_MUSICFIT || "").trim();
+const given = () => String(process.env.VOICEOVERFIT_MUSICFIT || "").trim();
+
+// The command to run, [this node, musicfit's script], or a refusal before
+// any work that says which musicfit it is and why it is none.
+function command() {
+  const raw = given();
   if (raw) {
     let stat = null;
     try {
@@ -97,40 +118,24 @@ function commands(given = "") {
     } catch {
       stat = null;
     }
-    const takes = "takes the path of musicfit's scripts/musicfit.js, or of an installed musicfit that leads to it";
-    // An installed musicfit's package folder: the script its package.json names.
-    if (stat && stat.isDirectory()) {
-      const script = packageScript(path.resolve(raw));
-      if (script) return [[process.execPath, script]];
-      throw new ArgumentError(`${from} ${raw} is a folder that holds no musicfit package; give the path of its skills/musicfit/scripts/musicfit.js`);
-    }
-    const file = Boolean(stat && stat.isFile());
-    // What is there and is no file, a named pipe say, is named as what it
-    // is, as every other file a run reads by its name is, where it was
-    // called no such file (v10 round).
-    if (stat && !file) throw new ArgumentError(`${from} ${raw} is ${notFile(stat)}, not a file`);
-    if (!file) throw new ArgumentError(`${from} ${raw}: no such file${/\s/.test(raw) && !fs.existsSync(raw) ? `; it ${takes}, not a command` : ""}`);
-    const script = scriptAt(raw);
-    if (!script) throw new ArgumentError(`${from} ${raw}: no script of musicfit's; it ${takes}`);
-    return [[process.execPath, script]];
+    const takes = "it takes the folder of an installed musicfit package, or the skills/musicfit/scripts/musicfit.js in it";
+    if (!stat) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw}: no such file or folder; ${takes}`);
+    // What is there and is no file nor folder, a named pipe say, is named
+    // as what it is, as every other file a run reads by its name is.
+    if (!stat.isDirectory() && !stat.isFile()) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} is ${notFile(stat)}, not a file`);
+    const p = stat.isDirectory() ? packageScript(raw) : scriptPackage(raw);
+    if (p.why) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} ${p.why}; ${takes}`);
+    return [process.execPath, p.script];
   }
   const own = installed();
-  if (own) return [[process.execPath, own]];
-  const found = onPath(WINDOWS ? "musicfit.cmd" : "musicfit");
-  const script = found ? scriptAt(found) : null;
-  if (script) return [[process.execPath, script]];
-  throw new ArgumentError(`--music runs musicfit, and none is installed${found ? `: ${found} on PATH leads to no script of musicfit's` : ""}. ${HOW}`);
+  if (own.script) return [process.execPath, own.script];
+  if (own.why) throw new ArgumentError(`--music runs the musicfit installed with voiceoverfit, and ${own.folder} ${own.why}. ${HOW}`);
+  throw new ArgumentError(`--music runs the musicfit installed with voiceoverfit, and none is. ${HOW}`);
 }
-
-const HOW = "Install musicfit (npm install -g musicfit), or give --musicfit (or VOICEOVERFIT_MUSICFIT) the path of its scripts/musicfit.js.";
 
 // Where the musicfit a run uses came from, in words a report can carry to
 // whoever reads it, with no path of this machine's in them.
-function whence(given = "") {
-  if (given) return "given with --musicfit";
-  if (String(process.env.VOICEOVERFIT_MUSICFIT || "").trim()) return "given with VOICEOVERFIT_MUSICFIT";
-  return installed() ? "installed with voiceoverfit" : "found on PATH";
-}
+const whence = () => (given() ? "given with VOICEOVERFIT_MUSICFIT" : "installed with voiceoverfit");
 
 function describe(cmd) {
   return cmd.map((p) => (p === process.execPath ? "node" : p)).join(" ");
@@ -204,14 +209,14 @@ function needsQuiet(cmd) {
 // Refused before any work when the musicfit that would run asks the ffmpeg
 // in use for what it does not have. The ffmpeg is asked first: one of 6.0
 // or newer runs any musicfit.
-async function musicfitRuns(given = "") {
+async function musicfitRuns() {
   if (await meterTakesQuiet()) return;
-  const [cmd] = commands(given);
+  const cmd = command();
   const { needs, version } = needsQuiet(cmd);
   if (needs !== true) return;
   const { ffmpegPath, versionOf } = require("./ffmpeg");
   const ff = versionOf(ffmpegPath());
-  throw new ArgumentError(`--music runs musicfit${version ? ` ${version}` : ""} (${describe(cmd)}), and that musicfit ${QUIET}: this ffmpeg${ff ? ` (${ff})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it) or a musicfit newer than 0.1.2 (--musicfit picks it), or leave it out and put the music under the video afterwards.`);
+  throw new ArgumentError(`--music runs musicfit${version ? ` ${version}` : ""} (${describe(cmd)}), and that musicfit ${QUIET}: this ffmpeg${ff ? ` (${ff})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it) or a musicfit newer than 0.1.2 (VOICEOVERFIT_MUSICFIT picks it), or leave it out and put the music under the video afterwards.`);
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
@@ -221,18 +226,74 @@ async function runMusicfit(track, options) {
   try {
     return await fitMusic(track, options);
   } catch (err) {
-    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(commands(options.command)[0]).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
+    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(command()).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
     throw err;
   }
 }
 
-async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, command, log = () => {} }) {
-  const [cmd] = commands(command);
+// The name musicfit is given the track under, the kit's own: music, and
+// the file's own extension where that is letters and digits (I7).
+function handedName(track) {
+  const ext = path.extname(String(track)).slice(1);
+  return /^[a-z0-9]{1,16}$/i.test(ext) ? `music.${ext}` : "music";
+}
+
+// The track as musicfit is given it: under the kit's own name in its work
+// folder, so the person's name for it reaches neither musicfit's command
+// line nor the lines it prints nor its FIT.md, where a line break in it
+// added lines of its own (V09, V10, V28 and V34 of the injection audit). A
+// hard link where the system makes one; else a link, as musicfit 0.2.3
+// opens the file a link leads to and names only the link; else a copy, as
+// on Windows without the right to make links.
+function handOver(track, file) {
+  const from = fs.realpathSync(path.resolve(track));
+  try {
+    fs.linkSync(from, file);
+    return file;
+  } catch {
+    // Another disk, a file system with no hard links, or a file of another
+    // user's where the system keeps hard links to those.
+  }
+  try {
+    fs.symlinkSync(from, file);
+    return file;
+  } catch {
+    // Windows, where making a link needs a right the user may not have.
+  }
+  fs.copyFileSync(from, file);
+  return file;
+}
+
+// What musicfit gave as its failure: the {"ok": false, "error": ...} that
+// --json has it print on stdout, or where it refused its arguments, which
+// it does before it reads --json, its first line on stderr, "musicfit: "
+// and the reason. Never another line of its output, which can carry a name.
+function failureOf(stdout, stderr) {
+  for (const line of stdout.split("\n").reverse()) {
+    if (!line.trim().startsWith("{")) continue;
+    try {
+      const said = JSON.parse(line);
+      if (said && said.ok === false && typeof said.error === "string") return said.error;
+    } catch {
+      // Part of its cues, or no JSON.
+    }
+  }
+  const refused = stderr.split("\n").find((l) => l.startsWith("musicfit: "));
+  return refused ? refused.slice("musicfit: ".length) : null;
+}
+
+async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp, log = () => {} }) {
+  const cmd = command();
+  const handed = handOver(track, temp(handedName(track)));
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
   // numbers at, as a fit does (any other is left to musicfit's default), and
   // fits a track to 1 second or more: a timeline under a second gets a
-  // second of music, which the mix cuts to the timeline.
-  const args = [path.resolve(track), "--length", Math.max(1, length).toFixed(3), "--voice", voice, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", dir];
+  // second of music, which the mix cuts to the timeline. Every value on its
+  // command line is a path the kit chose in its own work folder, absolute
+  // (the track under the kit's own name, the voice it wrote and the folder
+  // musicfit writes), or a number the kit parsed and wrote itself; it moves
+  // to --params - once musicfit takes the parameters on stdin.
+  const args = [handed, "--length", Math.max(1, length).toFixed(3), "--voice", voice, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", dir, "--json"];
   if (hit !== undefined && hit !== null) args.push("--hit", hit.toFixed(3));
   log(`Fitting the music with ${describe(cmd)}`);
   await new Promise((resolve, reject) => {
@@ -243,34 +304,23 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
     }
-    let said = "";
-    // musicfit's progress lines are passed on as they come, whole. A line
-    // that starts "musicfit:" is its error, the last thing it says that
-    // matters: what comes after it (its usage) is not passed on.
-    let partial = "";
-    let done = false;
-    const pass = (line) => {
-      const text = line.trim();
-      if (!text || done) return;
-      if (/^musicfit:/.test(text)) done = true;
-      log(`  musicfit: ${text.replace(/^musicfit:\s*/, "")}`);
-    };
-    child.stdout.on("data", (d) => (said = (said + d).slice(-4000)));
+    // With --json musicfit prints its cues on stdout once it has fitted the
+    // music, and nothing on stderr while it works: none of its lines is
+    // passed on, and its failure is read whole (see failureOf).
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-65536)));
     child.stderr.on("data", (d) => {
-      said = (said + d).slice(-4000);
-      const lines = (partial + d).split("\n");
-      partial = lines.pop();
-      lines.forEach(pass);
+      if (stderr.length < 65536) stderr += d;
     });
-    child.stderr.on("end", () => pass(partial));
     child.on("error", (err) => reject(new Error(`musicfit could not be started (${err.code === "ENOENT" ? `${cmd[0]} was not found` : err.message}). ${HOW}`)));
     child.on("close", (code, signal) => {
       if (code === 0 && fs.existsSync(path.join(dir, "mix.wav"))) return resolve();
-      // Stopped from outside: its last progress line is not why.
+      // Stopped from outside: what it said last is not why.
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
-      const why = said.trim().split("\n").filter(Boolean).filter((l) => /musicfit:/.test(l)).pop() || said.trim().split("\n").filter(Boolean).pop() || `exit ${code}`;
-      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/^musicfit:\s*/, "").replace(/[.!\s]+$/, "")}`), { musicfit: true }));
+      const why = failureOf(stdout, stderr) || `exit ${code}`;
+      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/[.!\s]+$/, "")}`), { musicfit: true }));
     });
   });
   let cues = null;
@@ -281,7 +331,7 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
   }
   // Its version as its own cues.json gives it, and where it came from: the
   // command, with its path, is for the run's log alone.
-  return { dir, cues, version: cues && typeof cues.musicfit === "string" ? cues.musicfit : null, from: whence(command) };
+  return { dir, cues, version: cues && typeof cues.musicfit === "string" ? cues.musicfit : null, from: whence() };
 }
 
 // The musicfit --music runs, asked its version with this node before any
@@ -290,11 +340,10 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, comma
 // first line it printed and how it ended, or what the system said. One
 // that gives no answer in time may be musicfit on a machine short of
 // memory as well as a script that is not, so nothing more is said of it.
-async function musicfitReady(given = "", limit = programs.LIMIT) {
-  const [cmd] = commands(given);
+async function musicfitReady(limit = programs.LIMIT) {
+  const cmd = command();
   const script = cmd[1];
-  const from = given ? "--musicfit" : String(process.env.VOICEOVERFIT_MUSICFIT || "").trim() ? "VOICEOVERFIT_MUSICFIT" : null;
-  const where = from ? `${from} points to ${script}, which` : `the musicfit ${script === installed() ? "installed with voiceoverfit" : "on PATH"}, ${script},`;
+  const where = given() ? `VOICEOVERFIT_MUSICFIT points to ${script}, which` : `the musicfit installed with voiceoverfit, ${script},`;
   const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit });
   if (r.err) throw programs.startFailure(cmd[0], r.err, "node");
   if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
@@ -303,4 +352,4 @@ async function musicfitReady(given = "", limit = programs.LIMIT) {
   throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), programs.REFUSED);
 }
 
-module.exports = { runMusicfit, musicfitRuns, musicfitReady, commands, describe, whence, scriptBehind };
+module.exports = { runMusicfit, musicfitRuns, musicfitReady, command, describe, whence, handedName, failureOf };
