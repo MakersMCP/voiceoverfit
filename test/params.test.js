@@ -556,7 +556,7 @@ function watcher(canaries) {
   };
 }
 
-test("the canary of I9: a dry run and a real fit given through --params - and --params-once, with a canary in the script's text and in the cues given as text, put it in no process's command line or environment while they run, and the fit writes it only where it writes the user's words", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+test("the canary of I9: a dry run and a real fit given through --params -, --params-once and --params, with a canary in the script's text and in the cues given as text, put it in no process's command line or environment while they run, and the fit writes it only where it writes the user's words", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
   const canary = `zqC${process.pid}k${Date.now().toString(36)}`;
   const cues = ["2.0137291", "5.1048263"];
   const voice = take("canary-take.wav", { seconds: 9, spans: [[0.5, 1.8], [2.6, 4.6], [5.6, 8.4]] });
@@ -573,6 +573,10 @@ test("the canary of I9: a dry run and a real fit given through --params - and --
     const once = await runAsync(["--params-once", file]);
     assert.equal(once.status, 0, once.stderr);
     assert.ok(!fs.existsSync(file));
+    const kept = write("canary-kept.json", params({ "dry-run": true }));
+    const job = await runAsync(["--params", kept]);
+    assert.equal(job.status, 0, job.stderr);
+    assert.ok(fs.existsSync(kept));
   } finally {
     seen = stop();
   }
