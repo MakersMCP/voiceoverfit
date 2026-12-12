@@ -96,8 +96,8 @@ test("with any of the three spellings nothing else stands on the command line: w
   }
   assert.ok(fs.existsSync(file));
   for (const [argv, said] of [
-    [["--params"], "--params needs a value: - to read the parameters from stdin, or a file that holds them"],
-    [["--params", "--json"], "--params needs a value: - to read the parameters from stdin, or a file that holds them"],
+    [["--params"], "--params needs a value: the file that holds the parameters, or \"-\" to read them from stdin"],
+    [["--params", "--json"], "--params needs a value: the file that holds the parameters, or \"-\" to read them from stdin"],
     [["--params-once"], "--params-once needs a value: a file that holds the parameters"],
     [["--params-once="], "--params-once needs a value: a file that holds the parameters"],
     [["--params-once", "-"], "--params-once takes a file, which it removes once read; --params - reads the parameters from stdin"],

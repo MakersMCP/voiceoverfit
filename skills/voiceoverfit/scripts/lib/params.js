@@ -67,7 +67,7 @@ function paramsForm(argv, valued) {
   const flag = eq > 0 ? word.slice(0, eq) : word;
   const value = eq > 0 ? word.slice(eq + 1) : argv[at + 1];
   // A separate value that reads as an option is none, as for every option.
-  if (value === undefined || value === "" || (eq < 0 && /^--[a-z]/.test(value))) throw new ArgumentError(`${flag} needs a value: ${flag === "--params" ? "- to read the parameters from stdin, or a file that holds them" : "a file that holds the parameters"}`);
+  if (value === undefined || value === "" || (eq < 0 && /^--[a-z]/.test(value))) throw new ArgumentError(`${flag} needs a value: ${flag === "--params" ? "the file that holds the parameters, or \"-\" to read them from stdin" : "a file that holds the parameters"}`);
   const rest = [...argv.slice(0, at), ...argv.slice(at + (eq > 0 ? 1 : 2))];
   if (rest.length) throw new ArgumentError(`${flag} takes nothing else on the command line, and ${others(rest)} ${rest.length === 1 ? "was" : "were"} given with it: put every option in the parameters`);
   if (flag === "--params-once" && value === "-") throw new ArgumentError("--params-once takes a file, which it removes once read; --params - reads the parameters from stdin");
