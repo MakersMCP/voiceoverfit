@@ -1018,7 +1018,10 @@ test("a file another program writes into the output folder under a name the run 
   const { CLI } = require("./helpers");
   const voice = take("came-take.wav");
   const preload = path.join(__dirname, "fixtures", "came.js");
-  for (const [command, name] of [[["clean", voice], "wave.png"], [[voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."], "captions.srt"]]) {
+  // The script as a file, as the command line takes it.
+  const script = path.join(dir, "came-script.md");
+  fs.writeFileSync(script, "One.\nTwo.\nThree.\nFour.\n");
+  for (const [command, name] of [[["clean", voice], "wave.png"], [[voice, "--cues", "0,3,6,9", "--script", script], "captions.srt"]]) {
     const folder = path.join(dir, `came-${command[0] === "clean" ? "clean" : "fit"}`);
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, "notes.txt"), "my notes");
