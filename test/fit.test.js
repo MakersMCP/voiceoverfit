@@ -293,7 +293,9 @@ test("a new take on an earlier fit's cues.json takes the video where that fit ha
     const c = read(path.join(proj, `vo-${name}`, "cues.json"));
     assert.equal(c.video, null, name);
     assert.ok(!fs.existsSync(path.join(proj, `vo-${name}`, "mix.mp4")), name);
-    assert.match(r.stdout, /cues-\w+\.json names demo\.mp4 as its video, and it is not next to cues-\w+\.json, nor at (\.\.\/)+.+ from there, where that fit had it \(the file there is not the one that fit was on\): without it there is no mix\.wav or mix\.mp4\./, name);
+    // One that keeps no sum of the video says so, as it vouches for none.
+    if (name === "none") assert.match(r.stdout, /cues-none\.json names demo\.mp4 as its video, and it is not next to cues-none\.json, nor taken at (\.\.\/)+.+ from there, where that fit had it, as that cues\.json keeps no hash of all of it to know it by: without it there is no mix\.wav or mix\.mp4\./);
+    else assert.match(r.stdout, /cues-\w+\.json names demo\.mp4 as its video, and it is not next to cues-\w+\.json, nor at (\.\.\/)+.+ from there, where that fit had it \(the file there is not the one that fit was on\): without it there is no mix\.wav or mix\.mp4\./, name);
   }
   // Only the shape a fit writes is taken: up, then down through plain names.
   for (const p of ["demo.mp4", "../demo.mp4", "../../a/b c/demo.mp4"]) assert.equal(relative(p), true, p);

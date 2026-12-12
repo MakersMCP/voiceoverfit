@@ -56,7 +56,9 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // channels ffmpeg will not mix down is refused, where it said any file
   // ffmpeg reads works (v12 fourth round, item 15 of the v12 third
   // rechecks).
-  assert.match(flat, /Any file ffmpeg reads and mixes down to one or two channels works given by its name, a video's sound included, but a file, not an address\./);
+  // The formats it reads, told by a file's first bytes, and no list of
+  // other files (V20 of the injection audit of 2026-11-23).
+  assert.match(flat, /A file in WAV, Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC, MP4, M4A, MOV, 3GP, Matroska, WebM, WMA, WMV, MPEG-TS, MPEG-PS, FLV, AVI or AMR, told by its first bytes, whose sound mixes down to one or two channels, works given by its name, a video's sound included, but a file, not an address, and not a list of other files such as an HLS playlist\./);
   // A folder of line files gives its files by their endings, which it
   // did not say (v9 round), and what a fit or a clean wrote there among
   // them, where it named a fit's voice.wav alone, and a name of those that
@@ -388,7 +390,8 @@ test("a file that is not sound, a video with no sound and a missing file get a c
     for (const dry of [[], ["--dry-run"]]) {
       const a = run([...args, ...dry]);
       assert.equal(a.status, 2, `${[...args, ...dry].join(" ")}: ${a.stderr}`);
-      assert.match(a.stderr, /Cannot read notes\.txt: ffmpeg does not know this format, or the file is damaged/);
+      // Told by its first bytes, which are of no format voiceoverfit reads.
+      assert.match(a.stderr, /Cannot read notes\.txt: voiceoverfit reads sound and video in WAV .*, and its first bytes are those of none of them/);
     }
   }
   // An M4A whose header and sample tables read and whose AAC frames are
@@ -1473,7 +1476,7 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   fs.mkdirSync(folder, { recursive: true });
   const text = path.join(dir, "early-music.md");
   fs.writeFileSync(text, "Not a sound.\n");
-  for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: ffmpeg does not know this format/], [film, /ffprobe finds no sound in early\.mp4; --music takes a music track/]]) {
+  for (const [music, said] of [[folder, /early-music-folder is a folder, not a file/], [text, /Cannot read early-music\.md: voiceoverfit reads sound and video in WAV .*, and its first bytes are those of none of them/], [film, /ffprobe finds no sound in early\.mp4; --music takes a music track/]]) {
     for (const dry of [[], ["--dry-run"]]) {
       const r = run([voice, "--cues", "0,3,6,9", "--length", "12", "--music", music, "--out", path.join(dir, "early-music"), ...dry], { env: musicfitEnv() });
       assert.equal(r.status, 2, r.stderr);

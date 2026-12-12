@@ -459,10 +459,17 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   const r = run(["check", video, "--out", path.join(root, "kept-check")], { env });
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
   assert.ok(fs.existsSync(path.join(root, "kept-check", "check.json")), r.stderr);
-  // A NUT file, which that ffmpeg will not open.
+  // An AIFF file, which that ffmpeg will not open. A NUT file, which it
+  // also left out, is a format voiceoverfit does not read, refused before
+  // ffmpeg sees it (V20 of the injection audit of 2026-11-23).
   const nut = path.join(root, "kept.nut");
   assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16le", nut]).status, 0);
-  const n = run(["check", nut, "--out", path.join(root, "kept-nut")], { env });
+  const notRead = run(["check", nut, "--out", path.join(root, "kept-nut")], { env });
+  assert.equal(notRead.status, 2, notRead.stderr);
+  assert.match(notRead.stderr, /^voiceoverfit: Cannot read kept\.nut: voiceoverfit reads sound and video in WAV /);
+  const aiff = path.join(root, "kept.aiff");
+  assert.equal(spawnSync(real("ffmpeg"), ["-v", "error", "-y", "-i", voice, "-c:a", "pcm_s16be", aiff]).status, 0);
+  const n = run(["check", aiff, "--out", path.join(root, "kept-aiff")], { env });
   const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   assert.equal(n.status, 1, n.stdout);
   // ffmpeg 4.4 and 8 name the demuxer the whitelist refused, nut, and the
@@ -472,8 +479,8 @@ test("an ffmpeg kept to the formats users' files come in, as a hosted service's 
   // for each, by the version of the ffmpeg this test runs (the twenty-first
   // fix round, where it took either message on every ffmpeg).
   const major = Number((/^ffmpeg version n?(\d+)/.exec(spawnSync(real("ffmpeg"), ["-version"], { encoding: "utf8" }).stdout) || [])[1]);
-  if (major < 9) assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open the nut format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH; a clean or a fit with a video also needs one that opens MP4, which they write and read back\.$/m);
-  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.nut: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH; a clean or a fit with a video also needs one that opens MP4, which they write and read back\.$/m);
+  if (major < 9) assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.aiff: the ffmpeg this run uses will not open the aiff format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH; a clean or a fit with a video also needs one that opens MP4, which they write and read back\.$/m);
+  else assert.match(n.stderr, /^voiceoverfit: Cannot read kept\.aiff: the ffmpeg this run uses will not open its format, as its whitelist of formats leaves it out \("Format not on whitelist"\)\. That is how that ffmpeg is set up, not a fault of the file: give the file in another format, one it opens, or give voiceoverfit an ffmpeg that opens this one with FFMPEG_PATH; a clean or a fit with a video also needs one that opens MP4, which they write and read back\.$/m);
   // What it says of what ffmpeg printed with no call to tell whose format
   // it refused, naming no demuxer, whatever runs the test.
   assert.match(readError("/x/clip.mp4", "[in#0 @ 0x55d0] Format not on whitelist 'mov,mp4'\nError opening input files: Invalid argument\n", { given: true }).message, /^Cannot read clip\.mp4: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out/);

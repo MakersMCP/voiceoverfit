@@ -267,7 +267,7 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     if (!picture) throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
   }
   // A file this run wrote, which it reads back to measure (see readError).
-  wrote(out);
+  wrote(out, "mov");
   if (ceiling === null) return { picture, lowered: 0 };
   const { lowered, peak } = await lowerUnder(
     ceiling,
@@ -275,8 +275,10 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     async (gain) => {
       const first = `${out}.first.mp4`;
       rename(out, first);
+      wrote(first, "mov");
       try {
         await ffmpeg([...head(first), "-c:v", "copy", ...sound(gain)]);
+        wrote(out, "mov");
       } finally {
         fs.rmSync(first, { force: true });
       }

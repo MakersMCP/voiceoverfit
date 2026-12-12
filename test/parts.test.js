@@ -4703,18 +4703,22 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   // 100 MB of the file to learn its streams, as every read has it (D31 of
   // the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks: a
   // read that seeks went without it).
-  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
-  const plain = soundFrom("take.wav", { seek: 12, length: 1 });
-  assert.deepEqual(plain.input, ["-ss", "7.000000", "-t", "6.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  // Every file a read opens is named with the format its first bytes tell,
+  // before the window (V19 and V20 of the injection audit of 2026-11-23).
+  const window = ["-f", "wav", "-analyzeduration", "100000000", "-probesize", "100000000"];
+  const wav = path.join(dir, "soundfrom-take.wav");
+  make(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=2", "-c:a", "pcm_s16le", wav]);
+  const plain = soundFrom(wav, { seek: 12, length: 1 });
+  assert.deepEqual(plain.input, ["-ss", "7.000000", "-t", "6.000000", ...window, "-i", wav, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   assert.equal(plain.head, "atrim=start=5.000000:end=6.000000,asetpts=PTS-STARTPTS");
-  assert.equal(soundFrom("take.wav", { seek: 2, length: 1 }).head, "atrim=start=2.000000:end=3.000000,asetpts=PTS-STARTPTS");
-  assert.equal(soundFrom("take.wav", {}).head, "");
+  assert.equal(soundFrom(wav, { seek: 2, length: 1 }).head, "atrim=start=2.000000:end=3.000000,asetpts=PTS-STARTPTS");
+  assert.equal(soundFrom(wav, {}).head, "");
   // A stretch within that of the start is read from the start, with no
   // seek, as one to 0 lands on an MPEG-TS's or an MP4's first picture (v12
   // seventh round, item 1 of the v12 sixth rechecks).
-  assert.deepEqual(soundFrom("take.wav", { seek: 2, length: 1 }).input, ["-t", "3.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
-  assert.deepEqual(soundFrom("take.wav", { seek: 5, length: 1 }).input, ["-t", "6.000000", ...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
-  assert.deepEqual(soundFrom("take.wav", {}).input, [...window, "-i", "take.wav", "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom(wav, { seek: 2, length: 1 }).input, ["-t", "3.000000", ...window, "-i", wav, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom(wav, { seek: 5, length: 1 }).input, ["-t", "6.000000", ...window, "-i", wav, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom(wav, {}).input, [...window, "-i", wav, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
   const at = path.join(dir, "seek-edit");
   fs.mkdirSync(at, { recursive: true });
   // A picture every 10 s and a sound at 48 kHz, cut 2 s in with -c copy:
@@ -4771,7 +4775,7 @@ test("a stretch of a video whose seek would start before its picture, as probe()
   make(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=30:sample_rate=48000", "-itsoffset", "14", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=8", "-map", "0:a", "-map", "1:v", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", late]);
   const pictureAt = (await probe(late)).video.offset;
   assert.ok(Math.abs(pictureAt - 14) < 0.1, String(pictureAt));
-  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  const window = ["-f", "matroska", "-analyzeduration", "100000000", "-probesize", "100000000"];
   for (const t of [8, 18.9]) {
     const r = soundFrom(late, { seek: t, length: 1 });
     assert.deepEqual(r.input, ["-t", (t + 1).toFixed(6), ...window, "-i", late, "-map", "0:a:0", "-vn", "-sn", "-dn"], String(t));
@@ -4802,7 +4806,7 @@ test("a stretch of a sound read off any timeline, as a still picture's over a re
   make(["-i", cover, "-itsoffset", "3", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.3:seed=9:duration=20:sample_rate=48000", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", still]);
   const info = await probe(still);
   assert.equal(info.video.still, true);
-  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  const window = ["-f", "mov", "-analyzeduration", "100000000", "-probesize", "100000000"];
   // Off the timeline: 3 s on, a seek 5 s before the stretch where that is
   // past the sound's start, from the file's start where not, cut from the
   // read's first sample (fix step 2 of the lead's last step of v13, items
