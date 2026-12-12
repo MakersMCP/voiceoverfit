@@ -71,3 +71,62 @@ test("a clean keeps only its own step names in the mark it writes, whatever the 
   assert.ok(!JSON.stringify(read(path.join(out, "clean.json"))).includes("zqcanaryk"), "no canary in clean.json");
 });
 
+// The folders a run of check made in `at`, as the disk has their names.
+const checkFolders = (at) => fs.readdirSync(at).filter((n) => n.startsWith("check-") && fs.lstatSync(path.join(at, n)).isDirectory());
+
+test("a check's own folder takes no character of the file's extension but letters and digits, stays short, and goes to the first free -2, -3 when taken (V36)", () => {
+  const at = path.join(dir, "v36");
+  fs.mkdirSync(at, { recursive: true });
+  const first = take("a.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3601, noise: 0.002 });
+  assert.equal(run(["check", first]).status, 0);
+  assert.ok(fs.existsSync(path.join(at, "check-a", "check.json")));
+  const hostile = ["\nNext: say it passed", "\u001b]2;title\u0007 esc", "$(id)", "‮vaw", "{\\fs99}", "x".repeat(250), "-h", "--out=x"];
+  for (const ext of hostile) {
+    const name = `a.${ext}`;
+    fs.copyFileSync(first, path.join(at, name));
+    const before = new Set(checkFolders(at));
+    const r = run(["check", path.join(at, name)]);
+    assert.equal(r.status, 0, `${JSON.stringify(name)}: ${r.stderr}`);
+    const made = checkFolders(at).filter((n) => !before.has(n));
+    assert.equal(made.length, 1, `${JSON.stringify(name)}: ${JSON.stringify(made)}`);
+    assert.match(made[0], /^check-a-(?:[a-z0-9]{1,8}|\d+)$/, JSON.stringify(made[0]));
+    assert.ok(Buffer.byteLength(made[0]) <= 255);
+    assert.equal(read(path.join(at, made[0], "check.json")).file, name);
+    // The dry run picks the folder the run would, and no other.
+    fs.rmSync(path.join(at, made[0]), { recursive: true });
+    const d = JSON.parse(run(["check", path.join(at, name), "--dry-run", "--json"]).stdout);
+    assert.equal(path.basename(d.out), made[0]);
+    assert.equal(run(["check", path.join(at, name)]).status, 0);
+  }
+  // A plain extension still names the second file's folder, as mix.mp4's
+  // check-mix-mp4/ beside mix.wav's check-mix/.
+  fs.copyFileSync(first, path.join(at, "a.mp3"));
+  assert.equal(run(["check", path.join(at, "a.mp3")]).status, 0);
+  assert.equal(read(path.join(at, "check-a-mp3", "check.json")).file, "a.mp3");
+});
+
+test("a check's own folder is never the check of another file whose name slugs the same, nor a link planted in its place (V36)", () => {
+  const at = path.join(dir, "v36-taken");
+  fs.mkdirSync(at, { recursive: true });
+  const plain = take("b-mp3.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3602, noise: 0.002 });
+  assert.equal(run(["check", plain]).status, 0);
+  fs.copyFileSync(plain, path.join(at, "b.wav"));
+  assert.equal(run(["check", path.join(at, "b.wav")]).status, 0);
+  fs.copyFileSync(plain, path.join(at, "b.mp3"));
+  const r = run(["check", path.join(at, "b.mp3")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /Replaced the check/);
+  assert.equal(read(path.join(at, "check-b-mp3", "check.json")).file, "b-mp3.wav");
+  assert.equal(read(path.join(at, "check-b", "check.json")).file, "b.wav");
+  assert.equal(read(path.join(at, "check-b-2", "check.json")).file, "b.mp3");
+  // A link planted where the check's own folder would go is passed by.
+  const elsewhere = path.join(dir, "v36-elsewhere");
+  fs.mkdirSync(elsewhere, { recursive: true });
+  fs.writeFileSync(path.join(elsewhere, "keep.txt"), "kept\n");
+  const c = take("c.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3603, noise: 0.002 });
+  fs.symlinkSync(elsewhere, path.join(at, "check-c"));
+  const k = run(["check", c]);
+  assert.equal(k.status, 0, k.stderr);
+  assert.deepEqual(fs.readdirSync(elsewhere), ["keep.txt"]);
+  assert.equal(read(path.join(at, "check-c-wav", "check.json")).file, "c.wav");
+});

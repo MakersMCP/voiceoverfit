@@ -850,23 +850,39 @@ function fitAbove(file) {
 }
 
 // The folder a check writes to without --out: check-<name>/ next to the
-// file, or check-<name>-<extension>/ when check-<name>/ holds the check of
-// another file of that name (mix.wav and mix.mp4 in a fit's folder, say). A
-// file in a fit's music/ is checked next to that folder, as
-// check-music-<name>/ in the fit's folder, so music/ keeps to musicfit's
-// own files.
+// file; where that holds the check of another file, check-<name>-<extension>/
+// for an extension of letters and digits alone, eight at most (mix.mp4's
+// check-mix-mp4/ beside mix.wav's check-mix/ in a fit's folder), and where
+// that is taken too, or the extension is any other, the first of
+// check-<name>-2/, -3/ and on that holds no check of another file. A file
+// in a fit's music/ is checked next to that folder, as check-music-<name>/
+// in the fit's folder, so music/ keeps to musicfit's own files. The name
+// takes nothing from the file's name but letters and digits (see slug), so
+// no line break, escape or shell character of an extension goes into it,
+// where they went in as they were and a long extension failed the run at
+// its end with ENAMETOOLONG (V36 of the injection audit), and it stays
+// within 255 bytes. A link or a file where a folder of these names would
+// go is passed by, so a check writes through no link it did not make.
 function checkDir(file) {
   const dir = path.dirname(file);
   const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
-  let earlier = null;
-  try {
-    earlier = JSON.parse(readRegular(path.join(base, "check.json")));
-  } catch {
-    return base;
-  }
-  const ext = path.extname(file).replace(/^\./, "").toLowerCase();
-  if (earlier && earlier.voiceoverfit && earlier.kind === "check" && typeof earlier.file === "string" && earlier.file !== path.basename(file) && ext) return `${base}-${ext}`;
-  return base;
+  const name = path.basename(file);
+  const free = (at) => {
+    const s = fs.lstatSync(at, { throwIfNoEntry: false });
+    if (!s) return true;
+    if (!s.isDirectory() || s.isSymbolicLink()) return false;
+    let earlier = null;
+    try {
+      earlier = JSON.parse(readRegular(path.join(at, "check.json")));
+    } catch {
+      return true;
+    }
+    return !(earlier && earlier.voiceoverfit && earlier.kind === "check" && typeof earlier.file === "string" && earlier.file !== name);
+  };
+  const ext = path.extname(name).replace(/^\./, "").toLowerCase();
+  const named = /^[a-z0-9]{1,8}$/.test(ext) && Buffer.byteLength(path.basename(base)) + 1 + ext.length <= 255 ? [`${base}-${ext}`] : [];
+  const tries = [base, ...named, ...Array.from({ length: 98 }, (_, k) => `${base}-${k + 2}`)];
+  return tries.find(free) || base;
 }
 
 // A name as it can be typed in a shell: as it is when it holds nothing a
