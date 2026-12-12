@@ -791,4 +791,4 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, vouchVideo, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
+module.exports = { typed, readCues, vouchVideo, beside, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };

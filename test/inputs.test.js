@@ -380,6 +380,36 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
+test("each layer that keeps a link from leading a run to another file holds on its own: the look at a file a document names, and the open of a file without following a link, with one name where asked", () => {
+  // A fit refuses such a file twice, as the cues file is read and again as
+  // the file is opened, and the mutation pass found each covering the
+  // other; so each is held here alone.
+  const { beside } = lib("cues");
+  const { tell } = lib("media");
+  const at = path.join(dir, "layers");
+  fs.mkdirSync(at, { recursive: true });
+  const own = path.join(at, "demo.mp4");
+  ffmpeg([...moving(1), ...tone(1), "-c:v", "mpeg4", "-c:a", "aac", "-shortest", own]);
+  const other = path.join(at, "other.mp4");
+  fs.copyFileSync(own, other);
+  fs.symlinkSync("demo.mp4", path.join(at, "link.mp4"));
+  fs.symlinkSync("nowhere.mp4", path.join(at, "dangling.mp4"));
+  fs.linkSync(other, path.join(at, "hard.mp4"));
+  assert.equal(beside(at, own), "ok");
+  assert.equal(beside(at, path.join(at, "link.mp4")), "link");
+  assert.equal(beside(at, path.join(at, "dangling.mp4")), "link");
+  assert.equal(beside(at, path.join(at, "hard.mp4")), "names");
+  assert.equal(beside(at, path.join(at, "none.mp4")), null);
+  assert.equal(beside(path.dirname(at), at), null);
+  const words = (why) => `refused for ${why}`;
+  assert.throws(() => tell(path.join(at, "link.mp4"), { follow: false, refuse: words }), /^ArgumentError: refused for link$/);
+  assert.throws(() => tell(path.join(at, "hard.mp4"), { follow: false, oneName: true, refuse: words }), /^ArgumentError: refused for names$/);
+  assert.equal(tell(own, { follow: false, oneName: true, refuse: words }).format, "mov");
+  // A path the user gives is followed, as they chose it.
+  assert.equal(tell(path.join(at, "link.mp4")).format, "mov");
+  assert.equal(tell(path.join(at, "hard.mp4")).format, "mov");
+});
+
 test("a link among a folder's line files is refused before any work, the dry run too, and taken when the line files are given by their names", () => {
   const at = path.join(dir, "line-links");
   const lines = path.join(at, "lines");
