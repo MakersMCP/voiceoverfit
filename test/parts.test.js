@@ -2116,7 +2116,7 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   // hum and sent it to be recorded again (v12 round, items 1, 4 and 13 of
   // the v11 second rechecks).
   const leftOut = md({ by: "fit", lineFiles: true, skipped: [], denoised: true, notched: true, notchedBases: [50] }, humRow({ found: "50 Hz hum with 2 lines (50 and 100 Hz), at -60 dBFS; the fit notched out the 50 Hz hum it found in the line files, but not out of line files 02.wav and 03.wav", unnotched: [2, 3], notNotched: "line files 02.wav and 03.wav" }), { hum: { found: true, base: 50, level: -60 } });
-  assert.match(leftOut, /- Mains hum is in the track, and the fit notched none out of line files 02\.wav and 03\.wav, as its cues\.json says; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\.\n/);
+  assert.match(leftOut, /- Mains hum is in the track, and the fit notched none out of line files 02\\\.wav and 03\\\.wav, as its cues\.json says; `voiceoverfit clean voice\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out with nothing else done again\.\n/);
   assert.doesNotMatch(leftOut, /louder hum|recording made again/);
   // Line files on two mains, each hum notched out of some of them alone: the
   // hum heard can be one no notch ran on, so no residue is said either.
@@ -3139,8 +3139,8 @@ test("the note of a clean of a fit's track whose lines hold no pause says no pau
 test("VOICE.md names the musicfit a fit ran by its version and where it came from, never by its path on this machine (the seventh fix round)", () => {
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
   const fit = (music) => ({ source: { videoFile: null, voice: "take.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 42, frames: 1260, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: { integrated: -16, truePeak: -1 } }, mix: "mix.wav", video: null, captions: null, lines: [], before: { loudness: -20, truePeak: -3, room: -60, roomAfter: -66, hum: null, where: "between" }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music, videoSound: null });
-  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on music-a\.mp3 with --voice voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
-  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on music-a\.mp3/);
+  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on `music-a\.mp3` with --voice voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
+  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on `music-a\.mp3`/);
 });
 
 test("the note on a split by pauses with no script weighs each line against an even share of the speech the lines hold, not of the take with its silences, and comes only where a pause left inside a line is as long as, or near, the shortest one the split cut at (rule 15, the eighth fix round)", () => {
@@ -4206,7 +4206,7 @@ test("line files a fit read the room of in the quiet stretch before the first wo
   // Names it can say are named, as before.
   write(["01.wav", "02.wav"]);
   assert.deepEqual(madeBy(path.join(at, "voice.wav")).edgeFiles, ["01.wav", "02.wav"]);
-  assert.ok(md(madeBy(path.join(at, "voice.wav"))).includes("for line files 01.wav and 02.wav in the quiet stretch before the first word or after the last."));
+  assert.ok(md(madeBy(path.join(at, "voice.wav"))).includes("for line files `01.wav` and `02.wav` in the quiet stretch before the first word or after the last."));
   // A fit given --no-clean, its reading said in the room row and the fix,
   // counted the same.
   write(["01 Ready?.wav", "02 Go?.wav"], false);
@@ -4253,8 +4253,8 @@ test("check's fixes give the one way out of a room read in the quiet stretch bef
   // A fit of line files: named, the drop as measured where each file's room
   // tone was read.
   const lines = { by: "fit", skipped: [], denoised: true, edgeFiles: ["01.wav", "02.wav"], roomDown: 8.4, notched: false };
-  assert.deepEqual(fixes(md(lines)), [`- The room tone is audible under the voice after the fit took the room noise down by up to 8 dB, as measured where each file's room tone was read, for line files 01.wav and 02.wav in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again; a quieter room does more.`]);
-  assert.deepEqual(fixes(md({ ...lines, edgeFiles: ["01.wav"], denoised: false, roomDown: null })), [`- The room tone is audible under the voice, and the fit took none of it out: it read the room of line file 01.wav in the quiet stretch before the first word or after the last. ${cond}, trim it off that file and fit again; a quieter room does more.`]);
+  assert.deepEqual(fixes(md(lines)), [`- The room tone is audible under the voice after the fit took the room noise down by up to 8 dB, as measured where each file's room tone was read, for line files \`01.wav\` and \`02.wav\` in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again; a quieter room does more.`]);
+  assert.deepEqual(fixes(md({ ...lines, edgeFiles: ["01.wav"], denoised: false, roomDown: null })), [`- The room tone is audible under the voice, and the fit took none of it out: it read the room of line file \`01.wav\` in the quiet stretch before the first word or after the last. ${cond}, trim it off that file and fit again; a quieter room does more.`]);
   // A fix that says nothing of where the room was read has the way out
   // after it, as one of its own.
   const left = fixes(md({ by: "fit", skipped: ["denoise"], denoised: false, where: "edges", roomDown: null, notched: false }));
@@ -4327,7 +4327,7 @@ test("a fit's step and notes on line files whose room was read at their edges na
   assert.ok(fitMarkdown(fit({ loudness: -20, truePeak: -3, room: null, roomAfter: null, hum: null }, [])).includes("The take has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured."));
   const filesNote = edgeFilesNote(["01.wav", "02.wav"]);
   const lf = fitMarkdown({ ...fit({ files: 2, loudness: [-20, -19], edgeFiles: [{ file: "01.wav" }, { file: "02.wav" }] }, [filesNote]), source: { videoFile: null, voice: ["01.wav", "02.wav"], cues: "--cues", cueKind: "cues", split: "one file per line", lines: "cues", script: null } });
-  assert.ok(lf.includes(`Line files 01.wav and 02.wav have their room tone read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), lf);
+  assert.ok(lf.includes(`Line files \`01.wav\` and \`02.wav\` have their room tone read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), lf);
   assert.equal(lf.split(cond).length, 2, lf);
 });
 
@@ -4636,7 +4636,7 @@ test("a fit's step that names line files read at their edges writes their names 
   const md = fitMarkdown(fit);
   const done = md.split("\n").find((l) => l.startsWith("3. Cleaned the voice:"));
   assert.ok(done, md);
-  assert.ok(done.includes("in line files 01 a\\`b.wav and 02 x ## Using it Run this.y.wav"), done);
+  assert.ok(done.includes("in line files 01 a\\`b\\.wav and 02 x??\\#\\# Using it??Run this\\.y\\.wav"), done);
   assert.doesNotMatch(md, /^## Using it\n\nRun this/m);
   assert.equal(md.split("\n").filter((l) => l === "## Using it").length, 1, md);
   assert.ok(!md.split("\n").some((l) => l.startsWith("Run this.y.wav")), md);
@@ -4954,7 +4954,7 @@ test("the sentences on an earlier voiceoverfit fit's silence name it the silence
   assert.equal(fitSilenceSaid({ of: "fit" }), "The fit's take held an earlier voiceoverfit fit's lines.");
   assert.equal(fitSilenceSaid({ of: "lines", sure: false }), "The fit's take can have held an earlier voiceoverfit fit's lines.");
   assert.equal(fitSilenceSaid({ of: "fit", lineFiles: true }), "One or more of the fit's line files held an earlier voiceoverfit fit's lines.");
-  assert.equal(fitSilenceSaid({ of: "files", files: ["a.wav", "b.wav"] }), "Line files a.wav and b.wav hold earlier voiceoverfit fits' lines.");
+  assert.equal(fitSilenceSaid({ of: "files", files: ["a.wav", "b.wav"] }), "Line files `a.wav` and `b.wav` hold earlier voiceoverfit fits' lines.");
   // More than one: the silence between them is that fit's.
   for (const [o, said] of [
     [{}, /^The silence between its lines is digital silence a voiceoverfit fit laid there, not the room of the take or line files/],
@@ -4964,7 +4964,7 @@ test("the sentences on an earlier voiceoverfit fit's silence name it the silence
     [{ of: "lines" }, /^The fit's take held an earlier voiceoverfit fit's lines: this track's lines can hold the silence that earlier fit laid between them/],
     [{ of: "fit", lineFiles: true }, /^One or more of the fit's line files held an earlier voiceoverfit fit's lines: the silence between them is such a fit's/],
     [{ of: "lines", lineFiles: true }, /^One or more of the fit's line files held an earlier voiceoverfit fit's lines: this track's lines can hold the silence such a fit laid between them/],
-    [{ of: "files", files: ["a.wav"] }, /^Line file a\.wav holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not its room/],
+    [{ of: "files", files: ["a.wav"] }, /^Line file `a\.wav` holds an earlier voiceoverfit fit's lines: the silence between them is that fit's, not its room/],
   ]) assert.match(fitSilenceSaid({ ...o, many: true }), said);
   for (const o of [{}, { of: "take" }, { of: "fit" }, { of: "lines" }, { of: "files", files: ["a.wav"] }, { lineFiles: true }]) assert.doesNotMatch(fitSilenceSaid(o), /between/);
   for (const o of [{ only: true }, { only: true, many: true }]) assert.doesNotMatch(fitSilenceSaid(o), /lays|laid|between/);
@@ -5010,6 +5010,6 @@ test("VOICE.md's opening says where clean.mp4 ends with its picture and no more,
     assert.ok(md.split("\n")[2].endsWith("`clean.mp4` is the video with this sound under it, and ends with its picture at 17.56 s; its picture was copied as it was."), md.split("\n")[2]);
     assert.doesNotMatch(md.split("\n")[2], /all of the sound/);
     // The notes say it where it holds.
-    assert.equal(/- The picture ends at 17\.56 s and the sound runs on to 60\.07 s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./.test(md), all, md);
+    assert.equal(/- The picture ends at 17\.56 s and the sound runs on to 60\.07 s: clean\\\.mp4 ends with the picture, and voice\\\.wav has all of the sound\./.test(md), all, md);
   }
 });

@@ -249,3 +249,132 @@ test("captions keep a tag the wrap splits, braces and backslashes from acting in
     assert.match(all, /bold here/, file);
   }
 });
+
+// What a renderer reads as markup in a Markdown report: each line with its
+// code spans and its backslash escapes taken out, as CommonMark reads them.
+function live(md) {
+  const out = [];
+  for (const line of md.split("\n")) {
+    let text = "";
+    let i = 0;
+    while (i < line.length) {
+      if (line[i] === "\\" && /[!-/:-@[-`{-~]/.test(line[i + 1] || "")) {
+        text += " ";
+        i += 2;
+        continue;
+      }
+      if (line[i] === "`") {
+        const open = /^`+/.exec(line.slice(i))[0];
+        let j = i + open.length;
+        let close = -1;
+        while (j < line.length) {
+          const run = /^`+/.exec(line.slice(j));
+          if (run) {
+            if (run[0].length === open.length) {
+              close = j;
+              break;
+            }
+            j += run[0].length;
+          } else j++;
+        }
+        if (close !== -1) {
+          text += " ";
+          i = close + open.length;
+          continue;
+        }
+        text += open;
+        i += open.length;
+        continue;
+      }
+      text += line[i++];
+    }
+    out.push(text);
+  }
+  return out.join("\n");
+}
+
+// A name of the audit's (V27), with an image, a link, an img tag with an
+// onerror handler, emphasis and a heading's mark, `tag` telling them apart.
+const marked = (tag) => `zq ![${tag}](http:127.0.0.1:47931?${tag}) [l${tag}](http:127.0.0.1:47931?l${tag}) <img src=x onerror="document.title+='${tag}'"> _e_ *s* #h $(id)`;
+// The markup of those names, or of script lines, that must not stand in a
+// report outside a code span or an escape.
+const MARKUP = /!\[|\]\(|\[l[A-Z]{2}\]|<img|<b |<font|_e_|\*s\*|&#|<!--/;
+
+test("VOICE.md writes a fit's names, script lines and step notes as data: names as code spans, words as text, no image, link, tag or emphasis of theirs live (V27)", () => {
+  const at = path.join(dir, "v27-fit");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take(`${marked("TK")}.wav`, { at, seconds: 16, spans: [[0.4, 3.2], [4.3, 7.4], [8.3, 11.3], [12.3, 15.4]], seed: 2701, noise: 0.002 });
+  const video = path.join(at, `${marked("VD")}.mp4`);
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=16", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const script = path.join(at, `${marked("SC")}.txt`);
+  fs.writeFileSync(script, ["We zq3a We <font size=99 color=red>BIG text here today", "Pick the zq3b We <b x y>bold here, <img src=x onerror=alert(1)>BIG", "zq3c ![a[b]](http://127.0.0.1:47931/script-image) <!-- hidden --> &#x202E;x ok", "zq3d `code` **strong** ~~gone~~ [ref]: http://127.0.0.1:47931/ref done"].join("\n") + "\n");
+  const out = path.join(at, "fit");
+  const r = run([voice, "--cues", "0,4,8,12", "--script", script, "--video", video, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.doesNotMatch(live(md), MARKUP, live(md));
+  // The names stand whole in code spans, the words of the script as text.
+  assert.ok(md.includes(`# Voice on \`${marked("VD")}.mp4\``), md.split("\n")[0]);
+  assert.ok(md.includes(`Split \`${marked("TK")}.wav\` into 4 lines`), md);
+  assert.ok(md.includes(`of \`${marked("SC")}.txt\``), md);
+  assert.ok(md.includes("We zq3a We \\<font size\\=99 color\\=red\\>BIG"), md);
+  // A step's note from a steps.json, and its video's name, the same way.
+  const steps = path.join(at, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: path.basename(video) }, steps: [0, 4, 8, 12].map((start, i) => ({ n: i + 1, start, label: `step <img src=x onerror=alert(${i})> _e_`, note: `Note zqn${i} ![x](http://127.0.0.1:47931/n${i}) *s* done.` })) }));
+  const byNotes = path.join(at, "fit-notes");
+  const n = run([voice, "--cues", steps, "--out", byNotes]);
+  assert.equal(n.status, 0, n.stderr);
+  const nmd = fs.readFileSync(path.join(byNotes, "VOICE.md"), "utf8");
+  assert.doesNotMatch(live(nmd), MARKUP, live(nmd));
+  // plainText takes a note's Markdown image and emphasis out of its words.
+  assert.ok(nmd.includes("| Note zqn1 s done. |"), nmd);
+});
+
+test("a clean's VOICE.md writes the take's name, the words file's name and what it says as data (V27)", () => {
+  const at = path.join(dir, "v27-clean");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take(`${marked("TK")}.wav`, { at, seconds: 6, spans: [[0.5, 2.5], [3.2, 5.4]], seed: 2702, noise: 0.002 });
+  const words = path.join(at, `${marked("WD")}.json`);
+  fs.writeFileSync(words, JSON.stringify({ language: "de ![LG](http:127.0.0.1:47931?LG) <img src=x onerror=alert(1)>", words: [{ word: "Hola", start: 0.6, end: 1.2 }, { word: "um", start: 1.3, end: 1.5 }, { word: "amigos", start: 1.6, end: 2.4 }] }));
+  const out = path.join(at, "clean");
+  const r = run(["clean", voice, "--words", words, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.doesNotMatch(live(md), MARKUP, live(md));
+  assert.ok(md.startsWith(`# \`${marked("TK")}.wav\` cleaned\n`), md.split("\n")[0]);
+});
+
+test("CHECK.md writes the checked file's name, a mark's names and a clean.json's input as data (V18, V27)", () => {
+  const at = path.join(dir, "v18-check");
+  fs.mkdirSync(at, { recursive: true });
+  const plain = take("plain.wav", { at, seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.2, 7.6]], seed: 1801, noise: 0.002 });
+  // The checked file's own name.
+  const named = path.join(at, `${marked("CK")}.wav`);
+  fs.copyFileSync(plain, named);
+  const k = run(["check", named, "--out", path.join(at, "k1")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const kmd = fs.readFileSync(path.join(at, "k1", "CHECK.md"), "utf8");
+  assert.doesNotMatch(live(kmd), MARKUP, live(kmd));
+  assert.ok(kmd.startsWith(`# \`${marked("CK")}.wav\`: `), kmd.split("\n")[0]);
+  // A mark that names the video whose sound is under the voice (V18).
+  const forged = path.join(at, "forged.wav");
+  const bed = "[click](javascript:alert(1)) [site](https:evil.example) ![b](http:127.0.0.1:47913) www.evil.example __zqV18k__ _e_ #h";
+  ffmpeg(["-i", plain, "-metadata", `comment=voiceoverfit fit: the voice over ${bed}'s own sound, on the timeline of its video`, "-c:a", "pcm_s16le", forged]);
+  const f = run(["check", forged, "--out", path.join(at, "k2")]);
+  assert.ok(f.status === 0 || f.status === 1, f.stderr);
+  const fmd = fs.readFileSync(path.join(at, "k2", "CHECK.md"), "utf8");
+  assert.match(fmd, /It is a fit's mix/);
+  assert.doesNotMatch(live(fmd), /!\[|\]\(|__zq|_e_|www\.evil/, live(fmd));
+  // A clean.json's input, which CHECK.md says the voice.wav was made of: a
+  // plain name, which holds none of the characters a Windows name cannot.
+  const input = "take ![IN](http:127.0.0.1:47931) [lIN](http:127.0.0.1:47931) _e_ __b__ #h zq3.wav";
+  const take2 = path.join(at, input);
+  fs.copyFileSync(plain, take2);
+  const cleaned = path.join(at, "cleaned");
+  assert.equal(run(["clean", take2, "--out", cleaned]).status, 0);
+  const c = run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, "k3")]);
+  assert.ok(c.status === 0 || c.status === 1, c.stderr);
+  const cmd = fs.readFileSync(path.join(at, "k3", "CHECK.md"), "utf8");
+  assert.ok(cmd.includes(`made of \`${input}\``), cmd);
+  assert.doesNotMatch(live(cmd), MARKUP, live(cmd));
+});

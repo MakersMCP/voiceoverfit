@@ -17,7 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, HIDDEN, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, HIDDEN, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -501,18 +501,21 @@ function edgeFilesOf(b, source = null) {
 // Twelve at most, the rest counted, as a refusal names line files (see
 // cues.js's assign), where a cues.json naming 300,000 of them wrote them
 // all into the row (v11 round, item 8 of its first rechecks).
-const unnotchedSaid = (u) => {
+// Each name as `say` writes it: as it is for the check's row, which the
+// terminal and check.json show, and as CHECK.md writes a name in its own
+// sentences (see report's named) for a fix.
+const unnotchedSaid = (u, say = String) => {
   const most = (names) => (names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : list(names));
-  return u.every((x) => x.file) && new Set(u.map((x) => x.file)).size === u.length ? (u.length === 1 ? `line file ${prose(u[0].file)}` : `line files ${most(u.map((x) => prose(x.file)))}`) : u.length === 1 ? `the file of line ${u[0].n}` : `the files of lines ${most(u.map((x) => String(x.n)))}`;
+  return u.every((x) => x.file) && new Set(u.map((x) => x.file)).size === u.length ? (u.length === 1 ? `line file ${say(u[0].file)}` : `line files ${most(u.map((x) => say(x.file)))}`) : u.length === 1 ? `the file of line ${u[0].n}` : `the files of lines ${most(u.map((x) => String(x.n)))}`;
 };
 // The hum, or the hums, a fit notched out (its `base`, or both of 50 and
 // 60 Hz, see fitFromCues), in its sentences.
 const humsSaid = (base) => (Array.isArray(base) ? `${list(base.map(String))} Hz hums` : `${base} Hz hum`);
-const faintSaid = (f) => (f.every((x) => Number.isInteger(x.n)) ? (f.length === 1 ? `line ${f[0].n}${f[0].file ? ` (${f[0].file})` : ""}` : `lines ${list(f.map((x) => String(x.n)))}`) : f.length === 1 ? "a line whose file its VOICE.md names" : `${f.length} lines whose files its VOICE.md names`);
+const faintSaid = (f, say = String) => (f.every((x) => Number.isInteger(x.n)) ? (f.length === 1 ? `line ${f[0].n}${f[0].file ? ` (${say(f[0].file)})` : ""}` : `lines ${list(f.map((x) => String(x.n)))}`) : f.length === 1 ? "a line whose file its VOICE.md names" : `${f.length} lines whose files its VOICE.md names`);
 
 // Those files in a clause: by name, else counted, followed by a comma that
 // closes the clause the count opens.
-const edgeFilesSaid = (e) => (e.files ? (e.files.length === 1 ? `line file ${prose(e.files[0])}` : `line files ${list(e.files.map(prose))}`) : e.count === 1 ? "a line file, which its VOICE.md names," : `${e.count} line files, which its VOICE.md names,`);
+const edgeFilesSaid = (e, say = String) => (e.files ? (e.files.length === 1 ? `line file ${say(e.files[0])}` : `line files ${list(e.files.map((n) => say(n)))}`) : e.count === 1 ? "a line file, which its VOICE.md names," : `${e.count} line files, which its VOICE.md names,`);
 
 // A file's name as clean writes it in clean.json, a plain name in the
 // clean.json's own folder, else null: clean.json may come from someone else,
@@ -1560,7 +1563,7 @@ async function checkVoice(input, options = {}) {
 function checkMarkdown(r) {
   const lines = [];
   const verdict = r.pass ? `PASS${r.warnings.length ? ` with ${plural(r.warnings.length, "warning", "warnings")}` : ""}` : `FAIL (${r.failed.join(", ")})`;
-  lines.push(`# ${prose(r.file)}: ${verdict}`, "");
+  lines.push(`# ${named(r.file)}: ${verdict}`, "");
   // Where ffprobe gives the sound no channels or rate, as for one that
   // starts more than 100 s after its picture, what it gives (see the
   // channels row), where it said "0 channels at 0 Hz" (item 7 of the v12
@@ -1644,7 +1647,9 @@ function checkMarkdown(r) {
   if (changed || laid) lines.push([changed, laid ? fitSilenceSaid({ only: Boolean(laid.onlySilence), of: laid.byFit ? "fit" : laid.inLines ? "lines" : null, sure: laid.fitSilence === "laid", lineFiles: laid.fitFiles === true, many: laid.laidLines > 1 }) : ""].filter(Boolean).join(" "), "");
   const table = lines.length;
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
-  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found).replace(/\|/g, "\\|")} |`);
+  // What a check found can name a file or quote a mark: as text, its bars
+  // escaped with the rest (see report's prose).
+  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found)} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
@@ -1736,11 +1741,11 @@ function checkMarkdown(r) {
     }
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
-      if (t && t.by === "fit") fixes.push(`${prose(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      if (t && t.by === "fit") fixes.push(`${named(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. Run the fit again with \`--lufs ${asked}\`, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") {
         const redo = againOf(video, "<video>");
-        fixes.push(`${r.audio.video ? `${prose(r.file)} is a video, so the pauses and the length of its sound` : `${prose(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${prose(video)} is, which ${into}` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
-      } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${prose(r.file)} is what voiceoverfit cleaned already.`);
+        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run \`${redo}\` again where ${named(video)} is, which ${into}` : `Run \`voiceoverfit clean\` on the video again with \`--lufs ${asked}\``}, or \`${levelOnly}\`, which changes only its level and keeps its timing.`);
+      } else if (made) fixes.push(`Set the loudness with \`${levelOnly}\`, which changes only its level: ${named(r.file)} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with \`${clean}\`${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; \`${levelOnly}\` holds them under it.`);
@@ -1755,7 +1760,7 @@ function checkMarkdown(r) {
   const redo = (step) => {
     if (made.by === "fit") return "run the fit again without it";
     const command = againOf(source, t && t.by === "clean" ? "<video>" : "<take>", { back: step });
-    return command ? `\`${command}\` cleans ${prose(source)} again with it` : "clean what it was made from again without it";
+    return command ? `\`${command}\` cleans ${named(source)} again with it` : "clean what it was made from again without it";
   };
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   const roomTone = by.room ? `The room tone is ${by.room.status === "fail" ? "loud" : "audible"} under the voice` : "";
@@ -1773,11 +1778,18 @@ function checkMarkdown(r) {
   // A fit given --no-clean, which made nothing that cleaned, has its own
   // reading said by the room row (`fitEdges`).
   const noClean = !made && by.room && by.room.fitEdges ? by.room.fitEdges : null;
+  // A line file's name as the fixes write it (see report's named), with
+  // the line edgeFilesOf puts beside a name two of the fit's line files
+  // share outside the code span, as VOICE.md writes it.
+  const fileSaid = (n) => {
+    const label = / \(line (\d+)\)$/.exec(n);
+    return label ? `${named(n.slice(0, label.index))} (line ${label[1]})` : named(n);
+  };
   // The line files read so, by name or counted (see edgeFilesOf).
   const files = madeEdge && Array.isArray(made.edgeFiles) && made.edgeFiles.length ? { files: made.edgeFiles } : madeEdge && Number.isInteger(made.edgeCount) && made.edgeCount > 0 ? { count: made.edgeCount } : noClean && Array.isArray(noClean.files) && noClean.files.length ? { files: noClean.files } : noClean && Number.isInteger(noClean.count) && noClean.count > 0 ? { count: noClean.count } : null;
   const fileCount = files ? (files.files ? files.files.length : files.count) : 0;
   const ofVideo = Boolean(made && made.by === "clean" && t && t.by === "clean");
-  const edgeOf = !voiced || !by.room ? null : noClean ? { who: "The fit", read: files ? `read the room of ${edgeFilesSaid(files)}` : "read the take's room", way: edgeWay({ again: "fit", files: fileCount, take: !files }).replace(/\.$/, "") } : madeEdge ? { who: made.by === "clean" ? "The clean that made it" : "The fit", read: files ? `read the room of ${edgeFilesSaid(files)}` : ofVideo ? "read the room of the video's sound" : "read the take's room", way: edgeWay({ again: made.by, files: fileCount, take: !files && !ofVideo, video: ofVideo }).replace(/\.$/, "") } : by.room.edges === true ? { who: "The room tone", read: "was read", way: (made && (made.by === "clean" || made.by === "fit") ? edgeWay({ again: made.by, take: !ofVideo, video: ofVideo }) : edgeWay({ again: "check", video: Boolean(t && t.by === "video") })).replace(/\.$/, "") } : null;
+  const edgeOf = !voiced || !by.room ? null : noClean ? { who: "The fit", read: files ? `read the room of ${edgeFilesSaid(files, fileSaid)}` : "read the take's room", way: edgeWay({ again: "fit", files: fileCount, take: !files }).replace(/\.$/, "") } : madeEdge ? { who: made.by === "clean" ? "The clean that made it" : "The fit", read: files ? `read the room of ${edgeFilesSaid(files, fileSaid)}` : ofVideo ? "read the room of the video's sound" : "read the take's room", way: edgeWay({ again: made.by, files: fileCount, take: !files && !ofVideo, video: ofVideo }).replace(/\.$/, "") } : by.room.edges === true ? { who: "The room tone", read: "was read", way: (made && (made.by === "clean" || made.by === "fit") ? edgeWay({ again: made.by, take: !ofVideo, video: ofVideo }) : edgeWay({ again: "check", video: Boolean(t && t.by === "video") })).replace(/\.$/, "") } : null;
   const edgeFix = edgeOf ? `${edgeOf.who} ${edgeOf.read} in the quiet stretch before the first word or after the last. ${edgeOf.way}.` : null;
   const roomFrom = fixes.length;
   if (voiced) {
@@ -1843,7 +1855,7 @@ function checkMarkdown(r) {
       // drop of a recorder's near silence as the room's; for line files, as
       // measured where each file's room tone was read, up to the most any
       // came down.
-      else if (madeEdge && made.roomDown >= 1 && !made.roomChanges) fixes.push(`${roomTone} after ${who} took the room noise down ${files ? `by up to ${Math.round(made.roomDown)} dB, as measured where each file's room tone was read, for ${edgeFilesSaid(files)} in the quiet stretch before the first word or after the last` : `where it read the room tone${made.atEdge ? " and learned its noise" : ""}, in the quiet stretch before the first word or after the last`}. ${edgeOf.way}; a quieter room does more.`);
+      else if (madeEdge && made.roomDown >= 1 && !made.roomChanges) fixes.push(`${roomTone} after ${who} took the room noise down ${files ? `by up to ${Math.round(made.roomDown)} dB, as measured where each file's room tone was read, for ${edgeFilesSaid(files, fileSaid)} in the quiet stretch before the first word or after the last` : `where it read the room tone${made.atEdge ? " and learned its noise" : ""}, in the quiet stretch before the first word or after the last`}. ${edgeOf.way}; a quieter room does more.`);
       // Read between a fit's words 3 dB or more over what its noise reduction
       // left in the take's pauses, learned in one stretch of the take: a
       // clean of the track learns the room in its lines' own pauses.
@@ -1885,7 +1897,7 @@ function checkMarkdown(r) {
       // decisions), where this called the hum what the fit's notches left
       // of a louder hum and sent it to be recorded again (v12 round, items
       // 1, 4 and 13 of the v11 second rechecks).
-      else if (made.by === "fit" && typeof by.hum.notNotched === "string") fixes.push(`Mains hum is in the track, and the fit notched none out of ${by.hum.notNotched}, as its cues.json says; \`${notchOnly}\` notches it out with nothing else done again.`);
+      else if (made.by === "fit" && typeof by.hum.notNotched === "string") fixes.push(`Mains hum is in the track, and the fit notched none out of ${prose(by.hum.notNotched)}, as its cues.json says; \`${notchOnly}\` notches it out with nothing else done again.`);
       // A fit that found no hum to notch out of the take or its line files.
       else if (made.by === "fit" && made.notched === false) fixes.push(`Mains hum is in the track, and the fit notched none out; \`${notchOnly}\` notches it out with nothing else done again.`);
       // A clean that found no hum to notch out, which a clean of what it
@@ -1941,8 +1953,8 @@ function checkMarkdown(r) {
       const newer = by.speech && by.speech.olderDenoiser ? ", and so does ffmpeg 6 or newer, whose noise reduction takes more of a steady sound out than ffmpeg 4.4's or 5's" : "";
       const why = made && made.bed !== undefined && made.bed !== null ? "that run found music or another sound under the voice, which a noise reduction would take down: fit the voice alone where you have it" : made && made.uneven ? "the take's pauses are too uneven to learn the room from, as under a strong low rumble: a quieter room gives words that stand out" : "the take has no pause long enough to learn the room from: a quieter room gives words that stand out, and so does a take with any near silence trimmed off its start and end and a second of the room's own sound kept before the first word";
       const how = made && made.skipped.includes("denoise") ? `${run} left one in on request (\`--skip denoise\`): ${again} without that, unless that sound is music to keep` : !made ? "the fit cleaned nothing (`--no-clean`): run the fit again without that flag" : made.denoised === true ? `${its} noise reduction left one in${made.left ? ", as loud as it was, and was left out for it" : ""}: a quieter room leaves less of it${newer}` : made.denoised === false ? `no noise reduction ran, since ${why}` : `${run} cleaned it and left one in: a quieter room leaves less of it`;
-      fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), but nothing in it rises 10 dB over its own background. Words can sit that near a loud steady sound under them, and ${how}. The VOICE.md of the run that made it gives that sound's level.`);
-    } else if (by.speech && by.speech.faint && sounding) fixes.push(`No voice stands out: ${prose(r.file)} is not silent (${lufsOf(r.audio.integrated)}), and its sound rises over the steady sound under it in places, but nothing in it rises 10 dB over that sound, as words can sit that near a loud fan or noise. A quieter room, or a speech model made for it, gives words that stand out.`);
+      fixes.push(`No voice stands out: ${named(r.file)} is not silent (${lufsOf(r.audio.integrated)}), but nothing in it rises 10 dB over its own background. Words can sit that near a loud steady sound under them, and ${how}. The VOICE.md of the run that made it gives that sound's level.`);
+    } else if (by.speech && by.speech.faint && sounding) fixes.push(`No voice stands out: ${named(r.file)} is not silent (${lufsOf(r.audio.integrated)}), and its sound rises over the steady sound under it in places, but nothing in it rises 10 dB over that sound, as words can sit that near a loud fan or noise. A quieter room, or a speech model made for it, gives words that stand out.`);
     // A sound whose channels and rate ffprobe does not give, as one that
     // starts more than 100 s after its picture, can be read as silent or
     // full of gaps: the way out tried on such a video, its sound decoded
@@ -1959,7 +1971,7 @@ function checkMarkdown(r) {
     // The file's name as the prose of every Markdown report writes it, its
     // backslashes and backticks escaped (kit-lessons 3.18), where o`k.wav
     // opened code here while the row above wrote o\`k.wav.
-    const said = f.every((x) => Number.isInteger(x.n)) && f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${prose(f[0].file)},` : ""}` : faintSaid(f);
+    const said = f.every((x) => Number.isInteger(x.n)) && f.length === 1 ? `Line ${f[0].n}${f[0].file ? `, ${named(f[0].file)},` : ""}` : faintSaid(f, named);
     fixes.push(`${said[0].toUpperCase()}${said.slice(1)} ${f.length === 1 ? "holds" : "hold"} no voice that rises 10 dB over the steady sound under ${f.length === 1 ? "it" : "them"}, so the fit laid all of ${f.length === 1 ? "its" : "their"} sound as ${f.length === 1 ? "the line" : "the lines"}, that sound with the words, as its cues.json says. A quieter room, or a speech model made for it, gives words that stand out.`);
   }
   if (fixes.length) {
@@ -1974,15 +1986,15 @@ function checkMarkdown(r) {
     const ofFile = all.includes(`\`voiceoverfit clean ${given}`);
     const here = ofFile && r.path && !path.isAbsolute(r.path);
     const what = takeName ? "what `voiceoverfit clean` made" : `${r.audio.video ? "the video" : "the sound"} \`voiceoverfit clean\` made`;
-    if (ofSource) lines.push(`${prose(r.file)} is ${what} of ${prose(from)} (the clean.json next to it says so). A command that cleans ${prose(from)} again runs where it is, with the settings that clean had, and ${into}${here ? `; one that names ${prose(r.path)} runs where the check was run` : ""}.`, "");
-    else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${prose(r.path)}.`, "");
+    if (ofSource) lines.push(`${named(r.file)} is ${what} of ${named(from)} (the clean.json next to it says so). A command that cleans ${named(from)} again runs where it is, with the settings that clean had, and ${into}${here ? `; one that names ${named(r.path)} runs where the check was run` : ""}.`, "");
+    else if (here) lines.push(`Run these where the check was run: they name the file as it was given, ${named(r.path)}.`, "");
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
   }
   if (stand.size) {
     const one = stand.size === 1;
     const why = [...new Set([...stand.values()].map((name) => (/[\p{Cc}\u2028\u2029]/u.test(name) ? "a line break or another control character, which would start a line of its own here" : HIDDEN.test(name) ? "a character that turns text around or hides in it, which would turn the rest of a line around here" : process.platform === "win32" ? "a character that cmd.exe, PowerShell or bash reads even in double quotes" : "a backtick, which would end the code it stands in here")))];
-    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `${tag} stands for ${prose(name)}`))}: ${one ? "its name holds" : "their names hold"} ${list(why)}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
+    lines.splice(table, 0, `In the commands here, ${list([...stand].map(([tag, name]) => `\`${tag}\` stands for ${named(name)}`))}: ${one ? "its name holds" : "their names hold"} ${list(why)}, so type ${one ? "it" : "them"} in the way your shell keeps ${one ? "it as it is" : "them as they are"}.`, "");
   }
   lines.push("## How it was measured", "");
   // A track a clean or a fit wrote is read by the report beside it only

@@ -349,15 +349,15 @@ test("a name a user gave reaches the terminal on one line, its line breaks and t
   const kt = run(["clean", lone, "--out", path.join(dir, "turned-clean")]);
   assert.equal(kt.status, 0, kt.stderr);
   const kmd = fs.readFileSync(path.join(dir, "turned-clean", "VOICE.md"), "utf8");
-  assert.match(kmd, /^# 02\?vaw\.txt\.wav cleaned/);
+  assert.match(kmd, /^# `02\?vaw\.txt\.wav` cleaned/);
   assert.doesNotMatch(kmd, hidden);
   // Held to a loudness it is far from, so its fix gives a command.
   const ct = run(["check", lone, "--lufs", "-40", "--out", path.join(dir, "turned-check")]);
   assert.equal(ct.status, 1, ct.stderr);
   const cmd = fs.readFileSync(path.join(dir, "turned-check", "CHECK.md"), "utf8");
-  assert.match(cmd, /^# 02\?vaw\.txt\.wav: /);
+  assert.match(cmd, /^# `02\?vaw\.txt\.wav`: /);
   assert.doesNotMatch(cmd, hidden);
-  assert.match(cmd, /In the commands here, <file> stands for [^\n]*02\?vaw\.txt\.wav: its name holds a character that turns text around or hides in it, which would turn the rest of a line around here/);
+  assert.match(cmd, /In the commands here, `<file>` stands for [^\n]*02\?vaw\.txt\.wav`: its name holds a character that turns text around or hides in it, which would turn the rest of a line around here/);
   assert.match(cmd, /`voiceoverfit [a-z]+ <file>/);
 });
 

@@ -11,6 +11,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { dir, run, read, take, ffmpeg, vouched, pngText } = require("./helpers");
+// A note as VOICE.md writes it, as text (see report's prose).
+const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 const synth = require("./synth");
 
 // check of a file into a folder of its own: check.json, and its rows.
@@ -1849,12 +1851,12 @@ test("line files whose room was read at their edges are all named in cues.json, 
   const note = `Line files 01.wav and 02.wav: the room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`;
   assert.ok(cues.notes.includes(note), JSON.stringify(cues.notes));
   const md = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
-  assert.ok(md.includes(`Line files 01.wav and 02.wav have their room tone read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), md);
+  assert.ok(md.includes(`Line files \`01.wav\` and \`02.wav\` have their room tone read in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), md);
   assert.equal(md.split(cond).length, 2, md);
   assert.doesNotMatch(md, /the take's quietest moments|Where the take starts or ends/);
   const kf = check(path.join(f, "voice.wav"), "check-nearsil-lines-fit");
   assert.notEqual(kf.row("room").status, "pass", kf.row("room").found);
-  assert.ok(kf.md.includes(`the fit took none of it out: it read the room of line files 01.wav and 02.wav in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again; a quieter room does more.`), kf.md);
+  assert.ok(kf.md.includes(`the fit took none of it out: it read the room of line files \`01.wav\` and \`02.wav\` in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again; a quieter room does more.`), kf.md);
   assert.doesNotMatch(kf.md, /a second of the room's own sound/);
   // 2.6 s at -60 dBFS before a room at -45: the noise reduction learned in
   // that stretch, and the steps and checks say where.
@@ -1884,8 +1886,8 @@ test("line files whose room was read at their edges are all named in cues.json, 
   const bc = read(path.join(fb, "cues.json"));
   assert.ok(bc.clean.steps.some((x) => /^Took the room noise down by \d+ dB where the room tone was read, in the quiet stretch before the first word or after the last, in line files 01\.wav and 02\.wav\.$/.test(x)), JSON.stringify(bc.clean.steps));
   const kb = check(path.join(fb, "voice.wav"), "check-nearsil-loud-lines-fit");
-  if (kb.row("room").status !== "pass") assert.match(kb.md, new RegExp(`after the fit took the room noise down by up to \\d+ dB, as measured where each file's room tone was read, for line files 01\\.wav and 02\\.wav in the quiet stretch before the first word or after the last\\. ${cond}, trim it off those files and fit again; a quieter room does more\\.`));
-  else assert.ok(kb.md.includes(`- The fit read the room of line files 01.wav and 02.wav in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), kb.md);
+  if (kb.row("room").status !== "pass") assert.match(kb.md, new RegExp(`after the fit took the room noise down by up to \\d+ dB, as measured where each file's room tone was read, for line files \`01\\.wav\` and \`02\\.wav\` in the quiet stretch before the first word or after the last\\. ${cond}, trim it off those files and fit again; a quieter room does more\\.`));
+  else assert.ok(kb.md.includes(`- The fit read the room of line files \`01.wav\` and \`02.wav\` in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again.`), kb.md);
 });
 
 test("check of what clean made of a take whose room that clean read in the quiet stretch after its last word, where it reads no room in what the track keeps there, says why by what it read, too far over that room or too little of it kept, never a guess at what it holds, with the way out as its fix; and where that clean read the room between the words, it gives the reason any track with no stretch to read gets (A67, the eighteenth fix round)", () => {
@@ -2001,7 +2003,7 @@ test("check of a fit's voice.wav made of line files whose room the fit read at t
   const cues = read(path.join(f, "cues.json"));
   assert.deepEqual(cues.before.edgeFiles, [{ file: "01 Ready?.wav" }, { file: "02 Go?.wav" }], JSON.stringify(cues.before));
   const md = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
-  assert.ok(md.includes("Line files 01 Ready?.wav and 02 Go?.wav have their room tone read in the quiet stretch before the first word or after the last."), md);
+  assert.ok(md.includes("Line files `01 Ready?.wav` and `02 Go?.wav` have their room tone read in the quiet stretch before the first word or after the last."), md);
   const kf = check(path.join(f, "voice.wav"), "check-nearsil-asked-fit");
   assert.deepEqual(kf.madeBy.edgeCount, 2, JSON.stringify(kf.madeBy));
   assert.ok(kf.md.includes(`read the room of 2 line files, which its VOICE.md names, in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), kf.md);
@@ -2037,12 +2039,12 @@ test("line files of one name whose room the fit read at their edges, line.wav in
   assert.deepEqual(cues.before.edgeFiles, [{ file: "line.wav" }, { file: "line.wav" }], JSON.stringify(cues.before));
   assert.deepEqual(cues.before.edgeLines, [1, 3]);
   const md = fs.readFileSync(path.join(f, "VOICE.md"), "utf8");
-  assert.ok(md.includes("Line files line.wav (line 1) and line.wav (line 3) have their room tone read in the quiet stretch before the first word or after the last."), md);
-  assert.match(md, /: in line files line\.wav \(line 1\) and line\.wav \(line 3\), in the quiet stretch before the first word or after the last/);
+  assert.ok(md.includes("Line files `line.wav` (line 1) and `line.wav` (line 3) have their room tone read in the quiet stretch before the first word or after the last."), md);
+  assert.match(md, /: in line files line\\\.wav \(line 1\) and line\\\.wav \(line 3\), in the quiet stretch before the first word or after the last/);
   assert.ok(cues.notes.some((n) => n.startsWith("Line files line.wav (line 1) and line.wav (line 3): the room tone was read in the quiet stretch before the first word or after the last.")), cues.notes.join("\n"));
   assert.doesNotMatch(md, /line\.wav and line\.wav/);
   const k = check(path.join(f, "voice.wav"), "check-edge-shared");
-  assert.ok(k.md.includes(`read the room of line files line.wav (line 1) and line.wav (line 3) in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), k.md);
+  assert.ok(k.md.includes(`read the room of line files \`line.wav\` (line 1) and \`line.wav\` (line 3) in the quiet stretch before the first word or after the last. ${cond}, trim it off those files and fit again`), k.md);
   // A cues.json that keeps no such lines, as one written before them,
   // counts those files, as VOICE.md names them.
   const r0 = read(path.join(f, "cues.json"));
@@ -2132,7 +2134,7 @@ test("a take whose pauses of 0.25 s or more hold a noise that swells and falls n
   assert.ok(l.notes.includes(`Line file 01.wav: t${note.slice(1)}`), JSON.stringify(l.notes));
   assert.ok(l.notes.some((n) => n.startsWith("Line file 02.wav: no pause between the words is long enough to hear the room in")), JSON.stringify(l.notes));
   assert.ok(!l.notes.some((n) => /^Line files 01\.wav and 02\.wav: no pause between the words/.test(n)), JSON.stringify(l.notes));
-  assert.match(fs.readFileSync(path.join(lf, "VOICE.md"), "utf8"), /Line file 02\.wav has no pause between its words long enough to hear the room in/);
+  assert.match(fs.readFileSync(path.join(lf, "VOICE.md"), "utf8"), /Line file `02\.wav` has no pause between its words long enough to hear the room in/);
 });
 
 test("a fit's track whose line holds a pause of 0.25 s or more has no reports say that no pause inside a line is long enough to hear the room in: check of the swelling take fitted on two cues gives its room as not measured alone, a clean of that track says no more than that the room's sound was not learned and no noise reduction ran, with no word of how the fit read the take (v10 round), three lines of text to speech fitted on one cue have check give the fit's reading and that clean's VOICE.md that the room tone is not measured, with no reason, and a take whose room the fit read at its edges, fitted with --no-clean on one cue, has check give that reading with no reason (v9 round: check gave the reason beside a pause of 0.42 s inside a fit's one line, and the note of a clean of such a track beside its own longest pause of 0.41 s)", () => {
@@ -2223,7 +2225,7 @@ test("a take, or a line file, that holds an earlier fit's lines and whose only p
   const lf = run([lines, "--cues", "0,12", "--length", "24", "--out", path.join(dir, "d22-lines-fit")]);
   assert.equal(lf.status, 0, lf.stderr);
   assert.deepEqual(own(lf.stdout), ["  Note     Line file 02.wav: it holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."], lf.stdout);
-  assert.ok(fs.readFileSync(path.join(dir, "d22-lines-fit", "VOICE.md"), "utf8").includes("- Line file 02.wav: it holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran."));
+  assert.ok(fs.readFileSync(path.join(dir, "d22-lines-fit", "VOICE.md"), "utf8").includes(`- ${prose("Line file 02.wav: it holds an earlier voiceoverfit fit's lines, and its only pauses are digital silence, so its room is not known and no noise reduction ran.")}`));
   // Two such line files share the note, each named, and each holds those
   // lines (v10 round: "Line files mix.mp4, mix.wav and voice.wav: it holds
   // ...").
