@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, MARK, markTail, markRead, probe, writeWav } = require("./ffmpeg");
-const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, humUnlooked, humUnheard, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote } = require("./clean");
+const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, humUnlooked, humUnheard, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, STEPS } = require("./clean");
 const { speech, nearRoom, spansOf, fitRoom, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, collect, mapper, keptOf, unionOf, tempo, tighten } = require("./edit");
 const { normalize } = require("./level");
@@ -544,7 +544,11 @@ function cleanName(file) {
 // clean ran a step. Its timeline is said as the fit's mark says it, the
 // timeline of "its video" or of "its cues", whatever the track's own mark
 // named there, so no file of the user's goes into the tag this clean
-// writes (see CLEAN_MARK).
+// writes (see CLEAN_MARK). The steps it says were left out are the kit's
+// own step names alone, in the kit's order: the track's mark and the fit's
+// cues.json may come from anyone, and words of theirs went into ffmpeg's
+// command line and the tag as they were, a line break with them, which
+// ffprobe then printed as a line of its own (V16 of the injection audit).
 function fitMark(file, info, st, sat) {
   const said = MARK.test(info.comment || "") ? markRead(info.comment) : null;
   const made = madeBy(file, info);
@@ -552,7 +556,7 @@ function fitMark(file, info, st, sat) {
   const cleaned = said ? said.cleaned : Boolean(made);
   const before = said ? said.skipped : made && made.by === "fit" ? made.skipped : [];
   const ran = [...(st.highpass ? ["highpass"] : []), ...(st.notches.length ? ["hum"] : []), ...(st.denoise ? ["denoise"] : []), ...(st.deess ? ["deess"] : []), ...(st.compress ? ["compress"] : [])];
-  const skipped = [...new Set([...before, ...(cleaned ? [] : st.skipped)])].filter((k) => !ran.includes(k));
+  const skipped = STEPS.filter((k) => (before.includes(k) || (!cleaned && st.skipped.includes(k))) && !ran.includes(k));
   const head = `voiceoverfit fit: the voice alone, on the timeline of ${sat.video === false ? "its cues" : "its video"}`;
   return `${head}${markTail({ lines: fit && fit.lines, skipped, bed: Boolean(fit && fit.bed), cleaned: cleaned || ran.length > 0 })}`;
 }

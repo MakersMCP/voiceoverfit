@@ -723,6 +723,14 @@ function cleanSettings(s) {
   return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words: s.words, out: fromTake(s.out), skip: [...new Set(s.skip)] };
 }
 
+// The steps a report says its run left out on request, the kit's own step
+// names alone, in the kit's order: a clean.json or a fit's cues.json may
+// come from anyone, and a clean writes these steps into the mark of what it
+// makes (see voice-clean's fitMark), where a cues.json's words went into
+// ffmpeg's command line and the tag as they were (V16 of the injection
+// audit).
+const stepsOf = (said) => (Array.isArray(said) ? STEPS.filter((k) => said.includes(k)) : []);
+
 // What a clean's clean.json (`c`) says of the clean that made a track, for
 // check's reading of it and its fixes (see madeBy), and for that clean's own
 // reading of what it wrote before it writes that clean.json (see
@@ -748,7 +756,7 @@ function cleanMade(c) {
   // stretch it read the room in lay before the first word or after the
   // last of the speech it counts (see saysEdge).
   const unsaid = (where === "edges" || levelFrom) && !saysEdge(c.notes);
-  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: Array.isArray(c.skipped) ? c.skipped : [], denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(notched && [50, 60].includes(c.hum.base) ? { notchedBases: [c.hum.base] } : {}), ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: stepsOf(c.skipped), denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(notched && [50, 60].includes(c.hum.base) ? { notchedBases: [c.hum.base] } : {}), ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
 }
 
 // What made a track, when a voiceoverfit run did and cleaned it, and what
@@ -806,7 +814,7 @@ function madeBy(file, info = null) {
     const notchedBases = /^(50|60) Hz$/.test(humSaid) ? [Number(humSaid.slice(0, 2))] : humSaid === "50 and 60 Hz" ? [50, 60] : b.hum && b.hum.notched && [50, 60].includes(b.hum.base) ? [b.hum.base] : null;
     // A fit of line files, whose VOICE.md gives the drop in its step, where
     // that of one take gives the room before and after in a row instead.
-    return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: Array.isArray(f.clean.skipped) ? f.clean.skipped : [], denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(notchedBases ? { notchedBases } : {}), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
+    return { by: "fit", ...(b.files ? { lineFiles: true } : {}), ...(unsaid ? { edgeUnsaid: true } : {}), skipped: stepsOf(f.clean.skipped), denoised: steps.some((x) => /room noise|noise reduction/i.test(x)), ...(left ? { left: true } : {}), ...(where ? { where } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), ...((where === "edges" || levelFrom) && f.clean.atEdge === true ? { atEdge: true } : {}), ...(files ? (files.files ? { edgeFiles: files.files } : { edgeCount: files.count }) : {}), roomDown, notched: Boolean(f.clean.hum) || Boolean(b.hum && b.hum.notched), ...(notchedBases ? { notchedBases } : {}), ...(f.clean.uneven === true ? { uneven: true } : {}), ...(Number.isFinite(b.bed) ? { bed: b.bed } : {}), ...(target !== null ? { lufs: target } : {}) };
   }
   // A mark says no more than whose it is, and of a fit's what --skip left
   // out of its cleaning, and whether it cleaned at all.
