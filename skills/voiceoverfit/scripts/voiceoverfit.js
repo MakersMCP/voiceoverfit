@@ -201,7 +201,12 @@ or memory to start, or that gives no answer in time, ends the run with
 start one with, which needs fewer or shorter environment variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
-const VALUED = new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
+// Each option by its flag's name without the two dashes, as the parameters
+// of --params name it too (see lib/params.js).
+const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
+const SWITCH_NAMES = ["json", "dry-run", "no-clean"];
+// --musicfit, the command line's alone, is no member of the parameters.
+const VALUED = new Set([...VALUED_NAMES.map((n) => `--${n}`), "--musicfit"]);
 const SWITCHES = { "--json": "json", "--dry-run": "dryRun", "--no-clean": "noClean" };
 const ONLY = {
   fit: new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
@@ -209,11 +214,18 @@ const ONLY = {
   check: new Set(["--lufs", "--max-pause", "--out"]),
 };
 const MAX_SECONDS = 30 * 60;
+// A script file is read to 4 MB at most (see cues.js), and a script's text
+// given in the parameters is held to the same; cues given as text to 1 MiB.
+const SCRIPT_MOST = 4 * 1048576;
+const CUES_TEXT_MOST = 1048576;
+// No file's path is longer: a value past it names no file.
+const PATH_MOST = 4096;
+const { cut } = require("./lib/params");
 
 function parseFps(value) {
   const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
   const fps = m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : NaN;
-  if (!(fps >= 1 && fps <= 240)) throw new Error(`--fps takes a frame rate from 1 to 240, such as 30, 29.97 or 30000/1001, not ${value}`);
+  if (!(fps >= 1 && fps <= 240)) throw new Error(`--fps takes a frame rate from 1 to 240, such as 30, 29.97 or 30000/1001, not ${cut(value)}`);
   return fps;
 }
 
@@ -225,62 +237,148 @@ const inFrames = (value) => /^\s*\d+(?:\.\d+)?f\s*$/i.test(String(value));
 // millionth as 1e-7, which is as good as 0.0000001.
 function number(name, value, min, max, unit = "") {
   const n = Number(String(value).trim());
-  if (!/^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(String(value).trim()) || !(n >= min && n <= max)) throw new Error(`${name} takes ${min} to ${max}${unit}, not ${value}`);
+  if (!/^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(String(value).trim()) || !(n >= min && n <= max)) throw new Error(`${name} takes ${min} to ${max}${unit}, not ${cut(value)}`);
   return n;
 }
 
 const COMMANDS = ["fit", "clean", "check"];
 
-function parse(argv) {
-  let command = "fit";
+// The two readers of options, the command line's words (readArgv) and the
+// parameters' JSON object (readObject), fill one record: the command, the
+// raw values by option name, the switches, the voice files and the flags
+// given, in order. build() checks that record and makes the options from
+// it, so each value meets the same checks and the same words, and none goes
+// back through a reader of words.
+const record = (from) => ({ from, command: "fit", raw: new Map(), switches: new Set(), inputs: [], given: [], help: false, version: false });
+
+function readArgv(argv) {
+  const r = record("argv");
   let args = argv;
+  // Everything after -- is a voice file, also a name that starts with a
+  // dash, as a glob of such names gives.
+  const end = argv.indexOf("--");
+  const words = end < 0 ? argv : argv.slice(0, end);
   // The command is the first word that is no option or value of one, as
   // --dry-run clean take.wav has it too. A fit takes --cues and a clean or
   // a check never does, so with it clean or check there is a file's name,
   // as a folder of line files of that name, and fit is still the command.
-  const fit = argv.some((x) => x === "--cues" || x.startsWith("--cues="));
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+  const fit = words.some((x) => x === "--cues" || x.startsWith("--cues="));
+  for (let i = 0; i < words.length; i++) {
+    const a = words[i];
     if (VALUED.has(a)) i++;
     else if (!a.startsWith("-") || /^-\d/.test(a) || a.length === 1) {
       if (COMMANDS.includes(a) && (a === "fit" || !fit)) {
-        command = a;
+        r.command = a;
         args = [...argv.slice(0, i), ...argv.slice(i + 1)];
       }
       break;
     }
   }
-  const raw = {};
-  const flags = { help: false, version: false, json: false, dryRun: false, noClean: false };
-  const rest = [];
-  const given = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === "--") {
+      r.inputs.push(...args.slice(i + 1));
+      break;
+    }
     const eq = arg.indexOf("=");
     const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
-    if (arg === "-h" || arg === "--help") flags.help = true;
-    else if (arg === "-v" || arg === "--version") flags.version = true;
+    if (arg === "-h" || arg === "--help") r.help = true;
+    else if (arg === "-v" || arg === "--version") r.version = true;
     // Its own names only: a file called constructor or __proto__ is a file.
     else if (Object.hasOwn(SWITCHES, arg)) {
-      flags[SWITCHES[arg]] = true;
-      given.push(arg);
+      r.switches.add(arg.slice(2));
+      r.given.push(arg);
     } else if (VALUED.has(name)) {
       const value = name !== arg ? arg.slice(eq + 1) : args[++i];
       if (value === undefined || value === "" || (name === arg && /^--[a-z]/.test(value))) throw new Error(`${name} needs a value`);
-      raw[name.slice(2)] = value;
-      given.push(name);
-    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${arg}`);
-    else rest.push(arg);
+      r.raw.set(name.slice(2), value);
+      r.given.push(name);
+    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(arg)}`);
+    else r.inputs.push(arg);
   }
+  // On the command line --script takes a file. The script's text, which
+  // an assistant would have to quote for its shell and every user of the
+  // machine could read in its command line, goes in the parameters.
+  if (/\n/.test(r.raw.get("script") || "")) throw new Error("--script takes a file on the command line: give the script as a file, or its text as the script member of the parameters, with --params-once or --params");
+  return r;
+}
+
+// What each member of the parameters takes: the command, the voice, an
+// option's value, the steps --skip leaves out, or a switch. A Map, so
+// __proto__, constructor and toString are no members (kit lessons 3.5).
+const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_NAMES.map((n) => [n, n === "skip" ? "skip" : "valued"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
+
+// A value of the parameters as a message shows it: as JSON writes it, a
+// number as JavaScript writes it, cut.
+const shown = (value) => cut(typeof value === "number" ? String(value) : JSON.stringify(value), 60);
+
+function readObject(object) {
+  const r = record("params");
+  for (const [name, value] of Object.entries(object)) {
+    if (name === "help" || name === "version") throw new Error(`--${name} is not an option of the parameters; see voiceoverfit --${name}`);
+    const kind = MEMBERS.get(name);
+    if (!kind) throw new Error(/^-/.test(name) ? `Unknown option: ${cut(name)}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(name)}`);
+    const label = kind === "command" || kind === "voice" ? name : `--${name}`;
+    // A NUL ends a name for the system and is in no option's value.
+    const strings = typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+    if (strings.some((s) => s.includes("\0"))) throw new Error(`${label} holds a NUL character, which no file's name and no option's value holds`);
+    if (kind === "command") {
+      if (typeof value !== "string" || !COMMANDS.includes(value)) throw new Error(`command takes fit, clean or check, not ${shown(value)}`);
+      r.command = value;
+    } else if (kind === "voice") {
+      if (typeof value === "string") r.inputs = [value];
+      else if (Array.isArray(value) && value.length && value.every((v) => typeof v === "string")) r.inputs = [...value];
+      else throw new Error(`voice takes a file's path, or a list of paths, not ${shown(value)}`);
+    } else if (kind === "switch") {
+      if (typeof value !== "boolean") throw new Error(`${label} takes true or false, not ${shown(value)}`);
+      if (value) {
+        r.switches.add(name);
+        r.given.push(label);
+      }
+    } else {
+      const list = kind === "skip" && Array.isArray(value) && value.every((v) => typeof v === "string");
+      if (value === "") throw new Error(`${label} needs a value`);
+      // --skip takes a text of steps or a list of them; every other option a
+      // text or a number.
+      if (!list && !(typeof value === "string" || (kind !== "skip" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "skip" ? "a text or a list of texts" : "a text or a number"}, not ${shown(value)}`);
+      // A number as JavaScript writes it, as a flag's value is read.
+      r.raw.set(name, typeof value === "number" ? String(value) : list ? [...value] : value);
+      r.given.push(label);
+    }
+  }
+  return r;
+}
+
+function build(r) {
+  const { command } = r;
+  const flags = { help: r.help, version: r.version, json: r.switches.has("json"), dryRun: r.switches.has("dry-run"), noClean: r.switches.has("no-clean") };
   if (flags.help || flags.version) return { command, ...flags };
-  for (const g of given) {
+  const rest = r.inputs;
+  for (const g of r.given) {
     if (g === "--json" || g === "--dry-run") continue;
     if (!ONLY[command].has(g)) throw new Error(`${g} is not an option of ${command === "fit" ? "fitting lines to a video" : `voiceoverfit ${command}`}; see voiceoverfit --help`);
   }
+  const raw = Object.assign(Object.create(null), Object.fromEntries(r.raw));
+  // Bounded before any work. A path past PATH_MOST names no file, and a
+  // script's or cues' text past what such a file may hold is refused as
+  // that file would be; only the parameters carry values this long.
+  const bytes = (value) => Buffer.byteLength(String(value));
+  const long = (value) => bytes(value) > PATH_MOST;
+  for (const input of rest) if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
+  for (const key of ["video", "music", "words", "out"]) if (raw[key] !== undefined && long(raw[key])) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
+  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.round(bytes(raw.script) / 1048576)} MB, far more than a script holds; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
+  // Cues given as text are held to 1 MiB, a hundred thousand cues and more,
+  // before any pattern meets them: a list of times past 2 MB took the
+  // reading of times past its stack.
+  if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.round(bytes(raw.cues) / 1024)} KB of text, far more than cues given as text hold; give them in a cues file`);
+  if (raw.cues !== undefined && !typed(raw.cues) && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
   const options = { command, ...flags, inputs: rest };
+  // A script given as text comes only in the parameters: on the command
+  // line --script names a file (see readArgv).
+  if (command === "fit") options.scriptText = r.from === "params";
   options.fps = raw.fps !== undefined ? parseFps(raw.fps) : null;
   // clean has no frame rate to count frames at.
-  if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, minutes, like 1:05, or hours, like 1:30:00, not frames (${raw.length})`);
+  if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, minutes, like 1:05, or hours, like 1:30:00, not frames (${cut(raw.length)})`);
   // Frames count at --fps. Without it, a fit counts them at the video's
   // rate (else the cues file's, 25 on a launch-film timeline, else 30),
   // known once the cues and the video are read, so a time in frames is kept
@@ -289,9 +387,11 @@ function parse(argv) {
   const time = (name, value) => (later && inFrames(value) ? String(value).trim() : parseTime(name, value, options.fps || 30));
   options.lufs = raw.lufs !== undefined ? number("--lufs", raw.lufs, -40, -5) : command === "check" ? undefined : -16;
   if (raw.skip !== undefined) {
-    options.skip = String(raw.skip).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    // A text of steps, as the command line gives it, or a list of them, as
+    // the parameters may: each item of a list is one step.
+    options.skip = (Array.isArray(raw.skip) ? raw.skip : String(raw.skip).split(",")).map((s) => s.trim().toLowerCase()).filter(Boolean);
     const bad = options.skip.filter((s) => !STEPS.includes(s));
-    if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${bad.join(", ")}`);
+    if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${cut(bad.join(", "))}`);
   } else options.skip = [];
   if (raw.out !== undefined) options.out = raw.out;
   if (raw["max-pause"] !== undefined) options.maxPause = command === "check" ? number("--max-pause", raw["max-pause"], 0.15, 10, " seconds") : number("--max-pause", raw["max-pause"], 0, 10, " seconds");
@@ -300,7 +400,7 @@ function parse(argv) {
     // clean counts no frames, and names its own kinds of time.
     options.length = command === "clean" ? parseTime("--length", raw.length, 30, "30, 12.5, 1:05 or 1:30:00") : time("--length", raw.length);
     const most = command === "clean" ? 4 * 3600 : MAX_SECONDS;
-    if (typeof options.length === "number" && !(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}, not ${raw.length}`);
+    if (typeof options.length === "number" && !(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}, not ${cut(raw.length)}`);
   }
   if (raw.words !== undefined) options.words = raw.words;
 
@@ -322,7 +422,7 @@ function parse(argv) {
       if (far !== undefined) throw new Error(`--cues reach ${Math.ceil(Math.round(far * 1000) / 100) / 10} s; voiceoverfit places voice on up to 1800 s (30 minutes) of video`);
       for (let i = 1; i < items.length; i++) {
         if (known[i] === null || known[i - 1] === null) continue;
-        if (known[i] < known[i - 1]) throw new Error(`--cues go back in time at ${items[i]}`);
+        if (known[i] < known[i - 1]) throw new Error(`--cues go back in time at ${cut(items[i])}`);
       }
     }
     for (const key of ["script", "video", "music", "musicfit"]) if (raw[key] !== undefined) options[key] = raw[key];
@@ -346,6 +446,9 @@ function parse(argv) {
   } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);
   return options;
 }
+
+// The options a command line gives.
+const parse = (argv) => build(readArgv(argv));
 
 const { sec, terminal, oneLine } = require("./lib/report");
 
@@ -669,8 +772,15 @@ function checkSummary({ dir, result: r, folder }) {
   return lines.map(oneLine).join("\n");
 }
 
+// JSON as stdout gets it: every character that acts on a terminal or hides
+// in text, which JSON.stringify writes as it is past C0, written as a \u
+// escape, as JSON's own rules allow, so the value reads back the same and a
+// name in it turns no text around and sets no title (kit lessons 3.18).
+const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+
 // The report as JSON, with what was found in a folder that was there.
-const asJson = (r) => JSON.stringify(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, null, 2) + "\n";
+const asJson = (r) => toJson(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, 2) + "\n";
 
 // An error as the terminal shows it: after the kit's name, but for one
 // made for a program the run cannot use (`unusable`), whose message names
@@ -689,13 +799,23 @@ const stated = (err) => {
 };
 
 async function main() {
+  const argv = process.argv.slice(2);
   let options;
+  // Asked for JSON by --json before any --, or by json in the parameters.
+  let json = (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("--json");
   try {
-    options = parse(process.argv.slice(2));
+    // The parameters as one JSON object, read before any other work: a
+    // --params-once file is gone before any program starts.
+    const form = require("./lib/params").paramsForm(argv, VALUED);
+    if (form) {
+      const object = await require("./lib/params").readParams(form);
+      json = object.json === true;
+      options = build(readObject(object));
+    } else options = parse(argv);
   } catch (err) {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure; the usage stays on stderr.
-    if (process.argv.slice(2).includes("--json")) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
+    if (json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
     process.stderr.write(`${stated(err)}\n\n${USAGE}\n`);
     process.exit(2);
   }
@@ -715,7 +835,7 @@ async function main() {
     if (options.command === "fit" && options.music) await require("./lib/musicfit").musicfitReady(options.musicfit);
     if (options.dryRun) {
       const d = await dryRun(options);
-      process.stdout.write(options.json ? JSON.stringify(d, null, 2) + "\n" : terminal(dryRunText(d)) + "\n");
+      process.stdout.write(options.json ? toJson(d, 2) + "\n" : terminal(dryRunText(d)) + "\n");
       return;
     }
     if (options.command === "check") {
@@ -737,6 +857,7 @@ async function main() {
     const r = await fitVoice(options.inputs, {
       cues: options.cues,
       script: options.script,
+      scriptText: options.scriptText,
       video: options.video,
       music: options.music,
       musicfit: options.musicfit,
@@ -759,7 +880,7 @@ async function main() {
     process.stdout.write(options.json ? asJson(r) : terminal(fitSummary({ dir: rel, result: r.result, folder: r.folder, hum: r.hum })) + "\n");
   } catch (err) {
     const code = err.exitCode === 2 ? 2 : 1;
-    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
+    if (options.json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
     process.stderr.write(`${stated(err)}\n`);
     process.exit(code);
   }
@@ -767,4 +888,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { parse, parseTime, parseFps, dryRun, USAGE, fitSummary, cleanSummary };
+module.exports = { parse, readArgv, readObject, build, parseTime, parseFps, dryRun, USAGE, fitSummary, cleanSummary };

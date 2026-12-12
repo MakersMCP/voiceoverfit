@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
+const { cut } = require("./params");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -35,7 +36,7 @@ function parseTime(name, value, fps, examples = "12, 12.5s, 375f, 1:05 or 1:30:0
   else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
   else if ((m = /^(\d+):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
   else if ((m = /^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
-  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as ${examples}, not ${value}`);
+  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as ${examples}, not ${cut(value)}`);
   return t;
 }
 
@@ -572,18 +573,20 @@ function uncomment(text) {
 // The script: a file, or the text itself when it holds a line break. One
 // line per cue; headings, comments, blank lines and front matter are not
 // lines. Returns [{ text, cue }] where cue is the [n] a line starts with.
-function readScript(value) {
+// `text` false where the script came from the command line, which takes it
+// as a file alone, so no refusal offers the text there.
+function readScript(value, { text: asText = true } = {}) {
   const inline = /\n/.test(String(value));
   let text = String(value);
   let file = null;
   if (!inline) {
     file = path.resolve(text);
-    refuseLarge(file, { most: 4 * 1048576, kind: "a script", what: "--script takes the words, one line per cue, in a text file or as text with a line break in it" });
+    refuseLarge(file, { most: 4 * 1048576, kind: "a script", what: `--script takes the words, one line per cue, in a text file${asText ? " or as text with a line break in it" : ""}` });
     try {
       text = readRegular(file, { most: 4 * 1048576 });
     } catch (err) {
       const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
-      throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${err.code === "ENOENT" ? "no such file (a script given as text needs a line break in it)" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+      throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${err.code === "ENOENT" ? `no such file${asText ? " (a script given as text needs a line break in it)" : ""}` : err.code === "EISDIR" ? "it is a folder" : err.message}`);
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");

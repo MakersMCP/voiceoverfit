@@ -834,7 +834,7 @@ async function planFit(inputs, options) {
   if (past.length) throw new ArgumentError(`Cue ${past[0].n} starts at ${r2(past[0].time)} s, past the end of the ${videoInfo ? "video" : "timeline"} (${r2(length)} s)`);
   const hit = options.hit !== undefined ? toSeconds("--hit", options.hit, fps) : undefined;
   if (hit !== undefined && length && hit > length - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end (${r2(length)} s)`);
-  const script = options.script ? readScript(options.script) : null;
+  const script = options.script ? readScript(options.script, { text: options.scriptText !== false }) : null;
   const plan = assign(script, cueSet, { voices: files.length > 1 ? files.length : null, names: files.map((f) => path.basename(f)) });
   // A rate frames do not count at, and the one they count at instead.
   const bounds = `the ${FPS_LOW} to ${FPS_HIGH} fps voiceoverfit counts frames at`;

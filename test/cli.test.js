@@ -9,6 +9,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
 const { dir, run, take, ffmpeg, read, plainDir, vouched } = require("./helpers");
+const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -107,27 +108,12 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   assert.match(flat, /So is musicfit's music\/fitted\.wav in a fit's folder, the music alone\./);
   assert.match(flat, /Another take's words whose pauses fall where this take pauses can get through, and their fillers are then cut out of this take's words: give its own/);
   assert.match(flat, /Music there that stands only a few dB over the room, as a soft bed does, reads as the room and is cut with it unless this is 0/);
-  for (const [args, bound] of [[["clean", "take.wav", "--length", "14401"], /1 second to 4 hours/], [["take.wav", "--cues", "0,1", "--length", "1801"], /1 second to 30 minutes/]]) {
+  for (const [args, bound] of LENGTHS) {
     const r = run([...args, "--dry-run"]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, bound);
   }
-  const cases = [
-    [[], /Give the voice/],
-    [["take.wav"], /Give --cues/],
-    [["take.wav", "--cues", "0,5,3"], /go back in time/],
-    [["take.wav", "--cues", "0,4", "--lufs", "-4"], /--lufs takes -40 to -5/],
-    [["take.wav", "--cues", "0,4", "--max-speed", "1.3"], /--max-speed takes 1 to 1.25/],
-    [["take.wav", "--cues", "0,4", "--hit", "3"], /give the music with --music/],
-    [["take.wav", "--cues", "0,4", "--skip", "reverb"], /--skip takes any of/],
-    [["take.wav", "--cues", "0,4", "--video-sound", "voice"], /--video-sound takes duck \(or keep, as musicfit says it\) or drop/],
-    [["take.wav", "--cues", "0,4", "--wat"], /Unknown option: --wat/],
-    [["clean"], /Give one recording/],
-    [["clean", "a.wav", "--cues", "0"], /Cannot read clean: no such file; voiceoverfit clean takes no --cues, so with --cues clean is taken for the voice/],
-    [["clean", "a.wav", "--max-pause", "11"], /--max-pause takes 0 to 10/],
-    [["check", "a.wav", "--script", "s.md"], /--script is not an option of voiceoverfit check/],
-    [["take.wav", "--cues"], /--cues needs a value/],
-  ];
+  const cases = REFUSALS;
   for (const [args, message] of cases) {
     const r = run(args);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
@@ -142,7 +128,7 @@ test("a number written in exponent form, as makersmcp writes one under a million
   assert.equal(o.duck, 1e-7);
   assert.equal(parse(["clean", "a.wav", "--max-pause", "5e-7"]).maxPause, 5e-7);
   assert.equal(run(["clean", "a.wav", "--max-pause", "5e-7", "--dry-run"]).status, 0);
-  for (const [args, said] of [[["a.wav", "--cues", "0,4", "--lead", "1e3"], /--lead takes 0 to 2 seconds, not 1e3/], [["a.wav", "--cues", "0,4", "--gap", "Infinity"], /--gap takes 0 to 2 seconds, not Infinity/], [["a.wav", "--cues", "0,4", "--lead", "0x1"], /--lead takes 0 to 2 seconds, not 0x1/]]) {
+  for (const [args, said] of EXPONENTS) {
     const r = run([...args, "--dry-run"]);
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, said);
@@ -191,7 +177,7 @@ test("one reading of a time for the command line and the cues files, in seconds,
   const typed = run(["no.wav", "--cues", "0,0:04s,0:08", "--dry-run"]);
   assert.equal(typed.status, 0, typed.stderr);
   // A minute holds 60 seconds: 1:99 and 0:75 are mistyped, not 159 and 75 s.
-  for (const [wrong, item] of [["0,0:04f", "0:04f"], ["0,1:123", "1:123"], ["1:99,200", "1:99"], ["0,0:75", "0:75"]]) {
+  for (const [wrong, item] of MISTYPED) {
     const r = run(["no.wav", "--cues", wrong, "--dry-run"]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, new RegExp(`--cues takes a time such as 12, 12\\.5s, 375f, 1:05 or 1:30:00, not ${item}\n`));
@@ -238,16 +224,13 @@ test("times in seconds, frames and minutes, and options in both spellings", () =
 });
 
 test("a dry run reads nothing, takes every number at its bounds, and lists what is missing", () => {
-  const bounds = [
-    ["--lufs", "-40"], ["--lufs", "-5"], ["--lead", "0"], ["--lead", "2"], ["--gap", "0"], ["--gap", "2"],
-    ["--max-speed", "1"], ["--max-speed", "1.25"], ["--duck", "0"], ["--duck", "40"], ["--fps", "1"], ["--fps", "240"],
-  ];
+  const bounds = BOUNDS.fit;
   for (const extra of bounds) {
     const r = run(["no-voice.wav", "--cues", path.join(dir, "no-cues"), ...extra, "--dry-run"]);
     assert.equal(r.status, 0, `${extra.join(" ")}: ${r.stderr}`);
   }
-  for (const extra of [["--max-pause", "0"], ["--max-pause", "10"], ["--lufs", "-40"], ["--max-speed", "1.25"]]) assert.equal(run(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
-  for (const extra of [["--lufs", "-5"], ["--max-pause", "10"]]) assert.equal(run(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.clean) assert.equal(run(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.check) assert.equal(run(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
   const json = run(["no-voice.wav", "--cues", "easyscreenshotkit-demo-acme.com/steps.json", "--video", "demo.mp4", "--dry-run", "--json"]);
   const d = JSON.parse(json.stdout);
   assert.equal(d.dryRun, true);
@@ -1258,7 +1241,11 @@ test("a file of an earlier run's whose report no longer vouches for it, as that 
   const { CLI } = require("./helpers");
   const voice = take("gone-take.wav");
   const came = path.join(__dirname, "fixtures", "came.js");
-  const fit = [voice, "--cues", "0,3,6,9", "--script", "One.\nTwo.\nThree.\nFour."];
+  // The script as a file, as the runs with a preload below take it on the
+  // command line.
+  const script = path.join(dir, "vouch-script.md");
+  fs.writeFileSync(script, "One.\nTwo.\nThree.\nFour.\n");
+  const fit = [voice, "--cues", "0,3,6,9", "--script", script];
   const f = path.join(dir, "gone-fit");
   assert.equal(run([...fit, "--out", f]).status, 0);
   const c = path.join(dir, "gone-check");

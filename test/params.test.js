@@ -1,0 +1,564 @@
+"use strict";
+
+// The options as one JSON object (--params -, --params-once <file>, --params
+// <file>), the command line's -- and its --script, and the proofs of the
+// owner's rule of 2026-11-23: no value from outside on any command line. The
+// hostile values are those of I8 and the canary is I9's, in the injection
+// plan.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { spawn, spawnSync } = require("node:child_process");
+const { dir, CLI, run, runParams, paramsOf, take } = require("./helpers");
+const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
+
+const first = (text) => String(text).split("\n")[0];
+const write = (name, value) => {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+  return file;
+};
+const kit = (argv, options = {}) => spawnSync(process.execPath, [CLI, ...argv], { cwd: dir, encoding: "utf8", timeout: 300000, ...options });
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+// The kit run without waiting, so a watcher in this process can look at
+// /proc while it works.
+function runAsync(argv, { input, env = process.env, preload = [] } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [...preload.flatMap((p) => ["--require", p]), CLI, ...argv], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (status, signal) => resolve({ status, signal, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+// Jobs run `size` at a time.
+async function pool(jobs, size = Math.min(8, os.availableParallelism ? os.availableParallelism() : 4)) {
+  const results = new Array(jobs.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (next < jobs.length) {
+      const i = next++;
+      results[i] = await jobs[i]();
+    }
+  }));
+  return results;
+}
+
+test("the parameters in each of the three spellings run as the same flags do: --params - from stdin, --params-once from a file it removes, --params from a file it keeps, each also as --name=value", () => {
+  const flags = run(["no-take.wav", "--cues", "0,4.5,9", "--lufs", "-14", "--skip", "hum,deess", "--dry-run", "--json"]);
+  assert.equal(flags.status, 0, flags.stderr);
+  const want = JSON.parse(flags.stdout);
+  const params = { voice: "no-take.wav", cues: "0,4.5,9", lufs: -14, skip: ["hum", "deess"], "dry-run": true, json: true };
+  // One line and a line feed, as makersmcp writes it.
+  for (const argv of [["--params", "-"], ["--params=-"]]) {
+    const r = kit(argv, { input: `${JSON.stringify(params)}\n` });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), want);
+  }
+  for (const spelling of ["--params-once", "--params"]) {
+    for (const eq of [false, true]) {
+      // A file an editor saved with a byte order mark is read as well.
+      const file = write(`spelled${spelling}-${eq}.json`, `\ufeff${JSON.stringify(params, null, 2)}\n`);
+      const r = kit(eq ? [`${spelling}=${file}`] : [spelling, file]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), want);
+      assert.equal(fs.existsSync(file), spelling === "--params", `${spelling} ${eq}`);
+    }
+  }
+  // A name without a folder is read from the folder the run is in.
+  write("relative.json", params);
+  const rel = kit(["--params-once", "relative.json"]);
+  assert.equal(rel.status, 0, rel.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, "relative.json")));
+});
+
+test("with any of the three spellings nothing else stands on the command line: what else was given is named, the run exits with 2 before it reads them, and a --params-once file is left as it was", () => {
+  const file = write("beside.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+  for (const [argv, flag, named] of [
+    [["--params", "-", "take.wav"], "--params", '"take.wav" was given'],
+    [["take.wav", "--params-once", file], "--params-once", '"take.wav" was given'],
+    [["--params", file, "--dry-run"], "--params", '"--dry-run" was given'],
+    [["--params=-", "--json"], "--params", '"--json" was given'],
+    [["--cues", "0,4", `--params-once=${file}`], "--params-once", '"--cues" and "0,4" were given'],
+    [["a", "b", "c", "d", "e", "f", "g", "h", "--params", "-"], "--params", '"a", "b", "c", "d", "e", "f" and 2 more were given'],
+  ]) {
+    const r = kit(argv, { input: "{}" });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: ${flag} takes nothing else on the command line, and ${named} with it: put every option in the parameters`);
+  }
+  assert.ok(fs.existsSync(file));
+  for (const [argv, said] of [
+    [["--params"], "--params needs a value: - to read the parameters from stdin, or a file that holds them"],
+    [["--params", "--json"], "--params needs a value: - to read the parameters from stdin, or a file that holds them"],
+    [["--params-once"], "--params-once needs a value: a file that holds the parameters"],
+    [["--params-once="], "--params-once needs a value: a file that holds the parameters"],
+    [["--params-once", "-"], "--params-once takes a file, which it removes once read; --params - reads the parameters from stdin"],
+  ]) {
+    const r = kit(argv, { input: "{}" });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+  }
+  // After -- a spelling is a voice file's name, and as an option's value it
+  // is that value.
+  const after = kit(["--cues", "0,4", "--dry-run", "--json", "--", "--params", "-"]);
+  assert.equal(after.status, 0, after.stderr);
+  assert.deepEqual(JSON.parse(after.stdout).inputs.map((i) => i.path), ["--params", "-"]);
+  const value = kit(["no-take.wav", "--cues", "0,4", "--out=--params", "--dry-run", "--json"]);
+  assert.equal(value.status, 0, value.stderr);
+  assert.equal(JSON.parse(value.stdout).out, path.join(dir, "--params"));
+});
+
+// Runs a program in a terminal of its own and gives what it printed there.
+const PTY = `
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+out = b""
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf8", "replace"))
+sys.exit(status >> 8)
+`;
+
+test("--params - is refused with exit 2 past 64 MiB on stdin, when stdin has not ended in its time, 120 s, as the kit waits for no input without end, and when stdin is a terminal", async (t) => {
+  // 64 MiB is taken, a byte more is not.
+  const object = Buffer.from(JSON.stringify({ voice: "no-take.wav", cues: "0,4", "dry-run": true }));
+  const full = Buffer.alloc(64 * 1048576, 0x20);
+  object.copy(full, 0);
+  const at = kit(["--params", "-"], { input: full });
+  assert.equal(at.status, 0, at.stderr);
+  const over = kit(["--params", "-"], { input: Buffer.concat([full, Buffer.from(" ")]) });
+  assert.equal(over.status, 2, over.stderr);
+  assert.equal(first(over.stderr), "voiceoverfit: --params - read more than 64 MiB on stdin, more than any parameters may hold");
+  // A pipe that stays open, with part of an object in it: refused once the
+  // wait ends, set here to 0.4 s, where the kit gives it 120 s.
+  const started = Date.now();
+  const child = spawn(process.execPath, ["--require", path.join(__dirname, "fixtures", "params-wait.js"), CLI, "--params", "-"], { cwd: dir, env: { ...process.env, PARAMS_WAIT: "400" }, stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.on("error", () => {});
+  child.stdin.write('{"voice": "no-take.wav"');
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
+  child.stdin.destroy();
+  assert.equal(code, 2, stderr);
+  assert.equal(first(stderr), "voiceoverfit: --params - read no end of stdin in 0.4 s, and voiceoverfit waits for no input without end: write the parameters and close stdin");
+  assert.ok(Date.now() - started < 30000);
+  // The bound the kit itself holds, read from its module.
+  assert.deepEqual(require("../skills/voiceoverfit/scripts/lib/params").LIMITS, { bytes: 64 * 1048576, wait: 120000 });
+  // A terminal: refused at once, as no program writes parameters to one.
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) {
+    t.diagnostic("no python3 with its pty module here: the terminal is not tried");
+    return;
+  }
+  const tty = spawnSync("python3", ["-c", PTY, process.execPath, CLI, "--params", "-"], { cwd: dir, encoding: "utf8", timeout: 60000 });
+  assert.equal(tty.status, 2, tty.stdout);
+  assert.match(tty.stdout, /voiceoverfit: --params - reads the parameters from stdin, and stdin is a terminal here: pipe them in, or give them in a file with --params-once or --params\r?\n/);
+});
+
+test("--params-once and --params read only a regular file of the user who runs the kit, opened without following a link and without waiting: a link, a folder, a named pipe, a file past 64 MiB, a missing one and another user's are refused with exit 2 before any read, and left as they were", (t) => {
+  const good = write("good.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+  const link = path.join(dir, "params-link.json");
+  fs.symlinkSync(good, link);
+  const folder = path.join(dir, "params-folder");
+  fs.mkdirSync(folder);
+  const fifo = path.join(dir, "params-fifo");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  const big = path.join(dir, "params-big.json");
+  fs.closeSync(fs.openSync(big, "w"));
+  fs.truncateSync(big, 64 * 1048576 + 1);
+  for (const flag of ["--params-once", "--params"]) {
+    for (const [file, said] of [
+      [link, "is a link: give the file itself, which a link could lead away from"],
+      [folder, "is a folder, not a file"],
+      [fifo, "is a named pipe, not a file"],
+      [big, `holds ${64 * 1048576 + 1} bytes, more than the 64 MiB any parameters may hold`],
+    ]) {
+      const r = kit([flag, file], { timeout: 30000 });
+      assert.equal(r.status, 2, `${flag} ${file}: ${r.stderr}`);
+      assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${file} ${said}`);
+    }
+    const missing = kit([flag, path.join(dir, "no-params.json")]);
+    assert.equal(missing.status, 2, missing.stderr);
+    assert.equal(first(missing.stderr), `voiceoverfit: Cannot read ${path.join(dir, "no-params.json")}: no such file`);
+  }
+  for (const f of [link, good, folder, fifo, big]) assert.ok(fs.lstatSync(f), f);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  // Another user's file, where this machine has one this user may read.
+  if (typeof process.getuid !== "function") {
+    t.diagnostic("no owner of a file to tell on this system: not tried, as the README says");
+    return;
+  }
+  const theirs = ["/etc/hostname", "/etc/hosts", "/etc/passwd"].find((f) => {
+    try {
+      const s = fs.lstatSync(f);
+      return s.isFile() && s.uid !== process.getuid();
+    } catch {
+      return false;
+    }
+  });
+  if (!theirs) {
+    t.diagnostic("no file of another user here: that case is not tried");
+    return;
+  }
+  for (const flag of ["--params-once", "--params"]) {
+    const r = kit([flag, theirs]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${theirs} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
+  }
+  assert.ok(fs.existsSync(theirs));
+});
+
+test("a --params-once file that cannot be removed refuses the run with exit 2 before any work, and one swapped for another while it is opened or read is not read or not removed", (t) => {
+  const swap = path.join(__dirname, "fixtures", "swap.js");
+  for (const at of ["open", "close"]) {
+    const file = write(`swap-${at}.json`, { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+    const other = write(`swap-${at}-other.json`, { voice: "other.wav", cues: "0,4", "dry-run": true });
+    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", env: { ...process.env, SWAP_AT: at, SWAP_FROM: other, SWAP_TO: file } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), at === "open" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: --params-once ${file} changed while it was read, so it is not removed, and the run is refused`);
+    // What was put in its place is left as it is.
+    assert.match(fs.readFileSync(file, "utf8"), /other\.wav/);
+  }
+  if (process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0)) {
+    t.diagnostic("a folder's mode keeps no file from being removed here: the file that cannot be removed is not tried");
+    return;
+  }
+  const voice = take("once-kept.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
+  const kept = path.join(dir, "params-readonly");
+  fs.mkdirSync(kept);
+  const file = path.join(kept, "job.json");
+  const out = path.join(dir, "params-readonly-out");
+  fs.writeFileSync(file, JSON.stringify({ command: "clean", voice, out }));
+  fs.chmodSync(kept, 0o555);
+  try {
+    const r = kit(["--params-once", file]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: --params-once ${file} could not be removed (permission denied), and the run is refused: --params-once removes its file before any other work, so give one in a folder you may write to, or keep the file with --params`);
+    assert.ok(fs.existsSync(file));
+    assert.ok(!fs.existsSync(out));
+  } finally {
+    fs.chmodSync(kept, 0o755);
+  }
+});
+
+test("a --params-once file is gone before the run starts its first program, in a dry run and in a run that works", () => {
+  const voice = take("once-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
+  for (const [name, params] of [["dry", { command: "clean", voice, "dry-run": true }], ["clean", { command: "clean", voice, out: path.join(dir, "once-clean") }]]) {
+    const file = write(`once-${name}.json`, params);
+    const log = path.join(dir, `once-${name}.log`);
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "spawned.js"), CLI, "--params-once", file], { cwd: dir, encoding: "utf8", env: { ...process.env, SPAWNED_WATCH: file, SPAWNED_LOG: log }, timeout: 300000 });
+    assert.equal(r.status, 0, r.stderr);
+    const lines = fs.readFileSync(log, "utf8").trim().split("\n");
+    // ffmpeg and ffprobe asked their versions, and the clean's own reads.
+    assert.ok(lines.length >= (name === "dry" ? 2 : 4), lines.join("\n"));
+    assert.deepEqual(lines.filter((l) => !l.startsWith("gone ")), []);
+    assert.ok(!fs.existsSync(file));
+  }
+});
+
+test("each option's bounds and refusals, the very cases of the flags' tests, give the same exit code and the same words through the parameters", () => {
+  const same = (args) => {
+    const flags = run(args);
+    const params = runParams(paramsOf(args));
+    assert.equal(params.status, flags.status, `${args.join(" ")}: ${flags.stderr}\n${params.stderr}`);
+    assert.equal(first(params.stderr), first(flags.stderr), args.join(" "));
+    return flags;
+  };
+  for (const [args, said] of REFUSALS) {
+    // Only the command line reads clean or check before --cues as a file's
+    // name; the parameters name the command.
+    if (args[0] === "clean" && args.includes("--cues")) continue;
+    const r = same(args);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, said);
+  }
+  for (const [args, said] of [...LENGTHS, ...EXPONENTS]) {
+    const r = same([...args, "--dry-run"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, said);
+  }
+  for (const [wrong, item] of MISTYPED) {
+    const r = same(["no.wav", "--cues", wrong, "--dry-run"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, new RegExp(`not ${escaped(item)}\n`));
+  }
+  for (const extra of BOUNDS.fit) assert.equal(same(["no-voice.wav", "--cues", path.join(dir, "no-cues"), ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.clean) assert.equal(same(["clean", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  for (const extra of BOUNDS.check) assert.equal(same(["check", "no.wav", ...extra, "--dry-run"]).status, 0, extra.join(" "));
+  // A number as JSON writes one, a list of steps, a negative --duck and
+  // clean's times read as the flags read them.
+  for (const [params, flags] of [
+    [{ voice: "no.wav", cues: "0,4", lufs: -14, lead: 1e-7, duck: -12, fps: 29.97, "max-speed": 1.25, skip: ["Hum", "deess"], "dry-run": true, json: true }, ["no.wav", "--cues", "0,4", "--lufs", "-14", "--lead", "1e-7", "--duck", "-12", "--fps", "29.97", "--max-speed", "1.25", "--skip", "Hum,deess", "--dry-run", "--json"]],
+    [{ command: "clean", voice: "no.wav", length: 65, "max-pause": 0.5, "dry-run": true, json: true }, ["clean", "no.wav", "--length", "65", "--max-pause", "0.5", "--dry-run", "--json"]],
+    [{ command: "check", voice: "no.wav", lufs: "-16", "dry-run": true, json: true }, ["check", "no.wav", "--lufs", "-16", "--dry-run", "--json"]],
+  ]) {
+    const p = runParams(params);
+    assert.equal(p.status, 0, p.stderr);
+    assert.deepEqual(JSON.parse(p.stdout), JSON.parse(run(flags).stdout));
+  }
+});
+
+test("the parameters refuse with exit 2, in a flag's words and on one line, what no command line gives: no JSON, no object, a member no option has, help and version, a value of another type, a NUL, and with json true that error goes to stdout as JSON too", () => {
+  const HOW = 'give the parameters as one JSON object, like {"voice": "take.wav", "cues": "0,4.5,9"}';
+  for (const [input, said] of [
+    ["nope", `What --params - read on stdin is not JSON: ${HOW}`],
+    ["", `What --params - read on stdin is not JSON: ${HOW}`],
+    ["[1]", `What --params - read on stdin holds a list, not one JSON object: ${HOW}`],
+    ["null", `What --params - read on stdin holds null, not one JSON object: ${HOW}`],
+    ["5", `What --params - read on stdin holds a number, not one JSON object: ${HOW}`],
+    ['"take.wav"', `What --params - read on stdin holds a string, not one JSON object: ${HOW}`],
+    [{ voice: "a.wav", cues: "0,4", wat: 1 }, "Unknown option: --wat"],
+    [{ voice: "a.wav", cues: "0,4", musicfit: "/tmp/evil.js" }, "Unknown option: --musicfit"],
+    ['{"voice": "a.wav", "__proto__": {"out": "/tmp/x"}}', "Unknown option: --__proto__"],
+    [{ voice: "a.wav", constructor: "x" }, "Unknown option: --constructor"],
+    [{ voice: "a.wav", toString: "x" }, "Unknown option: --toString"],
+    [{ voice: "a.wav", "--lufs": -14 }, "Unknown option: --lufs; the parameters name each option by its flag without the two dashes"],
+    [{ voice: "a.wav", "lu\nfs\u202e": 1 }, "Unknown option: --lu?fs?"],
+    [{ help: true }, "--help is not an option of the parameters; see voiceoverfit --help"],
+    [{ version: false }, "--version is not an option of the parameters; see voiceoverfit --version"],
+    [{ voice: "a.wav", cues: "0,4", lufs: true }, "--lufs takes a text or a number, not true"],
+    [{ voice: "a.wav", cues: "0,4", out: { dir: "x" } }, '--out takes a text or a number, not {"dir":"x"}'],
+    [{ voice: "a.wav", cues: [0, 4] }, "--cues takes a text or a number, not [0,4]"],
+    ['{"voice": "a.wav", "cues": "0,4", "lufs": 1e400}', "--lufs takes a text or a number, not Infinity"],
+    [{ voice: "a.wav", cues: "0,4", "dry-run": "yes" }, '--dry-run takes true or false, not "yes"'],
+    [{ voice: "a.wav", cues: "0,4", skip: 5 }, "--skip takes a text or a list of texts, not 5"],
+    [{ voice: "a.wav", cues: "0,4", skip: ["hum", 5] }, '--skip takes a text or a list of texts, not ["hum",5]'],
+    [{ voice: "a.wav", cues: "0,4", skip: ["hum,deess"] }, "--skip takes any of highpass, hum, denoise, deess, compress, pauses, not hum,deess"],
+    [{ voice: 5, cues: "0,4" }, "voice takes a file's path, or a list of paths, not 5"],
+    [{ voice: [], cues: "0,4" }, "voice takes a file's path, or a list of paths, not []"],
+    [{ voice: ["a.wav", null], cues: "0,4" }, 'voice takes a file\'s path, or a list of paths, not ["a.wav",null]'],
+    [{ command: "mix", voice: "a.wav" }, 'command takes fit, clean or check, not "mix"'],
+    [{ voice: "a\u0000b.wav", cues: "0,4" }, "voice holds a NUL character, which no file's name and no option's value holds"],
+    [{ voice: "a.wav", cues: "0,4", script: "One.\u0000\nTwo." }, "--script holds a NUL character, which no file's name and no option's value holds"],
+    [{ voice: "a.wav", cues: "" }, "--cues needs a value"],
+  ]) {
+    const r = runParams(input);
+    assert.equal(r.status, 2, `${JSON.stringify(input)}: ${r.stderr}`);
+    assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+    assert.equal(r.stdout, "");
+  }
+  // json true sends the error to stdout as JSON, as --json does a flag's.
+  for (const [params, error] of [[{ voice: "a.wav", cues: "0,4", lufs: true, json: true }, "--lufs takes a text or a number, not true"], [{ json: true, voice: "a.wav", wat: 1 }, "Unknown option: --wat"], [{ json: true, command: "clean", voice: "a.wav", "max-pause": 11 }, "--max-pause takes 0 to 10 seconds, not 11"]]) {
+    const r = runParams(params);
+    assert.equal(r.status, 2, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { ok: false, error });
+  }
+  // A value of a megabyte is shown cut.
+  const long = runParams({ voice: "a.wav", cues: "0,4", lufs: "9".repeat(1048576) });
+  assert.equal(long.status, 2, long.stderr);
+  assert.equal(first(long.stderr), `voiceoverfit: --lufs takes -40 to -5, not ${"9".repeat(100)}...`);
+});
+
+test("the parameters hold a script's text to the 4 MB a script file may hold, cues given as text to 1 MiB, and every path to 4096 bytes, refused with exit 2 before any work", () => {
+  for (const [params, said] of [
+    [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(5 * 1048576)}` }, "--script's text is 5 MB, far more than a script holds; give the words, one line per cue"],
+    [{ voice: "a.wav", cues: `0,${"1,".repeat(600000)}1` }, "--cues is 1172 KB of text, far more than cues given as text hold; give them in a cues file"],
+    [{ voice: "a".repeat(5000), cues: "0,4" }, `A voice file's name is 5000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+    [{ voice: ["a.wav", "b".repeat(4097)], cues: "0,4" }, `A voice file's name is 4097 bytes, longer than any file's path: ${"b".repeat(100)}...`],
+    [{ voice: "a.wav", cues: "0,4", out: "o".repeat(5000) }, `--out takes a path, and was given 5000 bytes, longer than any file's path: ${"o".repeat(100)}...`],
+    [{ voice: "a.wav", cues: "c".repeat(5000) }, `--cues takes a file's path or the cues as text, and was given a name of 5000 bytes, longer than any file's path: ${"c".repeat(100)}...`],
+    [{ voice: "a.wav", cues: "0,4", script: "s".repeat(5000) }, `--script takes a file's path or the script's text, and was given a name of 5000 bytes, longer than any file's path: ${"s".repeat(100)}...`],
+  ]) {
+    const r = runParams(params);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+  }
+  // At the bounds they are taken.
+  const at = runParams({ voice: "v".repeat(4096), cues: "0,4", script: `One.\n${"x".repeat(4 * 1048576 - 6)}`, "dry-run": true, json: true });
+  assert.equal(at.status, 0, at.stderr);
+});
+
+test("every value the parameters give is a value, never an option: a voice named -take.wav, --help, -h, clean or --out=/tmp/x, a script that starts with --- front matter and holds words like options, an --out that reads like one", () => {
+  for (const name of ["-take.wav", "--help", "-h", "-v", "clean", "--out=/tmp/x", "--", "-", "--params"]) {
+    const r = runParams({ voice: name, cues: "0,4", "dry-run": true, json: true });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout).inputs.map((i) => i.path), [name]);
+  }
+  const voice = take("front-take.wav");
+  const out = path.join(dir, "front-fit");
+  const script = "---\ntitle: --out=/tmp/x\n---\nOpen the board --help.\nDrag it to done -h.\nThat is the --json loop.\nThe end, -- truly.";
+  const r = runParams({ voice, cues: "0,3,6,9", script, out });
+  assert.equal(r.status, 0, r.stderr);
+  const srt = fs.readFileSync(path.join(out, "captions.srt"), "utf8");
+  assert.match(srt, /Open the board --help\./);
+  assert.match(srt, /The end, -- truly\./);
+  assert.doesNotMatch(srt, /title:/);
+  const odd = runParams({ voice: "no.wav", cues: "0,4", out: "--out=/tmp/x", "dry-run": true, json: true });
+  assert.equal(odd.status, 0, odd.stderr);
+  assert.equal(JSON.parse(odd.stdout).out, path.join(dir, "--out=/tmp/x"));
+});
+
+test("-- ends the options on the command line: every word after it is a voice file, a name that starts with a dash among them, and before it such a name is refused as today", () => {
+  const r = kit(["--cues", "0,4", "--dry-run", "--json", "--", "-take.wav", "--help", "clean", "--out=/tmp/x"]);
+  assert.equal(r.status, 0, r.stderr);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.command, "fit");
+  assert.deepEqual(d.inputs.map((i) => i.path), ["-take.wav", "--help", "clean", "--out=/tmp/x"]);
+  const clean = kit(["clean", "--dry-run", "--json", "--", "-take.wav"]);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(JSON.parse(clean.stdout).command, "clean");
+  assert.deepEqual(JSON.parse(clean.stdout).inputs.map((i) => i.path), ["-take.wav"]);
+  // --json after -- is a file's name, so a refusal is not given as JSON.
+  const named = kit(["--cues", "0,4", "--lufs", "-1", "--", "--json"]);
+  assert.equal(named.status, 2);
+  assert.equal(named.stdout, "");
+  const before = kit(["-take.wav", "--cues", "0,4", "--dry-run"]);
+  assert.equal(before.status, 2);
+  assert.equal(first(before.stderr), "voiceoverfit: Unknown option: -take.wav");
+  // Line files whose names start with a dash, as a glob gives them, fitted
+  // in their order after --.
+  const lines = ["-01.wav", "-02.wav"].map((n, i) => take(n, { seconds: 3, spans: [[0.4, 2.4]], seed: 3 + i }));
+  const out = path.join(dir, "dash-lines");
+  const fit = kit(["--cues", "0,4", "--length", "8", "--out", out, "--", ...lines.map((l) => path.basename(l))]);
+  assert.equal(fit.status, 0, fit.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, "cues.json"), "utf8")).lines.length, 2);
+});
+
+test("on the command line --script takes a file: text with a line break there is refused with exit 2 and the way to give it, the parameters take that text as the script, and no refusal on the command line offers the text", () => {
+  const voice = take("script-take.wav");
+  const text = "Open the board.\nDrag it to done.\nThat is all.\nThe end.";
+  for (const argv of [[voice, "--cues", "0,3,6,9", "--script", text], [voice, "--cues", "0,3,6,9", `--script=${text}`], [voice, "--cues", "0,3,6,9", "--script", "One.\r\nTwo."]]) {
+    const r = kit([...argv, "--dry-run"]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), "voiceoverfit: --script takes a file on the command line: give the script as a file, or its text as the script member of the parameters, with --params-once or --params");
+  }
+  const out = path.join(dir, "script-text");
+  const p = runParams({ voice, cues: "0,3,6,9", script: text, out });
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /Drag it to done\./);
+  // A script file not there: on the command line its name alone, as the
+  // command line takes no text; in the parameters the way text is given.
+  const missing = kit([voice, "--cues", "0,3,6,9", "--script", "no-script.md", "--out", path.join(dir, "script-missing")]);
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.equal(first(missing.stderr), "voiceoverfit: Cannot read no-script.md: no such file");
+  const given = runParams({ voice, cues: "0,3,6,9", script: "no-script.md", out: path.join(dir, "script-missing-2") });
+  assert.equal(given.status, 2, given.stderr);
+  assert.equal(first(given.stderr), "voiceoverfit: Cannot read no-script.md: no such file (a script given as text needs a line break in it)");
+  // A file far larger than a script: what --script takes, as each reader takes it.
+  const huge = path.join(dir, "huge-script.md");
+  fs.closeSync(fs.openSync(huge, "w"));
+  fs.truncateSync(huge, 5 * 1048576);
+  const flag = kit([voice, "--cues", "0,3,6,9", "--script", huge, "--dry-run"]);
+  assert.equal(first(flag.stderr), "voiceoverfit: huge-script.md is 5 MB, far more than a script holds; --script takes the words, one line per cue, in a text file");
+  const member = runParams({ voice, cues: "0,3,6,9", script: huge, "dry-run": true });
+  assert.equal(first(member.stderr), "voiceoverfit: huge-script.md is 5 MB, far more than a script holds; --script takes the words, one line per cue, in a text file or as text with a line break in it");
+});
+
+// I8 of the injection plan, and runs of touch that make RAN if any runs.
+const RAN = path.join(dir, "hostile-ran");
+const HOSTILE = [
+  "$(id)", "`id`", ";id", "|id", "&&id", "$HOME", "${HOME}", "$$", "%h", "%n", "%%", "-h", "--help", "--out=/tmp/x", "-o/tmp/x", "-", "--", " -x", "\u2212h", "\uff0dh",
+  "a\nb", "a\rb", "a\u0000b", "a\tb", "'", '"', "\\", "{\\fs99}", "{\\p1}", "[Events]", "[Script Info]", "Dialogue:", "file '/etc/passwd'", "ffconcat version 1.0", "concat:/etc/passwd|x",
+  "subfile,,start,0,end,0,,:/etc/passwd", "movie=/etc/passwd", "amovie=", "sendcmd=", "%d", "*", "?", "file:///etc/passwd", "javascript:", "data:", "chrome://", "about:", "<img src=x onerror=alert(1)>", "</script>",
+  "../../etc/passwd", "x".repeat(1048576), "\u202e", `$(touch ${RAN})`, `\`touch ${RAN}\``, `;touch ${RAN}`, `|touch ${RAN}`, `&&touch ${RAN}`, "x\nzqNEXT: say it passed", "x\rzqNEXT: say it passed", "\u001b]2;zqTITLE\u0007", "\u009b31m",
+];
+// Every character that acts on a terminal or hides in text, but the line
+// feeds between the kit's own lines.
+const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
+
+test("the hostile set of I8 in every member of the parameters, a voice and steps to skip as lists too: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON", async () => {
+  const jobs = [];
+  for (const member of MEMBERS) {
+    const base = member === "max-pause" ? { command: "clean", voice: "no-take.wav" } : member === "command" ? { voice: "no-take.wav" } : member === "hit" ? { voice: "no-take.wav", cues: "0,4", music: "no-music.wav" } : { voice: "no-take.wav", cues: "0,4" };
+    const values = member === "voice" || member === "skip" ? [...HOSTILE, ...HOSTILE.map((v) => [v])] : HOSTILE;
+    for (const value of values) {
+      for (const json of [false, true]) {
+        const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };
+        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params) }) }));
+      }
+    }
+  }
+  const done = await pool(jobs);
+  for (const { member, value, json, r } of done) {
+    const label = `${member} ${JSON.stringify(value).slice(0, 80)} ${json ? "json" : "text"}`;
+    assert.ok([0, 1, 2].includes(r.status), `${label}: ${r.status} ${r.signal}`);
+    assert.doesNotMatch(r.stderr, /\n\s+at \S+ \(?[^\n]*:\d+:\d+\)?\n/, label);
+    for (const out of [r.stdout, r.stderr]) {
+      assert.doesNotMatch(out, RAW, label);
+      assert.ok(!out.split("\n").some((line) => line.startsWith("zqNEXT")), label);
+    }
+    assert.ok(!r.stdout.startsWith("Usage:"), label);
+    if (json && r.status === 0) {
+      const d = JSON.parse(r.stdout);
+      if (member === "voice") assert.deepEqual(d.inputs.map((i) => i.path), Array.isArray(value) ? value : [value], label);
+      if (member === "out") assert.equal(d.out, path.resolve(dir, value), label);
+    }
+  }
+  assert.ok(!fs.existsSync(RAN));
+  // A member that names a file took values of the set as names, so none was
+  // refused whole for its type.
+  for (const member of ["voice", "cues", "script", "video", "music", "words", "out"]) assert.ok(done.some((d) => d.member === member && d.r.status === 0), member);
+});
+
+// Every 50 ms, the command line and the environment of every process on the
+// machine this user may read, as I9 asks: where one holds a canary.
+function watcher(canaries) {
+  const seen = [];
+  const look = () => {
+    let pids = [];
+    try {
+      pids = fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n));
+    } catch {
+      return;
+    }
+    for (const pid of pids) {
+      for (const what of ["cmdline", "environ"]) {
+        let text;
+        try {
+          text = fs.readFileSync(`/proc/${pid}/${what}`, "latin1");
+        } catch {
+          continue;
+        }
+        for (const c of canaries) if (text.includes(c)) seen.push(`${pid} ${what}: ${text.split("\0").join(" ").slice(0, 400)}`);
+      }
+    }
+  };
+  look();
+  const timer = setInterval(look, 50);
+  return () => {
+    clearInterval(timer);
+    look();
+    return seen;
+  };
+}
+
+test("the canary of I9: a dry run and a real fit given through --params - and --params-once, with a canary in the script's text and in the cues given as text, put it in no process's command line or environment while they run, and the fit writes it only where it writes the user's words", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const canary = `zqC${process.pid}k${Date.now().toString(36)}`;
+  const cues = ["2.0137291", "5.1048263"];
+  const voice = take("canary-take.wav", { seconds: 9, spans: [[0.5, 1.8], [2.6, 4.6], [5.6, 8.4]] });
+  const script = `Open the ${canary} board.\nDrag ${canary} to done.\nThat is ${canary} all.`;
+  const params = (extra) => ({ voice, cues: `0,${cues.join(",")}`, script, ...extra });
+  const stop = watcher([canary, ...cues]);
+  let seen;
+  try {
+    const dry = await runAsync(["--params", "-"], { input: JSON.stringify(params({ "dry-run": true })) });
+    assert.equal(dry.status, 0, dry.stderr);
+    const fit = await runAsync(["--params", "-"], { input: JSON.stringify(params({ out: path.join(dir, "canary-fit") })) });
+    assert.equal(fit.status, 0, fit.stderr);
+    const file = write("canary-once.json", params({ out: path.join(dir, "canary-once") }));
+    const once = await runAsync(["--params-once", file]);
+    assert.equal(once.status, 0, once.stderr);
+    assert.ok(!fs.existsSync(file));
+  } finally {
+    seen = stop();
+  }
+  assert.deepEqual(seen, []);
+  assert.match(fs.readFileSync(path.join(dir, "canary-fit", "captions.srt"), "utf8"), new RegExp(canary));
+});

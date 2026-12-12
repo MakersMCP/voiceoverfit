@@ -16,6 +16,10 @@ const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 // Three lines: the first with a pause inside it, after a comma.
 const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
 const SCRIPT = "Open the board, then pick a card.\nDrag it to done.\nThat is the whole loop.\n";
+// The same script as a file, for the runs this file starts without the run
+// helper: the command line takes a script as a file alone.
+const SCRIPT_FILE = path.join(dir, "fit-script.md");
+fs.writeFileSync(SCRIPT_FILE, SCRIPT);
 
 test("one take is split at the pauses that match the script, and each line lands on its cue", () => {
   const file = take("three.wav", { seconds: 8, spans: SPANS });
@@ -1303,7 +1307,7 @@ test("a run stopped while musicfit runs stops musicfit and what it started too",
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   const out = path.join(dir, "fit-stop-with-child");
   const parent = path.join(__dirname, "fixtures", "parent-musicfit.js");
-  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", parent, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
+  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--musicfit", parent, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
   let said = "";
   const code = await new Promise((resolve) => {
     child.stderr.on("data", (d) => {
@@ -1434,7 +1438,7 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   const parent = path.join(dir, "long-mix");
   fs.mkdirSync(parent, { recursive: true });
   const out = path.join(parent, "fit-long-mix");
-  const child = require("node:child_process").spawn(process.execPath, [CLI, voice, "--cues", "0,60,120", "--script", SCRIPT, "--video", film, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  const child = require("node:child_process").spawn(process.execPath, [CLI, voice, "--cues", "0,60,120", "--script", SCRIPT_FILE, "--video", film, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   child.stderr.on("data", (d) => (said += d));
   // The most raw files in the work folder at once: the voice's goes once
@@ -1620,7 +1624,7 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
     });
   // In a group of its own, as makersmcp's supervisor starts a kit.
   const out = path.join(dir, "fit-group");
-  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
+  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", out], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
   await until(child, /musicfit: Reading the track/);
   const found = musicfits();
@@ -1637,7 +1641,7 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
   assert.ok(!fs.existsSync(out));
   // musicfit killed alone, as a sweep or the system might.
   const alone = path.join(dir, "fit-group-killed");
-  const run2 = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", alone], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
+  const run2 = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--musicfit", FAKE_MUSICFIT, "--out", alone], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, FAKE_MUSICFIT_WAIT: "20000" } });
   const done = new Promise((resolve) => run2.on("exit", (code) => resolve(code)));
   const said = until(run2, /musicfit was stopped/);
   await until(run2, /musicfit: Reading the track/);

@@ -15,8 +15,54 @@ process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const CLI = path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit.js");
 
+// The options that take the word after them, as the kit's table has them.
+const VALUED = new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
+const SWITCHES = new Set(["--json", "--dry-run", "--no-clean"]);
+
+// The parameters a command line gives, as the one JSON object --params
+// takes: the command (clean or check as its first word, unless --cues makes
+// that word a file's name, as the kit reads it), the voice files, each
+// option by its flag's name without the dashes, a switch as true, and an
+// option with no value as "", which the kit refuses in the same words.
+function paramsOf(args) {
+  const p = {};
+  const voice = [];
+  let i = 0;
+  const fit = args.some((a) => a === "--cues" || a.startsWith("--cues="));
+  if (["clean", "check"].includes(args[0]) && !fit) {
+    p.command = args[0];
+    i = 1;
+  }
+  for (; i < args.length; i++) {
+    const a = args[i];
+    const eq = a.indexOf("=");
+    if (a === "--") {
+      voice.push(...args.slice(i + 1));
+      break;
+    } else if (a === "-h" || a === "--help") p.help = true;
+    else if (a === "-v" || a === "--version") p.version = true;
+    else if (SWITCHES.has(a)) p[a.slice(2)] = true;
+    else if (a.startsWith("--") && eq > 0) p[a.slice(2, eq)] = a.slice(eq + 1);
+    else if (VALUED.has(a)) p[a.slice(2)] = args[++i] === undefined ? "" : args[i];
+    else if (a.startsWith("--")) p[a.slice(2)] = true;
+    else voice.push(a);
+  }
+  if (voice.length) p.voice = voice.length === 1 ? voice[0] : voice;
+  return p;
+}
+
+// A run of the command line. One whose script is text goes as its
+// parameters through --params -, as the command line takes a script as a
+// file alone and makersmcp and an assistant give its text so.
 function run(args, options = {}) {
+  const at = args.findIndex((a, i) => (a === "--script" && /\n/.test(args[i + 1] || "")) || (a.startsWith("--script=") && /\n/.test(a)));
+  if (at >= 0) return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: JSON.stringify(paramsOf(args)) });
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: dir, timeout: 300000, ...options });
+}
+
+// A run with its parameters as one JSON object on stdin.
+function runParams(params, options = {}) {
+  return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
 }
 
 function ffmpeg(args) {
@@ -253,4 +299,4 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };
+module.exports = { dir, CLI, run, runParams, paramsOf, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };
