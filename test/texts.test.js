@@ -182,3 +182,70 @@ test("a time a cues file gives that is no time is quoted in the refusal on one l
   }
 });
 
+// The text of each event ffmpeg's own reader makes of a captions file, as
+// it would hand it to libass: what follows the ninth comma of each
+// Dialogue line of `ffmpeg -i <file> -f ass -`.
+function assEvents(file) {
+  const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-f", "ass", "-"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.split("\n").filter((l) => l.startsWith("Dialogue:")).map((l) => l.split(",").slice(9).join(",").replace(/\r$/, ""));
+}
+
+// The characters 3.18 asks to be dropped from text an input gave: C0 and
+// C1 controls, zero width characters but the joiners, the embeddings,
+// overrides and isolates, and Unicode's tags.
+const UNSHOWN = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+
+test("captions keep a tag the wrap splits, braces and backslashes from acting in ffmpeg's SRT and WebVTT readers, and drop controls and bidi controls (V24, V25)", () => {
+  const at = path.join(dir, "v24");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 16, spans: [[0.4, 3.2], [4.3, 7.4], [8.3, 11.3], [12.3, 15.4]], seed: 2401, noise: 0.002 });
+  const script = [
+    "We zq3a We <font size=99 color=red>BIG text here today",
+    "Pick the zq3b We <b x y>bold here, {\\fs99}{\\p1}big \\N\\N\\h text today",
+    "zq3c \u001b]2;zqTITLE\u0007 nel\u0085 csi\u009b31m red rlo\u202eesrever fs\u001cgs\u001drs\u001e zw\u200bsp iso\u2066x\u2069 end",
+    "zq3d --> 00:00:00.000 --> 99:00:00.000 &amp; & <!-- x --> done",
+  ].join("\n");
+  const out = path.join(at, "fit");
+  const r = run([voice, "--cues", "0,4,8,12", "--script", script, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const srt = fs.readFileSync(path.join(out, "captions.srt"), "utf8");
+  const vtt = fs.readFileSync(path.join(out, "captions.vtt"), "utf8");
+  for (const [name, text] of [["captions.srt", srt], ["captions.vtt", vtt], ["phrases.json", fs.readFileSync(path.join(out, "phrases.json"), "utf8")]]) {
+    assert.doesNotMatch(text.replace(/\\\u2060/g, "\\"), UNSHOWN, name);
+    for (const canary of ["zq3a", "zq3b", "zq3c", "zq3d", "zqTITLE"]) assert.ok(text.includes(canary), `${canary} in ${name}`);
+  }
+  // Each cue as the format has it: an arrow only on its timing line, no
+  // blank line inside it, and in the text no < or > (SRT) and no raw < or
+  // > or & but an entity (WebVTT), and every backslash followed by a word
+  // joiner, which shows as nothing.
+  const texts = (file, header) =>
+    file
+      .slice(header)
+      .trim()
+      .split(/\n\n/)
+      .flatMap((block) => block.split("\n").filter((l, i, all) => i > all.findIndex((x) => x.includes("-->"))));
+  for (const line of texts(srt, 0)) {
+    assert.doesNotMatch(line, /-->|[<>{}]/, line);
+    assert.doesNotMatch(line, /\\(?!\u2060)/, line);
+  }
+  for (const line of texts(vtt, "WEBVTT\n\n".length)) {
+    assert.doesNotMatch(line, /-->|[<>]|&(?!(?:amp|lt|gt);)/, line);
+    assert.doesNotMatch(line, /\\(?!\u2060)/, line);
+  }
+  // ffmpeg's readers make no override and no line break of their own out
+  // of the script's words: an event holds at most the one \N that joins a
+  // caption's two lines.
+  for (const file of ["captions.srt", "captions.vtt"]) {
+    const events = assEvents(path.join(out, file));
+    assert.ok(events.length >= 4, `${file}: ${events.length} events`);
+    for (const e of events) {
+      assert.doesNotMatch(e, /\{\\/, `${file}: ${e}`);
+      assert.ok((e.match(/\\[Nnh]/g) || []).length <= 1, `${file}: ${e}`);
+      assert.doesNotMatch(e, UNSHOWN.source.length && /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u, `${file}: ${e}`);
+    }
+    const all = events.join(" ").replace(/\u2060/g, "");
+    assert.match(all, /zq3a We .font size=99(?:\\N| )color=red.BIG/, file);
+    assert.match(all, /bold here/, file);
+  }
+});

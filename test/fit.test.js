@@ -3005,7 +3005,10 @@ test("VOICE.md quotes a script line's words as the script has them, a zero width
   // The words of any text, as they are quoted, leave U+FEFF out too.
   assert.equal(require(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report")).words(hidden), "ab ?rtl? cd ef");
   assert.ok(srow(4).includes("| safe ?gnirts? and a tag ?? |"), srow(4));
-  // The captions keep each line as the script has it.
+  // The captions keep each line's words as VOICE.md quotes them: the
+  // flags whole, and the word joiners left out, as the zero width space,
+  // the invisible operators and U+FEFF are (V25 of the injection audit).
   const ssrt = fs.readFileSync(path.join(dir, "fit-words-turned", "captions.srt"), "utf8");
-  assert.ok([thai, ...flags].every((w) => ssrt.includes(w)), ssrt);
+  assert.ok([thai.replace(/\u2060/g, ""), ...flags].every((w) => ssrt.includes(w)), ssrt);
+  assert.doesNotMatch(ssrt, /[\u200b\u2061-\u2064\ufeff\u202a-\u202e\u2066-\u2069]|\u2060(?<!\\\u2060)/u, ssrt);
 });

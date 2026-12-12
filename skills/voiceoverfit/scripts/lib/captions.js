@@ -303,15 +303,41 @@ function wordTimes(text, from, to) {
   });
 }
 
+// A phrase as the captions and phrases.json show it: without the C0 and C1
+// control characters, the zero width space, the word joiner, the invisible
+// operators and U+FEFF, the embeddings, overrides and isolates that turn
+// text around, and Unicode's tags but those of the flags of England,
+// Scotland and Wales, as kit-lessons 3.18 asks of text an input gave, where
+// a script's escapes and bidi controls went into captions.srt and
+// captions.vtt as they were and a terminal showing the file took its title
+// from them (V24 and V25 of the injection audit). The joiners and the
+// direction marks stay, as VOICE.md keeps them in the words (see report's
+// words): they shape Persian words and emoji and turn no text around. A
+// line and a paragraph separator read as a space. None of these counts in
+// a phrase's weight, which is its letters and digits, so no phrase is
+// timed otherwise.
+const LEFT_OUT = /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\p{Cc}\u200b\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu;
+const shown = (text) =>
+  String(text)
+    .replace(/[\u2028\u2029]/g, " ")
+    .replace(LEFT_OUT, (m, flag) => flag || "")
+    .replace(/\s+/g, " ")
+    .trim();
+
 // Every phrase of every placed line, and the captions made from them. No
-// caption runs past `end`, the end of the timeline.
+// caption runs past `end`, the end of the timeline. A phrase is timed as
+// the line has it and shown without what shown leaves out; one with
+// nothing left to show is left out.
 function build(placed, { end = Infinity } = {}) {
   const phraseList = [];
   for (const line of placed) {
     if (!line.text) continue;
     const texts = phrases(line.text);
     const times = timePhrases(line, texts);
-    texts.forEach((text, i) => phraseList.push({ line: line.n, text, start: times[i].from, end: times[i].to }));
+    texts.forEach((text, i) => {
+      const said = shown(text);
+      if (said) phraseList.push({ line: line.n, text: said, start: times[i].from, end: times[i].to });
+    });
   }
   const captions = [];
   phraseList.forEach((p, k) => {
@@ -359,25 +385,34 @@ function stamp(t, comma) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}${comma ? "," : "."}${String(r).padStart(3, "0")}`;
 }
 
-// SRT has no escapes and its players read <i> and the like as tags, so a
-// tag-like run keeps its text in angle quotes, and an arrow in the text
-// cannot pass for a timing line. Players that draw SRT with libass (ffmpeg's
-// subtitles filter, mpv) read {...} as an override that hides its words and
-// \N or \n as a line break: braces become the curly brackets \u2774 \u2775, and a word
-// joiner, which shows as nothing, follows every backslash, as ffmpeg's own
-// WebVTT reader does.
+// SRT has no escapes and its players read <i> and the like as tags, so
+// every < and > stands as an angle quote, \u2039 and \u203a, each one alone,
+// and an arrow in the text cannot pass for a timing line. Where only a
+// whole tag on one line was quoted so, a tag the wrap broke across the
+// caption's two lines kept both its halves, and ffmpeg's SRT reader made an
+// override of them that drew the caption at size 99 (V24 of the injection
+// audit); one at a time, no wrap can split a quote. Players that draw SRT
+// with libass (ffmpeg's subtitles filter, mpv) read {...} as an override
+// that hides its words and \N or \n as a line break: braces become the
+// curly brackets \u2774 \u2775, and a word joiner, which shows as nothing,
+// follows every backslash, as ffmpeg's own WebVTT reader does.
 function srtText(text) {
   return text
-    .replace(/<([^<>]*)>/g, "\u2039$1\u203a")
     .replace(/-->/g, "\u2192")
+    .replace(/</g, "\u2039")
+    .replace(/>/g, "\u203a")
     .replace(/\{/g, "\u2774")
     .replace(/\}/g, "\u2775")
     .replace(/\\/g, "\\\u2060");
 }
 
-// WebVTT reads & and < as markup; escaped, --> is safe too.
+// WebVTT reads & and < as markup; escaped, --> is safe too. A word joiner
+// follows every backslash, as in SRT: ffmpeg 4.4's WebVTT reader hands a
+// backslash on to libass as it is, which drew a line of \N twenty times as
+// twenty line breaks, the caption far up the picture (V25 of the injection
+// audit), where 8.0.1 and 9.0.2 put the joiner there themselves.
 function vttText(text) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\u2060");
 }
 
 function srt(captions) {
