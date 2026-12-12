@@ -9,6 +9,7 @@ const { ArgumentError } = require("./lib/errors");
 const USAGE = `Usage: voiceoverfit <voice> --cues <cues> [options]
        voiceoverfit clean <voice> [options]
        voiceoverfit check <voice> [options]
+       voiceoverfit --params - | --params-once <file> | --params <file>
 
 Fits a voice to a video. The voice is one take, split at its pauses into
 the script's lines, or one file per line (several files, or a folder of
@@ -39,7 +40,9 @@ music, mix.wav and music/.
                       or seconds like 0,4.5,9 (frames like 120f)
   --script <file>     the words, one line per cue; a line that starts with
                       [n] goes with cue n (default: the notes in steps.json).
-                      Text with a line break in it is read as the script
+                      On the command line a file: the words themselves,
+                      with a line break in them, go as the script member
+                      of the parameters (--params)
   --video <file>      the video the voice goes on (default: the video the
                       cues file goes with); writes mix.wav and mix.mp4. An
                       earlier fit's mix.mp4, given or named by the cues
@@ -159,6 +162,17 @@ exits with 1 when a check fails:
                       without reading any sound
   -h, --help          show this help
   -v, --version       show the version
+
+The options can come as one JSON object instead, alone on the command
+line: --params - reads it from stdin, --params-once <file> reads it from
+a file and removes the file before any other work, and --params <file>
+reads it and keeps the file. Such a file is read only as a regular file,
+not a link, owned by the user who runs voiceoverfit, which is not checked
+on Windows. Its members are command (fit, clean or check), voice (a path,
+or a list of paths) and each option by its flag's name without the two
+dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}. On the command line
+-- ends the options: every word after it is a voice file, also one whose
+name starts with a dash.
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
