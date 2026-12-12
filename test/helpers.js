@@ -60,6 +60,29 @@ function run(args, options = {}) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: dir, timeout: 300000, ...options });
 }
 
+// The tests' musicfit: the script, and the installed package whose bin runs
+// it, which VOICEOVERFIT_MUSICFIT names for a run, as voiceoverfit runs only
+// a musicfit package.
+const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
+const FAKE_PACKAGE = path.join(__dirname, "fixtures", "musicfit");
+const musicfitEnv = (env = process.env, pkg = FAKE_PACKAGE) => ({ ...env, VOICEOVERFIT_MUSICFIT: pkg });
+
+// A musicfit package of the tests' own in `folder`: a package.json that
+// names `name`, with `bin` as its musicfit script, and that bin, where it
+// is a .js file in the folder, a script that runs `script` (by default the
+// stand-in) in its process. voiceoverfit runs it where the name is musicfit
+// and the bin lies inside the folder.
+function fakePackage(folder, { name = "musicfit", bin = "musicfit.js", script = FAKE_MUSICFIT, version = "0.2.0" } = {}) {
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name, version, bin: { musicfit: bin } }));
+  const file = path.resolve(folder, bin);
+  if (/\.js$/.test(bin) && !path.relative(folder, file).startsWith("..") && !fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `"use strict";\nrequire(${JSON.stringify(script)});\n`);
+  }
+  return folder;
+}
+
 // A run with its parameters as one JSON object on stdin.
 function runParams(params, options = {}) {
   return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
@@ -299,4 +322,4 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, runParams, paramsOf, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };
+module.exports = { dir, CLI, run, runParams, paramsOf, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };

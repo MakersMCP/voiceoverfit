@@ -54,14 +54,11 @@ music, mix.wav and music/.
                       known by its mark alone, which cannot tell a
                       voice.wav edited since, and a take over 8 GiB keeps
                       no hash and is refused as another take)
-  --music <file>      a music track: musicfit fits it to the video and
-                      ducks it under the voice, into music/ and the mix
-                      (musicfit 0.1.2 and older need ffmpeg 6 or newer)
-  --musicfit <file>   the musicfit to run for --music: the path of its
-                      scripts/musicfit.js or of its package folder, run
-                      with this node (default: VOICEOVERFIT_MUSICFIT, the
-                      musicfit installed with voiceoverfit, else musicfit
-                      on PATH)
+  --music <file>      a music track: musicfit, the one installed with
+                      voiceoverfit or the package VOICEOVERFIT_MUSICFIT
+                      names, fits it to the video and ducks it under the
+                      voice, into music/ and the mix (musicfit 0.1.2 and
+                      older need ffmpeg 6 or newer)
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is when there is no video, 1
                       second to 30 minutes, e.g. 30, 900f or 1:05
@@ -205,11 +202,10 @@ const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // of --params name it too (see lib/params.js).
 const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
 const SWITCH_NAMES = ["json", "dry-run", "no-clean"];
-// --musicfit, the command line's alone, is no member of the parameters.
-const VALUED = new Set([...VALUED_NAMES.map((n) => `--${n}`), "--musicfit"]);
+const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
 const SWITCHES = { "--json": "json", "--dry-run": "dryRun", "--no-clean": "noClean" };
 const ONLY = {
-  fit: new Set(["--cues", "--script", "--video", "--music", "--musicfit", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
+  fit: new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
   clean: new Set(["--lufs", "--max-pause", "--length", "--max-speed", "--words", "--skip", "--out"]),
   check: new Set(["--lufs", "--max-pause", "--out"]),
 };
@@ -425,7 +421,7 @@ function build(r) {
         if (known[i] < known[i - 1]) throw new Error(`--cues go back in time at ${cut(items[i])}`);
       }
     }
-    for (const key of ["script", "video", "music", "musicfit"]) if (raw[key] !== undefined) options[key] = raw[key];
+    for (const key of ["script", "video", "music"]) if (raw[key] !== undefined) options[key] = raw[key];
     if (raw.hit !== undefined) {
       if (raw.music === undefined) throw new Error("--hit places the music's drop; give the music with --music");
       options.hit = time("--hit", raw.hit);
@@ -509,9 +505,9 @@ async function dryRun(o) {
     // a words file not there yet: refused as the run refuses it.
     if (o.words && o.inputs.length === 1 && exists(o.inputs[0]) && fs.statSync(o.inputs[0]).isDirectory() && require("./lib/voice-fit").voiceFiles(o.inputs).files.length > 1) throw new ArgumentError("--words splits one take; with one file per line there is nothing to split");
     if (o.music) {
-      const { commands, musicfitRuns } = require("./lib/musicfit");
-      commands(o.musicfit);
-      await musicfitRuns(o.musicfit);
+      const { command, musicfitRuns } = require("./lib/musicfit");
+      command();
+      await musicfitRuns();
     }
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
@@ -832,7 +828,7 @@ async function main() {
     // own: one that cannot be started or does not answer as itself stops
     // the run here, with what the system or the program said.
     await require("./lib/ffmpeg").ready();
-    if (options.command === "fit" && options.music) await require("./lib/musicfit").musicfitReady(options.musicfit);
+    if (options.command === "fit" && options.music) await require("./lib/musicfit").musicfitReady();
     if (options.dryRun) {
       const d = await dryRun(options);
       process.stdout.write(options.json ? toJson(d, 2) + "\n" : terminal(dryRunText(d)) + "\n");
@@ -860,7 +856,6 @@ async function main() {
       scriptText: options.scriptText,
       video: options.video,
       music: options.music,
-      musicfit: options.musicfit,
       hit: options.hit,
       length: options.length,
       lead: options.lead,

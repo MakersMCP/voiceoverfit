@@ -8,13 +8,20 @@
 // line), gives its version, and fails on purpose when FAKE_MUSICFIT_FAIL is
 // set: with "usage", as musicfit does for a wrong argument, its error and
 // then its usage. With FAKE_MUSICFIT_WAIT (milliseconds) it waits that long
-// before the work.
+// before the work. With --json it prints as musicfit 0.2.3 does: its cues
+// on stdout once done and nothing on stderr as it works, its failure as
+// {"ok": false, "error": ...} on stdout and on stderr, and a refusal of its
+// arguments, which comes before it reads --json, on stderr alone.
+// FAKE_MUSICFIT_SAY is printed on stderr first, as lines a track's name
+// could bring, and FIT.md's third line says how the track came: its name,
+// and whether it is a link and how many names its file has.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const args = process.argv.slice(2);
+const json = args.includes("--json");
 // Its version, as musicfit gives it: 0.2.0, which asks ffmpeg 4.4 for
 // nothing it lacks and so runs on every ffmpeg here, unless
 // FAKE_MUSICFIT_VERSION says another.
@@ -36,15 +43,17 @@ if (!(Number(flag("--length")) >= 1 && Number(flag("--length")) <= 3600)) {
   process.stderr.write(`musicfit: --length takes 1 to 3600 seconds, not ${flag("--length")}\n`);
   process.exit(2);
 }
+if (process.env.FAKE_MUSICFIT_SAY) process.stderr.write(`${process.env.FAKE_MUSICFIT_SAY}\n`);
 if (process.env.FAKE_MUSICFIT_FAIL === "usage") {
   process.stderr.write("musicfit: --hit has to fall inside --length (0 to 11.9 s)\n\nUsage: musicfit <track> --length <time> [options]\n\n  --length <time>     how long the cut is\n  --hit <time>        where the drop lands\n");
   process.exit(2);
 }
 if (process.env.FAKE_MUSICFIT_FAIL) {
+  if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: "the track is too quiet to fit" })}\n`);
   process.stderr.write("musicfit: the track is too quiet to fit\n");
   process.exit(1);
 }
-process.stderr.write("Reading the track\n");
+if (!json) process.stderr.write("Reading the track\n");
 setTimeout(() => {
   const out = flag("--out");
   const length = Number(flag("--length"));
@@ -55,8 +64,10 @@ setTimeout(() => {
   if (r.status !== 0) process.exit(1);
   r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", path.join(out, "fitted.wav"), "-i", voice, "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0:duration=first", "-ac", "2", "-c:a", "pcm_s24le", path.join(out, "mix.wav")]);
   if (r.status !== 0) process.exit(1);
-  fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify({ musicfit: "fake", fps, frames: Math.round(length * fps), beats: [], bars: [], hits: [] }));
-  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n`);
+  const cues = { musicfit: "fake", track: path.basename(args[0]), fps, frames: Math.round(length * fps), beats: [], bars: [], hits: [] };
+  fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify(cues));
+  const came = fs.lstatSync(args[0]);
+  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n${JSON.stringify({ name: path.basename(args[0]), link: came.isSymbolicLink(), names: came.nlink })}\n`);
   fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
-  process.stdout.write(`Fitted the track to ${length} s\n`);
+  process.stdout.write(json ? `${JSON.stringify(cues, null, 2)}\n` : `Fitted the track to ${length} s\n`);
 }, Number(process.env.FAKE_MUSICFIT_WAIT) || 0);

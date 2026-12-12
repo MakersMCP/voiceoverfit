@@ -23,7 +23,7 @@ const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, notNumbers, notNumbersError, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
-const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
+const { runMusicfit, musicfitRuns, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
@@ -756,8 +756,8 @@ async function planFit(inputs, options) {
   if (options.music) await musicTrack(options.music);
   // The musicfit that would run, there and able to run on this ffmpeg.
   if (options.music) {
-    commands(options.musicfit);
-    await musicfitRuns(options.musicfit);
+    command();
+    await musicfitRuns();
   }
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
@@ -1791,7 +1791,7 @@ async function fitVoice(inputs, options) {
       const bedFile = onDisk ? out.tempFile("bed.f32") : null;
       if (options.music) {
         const musicDir = out.file("music");
-        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, command: options.musicfit, log });
+        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, temp: (name) => out.tempFile(name), log });
         music = { dir: "music", track: path.basename(options.music), musicfit: { version: m.version, from: m.from }, cues: m.cues };
         bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });

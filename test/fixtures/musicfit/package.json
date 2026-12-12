@@ -1,0 +1,9 @@
+{
+  "name": "musicfit",
+  "version": "0.0.0",
+  "description": "The tests' stand-in for musicfit, as an installed package: its bin, musicfit.js, runs ../fake-musicfit.js.",
+  "private": true,
+  "bin": {
+    "musicfit": "musicfit.js"
+  }
+}
