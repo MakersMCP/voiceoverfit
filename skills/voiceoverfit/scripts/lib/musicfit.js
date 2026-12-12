@@ -48,7 +48,7 @@ function packageOf(folder) {
 // { why } in words that follow the folder's name. Its package.json names
 // musicfit, and its bin for musicfit is a JavaScript file inside it once
 // every link on the way is followed, so a bin that climbs out of the
-// package, or a link in it that leads out, is no musicfit of its.
+// package, or a link in it that leads out, is never run.
 function packageScript(folder) {
   let real;
   try {
