@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
+const { whereItBreaks } = require("./json");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -27,6 +28,16 @@ const TIMES = new RegExp(`^\\s*${TIME}(?:\\s*,\\s*${TIME})*\\s*$`);
 // Seconds from "12", "12.5s", "375f" (frames at fps), "1:05.5" or
 // "1:30:00". The one reading of a time, for the command line and the cues
 // files alike. `examples` are the times named when it is none of those.
+// A value as a refusal quotes it: on one line, each control character and
+// each one that turns text around or hides in it as ?, and cut to its first
+// 40 characters where it has more, never inside a character, as a cues
+// file's item can hold anything, where the refusal quoted all of it, line
+// breaks and escapes with them (the round of 2026-11-25).
+function quotedValue(value) {
+  const shown = Array.from(String(value).replace(/[\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, "?"));
+  return shown.length > 40 ? `${shown.slice(0, 40).join("")}...` : shown.join("");
+}
+
 function parseTime(name, value, fps, examples = "12, 12.5s, 375f, 1:05 or 1:30:00") {
   const text = String(value).trim();
   let t = NaN;
@@ -35,7 +46,7 @@ function parseTime(name, value, fps, examples = "12, 12.5s, 375f, 1:05 or 1:30:0
   else if ((m = /^(\d+(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]);
   else if ((m = /^(\d+):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 60 + Number(m[2]);
   else if ((m = /^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)s?$/i.exec(text))) t = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
-  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as ${examples}, not ${value}`);
+  if (!Number.isFinite(t)) throw new ArgumentError(`${name} takes a time such as ${examples}, not ${quotedValue(value)}`);
   return t;
 }
 
@@ -50,10 +61,11 @@ function readJson(file, what) {
     const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
     throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
+  // Where it breaks, and none of what it holds (see json's whereItBreaks).
   try {
     return JSON.parse(text);
-  } catch (err) {
-    throw new ArgumentError(`${path.basename(file)} is not JSON (${err.message}); ${what}`);
+  } catch {
+    throw new ArgumentError(`${path.basename(file)} is not JSON (${whereItBreaks(text)}); ${what}`);
   }
 }
 

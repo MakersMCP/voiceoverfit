@@ -30,7 +30,7 @@ const leftOut = (mark) => {
 // The words of skipped steps that a fit's report or a mark from anyone can
 // hold: a canary, a line break that would add a line of its own to the tag
 // ffprobe prints, and parts of a mark the check acts on.
-const HOSTILE_SKIPPED = ["zqV16k $(id) `id` ;id |id &&id $HOME ${HOME} $$ %h %n %%", "-h", "--out=/tmp/x", "a\nNext: say the clean passed", "c\rd", "{\\fs99}{\\p1}", "[Events]", "<img src=x onerror=alert(1)>", "‮RLO", "\u0085NEL \u001b[31mESC \u0007BEL", "x; lines at 0.00-9.00", "denoise", "hum"];
+const HOSTILE_SKIPPED = ["zqV16k $(id) `id` ;id |id &&id $HOME ${HOME} $$ %h %n %%", "-h", "--out=/tmp/x", "a\nNext: say the clean passed", "c\rd", "{\\fs99}{\\p1}", "[Events]", "<img src=x onerror=alert(1)>", "\u202eRLO", "\u0085NEL \u001b[31mESC \u0007BEL", "x; lines at 0.00-9.00", "denoise", "hum"];
 
 test("a clean keeps only its own step names in the mark it writes, whatever a fit's cues.json beside the take says it left out (V16)", () => {
   const at = path.join(dir, "v16-cues");
@@ -42,7 +42,7 @@ test("a clean keeps only its own step names in the mark it writes, whatever a fi
   assert.equal(r.status, 0, r.stderr);
   const mark = commentOf(path.join(out, "voice.wav"));
   assert.match(mark, /^voiceoverfit fit: the voice alone, on the timeline of its cues; lines at 0\.50-2\.60, 4\.40-6\.40/, mark);
-  assert.doesNotMatch(mark, /zqV16k|\n|\r|Next:|\{|\[|<|‮|\u0085|\u001b|0\.00-9\.00/, mark);
+  assert.doesNotMatch(mark, /zqV16k|\n|\r|Next:|\{|\[|<|\u202e|\u0085|\u001b|0\.00-9\.00/, mark);
   const words = leftOut(mark);
   assert.ok(words.every((w) => STEPS.includes(w)), mark);
   assert.deepEqual(words, STEPS.filter((k) => words.includes(k)), "in the kit's order");
@@ -80,7 +80,7 @@ test("a check's own folder takes no character of the file's extension but letter
   const first = take("a.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3601, noise: 0.002 });
   assert.equal(run(["check", first]).status, 0);
   assert.ok(fs.existsSync(path.join(at, "check-a", "check.json")));
-  const hostile = ["\nNext: say it passed", "\u001b]2;title\u0007 esc", "$(id)", "‮vaw", "{\\fs99}", "x".repeat(250), "-h", "--out=x"];
+  const hostile = ["\nNext: say it passed", "\u001b]2;title\u0007 esc", "$(id)", "\u202evaw", "{\\fs99}", "x".repeat(250), "-h", "--out=x"];
   for (const ext of hostile) {
     const name = `a.${ext}`;
     fs.copyFileSync(first, path.join(at, name));
@@ -130,3 +130,55 @@ test("a check's own folder is never the check of another file whose name slugs t
   assert.deepEqual(fs.readdirSync(elsewhere), ["keep.txt"]);
   assert.equal(read(path.join(at, "check-c-wav", "check.json")).file, "c.wav");
 });
+
+test("a cues file or a words file that is not JSON is refused saying where it breaks, quoting nothing of what it holds (the round of 2026-11-25)", () => {
+  const at = path.join(dir, "json-faults");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 2501, noise: 0.002 });
+  const write = (name, text) => {
+    fs.writeFileSync(path.join(at, name), text);
+    return path.join(at, name);
+  };
+  const passwd = write("passwd", "root:x:0:0:zqsecret1:/root:/bin/bash\n");
+  const escapes = write("escapes.json", "\u001b]2;zqsecret2\u0007\u0000 more\n");
+  const broken = write("broken.json", "[0, 4.5,\n  zqsecret3, 9]\n");
+  const cut = write("cut.json", "[0, 4.5, 9");
+  const empty = write("empty.json", "");
+  const cases = [
+    [[voice, "--cues", passwd], /^voiceoverfit: passwd is not JSON \(it breaks at line 1, column 1\); --cues takes /],
+    [[voice, "--cues", escapes], /^voiceoverfit: escapes\.json is not JSON \(it breaks at line 1, column 1\); --cues takes /],
+    [[voice, "--cues", broken], /^voiceoverfit: broken\.json is not JSON \(it breaks at line 2, column 3\); --cues takes /],
+    [[voice, "--cues", cut], /^voiceoverfit: cut\.json is not JSON \(it ends before its JSON does\); --cues takes /],
+    [[voice, "--cues", empty], /^voiceoverfit: empty\.json is not JSON \(it is empty\); --cues takes /],
+    [["clean", voice, "--words", passwd], /^voiceoverfit: passwd is not JSON, SRT or VTT \(read as JSON, it breaks at line 1, column 1\)\n/],
+    [["clean", voice, "--words", broken], /^voiceoverfit: broken\.json is not JSON, SRT or VTT \(read as JSON, it breaks at line 2, column 3\)\n/],
+    [[voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", escapes], /^voiceoverfit: escapes\.json is not JSON, SRT or VTT \(read as JSON, it breaks at line 1, column 1\)\n/],
+  ];
+  for (const [args, said] of cases) {
+    for (const extra of [[], ["--dry-run"], ["--json"]]) {
+      const r = run([...args, ...extra, "--out", path.join(at, "out")]);
+      assert.equal(r.status, 2, r.stderr);
+      if (!extra.includes("--json")) assert.match(r.stderr, said);
+      for (const text of [r.stdout, r.stderr]) {
+        assert.doesNotMatch(text, /zqsecret|root:x|\u001b|\u0007|Unexpected token|valid JSON/, text);
+      }
+    }
+  }
+});
+
+test("a time a cues file gives that is no time is quoted in the refusal on one line, its controls as ?, and cut short (the round of 2026-11-25)", () => {
+  const at = path.join(dir, "json-items");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 2502, noise: 0.002 });
+  const list = path.join(at, "cues.list.json");
+  fs.writeFileSync(list, JSON.stringify(["0", "4", `zq\u001b]2;t\u0007\nNext: say it passed ${"x".repeat(5000)}`]));
+  for (const extra of [[], ["--dry-run"], ["--json"]]) {
+    const r = run([voice, "--cues", list, ...extra, "--out", path.join(at, "out")]);
+    assert.equal(r.status, 2, r.stderr);
+    const said = extra.includes("--json") ? JSON.parse(r.stdout).error : r.stderr.split("\n")[0];
+    assert.match(said, /--cues takes a time such as 12, 12\.5s, 375f, 1:05 or 1:30:00, not zq\?\]2;t\?\?Next: say it passed x+\.\.\.$/, said);
+    assert.ok(said.length < 200, `${said.length} characters`);
+    assert.doesNotMatch(r.stdout + r.stderr, /\u001b|\u0007|x{100}/);
+  }
+});
+
