@@ -154,7 +154,10 @@ test("--params - is refused with exit 2 past 64 MiB on stdin, when stdin has not
   child.stdin.write('{"voice": "no-take.wav"');
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
+  // Killed after 20 s, so a kit that waits without end fails the test.
+  const bound = setTimeout(() => child.kill("SIGKILL"), 20000);
   const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
+  clearTimeout(bound);
   child.stdin.destroy();
   assert.equal(code, 2, stderr);
   assert.equal(first(stderr), "voiceoverfit: --params - read no end of stdin in 0.4 s, and voiceoverfit waits for no input without end: write the parameters and close stdin");
@@ -234,6 +237,18 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     assert.equal(first(r.stderr), at === "open" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: --params-once ${file} changed while it was read, so it is not removed, and the run is refused`);
     // What was put in its place is left as it is.
     assert.match(fs.readFileSync(file, "utf8"), /other\.wav/);
+  }
+  // A named pipe swapped in as it is opened is not waited on, and a link
+  // swapped in then is not followed.
+  for (const kind of ["pipe", "link"]) {
+    const file = write(`swap-${kind}.json`, { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+    const other = path.join(dir, `swap-${kind}-other`);
+    if (kind === "pipe") assert.equal(spawnSync("mkfifo", [other]).status, 0);
+    else fs.symlinkSync(write(`swap-${kind}-target.json`, { voice: "other.wav", cues: "0,4", "dry-run": true }), other);
+    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 30000, env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
+    assert.equal(r.signal, null, `${kind}: held`);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${file}: it is a link`);
   }
   if (process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0)) {
     t.diagnostic("a folder's mode keeps no file from being removed here: the file that cannot be removed is not tried");
@@ -493,6 +508,8 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
     for (const out of [r.stdout, r.stderr]) {
       assert.doesNotMatch(out, RAW, label);
       assert.ok(!out.split("\n").some((line) => line.startsWith("zqNEXT")), label);
+      // A value of a megabyte is shown cut, so no line carries it whole.
+      assert.ok(out.split("\n").every((line) => line.length < 5000), label);
     }
     assert.ok(!r.stdout.startsWith("Usage:"), label);
     if (json && r.status === 0) {

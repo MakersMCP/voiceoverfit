@@ -1347,7 +1347,7 @@ test("--music runs the musicfit installed with voiceoverfit, found from voiceove
   // is in: neither is installed with voiceoverfit, and none runs.
   const project = path.join(dir, "kit-project");
   const alone = kitCopy(path.join("kit-project", ".claude"), null, { alone: true });
-  for (const at of [path.join(project, "node_modules", "musicfit"), path.join(project, "work", "node_modules", "musicfit")]) fakePackage(at, { script: decoy });
+  for (const at of [path.join(project, "node_modules", "musicfit"), path.join(project, "work", "node_modules", "musicfit"), path.join(project, ".claude", "node_modules", "musicfit")]) fakePackage(at, { script: decoy });
   for (const dry of [[], ["--dry-run"]]) {
     const none = fit(alone, path.join(dir, "fit-none"), dry, { cwd: path.join(project, "work") });
     assert.equal(none.status, 2, none.stderr);
@@ -1355,6 +1355,13 @@ test("--music runs the musicfit installed with voiceoverfit, found from voiceove
     assert.doesNotMatch(none.stderr, /Reading|npx -y/);
   }
   assert.ok(!fs.existsSync(path.join(dir, "fit-none")));
+  // A copy laid out as npm lays a package, but in a folder that is no
+  // node_modules, beside a planted musicfit: that one is no dependency.
+  const sibling = kitCopy(path.join("kit-sibling", "voiceoverfit"));
+  fakePackage(path.join(dir, "kit-sibling", "musicfit"), { script: decoy });
+  const far = fit(sibling, path.join(dir, "fit-sibling"));
+  assert.equal(far.status, 2, far.stderr);
+  assert.match(far.stderr, /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is\./);
   assert.ok(!fs.existsSync(mark), fs.existsSync(mark) ? fs.readFileSync(mark, "utf8") : "");
   // The way out the refusal gives: VOICEOVERFIT_MUSICFIT names one.
   const given = fit(alone, path.join(dir, "fit-given"), [], { env: { ...env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE } });
