@@ -394,6 +394,9 @@ async function dryRun(o) {
     if (typed(o.cues) || exists(o.cues)) {
       // Read as the run first reads it; what is wrong with it is said now.
       cueSet = readCues(o.cues, { fps: o.fps, ordered: false });
+      // Its video as the run takes it (see voice-fit's planFit).
+      if (!o.video) await require("./lib/cues").vouchVideo(cueSet);
+      if (!o.video && cueSet.namedRefused) throw new ArgumentError(cueSet.namedRefused);
       if (!o.video) named = cueSet.video;
       if (!o.video && !cueSet.video && cueSet.named) missingNamed = cueSet.named;
       noted = cueSet.cues.some((c) => c.note || c.text);
@@ -419,7 +422,7 @@ async function dryRun(o) {
   // are there are told by their first bytes here, as the run tells them
   // before any work: a list of other files, or a file of no format
   // voiceoverfit reads, is refused in the dry run too (see lib/media.js).
-  if (inputs.some((i) => !i.exists)) require("./lib/voice-fit").tellThere(o.command === "fit" ? o.inputs : [], o.command === "fit" ? [{ path: video }, { path: o.music }] : [{ path: o.inputs[0] }]);
+  if (inputs.some((i) => !i.exists)) require("./lib/voice-fit").tellThere(o.command === "fit" ? o.inputs : [], o.command === "fit" ? [{ path: video, how: !o.video && cueSet && cueSet.besideVideo ? { follow: false, oneName: true } : {} }, { path: o.music }] : [{ path: o.inputs[0] }]);
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
   const missing = inputs.filter((i) => !i.exists && !(i.role === "video" && i.path === missingNamed)).map((i) => i.path);
   let out;

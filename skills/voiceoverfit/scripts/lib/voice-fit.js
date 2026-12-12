@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
-const { readCues, readScript, assign, parseTime, counts, sumOf, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, vouchVideo, besideWords, readScript, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -69,14 +69,19 @@ function voiceFiles(inputs) {
 // The media files a dry run names that are there, told by their first
 // bytes as the run tells them before any work (see media's tell), for a dry
 // run with another of its files missing, which makes no plan: a fit's voice
-// files (`inputs`), a folder's line files among them, and each other file
-// (`others`, { path, how }).
+// files (`inputs`), a folder's line files as planFit opens them, and each
+// other file (`others`, { path, how }).
 function tellThere(inputs, others = []) {
   if (inputs.length && inputs.every((f) => fs.existsSync(f))) {
-    const { files } = voiceFiles(inputs);
-    for (const f of files) tell(f);
+    const { files, folder } = voiceFiles(inputs);
+    for (const f of files) tell(f, folder ? { follow: false, refuse: () => lineLink(folder, f) } : {});
   }
   for (const o of others) if (o.path && fs.existsSync(o.path) && !fs.statSync(o.path).isDirectory()) tell(o.path, o.how || {});
+}
+
+// The refusal of a folder's line file that is a link (see planFit).
+function lineLink(folder, file) {
+  return `${path.basename(folder)} holds ${path.basename(file)}, a link; voiceoverfit takes a folder's line files only as files of their own in that folder, never through a link, so that a link left there brings no other recording into the fit: put the file itself in the folder, or give the line files by their names`;
 }
 
 // A level (dB) at a gain: digital silence stays that at any loudness.
@@ -777,12 +782,21 @@ async function planFit(inputs, options) {
   // The cues first: they may name the video, and its frame rate is what
   // frames count at. This first reading is made before that rate is known.
   const first = readCues(options.cues, { fps: fps0, ordered: false });
+  // The video the cues file names, where the fit takes it: an earlier fit's
+  // where that fit had it only by the hash of all of it (see cues'
+  // vouchVideo), and none that is a link or a file of more names next to
+  // the cues file (see cues' beside), refused in the dry run too.
+  if (!options.video) await vouchVideo(first);
+  if (!options.video && first.namedRefused) throw new ArgumentError(first.namedRefused);
   const videoFile = options.video ? path.resolve(options.video) : first.video;
   const videoFound = !options.video && Boolean(videoFile);
   // A video steps.json names that is not next to it: said, and the folder
   // is still named after it, as it will be once the video is there.
   const missingVideo = !options.video && !first.video && first.named ? first.named : null;
-  const video = videoFile ? await probe(videoFile) : null;
+  // Opened as a file of its own when the cues file names it next to it, so a
+  // link that came in its place since is refused too.
+  const besideVideo = !options.video && first.besideVideo;
+  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : {}) : null;
   // How the cues file goes with the video it names, in words: a launch-film
   // timeline sits next to the film it is named after (see missingVideoNote).
   const namedAs = (name) => (first.kind === "timeline" ? `${path.basename(first.file)} is the timeline of ${name}` : `${path.basename(first.file)} names ${name} as its video`);
@@ -858,8 +872,11 @@ async function planFit(inputs, options) {
   if (options.words && files.length === 1 && plan.lines.length > 1 && !plan.lines.every((l) => l.text)) throw new ArgumentError("--words splits the take by the script's words, and there is no script: give --script, or step notes in steps.json");
   // Each file's length before any is read; line files hold up to 30
   // minutes of voice between them.
+  // A folder's line files are opened as files of their own in it, never
+  // through a link, which a folder from someone else can hold: a link named
+  // 02.wav laid another recording, a private one, as line 2 of voice.wav.
   const infos = [];
-  for (const f of files) infos.push(await probe(f));
+  for (const f of files) infos.push(await probe(f, folder ? { follow: false, refuse: () => lineLink(folder, f) } : {}));
   infos.forEach((info, i) => {
     if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(files[i])}`);
   });
@@ -2030,6 +2047,14 @@ async function fitVoice(inputs, options) {
     // where it said the take had no pause long enough to hear the room in
     // (see report's pausedFor, D18 of the v9 decisions).
     const longPause = Boolean(take) && roomBefore === null && !take.a.bed && !take.a.onlySilence && !take.a.faint && Boolean(take.a.spoken) && pausedFor(take.a.spoken.pauses);
+    // Where the video is from this folder, for a new take on this cues.json
+    // to find it: a relative path, which names no home folder, and none for
+    // a video on another drive; with the video's size and a hash of all of
+    // it, read without holding the main thread, so that take finds that
+    // video there and no other file (see cues' vouchVideo). A video over
+    // 8 GiB keeps no hash, so a take on this cues.json is given it again.
+    const videoAt = videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? path.relative(out.dir, videoFile).split(path.sep).join("/") : null;
+    const videoSum = videoAt ? await writtenSumOf(videoFile) : null;
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -2058,11 +2083,9 @@ async function fitVoice(inputs, options) {
         lines: plan.by,
         script: plan.from === "script" ? (script.file ? path.basename(script.file) : "--script") : plan.from === "notes" ? "the step notes" : plan.from === "cues" ? "the cues' text" : null,
         videoFile: videoFile ? path.basename(videoFile) : null,
-        // Where the video is from this folder, for a new take on this
-        // cues.json to find it: a relative path, which names no home folder,
-        // and none for a video on another drive; with the video's size and
-        // hash, so that take finds that video there and no other file.
-        ...(videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? { videoAt: path.relative(out.dir, videoFile).split(path.sep).join("/"), videoSum: sumOf(videoFile) } : {}),
+        // Where the video is from this folder, and its size and hash (see
+        // videoAt above).
+        ...(videoAt ? { videoAt, ...(videoSum ? { videoSum } : {}) } : {}),
         // A picture that starts after the video's sound, as an MPEG-TS can
         // have it: the timeline starts with the sound, and the picture this
         // far in (a frame or more, else a codec's priming).
@@ -2441,7 +2464,7 @@ function namedVideo(cueSet, name) {
 // it; a video named mix.mp4 is never the one next to it, that fit's own.
 function whereNot(cueSet) {
   const cues = path.basename(cueSet.file);
-  if (cueSet.namedMix) return cueSet.namedAt ? `at ${cueSet.namedAt} from ${cues}, where that fit had it${cueSet.namedOther ? " (the file there is not the one that fit was on)" : ""}` : "where that fit had it";
+  if (cueSet.namedMix) return cueSet.namedAt ? `${cueSet.namedUnvouched ? "taken " : ""}at ${cueSet.namedAt} from ${cues}, where that fit had it${whyNot(cueSet)}` : "where that fit had it";
   return `next to ${cues}${namedAt(cueSet)}`;
 }
 
@@ -2456,7 +2479,15 @@ function giveFor(cueSet) {
 // not there, or not the file that fit was on, in words.
 function namedAt(cueSet) {
   if (!cueSet.namedAt) return "";
-  return `, nor at ${cueSet.namedAt} from there, where that fit had it${cueSet.namedOther ? " (the file there is not the one that fit was on)" : ""}`;
+  return `, nor ${cueSet.namedUnvouched ? "taken " : ""}at ${cueSet.namedAt} from there, where that fit had it${whyNot(cueSet)}`;
+}
+
+// Why the file where that fit had its video is not taken (see cues'
+// vouchVideo): it is another file, or that cues.json keeps no hash of all
+// of the video, as one of voiceoverfit 0.1 kept a hash of its ends alone.
+function whyNot(cueSet) {
+  if (cueSet.namedUnvouched) return ", as that cues.json keeps no hash of all of it to know it by";
+  return cueSet.namedOther ? " (the file there is not the one that fit was on)" : "";
 }
 
 // A new take on an earlier fit's cues.json, into that fit's own folder,

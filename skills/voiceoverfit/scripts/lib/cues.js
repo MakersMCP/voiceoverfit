@@ -71,16 +71,54 @@ function isFile(f) {
   }
 }
 
-// A file's size and a hash of its first and last 64 KB. A fit keeps them
-// in cues.json for its video, and a new take on that cues.json takes the
-// video where that fit had it only when the file there has the same: a
-// cues.json from anyone can then lead a fit to no file but that one. Null
-// when it cannot be read.
+// A file a document names by a plain name next to it (a steps.json's or a
+// timeline's video, an earlier fit's video beside its cues.json), as taken:
+// "ok" for a regular file of its own there, with one name and no link,
+// whose real path lies in the document's folder; "link" for a link, and
+// "names" for a regular file with more than one name, neither of which a
+// fit takes; null where no such file is there (none, a folder, a named
+// pipe). A link left next to a steps.json, a timeline or a cues.json, as a
+// shared repository, an archive or a folder another user can write brings
+// one, had a fit put a private video's picture and sound in mix.mp4
+// (kit-lessons 3.1 and 3.14; V21 and V22 of the injection audit of
+// 2026-11-23).
+function beside(dir, file) {
+  let st;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    return null;
+  }
+  if (st.isSymbolicLink()) return "link";
+  if (!st.isFile()) return null;
+  if (st.nlink !== 1) return "names";
+  try {
+    return fs.realpathSync(file) === path.join(fs.realpathSync(dir), path.basename(file)) ? "ok" : "link";
+  } catch {
+    return null;
+  }
+}
+
+// The refusal of a fit that would take such a video ("link" or "names"),
+// in the words of the cues file it is named by: `where` that file's name,
+// `name` the video's, `timeline` for launch-film's timeline.
+function besideWords(why, { where, name, timeline = false }) {
+  const named = timeline ? `${where} is the timeline of ${name}` : `${where} names ${name} as its video`;
+  return `${named}, and ${name} there ${why === "names" ? "has more than one name" : "is a link"}; voiceoverfit takes the video a cues file names only as a file of its own next to it, with one name and never through a link, so that a link left there leads no fit to another file: give the video with --video`;
+}
+
+// A file's size and a hash of its first and last 64 KB, as voiceoverfit 0.1
+// kept them in cues.json for a fit's video: they vouch for no file, as a
+// video changed in its middle at the same size has the same, and tell only
+// a cues.json that kept them (see vouchVideo). Opened without waiting, and
+// read only as a regular file. Null when it cannot be read so.
 function sumOf(file) {
   let fd;
   try {
-    fd = fs.openSync(file, "r");
-    const size = fs.fstatSync(fd).size;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const size = stat.size;
     const hash = crypto.createHash("sha256");
     const piece = (at, length) => {
       const buf = Buffer.alloc(length);
@@ -297,6 +335,43 @@ async function heldSum(file, sum) {
   }
 }
 
+// The video an earlier fit's cues.json names where that fit had it (its
+// `vouch`, see readCues), taken as the cues' video once the file there is
+// the one that fit was on: of the size kept and the hash of all of it, read
+// a megabyte at a time without holding the main thread, a file over
+// SUM_MOST never, and a file of another size not read at all (kit-lessons
+// 3.7 and 3.8). A hash of its first and last 64 KB alone, as voiceoverfit
+// 0.1 kept it, took a video changed in its middle at the same size for the
+// one, and vouches for no file now. Sets `video` on the cues read, or says
+// why none is taken: `namedOther` where a file is there that is not the
+// one, `namedUnvouched` where the cues.json keeps no hash of all of it,
+// none at all or one of the file's ends alone (see sumOf).
+async function vouchVideo(cueSet) {
+  const v = cueSet && cueSet.vouch;
+  if (!v || cueSet.video) return cueSet;
+  const size = sizeOf(v.sum);
+  if (size === null) {
+    cueSet.namedUnvouched = true;
+    return cueSet;
+  }
+  let stat = null;
+  try {
+    stat = fs.statSync(v.at);
+  } catch {
+    // Nothing there: the run says where it was looked for.
+  }
+  if (!stat || !stat.isFile()) return cueSet;
+  if (stat.size === size && size <= SUM_MOST && (await heldSum(v.at, v.sum))) {
+    cueSet.video = v.at;
+    cueSet.namedAt = null;
+    delete cueSet.namedRefused;
+    return cueSet;
+  }
+  if (stat.size === size && sumOf(v.at) === v.sum) cueSet.namedUnvouched = true;
+  else cueSet.namedOther = true;
+  return cueSet;
+}
+
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
 
 // The frame rates voiceoverfit counts frames at, as --fps takes them.
@@ -356,6 +431,17 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   const json = readJson(file, WHAT);
   const dir = path.dirname(file);
   const where = path.basename(file);
+  // A video named next to the cues file, as a fit takes it (see beside):
+  // { video } when it is a file of its own there, `besideVideo` so the run
+  // opens it as such (see voice-fit's planFit), else { video: null } and,
+  // for a link or a file of more names, the refusal a fit that would take
+  // it gives (`namedRefused`).
+  const nearBy = (named, { timeline = false } = {}) => {
+    const near = named ? beside(dir, named) : null;
+    if (near === "ok") return { video: named, besideVideo: true };
+    if (near === "link" || near === "names") return { video: null, namedRefused: besideWords(near, { where, name: path.basename(named), timeline }) };
+    return { video: null };
+  };
   // A time a cues file gives: a number of seconds, or text as --cues takes
   // it; anything else (null, true, an object) is no time.
   const timeOf = (v) => {
@@ -393,7 +479,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       pages,
       length: timeOf(given.duration) > 0 ? timeOf(given.duration) : null,
       ...stated(given.fps),
-      video: video && isFile(video) ? video : null,
+      ...nearBy(video),
       named: video,
       tool: textOf(json.tool) || "easyscreenshotkit",
     });
@@ -409,7 +495,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // every film at 25 frames a second, which the timeline does not state.
     const named = /\.timeline\.json$/i.test(file) ? path.join(dir, path.basename(file).replace(/\.timeline\.json$/i, ".mp4")) : null;
     const rate = stated(json.fps);
-    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, ...rate, fps: rate.fps || 25, video: named && fs.existsSync(named) ? named : null, named, tool: "launch-film" });
+    return check({ kind: "timeline", file, cues, length: Number(json.seconds) || null, ...rate, fps: rate.fps || 25, ...nearBy(named, { timeline: true }), named, tool: "launch-film" });
   }
   // An earlier fit's cues.json: each line's cue, its number and its words,
   // the timeline's length and frame rate, and the video it was on, so a new
@@ -421,12 +507,13 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       label: textOf(l.label) || `cue ${i + 1}`,
       text: textOf(l.text) ? l.text.trim() : null,
     }));
-    // Its video by name next to it, else where it was from the fit's folder
-    // when that fit ran (a fit on a steps.json or a timeline never has its
-    // video beside its own cues.json), and never the fit's own mix.mp4.
-    // Where it was is taken only as a fit writes it, ending in the video's
-    // name, and only for the file that fit was on, by its size and hash
-    // (see sumOf), so a cues.json leads a fit to no other file.
+    // Its video by name next to it, as a file of its own there (see
+    // beside), else where it was from the fit's folder when that fit ran (a
+    // fit on a steps.json or a timeline never has its video beside its own
+    // cues.json), and never the fit's own mix.mp4. Where it was is taken
+    // only as a fit writes it, ending in the video's name, and only for the
+    // file that fit was on, by its size and a hash of all of it (see
+    // vouchVideo), so a cues.json leads a fit to no other file.
     const source = json.source && typeof json.source === "object" ? json.source : {};
     const was = typeof source.videoFile === "string" ? path.basename(source.videoFile) : null;
     // A video named mix.mp4 is never the one next to the cues.json, that
@@ -437,9 +524,10 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     const at = was && typeof source.videoAt === "string" && relative(source.videoAt) && source.videoAt.split("/").pop() === was ? path.resolve(dir, source.videoAt) : null;
     const named = was ? (mixName ? at : path.join(dir, was)) : null;
     const own = (f) => path.dirname(f) === dir && path.basename(f).toLowerCase() === "mix.mp4";
-    const there = (f) => f && isFile(f) && !own(f);
-    const same = there(at) && typeof source.videoSum === "string" && sumOf(at) === source.videoSum;
-    const video = !mixName && there(named) ? named : same ? at : null;
+    const near = !mixName && named && !own(named) ? nearBy(named) : { video: null };
+    // Where that fit had it, to be taken once its size and hash are the
+    // ones kept (see vouchVideo).
+    const vouch = !near.video && at && !own(at) ? { at, sum: typeof source.videoSum === "string" ? source.videoSum : null } : null;
     // That fit laid on the picture of an earlier fit's mix, and the video
     // that mix was of, where it is known (see voice-check's fitMix).
     const mixed = json.videoSound && typeof json.videoSound === "object" && json.videoSound.fitMix && typeof json.videoSound.fitMix === "object" ? json.videoSound.fitMix : null;
@@ -447,7 +535,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // Whether that fit wrote mix.mp4, which a fit in its folder replaces;
     // and, when the video is found nowhere, where that fit had it, and
     // whether another file is there now.
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), video, named, namedAt: at && !video ? source.videoAt : null, namedOther: Boolean(at && !video && there(at)), ...(mixName ? { namedMix: true } : {}), ...(mixed ? { namedFitMix: { video: mixVideo } } : {}), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), ...near, named, ...(at && !near.video ? { namedAt: source.videoAt } : {}), ...(vouch ? { vouch } : {}), ...(mixName ? { namedMix: true } : {}), ...(mixed ? { namedFitMix: { video: mixVideo } } : {}), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
@@ -703,4 +791,4 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
+module.exports = { typed, readCues, vouchVideo, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
