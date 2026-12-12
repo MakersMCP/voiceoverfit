@@ -34,6 +34,27 @@ vbn_pipe,vc1,vc1test,vidc,vividas,vivo,vmd,voc,vpk,vplayer,vqf,vvc,w64,wady,wav,
 wavarc,wc3movie,webm,webp_pipe,webvtt,wsaud,wsd,wsvqa,wtv,wv,wve,xa,xbin,xbm_pipe,xmd,\
 xmv,xpm_pipe,xvag,xwd_pipe,xwma,yop,yuv4mpegpipe
 
+# The decoders it allows, the real guard's list (MakersMCP-Api
+# scripts/kits/ffmpeg): a stream of any other is refused before it is
+# decoded, "Codec (x) not on whitelist", even in a format it allows.
+codecs=\
+012v,aac,aac_fixed,aac_latm,ac3,ac3_fixed,adpcm_ima_apm,adpcm_ima_qt,adpcm_ima_wav,adpcm_ms,\
+adpcm_swf,adpcm_yamaha,alac,alias_pix,als,amrnb,amrwb,amv,ape,apng,aptx,aptx_hd,ass,atrac1,\
+atrac3,atrac3al,atrac3plus,atrac3plusal,atrac9,av1,avs,bmp,brender_pix,cavs,cc_dec,cinepak,\
+cllc,cook,dca,dds,dnxhd,dsd_lsbf,dsd_lsbf_planar,dsd_msbf,dsd_msbf_planar,dvbsub,dvdsub,\
+dvvideo,eac3,ffv1,ffvhuff,flac,flashsv,flashsv2,flv,g722,g723_1,g726,g726le,g729,gif,gsm,\
+gsm_ms,h261,h263,h263i,h263p,h264,hdr,hevc,huffyuv,jacosub,libaom-av1,libdav1d,librsvg,microdvd,mjpeg,mjpegb,mlp,\
+mov_text,mp1,mp1float,mp2,mp2float,mp3,mp3adu,mp3adufloat,mp3float,mp3on4,mp3on4float,\
+mpeg1video,mpeg2video,mpeg4,mpl2,msmpeg4,msmpeg4v1,msmpeg4v2,msrle,msvideo1,nellymoser,opus,\
+pam,pbm,pcm_alaw,pcm_bluray,pcm_dvd,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,\
+pcm_s16be,pcm_s16le,pcm_s16le_planar,pcm_s24be,pcm_s24le,pcm_s24le_planar,pcm_s32be,\
+pcm_s32le,pcm_s32le_planar,pcm_s8,pcm_u16le,pcm_u24le,pcm_u32le,pcm_u8,pcm_vidc,pcx,pfm,pgm,\
+pgmyuv,pgssub,pgx,pictor,pjs,png,ppm,prores,psd,qcelp,qdraw,qoi,qtrle,ralf,rawvideo,real_144,\
+real_288,realtext,rpza,sami,sbc,sgi,sgirle,sipr,smc,smvjpeg,speex,ssa,stl,subrip,subviewer,\
+subviewer1,sunrast,svq1,svq3,targa,text,theora,thp,tiff,truehd,tta,utvideo,v210,v210x,vc1,\
+vc1image,vorbis,vp3,vp4,vp5,vp6,vp6a,vp6f,vp7,vp8,vp9,vplayer,vvc,wavpack,webp,webvtt,\
+wmalossless,wmapro,wmav1,wmav2,wmavoice,wmv1,wmv2,wmv3,wmv3image,xbm,xpm,xsub,xwd,y41p
+
 input=
 for arg do
   shift
@@ -47,7 +68,7 @@ for arg do
     esac
   fi
   if [ "$arg" = "-i" ]; then
-    set -- "$@" -protocol_whitelist "$protocols" -format_whitelist "$formats" -i
+    set -- "$@" -protocol_whitelist "$protocols" -format_whitelist "$formats" -codec_whitelist "$codecs" -i
     input=1
   else
     set -- "$@" "$arg"

@@ -27,6 +27,7 @@ const { runMusicfit, musicfitRuns, commands } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
+const { tell } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote } = require("./report");
@@ -63,6 +64,19 @@ function voiceFiles(inputs) {
     if (fs.statSync(f).isDirectory()) throw new ArgumentError(`${f} is a folder; give one folder of line files, or files`);
   }
   return { files: inputs.map((f) => path.resolve(f)), folder: null };
+}
+
+// The media files a dry run names that are there, told by their first
+// bytes as the run tells them before any work (see media's tell), for a dry
+// run with another of its files missing, which makes no plan: a fit's voice
+// files (`inputs`), a folder's line files among them, and each other file
+// (`others`, { path, how }).
+function tellThere(inputs, others = []) {
+  if (inputs.length && inputs.every((f) => fs.existsSync(f))) {
+    const { files } = voiceFiles(inputs);
+    for (const f of files) tell(f);
+  }
+  for (const o of others) if (o.path && fs.existsSync(o.path) && !fs.statSync(o.path).isDirectory()) tell(o.path, o.how || {});
 }
 
 // A level (dB) at a gain: digital silence stays that at any loudness.
@@ -2456,4 +2470,4 @@ function dropsMix(cueSet, dir, video) {
   throw new ArgumentError(`${cues} names ${namedVideo(cueSet, path.basename(video))} as its video, which is not ${whereNot(cueSet)}: this fit would replace the mix.mp4 in ${dir} with none. Give ${giveFor(cueSet)} with --video, or the fit another folder with --out.`);
 }
 
-module.exports = { fitVoice, planFit, humGiven, edgeFilesNote, louderLinesOf, louderLinesFor, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };
+module.exports = { fitVoice, planFit, tellThere, humGiven, edgeFilesNote, louderLinesOf, louderLinesFor, standsApart, besideEarly, lostPause, lostInside, roomNearVoice, voiceFiles, musicTrack, missingVideoNote, dropsMix, defaultName, denoiseAcross, cleanSummary, splitOff, splitShort, doubtful, asRecorded, heldAsRecorded, pausesAsRecorded, floorSwing, swingsOf, roomSwing, humAcross, NAMES };

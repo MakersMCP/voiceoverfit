@@ -9,8 +9,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track } = require("./children");
-const { ArgumentError, notFile } = require("./errors");
+const { ArgumentError } = require("./errors");
 const programs = require("./programs");
+const media = require("./media");
+const { formatOf } = media;
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -933,9 +935,13 @@ const saidOf = (err, names = []) => (typeof err === "string" ? ownWords(ownLines
 
 // The files this run wrote, by their full paths, which a clean and a fit
 // read back to measure them: their voice.wav, and a video's MP4 (see
-// writeWav and mux).
+// writeWav and mux), each kept with the format it was written in, which
+// the calls that read it back name (see media's wrote).
 const WRITTEN = new Set();
-const wrote = (file) => WRITTEN.add(path.resolve(file));
+const wrote = (file, format) => {
+  WRITTEN.add(path.resolve(file));
+  media.wrote(file, format);
+};
 
 // A clear reason when ffmpeg cannot read a file at all, from what it said
 // in its own lines alone, with the file's name taken out of them (see
@@ -1002,6 +1008,17 @@ function readError(file, from, { given = false } = {}) {
     // a pipe, naming no demuxer: either, and the message holds both ways.
     return new As(`Cannot read ${name}: the ffmpeg this run uses will not open its format, or the format voiceoverfit hands the sound on in between two ffmpegs, as its whitelist of formats leaves it out (${quote}), and it does not say which. That is how that ffmpeg is set up, not a fault of the file: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
   }
+  // An ffmpeg or ffprobe kept to some decoders (-codec_whitelist), as a
+  // hosted service's guard keeps its own, refuses a stream of any other with
+  // "Codec (x) not on whitelist", the decoder's name, and then, from ffmpeg,
+  // "Error while opening decoder: Invalid argument": its setting, never a
+  // fault of the file (kit-lessons 2.9), where the run called the file
+  // unknown or damaged by that last line, or quoted the guard's whole list.
+  const codec = /Codec \(([\w-]{1,40})\) not on whitelist/.exec(said);
+  if (codec) {
+    const tool = from && from.tool === "ffprobe" ? "ffprobe" : "ffmpeg";
+    return new As(`Cannot read ${name}: the ${tool} this run uses will not decode its ${codec[1]} stream, as its whitelist of codecs leaves ${codec[1]} out ("Codec (${codec[1]}) not on whitelist"). That is how that ${tool} is set up, not a fault of the file: give the file with another codec, one it decodes, or give voiceoverfit an ${tool} that decodes ${codec[1]} with ${tool === "ffprobe" ? "FFPROBE_PATH" : "FFMPEG_PATH"}.`);
+  }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
   if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new As(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);
@@ -1035,27 +1052,32 @@ function readError(file, from, { given = false } = {}) {
 // whole (Matroska or WAV), and raw floats, whose rate and channels the call
 // gives, have none to learn.
 const ANALYZE = ["-analyzeduration", "100000000", "-probesize", "100000000"];
-// A file as one input of ffmpeg's, the window before it (see ANALYZE),
-// after the input options a call gives (`before`, as -t or -itsoffset).
-const INPUT = (file, before = []) => [...before, ...ANALYZE, "-i", file];
+// A file as one input of ffmpeg's, after the input options a call gives
+// (`before`, as -t or -itsoffset): its format as its first bytes told it
+// (see media's formatOf), so ffmpeg reads it with that demuxer alone and no
+// name or list in it opens another file, then the window (see ANALYZE).
+const INPUT = (file, before = []) => [...before, "-f", formatOf(file), ...ANALYZE, "-i", file];
+// The same before ffprobe's one input, which it takes as a bare argument.
+const PROBED = (file) => ["-f", formatOf(file), ...ANALYZE];
 
 // What a file holds: its length, its first sound stream and its first
 // picture stream (with the frame rate and any rotation). The times are on
 // the file's own timeline, where 0 is the earliest start of any stream: a
 // video's sound can start after its picture, and stop before it ends.
-async function probe(file) {
-  // Every file probed is one the command line named: one that is not
-  // there is a wrong argument.
-  if (!fs.existsSync(file)) throw new ArgumentError(`Cannot read ${file}: no such file`);
-  const stat = fs.statSync(file);
-  if (stat.isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
-  // A named pipe, a socket or a device is refused before ffprobe opens it,
-  // which would wait on a pipe with nothing writing to it for good, with no
-  // bound of this run's own (kit-lessons 3.2; v9 round: a voice given as a
-  // named pipe, or one named 03.wav in a folder of line files, held the run
-  // until it was stopped).
-  const kind = notFile(stat);
-  if (kind) throw new ArgumentError(`${file} is ${kind}, not a file`);
+// `how` says how the file is opened to be told (see media's tell): a link
+// is followed where the user gave the path, and not for a file a folder
+// holds or a document names.
+async function probe(file, how = {}) {
+  // Every file probed is one the command line named, or one a folder or a
+  // document it names holds: one that is not there is a wrong argument, and
+  // so is a folder, a named pipe, a socket or a device, refused before
+  // ffprobe opens it, which would wait on a pipe with nothing writing to it
+  // for good, with no bound of this run's own (kit-lessons 3.2; v9 round: a
+  // voice given as a named pipe, or one named 03.wav in a folder of line
+  // files, held the run until it was stopped). It is told by its first
+  // bytes, read without holding the main thread, and every call that opens
+  // it names that format (see INPUT).
+  await media.tellFile(file, how);
   // ffprobe takes its input as a bare argument, and a name that starts with
   // a dash as one of its options (-report writes a log file): it is given
   // the whole path, which never does.
@@ -1065,7 +1087,7 @@ async function probe(file) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...ANALYZE, "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1233,7 +1255,7 @@ async function firstSound(file, fallback, zero = 0) {
 // first to some packets of its picture alone, so its last ones, with none,
 // were left out and its picture ended a quarter of a second early.
 async function packetEnd(file, index, zero) {
-  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", file]);
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
@@ -1262,7 +1284,7 @@ async function packetsUpTo(file, index, most) {
   let carry = "";
   const enough = new Error("enough packets");
   try {
-    await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
+    await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
       onData: (chunk) => {
         const lines = (carry + chunk.toString("utf8")).split("\n");
         carry = lines.pop();
@@ -1286,7 +1308,7 @@ async function soundGaps(file, info) {
   const gaps = [];
   if (!info.audio || !info.video) return gaps;
   if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await ffprobeCall(["-v", "error", ...ANALYZE, "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);
@@ -1529,7 +1551,7 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   if (comment) args.push("-metadata", `comment=${comment}`);
   args.push("-c:a", "pcm_s24le", "-rf64", "auto", "-y", file);
   await ffmpeg(args, { input: fromFile ? null : source });
-  wrote(file);
+  wrote(file, "wav");
 }
 
 module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };

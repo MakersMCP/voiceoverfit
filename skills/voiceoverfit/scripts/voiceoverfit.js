@@ -164,9 +164,12 @@ exits with 1 when a check fails:
   -v, --version       show the version
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
-are written as minutes like 1:05 or hours like 1:30:00. Any file ffmpeg
-reads and mixes down to one or two channels works given by its name, a
-video's sound included, but a file, not an address. Needs Node 22 or
+are written as minutes like 1:05 or hours like 1:30:00. A file in WAV,
+Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC, MP4, M4A, MOV, 3GP, Matroska,
+WebM, WMA, WMV, MPEG-TS, MPEG-PS, FLV, AVI or AMR, told by its first
+bytes, whose sound mixes down to one or two channels, works given by
+its name, a video's sound included, but a file, not an address, and
+not a list of other files such as an HLS playlist. Needs Node 22 or
 newer and ffmpeg 4.4 or newer (6 or newer for --music with musicfit
 0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a run
 checks that ffmpeg and ffprobe start and answer as themselves. Where
@@ -412,6 +415,11 @@ async function dryRun(o) {
     }
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
+  // With a file missing the run's plan is not made, so the media files that
+  // are there are told by their first bytes here, as the run tells them
+  // before any work: a list of other files, or a file of no format
+  // voiceoverfit reads, is refused in the dry run too (see lib/media.js).
+  if (inputs.some((i) => !i.exists)) require("./lib/voice-fit").tellThere(o.command === "fit" ? o.inputs : [], o.command === "fit" ? [{ path: video }, { path: o.music }] : [{ path: o.inputs[0] }]);
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
   const missing = inputs.filter((i) => !i.exists && !(i.role === "video" && i.path === missingNamed)).map((i) => i.path);
   let out;

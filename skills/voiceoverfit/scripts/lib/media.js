@@ -1,0 +1,416 @@
+"use strict";
+
+// What a file a run reads is, told by its own first bytes before ffprobe or
+// ffmpeg opens it, against one fixed table of the formats voiceoverfit
+// reads (see TABLE), and the format every call that opens it names with -f
+// (see formatOf). Given -f, ffmpeg reads the file with that one demuxer, so
+// no name and no content can make it read another way: image2, which takes
+// a name with % in it for a numbered sequence or a glob of other files, and
+// one ending in .y for the .U and .V beside it, or a list demuxer, which
+// opens the files and addresses an HLS playlist, a DASH manifest, an
+// ffconcat list, an IMF composition or an SDP description names. A name
+// like c%d.png, %*/a.png or frame.y had ffprobe open and list the files
+// beside it and in other folders, and wait for good on a named pipe there;
+// a DASH manifest saved as take.wav brought any file the user can read into
+// voice.wav and mix.mp4, and on ffmpeg 4.4.2 sent a request to the address
+// it names (kit-lessons 2.4, 2.6, 2.10 and 2.11; V19 and V20 of the
+// injection audit of 2026-11-23).
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { ArgumentError, notFile } = require("./errors");
+
+// How much of a file is read after its ID3v2 tags to tell its format: every
+// row below finds its marks in the first few hundred bytes, an MPEG audio
+// or ADTS stream within its first 64 KiB.
+const HEAD = 128 * 1024;
+// How far into a file whose first bytes are text, with no NUL byte among
+// them, a list is looked for: a DASH manifest can hold its <MPD 200 KB in
+// (kit-lessons 2.10), and ffmpeg reads up to 1 MiB of a file to tell its
+// format. Read up to the first NUL byte, as ffmpeg's probes stop there.
+const LIST_MOST = 5 * 1000 * 1000;
+// How far an MPEG audio or ADTS stream may start after the tags, as ffmpeg's
+// mp3 demuxer skips up to 64 KiB of other bytes before its first frame.
+const SCAN = 64 * 1024;
+// How many ID3v2 tags in a row are looked past.
+const TAGS_MOST = 1000;
+
+const ascii = (b, at, text) => b.length >= at + text.length && b.toString("latin1", at, at + text.length) === text;
+const bytes = (b, at, list) => b.length >= at + list.length && list.every((x, i) => b[at + i] === x);
+
+// The length of the ID3v2 tag whose first 10 bytes are `head`, as ffmpeg
+// tells one (ff_id3v2_match and ff_id3v2_tag_len): "ID3", a version and a
+// revision that are not 0xFF, a size in four bytes of seven bits each, and
+// 10 bytes more of footer when its flags have 0x10. 0 for no such header.
+function id3Length(head) {
+  if (head.length < 10 || !ascii(head, 0, "ID3") || head[3] === 0xff || head[4] === 0xff) return 0;
+  if ((head[6] | head[7] | head[8] | head[9]) & 0x80) return 0;
+  return 10 + head[6] * 2 ** 21 + head[7] * 2 ** 14 + head[8] * 2 ** 7 + head[9] + (head[5] & 0x10 ? 10 : 0);
+}
+
+// MPEG audio: the length of the frame whose header starts at `at`, or 0
+// where none does (a sync of 11 bits, a version and a layer that are not
+// reserved, a bit rate that is neither free nor bad, a sample rate).
+const MPA_RATES = [[11025, 12000, 8000], null, [22050, 24000, 16000], [44100, 48000, 32000]];
+const MPA_KBPS = {
+  "1-3": [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  "1-2": [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  "1-1": [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  "2-3": [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+  "2-2": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  "2-1": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+};
+function mpaFrame(b, at) {
+  if (at + 4 > b.length || b[at] !== 0xff || (b[at + 1] & 0xe0) !== 0xe0) return 0;
+  const version = (b[at + 1] >> 3) & 3;
+  const layer = (b[at + 1] >> 1) & 3;
+  const kbps = b[at + 2] >> 4;
+  const rate = (b[at + 2] >> 2) & 3;
+  if (version === 1 || layer === 0 || kbps === 0 || kbps === 15 || rate === 3) return 0;
+  const hz = MPA_RATES[version][rate];
+  const bits = MPA_KBPS[`${version === 3 ? 1 : 2}-${layer}`][kbps] * 1000;
+  const padding = (b[at + 2] >> 1) & 1;
+  if (layer === 3) return (Math.floor((12 * bits) / hz) + padding) * 4;
+  return Math.floor(((layer === 1 && version !== 3 ? 72 : 144) * bits) / hz) + padding;
+}
+
+// ADTS AAC: the length of the frame whose header starts at `at`, or 0 (a
+// sync of 12 bits, layer 0, a sample rate of the table, a length past the
+// header).
+function adtsFrame(b, at) {
+  if (at + 7 > b.length || b[at] !== 0xff || (b[at + 1] & 0xf6) !== 0xf0 || ((b[at + 2] >> 2) & 15) > 12) return 0;
+  const length = ((b[at + 3] & 3) << 11) | (b[at + 4] << 3) | (b[at + 5] >> 5);
+  return length >= 7 ? length : 0;
+}
+
+// Three frames one after another from `at`, or fewer that end the file.
+function chained(b, at, frame, rest) {
+  let p = at;
+  for (let n = 0; n < 3; n++) {
+    const length = frame(b, p);
+    if (!length) return false;
+    p += length;
+    if (p === rest) return true;
+  }
+  return true;
+}
+
+// The first place within SCAN where such frames start, or -1.
+function framesAt(b, frame, rest) {
+  const end = Math.min(SCAN, b.length - 4);
+  for (let p = 0; p <= end; p++) if (b[p] === 0xff && chained(b, p, frame, rest)) return p;
+  return -1;
+}
+
+// MPEG-TS: five packets in a row, each starting with its sync byte, in
+// packets of 188 bytes, 192 (M2TS) or 204.
+function transport(b) {
+  for (const size of [188, 192, 204]) {
+    for (let at = 0; at < size && at + 4 * size < b.length; at++) {
+      let n = 0;
+      while (n < 5 && b[at + n * size] === 0x47) n++;
+      if (n === 5) return true;
+    }
+  }
+  return false;
+}
+
+// MP4, M4A, MOV and 3GP start with one of these boxes, as ffmpeg's mov
+// probe takes them (mov_probe): ediw is how XDCAM files start, and pnot and
+// pict how a QuickTime movie with a preview picture does.
+const MOV_BOXES = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "pnot", "pict", "udta", "ediw", "junk", "uuid", "prfl"]);
+function movie(b) {
+  if (b.length < 8 || !MOV_BOXES.has(b.toString("latin1", 4, 8))) return false;
+  const size = b.readUInt32BE(0);
+  return size === 0 || size === 1 || size >= 8;
+}
+
+// Matroska and WebM: the EBML header, whose document type is one of the two.
+function matroska(b) {
+  if (!bytes(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) return false;
+  const head = b.toString("latin1", 4, Math.min(b.length, 4096));
+  return head.includes("matroska") || head.includes("webm");
+}
+
+const ASF = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
+const W64_RIFF = [0x72, 0x69, 0x66, 0x66, 0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00];
+const W64_WAVE = [0x77, 0x61, 0x76, 0x65, 0xf3, 0xac, 0xd3, 0x11, 0x8c, 0xd1, 0x00, 0xc0, 0x4f, 0x8e, 0xdb, 0x8a];
+const riff = (b, form) => (ascii(b, 0, "RIFF") || ascii(b, 0, "RF64") || ascii(b, 0, "BW64")) && ascii(b, 8, form);
+
+// The formats voiceoverfit reads, each as the -f that names ffmpeg's demuxer
+// for it, a name for messages and how its first bytes tell it (`b`, what
+// follows the ID3v2 tags, of which `rest` bytes are left in the file).
+// Read in this order: the fixed marks first, then the streams found by
+// their frames. The pictures are told only so that a run refuses them as
+// stills by what ffprobe reads, as it did: their pipe demuxers read the one
+// file and open nothing else, as image2 would.
+const TABLE = [
+  { format: "wav", name: "WAV", said: "a WAV", copy: "wav", test: (b) => riff(b, "WAVE") },
+  { format: "w64", name: "Wave64", said: "a Wave64", copy: "w64", test: (b) => bytes(b, 0, W64_RIFF) && bytes(b, 24, W64_WAVE) },
+  { format: "aiff", name: "AIFF", said: "an AIFF", copy: "aiff", test: (b) => ascii(b, 0, "FORM") && (ascii(b, 8, "AIFF") || ascii(b, 8, "AIFC")) },
+  { format: "caf", name: "CAF", said: "a CAF", copy: "caf", test: (b) => ascii(b, 0, "caff") && b.length >= 6 && b.readUInt16BE(4) === 1 },
+  { format: "flac", name: "FLAC", said: "a FLAC", copy: "flac", test: (b) => ascii(b, 0, "fLaC") },
+  { format: "ogg", name: "Ogg", said: "an Ogg", copy: "ogg", test: (b) => ascii(b, 0, "OggS") && b[4] === 0 },
+  { format: "mov", name: "MP4 or MOV", said: "an MP4 or a MOV", copy: "mp4", test: movie },
+  { format: "matroska", name: "Matroska or WebM", said: "a Matroska or WebM file", copy: "mkv", test: matroska },
+  { format: "asf", name: "ASF (WMA or WMV)", said: "an ASF (a WMA or a WMV)", copy: "asf", test: (b) => bytes(b, 0, ASF) },
+  { format: "avi", name: "AVI", said: "an AVI", copy: "avi", test: (b) => (ascii(b, 0, "RIFF") && ["AVI ", "AVIX", "AVI\x19", "AMV "].some((f) => ascii(b, 8, f))) || (ascii(b, 0, "ON2 ") && ascii(b, 8, "ON2f")) },
+  { format: "flv", name: "FLV", said: "an FLV", copy: "flv", test: (b) => ascii(b, 0, "FLV") && b.length >= 9 && b[3] < 5 && b[5] === 0 && b.readUInt32BE(5) > 8 },
+  { format: "amr", name: "AMR", said: "an AMR", copy: "amr", test: (b) => ascii(b, 0, "#!AMR\n") || ascii(b, 0, "#!AMR-WB\n") },
+  { format: "png_pipe", name: "PNG picture", said: "a PNG picture", copy: "png", picture: true, test: (b) => bytes(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+  { format: "jpeg_pipe", name: "JPEG picture", said: "a JPEG picture", copy: "jpg", picture: true, test: (b) => bytes(b, 0, [0xff, 0xd8, 0xff]) },
+  { format: "gif", name: "GIF picture", said: "a GIF picture", copy: "gif", picture: true, test: (b) => ascii(b, 0, "GIF87a") || ascii(b, 0, "GIF89a") },
+  { format: "webp_pipe", name: "WebP picture", said: "a WebP picture", copy: "webp", picture: true, test: (b) => ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP") },
+  { format: "bmp_pipe", name: "BMP picture", said: "a BMP picture", copy: "bmp", picture: true, test: (b) => ascii(b, 0, "BM") && b.length >= 18 && b.readUInt32LE(6) === 0 && b.readUInt32LE(14) >= 12 && b.readUInt32LE(14) <= 255 },
+  { format: "tiff_pipe", name: "TIFF picture", said: "a TIFF picture", copy: "tif", picture: true, test: (b) => bytes(b, 0, [0x49, 0x49, 0x2a, 0x00]) || bytes(b, 0, [0x4d, 0x4d, 0x00, 0x2a]) },
+  { format: "mpegts", name: "MPEG-TS", said: "an MPEG-TS", copy: "ts", test: transport },
+  { format: "mpeg", name: "MPEG-PS", said: "an MPEG-PS", copy: "mpg", test: (b) => bytes(b, 0, [0x00, 0x00, 0x01, 0xba]) },
+  { format: "mp3", name: "MP3", said: "an MP3", copy: "mp3", test: (b, rest) => framesAt(b, mpaFrame, rest) >= 0 },
+  { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, rest) >= 0 },
+];
+// The sound and video formats, in words, as a refusal names them.
+const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
+// The formats ffmpeg 9 reads behind an ID3v2 tag. 4.4.2 and 8.0.1 hand every
+// demuxer the file past its tags, and 9.0.2 only these; it reads no WAV,
+// AIFF, CAF, MP4, MOV, Matroska, WebM, ASF, AVI, FLV or AMR behind one, -f
+// named or not, and 8.0.1 reads an MP4 or a MOV there from the wrong place
+// (kit-lessons 2.30). Such a file is refused on every ffmpeg, so a run reads
+// it the same everywhere, with a copy without the tag as the way out.
+const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"]);
+
+// Lists of other files or streams, by the marks ffmpeg's probes look for in
+// a text: at its start for an HLS playlist, an ffconcat list and an SDP
+// description, anywhere in an XML document for a DASH manifest and an IMF
+// composition. Decoded as latin1, so a UTF-8 BOM is "\xEF\xBB\xBF".
+const XML = /^(?:\xEF\xBB\xBF)?\s*</;
+const LISTS = [
+  { name: "an HLS playlist", test: (t) => /^(?:\xEF\xBB\xBF)?\s*#EXTM3U/.test(t) },
+  { name: "an ffconcat list", test: (t) => /^(?:\xEF\xBB\xBF)?\s*ffconcat\s+version/i.test(t) },
+  { name: "a DASH manifest", test: (t) => XML.test(t) && /<MPD/i.test(t) },
+  { name: "an IMF composition", test: (t) => XML.test(t) && /<CompositionPlaylist/i.test(t) },
+  { name: "an SDP description", test: (t) => /^(?:\xEF\xBB\xBF)?\s*v=0\s*$/.test(t.split("\n")[0]) },
+];
+
+// The reads that tell a file (see telling) are handed out as [at, length]
+// and their bytes taken back, so the one telling runs on a file open for
+// reading by readsSync, as a dry run's look does, or by readsAsync, as
+// probe does, which reads without holding the main thread (kit-lessons 3.8).
+function readAt(fd, at, length) {
+  const buf = Buffer.alloc(length);
+  let got = 0;
+  while (got < length) {
+    const n = fs.readSync(fd, buf, got, length - got, at + got);
+    if (!n) break;
+    got += n;
+  }
+  return buf.subarray(0, got);
+}
+function readsSync(fd, telling) {
+  let r = telling.next();
+  while (!r.done) r = telling.next(readAt(fd, r.value[0], r.value[1]));
+  return r.value;
+}
+async function readsAsync(handle, telling) {
+  let r = telling.next();
+  while (!r.done) {
+    const [at, length] = r.value;
+    const buf = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const { bytesRead } = await handle.read(buf, got, length - got, at + got);
+      if (!bytesRead) break;
+      got += bytesRead;
+    }
+    r = telling.next(buf.subarray(0, got));
+  }
+  return r.value;
+}
+
+// The text a list is looked for in: what follows the tags, as latin1, up
+// to its first NUL byte, and for an XML document read on past `head` up to
+// LIST_MOST while no NUL comes, as a DASH manifest or an IMF composition can
+// hold its mark far in.
+function* textOf(at, head) {
+  const nul = head.indexOf(0);
+  if (nul >= 0) return head.toString("latin1", 0, nul);
+  const parts = [head];
+  let read = head.length;
+  let more = read === HEAD && XML.test(head.toString("latin1", 0, 1024));
+  while (more && read < LIST_MOST) {
+    const want = Math.min(1 << 20, LIST_MOST - read);
+    const piece = yield [at + read, want];
+    const stop = piece.indexOf(0);
+    parts.push(stop >= 0 ? piece.subarray(0, stop) : piece);
+    read += piece.length;
+    more = stop < 0 && piece.length === want;
+  }
+  return Buffer.concat(parts).toString("latin1");
+}
+
+// What a file of `size` bytes is, by its first bytes: { format, name, said,
+// picture, copy, tag, tags } (`tag`, the bytes of the `tags` ID3v2 tags
+// before them), or { list } (the kind of list), or { empty }, or null for
+// none of the table.
+function* telling(size) {
+  if (!size) return { empty: true };
+  let at = 0;
+  let tags = 0;
+  while (tags < TAGS_MOST && at < size) {
+    const length = id3Length(yield [at, 10]);
+    if (!length) break;
+    at += length;
+    tags++;
+  }
+  const head = yield [at, HEAD];
+  const text = yield* textOf(at, head);
+  const list = LISTS.find((l) => l.test(text));
+  if (list) return { list: list.name };
+  const row = TABLE.find((r) => r.test(head, size - at));
+  return row ? { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags } : null;
+}
+
+// The format told of each file, by its full path, with what tells it from a
+// file that came in its place since (see key) and how it was opened.
+const TOLD = new Map();
+const key = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+const flags = (follow) => fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (follow ? 0 : fs.constants.O_NOFOLLOW || 0);
+
+// What the look before the open, `st` (stat, or lstat without `follow`),
+// and the look at what was opened, `now` (fstat), refuse.
+function looked(file, st, { follow = true, refuse = null }) {
+  if (!follow && st.isSymbolicLink()) throw new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
+  if (st.isDirectory()) throw new ArgumentError(`${file} is a folder, not a file`);
+  const kind = notFile(st);
+  if (kind) throw new ArgumentError(`${file} is ${kind}, not a file`);
+}
+function opened(file, st, now, { follow = true, oneName = false, refuse = null }) {
+  looked(file, now, { follow: true });
+  // Another file came in its place between the look and the open.
+  if (!follow && (now.dev !== st.dev || now.ino !== st.ino)) throw new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
+  if (oneName && now.nlink !== 1) throw new ArgumentError(refuse ? refuse("names") : `${file} has more than one name`);
+}
+function openError(file, err, refuse) {
+  if (err.code === "ELOOP") return new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
+  if (err.code === "EACCES" || err.code === "EPERM") return new ArgumentError(`Cannot read ${file}: permission denied`);
+  if (err.code === "ENOENT") return new ArgumentError(`Cannot read ${file}: no such file`);
+  return new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
+}
+
+// What was told of a file, refused or kept (see formatOf).
+function verdict(file, what, now, how) {
+  const name = path.basename(file);
+  if (what && what.list) throw new ArgumentError(`Cannot read ${name}: it is ${what.list}, a list of other files or streams for ffmpeg to open, and voiceoverfit reads media files: give the recording or the video itself`);
+  if (what && what.empty) throw new ArgumentError(`Cannot read ${name}: it is empty`);
+  if (!what) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`);
+  if (what.tag && !BEHIND_TAG.has(what.format)) {
+    const tags = what.tags === 1 ? "an ID3 tag" : `${what.tags} ID3 tags`;
+    const them = what.tags === 1 ? "the tag" : "the tags";
+    throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which ffmpeg 9 does not read behind such a tag, so voiceoverfit takes it on no ffmpeg. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
+  }
+  TOLD.set(path.resolve(file), { format: what.format, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  return what;
+}
+
+// A file of the run's opened and told (see telling) before ffprobe or
+// ffmpeg opens it, and kept for every call that opens it after (see
+// formatOf). Opened as a regular file without waiting, as a named pipe with
+// nothing writing to it would have it wait, and known for what it is: a
+// folder, a named pipe, a socket or a device is refused before any read. A
+// link is followed where the user gave the path, as they chose it; with
+// `follow` off, as for a file a folder holds or a document names, a link
+// is refused in the words `refuse` gives for "link", and with `oneName`, a
+// file with more than one name in those for "names" (kit-lessons 3.1, 3.2
+// and 3.14). A list of other files, a file of no format of the table, and
+// one behind an ID3v2 tag that ffmpeg 9 does not read there, are refused
+// before any work, the dry run too, with exit code 2. tellFile reads it
+// without holding the main thread; tell, for a look that has to know at
+// once, on it.
+function tell(file, how = {}) {
+  const follow = how.follow !== false;
+  let st;
+  try {
+    st = follow ? fs.statSync(file) : fs.lstatSync(file);
+  } catch {
+    throw new ArgumentError(`Cannot read ${file}: no such file`);
+  }
+  looked(file, st, how);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags(follow));
+  } catch (err) {
+    throw openError(file, err, how.refuse);
+  }
+  try {
+    const now = fs.fstatSync(fd);
+    opened(file, st, now, how);
+    let what;
+    try {
+      what = readsSync(fd, telling(now.size));
+    } catch (err) {
+      throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
+    }
+    return verdict(file, what, now, how);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function tellFile(file, how = {}) {
+  const follow = how.follow !== false;
+  let st;
+  try {
+    st = follow ? await fs.promises.stat(file) : await fs.promises.lstat(file);
+  } catch {
+    throw new ArgumentError(`Cannot read ${file}: no such file`);
+  }
+  looked(file, st, how);
+  let handle;
+  try {
+    handle = await fs.promises.open(file, flags(follow));
+  } catch (err) {
+    throw openError(file, err, how.refuse);
+  }
+  try {
+    const now = await handle.stat();
+    opened(file, st, now, how);
+    let what;
+    try {
+      what = await readsAsync(handle, telling(now.size));
+    } catch (err) {
+      throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
+    }
+    return verdict(file, what, now, how);
+  } finally {
+    await handle.close();
+  }
+}
+
+// A file the run wrote, in the format it wrote it in (wav, mov), kept as
+// told, so the calls that read it back name that format with no read of
+// their own (see formatOf).
+function wrote(file, format) {
+  try {
+    TOLD.set(path.resolve(file), { format, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+  } catch {
+    // Not there: a call that opens it tells it, and says what is wrong.
+  }
+}
+
+// The format a call names with -f before the file it opens: the one told of
+// it (see tell), while the file is the one told, else told again now in the
+// same way, so no call opens a file of the run's without -f, a file it
+// wrote and reads back included (its voice.wav, a video's MP4).
+function formatOf(file) {
+  const full = path.resolve(file);
+  const kept = TOLD.get(full);
+  if (kept) {
+    try {
+      if (key(fs.statSync(full)) === kept.key) return kept.format;
+    } catch {
+      // Told again below, which says what is wrong.
+    }
+  }
+  return tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {}).format;
+}
+
+module.exports = { tell, tellFile, wrote, formatOf, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
