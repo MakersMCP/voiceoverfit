@@ -537,7 +537,9 @@ async function tellFile(file, how = {}) {
     }
     const told = verdict(file, what, now, how);
     if (how.hold) {
-      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file), dev: now.dev, ino: now.ino });
+      const entry = { handle, fd: handle.fd, file: path.resolve(file), dev: now.dev, ino: now.ino };
+      HELD.set(path.resolve(file), entry);
+      BY_FD.set(handle.fd, entry);
       handle = null;
     }
     return told;
@@ -547,15 +549,16 @@ async function tellFile(file, how = {}) {
 }
 
 // The files the run holds open from the look that told them to its end (see
-// tellFile's `hold`), by full path: { handle, child, file }, `child` the
-// descriptor a child process that reads it is given it as, from 3 up. A
+// tellFile's `hold`), by full path: { handle, fd, file, dev, ino }, `fd` the
+// descriptor, which a child process that reads it is given at that same
+// number, so a name through it is the same in both (see passed). A
 // video a document names, or that an earlier fit's cues.json vouches for,
 // was told and hashed by its name and opened by it again by every call, so
 // a link put in its place between two of them brought another file's
 // picture into mix.mp4 and its hash into cues.json (S2 and S3 of the first
 // review round). Held, it is hashed from its descriptor, and on Linux every
 // ffprobe and ffmpeg reads it through that descriptor, inherited, at
-// /proc/self/fd/<child>, whose open starts at an offset of its own (see
+// /proc/self/fd/<fd>, whose open starts at an offset of its own (see
 // inputName). macOS's /dev/fd shares one offset between two readers, and
 // Windows has neither, so there they open its name, and README's Limits
 // says that a file another user puts in its place between the look and
@@ -566,7 +569,10 @@ async function tellFile(file, how = {}) {
 // taken out again between two reads laid another recording, a private one,
 // as that line of voice.wav (round 1b).
 const HELD = new Map();
-let nextChild = 3;
+// The same by descriptor, and the folders the run holds open (see out's
+// stage), each by its descriptor with the name it was made under.
+const BY_FD = new Map();
+const FOLDERS = new Map();
 const THROUGH = process.platform === "linux";
 const isHeld = (file) => HELD.has(path.resolve(file));
 const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null;
@@ -574,27 +580,46 @@ const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null
 // held on Linux, else the name as given.
 function inputName(file) {
   const held = HELD.get(path.resolve(file));
-  return held && THROUGH ? `/proc/self/fd/${held.child}` : file;
+  return held && THROUGH ? `/proc/self/fd/${held.fd}` : file;
 }
-// The descriptors a child process that reads `args` is to be given, as
-// [child, parent's descriptor], for each held file they name.
+// The descriptor a name reaches through, /proc/self/fd/<n> or a name inside
+// the folder that is: n, else null.
+function throughOf(name) {
+  const m = /^\/proc\/self\/fd\/(\d+)(?=\/|$)/.exec(String(name));
+  return m ? Number(m[1]) : null;
+}
+// The descriptors a child process that reads or writes `args` is to be
+// given, as [child's, parent's], the same number: each held file and each
+// held folder they name through /proc/self/fd, an output in the run's
+// hidden folder among them (see out's stage).
 function passed(args) {
-  const out = [];
-  for (const held of HELD.values()) if (args.includes(`/proc/self/fd/${held.child}`)) out.push([held.child, held.handle.fd]);
-  return out;
+  const fds = new Set();
+  for (const a of args) {
+    const n = throughOf(a);
+    if (n !== null && (BY_FD.has(n) || FOLDERS.has(n))) fds.add(n);
+  }
+  return [...fds].map((n) => [n, n]);
 }
-// A name as a message gives it: a held file's own for its descriptor's.
+// A name as a message gives it: a held file's own for its descriptor's, and
+// a name in a held folder by that folder's own name.
 function shownAs(name) {
-  const m = /^\/proc\/self\/fd\/(\d+)$/.exec(String(name));
+  const m = /^\/proc\/self\/fd\/(\d+)(\/.*)?$/.exec(String(name));
   if (!m) return name;
-  for (const held of HELD.values()) if (held.child === Number(m[1])) return held.file;
+  const n = Number(m[1]);
+  if (!m[2] && BY_FD.has(n)) return BY_FD.get(n).file;
+  if (FOLDERS.has(n)) return `${FOLDERS.get(n)}${m[2] || ""}`;
   return name;
 }
+// A folder the run holds by its descriptor (see out's stage), for the
+// children that reach it so and the messages that name it; and let go.
+const holdFolder = (fd, name) => FOLDERS.set(fd, name);
+const letFolderGo = (fd) => FOLDERS.delete(fd);
 // Lets a held file go, as when it turned out not to be the one vouched for.
 async function release(file) {
   const held = HELD.get(path.resolve(file));
   if (!held) return;
   HELD.delete(path.resolve(file));
+  BY_FD.delete(held.fd);
   TOLD.delete(path.resolve(file));
   await held.handle.close();
 }
@@ -709,4 +734,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

@@ -29,6 +29,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, readRegular } = require("./errors");
 const children = require("./children");
+const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
 
 const MUSIC = "music";
@@ -607,13 +608,115 @@ function rename(from, to) {
   }
 }
 
-function remove(dir) {
+// Where the run reaches a folder it holds through its descriptor, as
+// /proc/self/fd/<n>: on Linux. Elsewhere it reaches the folder by its name,
+// looked at against what it holds before each step (see stage).
+const THROUGH = process.platform === "linux";
+const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
+const OWN = typeof process.getuid === "function" ? process.getuid() : null;
+
+// A folder opened as a descriptor without following a link, and what it is
+// by that descriptor: { fd, dev, ino, uid, mode, folder }. Windows opens no
+// folder so: there `fd` is null, and what it is comes by its name.
+function openFolder(at) {
+  let fd = null;
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  } catch {
-    // A file still held open (on Windows) keeps it; the error that stopped
-    // the run is the one to report.
+    fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  } catch (err) {
+    if (process.platform !== "win32") throw err;
   }
+  const st = fd === null ? fs.lstatSync(at) : fs.fstatSync(fd);
+  return { fd, dev: st.dev, ino: st.ino, uid: st.uid, mode: st.mode, folder: st.isDirectory() && !st.isSymbolicLink() };
+}
+
+// How the run reaches a folder it holds, named `at`: through its descriptor
+// where it can, else by its name.
+const reach = (held, at) => (THROUGH && held.fd !== null ? `/proc/self/fd/${held.fd}` : at);
+
+// Whether a name is, as it is looked at, the folder held.
+function isHeldFolder(at, held) {
+  const st = lstat(at);
+  return Boolean(st) && st.isDirectory() && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino;
+}
+
+// Everything inside a folder the run reaches at `dir`, removed entry by
+// entry, never through a link (kit-lessons 3.3): a folder in it is opened
+// without following a link and emptied through its own descriptor, then
+// removed by its name in the folder it is in, and anything else is
+// unlinked, a link as the link itself. Whether all of it went: a file held
+// open on Windows stays, and the rest goes. `keep`, a name in it, is left.
+function clearInside(dir, keep = null) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  let all = true;
+  for (const e of entries) {
+    if (e.name === keep) continue;
+    const at = path.join(dir, e.name);
+    try {
+      if (!e.isDirectory()) {
+        fs.unlinkSync(at);
+        continue;
+      }
+      let sub;
+      try {
+        sub = openFolder(at);
+      } catch (err) {
+        // A link or a file in a folder's place is unlinked as it is.
+        if (err.code !== "ELOOP" && err.code !== "ENOTDIR") throw err;
+        fs.unlinkSync(at);
+        continue;
+      }
+      try {
+        if (!clearInside(reach(sub, at))) all = false;
+      } finally {
+        if (sub.fd !== null) fs.closeSync(sub.fd);
+      }
+      fs.rmdirSync(at);
+    } catch {
+      all = false;
+    }
+  }
+  return all;
+}
+
+// A folder of the run's removed: what is in it, through the descriptor it
+// is held by, and then the folder itself by its name, only while that name
+// is still the folder held, and only once empty, so another folder put
+// under its name is never emptied or removed. A recursive removal by the
+// name removed whatever stood there, as a private folder of the person's
+// that another user renamed onto it while the run worked (S14 of the third
+// review round). Where the folder is reached by its name, nothing is
+// removed once the name is another folder's. Whether it went.
+// The run's mark goes last of all, and comes back where the folder stays,
+// so a later run's sweep still knows it for a run's (see removeStale).
+function removeHeld(at, held) {
+  const through = THROUGH && held.fd !== null;
+  if (!through && !isHeldFolder(at, held)) return false;
+  const inside = through ? `/proc/self/fd/${held.fd}` : at;
+  if (!clearInside(inside, MARK)) return false;
+  try {
+    fs.unlinkSync(path.join(inside, MARK));
+  } catch {
+    // None there.
+  }
+  if (isHeldFolder(at, held)) {
+    try {
+      fs.rmdirSync(at);
+      return true;
+    } catch {
+      // Held open (on Windows): left for a later run to sweep.
+    }
+  } else return false;
+  try {
+    fs.writeFileSync(path.join(inside, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
+  } catch {
+    // It stays all the same.
+  }
+  return false;
 }
 
 // Why the files could not go in, and where the folder stands.
@@ -650,21 +753,38 @@ function moveError(err, plan, kept) {
 // the mode mkdir gave it (`mode`), so whoever may open the folder it is in
 // may open it.
 const KEPT = "voiceoverfit-kept.txt";
+// The mark a run writes in its hidden folder once it is the run's own.
+const MARK = ".voiceoverfit";
+// Another folder under the name of the run's hidden folder, found by a look
+// before a step that uses the name: the run stops, and the output folder is
+// as it was (S14 of the third review round).
+const hiddenGone = (plan, work) => new ArgumentError(`The run stopped: another folder came in the place of the run's hidden folder ${work} while it worked. ${plan.dir} is as it was.`);
 const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
-function keepAside(work, stuck, mode = null) {
+function keepAside(work, held, stuck, mode = null) {
+  const at = reach(held, work);
   const to = path.join(path.dirname(work), path.basename(work).replace(/^\.voiceoverfit-/, "voiceoverfit-kept-"));
   if (mode !== null) {
     try {
-      fs.chmodSync(work, mode);
+      if (held.fd !== null) fs.fchmodSync(held.fd, mode);
+      else fs.chmodSync(work, mode);
     } catch {
       // It is kept all the same.
     }
   }
   try {
-    const listed = stuck.map((f) => `  ${path.relative(work, f)}`).join("\n");
-    fs.writeFileSync(path.join(work, KEPT), `A voiceoverfit run could not put back what it had moved aside, and kept it here:\n${listed}\nMove these where they belong, then remove this folder. voiceoverfit leaves it alone.\n`);
+    const listed = stuck.map((f) => `  ${path.relative(at, f)}`).join("\n");
+    fs.writeFileSync(path.join(at, KEPT), `A voiceoverfit run could not put back what it had moved aside, and kept it here:\n${listed}\nMove these where they belong, then remove this folder. voiceoverfit leaves it alone.\n`);
   } catch {
     // The folder is kept all the same.
+  }
+  // Renamed by its name only while that name is still the folder held; else
+  // it is kept where it went, which its descriptor says on Linux.
+  if (!isHeldFolder(work, held)) {
+    try {
+      return THROUGH && held.fd !== null ? fs.readlinkSync(at) : work;
+    } catch {
+      return work;
+    }
   }
   try {
     rename(work, to);
@@ -798,9 +918,32 @@ function sweep(folder) {
     }
     const pid = Number(m[1]);
     if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
-    remove(at);
+    removeStale(at);
   }
   return kept;
+}
+
+// A hidden folder a killed run left, removed as the run's own are (see
+// removeHeld), only where it is certainly a run's (kit-lessons 1.47): a
+// folder of this user's, opened without following a link, holding the mark
+// a run writes in its folder once it is the run's own (see stage). A folder
+// of the person's that another user renamed onto such a name holds no mark,
+// and is left whole.
+function removeStale(at) {
+  let held;
+  try {
+    held = openFolder(at);
+  } catch {
+    return;
+  }
+  try {
+    if (!held.folder || (OWN !== null && held.uid !== OWN)) return;
+    const mark = lstat(path.join(reach(held, at), MARK));
+    if (!mark || !mark.isFile()) return;
+    removeHeld(at, held);
+  } finally {
+    if (held.fd !== null) fs.closeSync(held.fd);
+  }
 }
 
 // stage(plan): a hidden folder to write in, report() to write the run's
@@ -839,14 +982,72 @@ function stage(plan) {
   // name put in it before it closed is no name of the run's: either stops
   // the run.
   fs.mkdirSync(work);
-  const asMade = fs.statSync(work).mode & 0o7777;
-  fs.chmodSync(work, 0o700);
-  if (fs.readdirSync(work).length) {
-    remove(work);
+  // Held from here on by a descriptor, opened without following a link, a
+  // folder of this user's (S14 of the third review round): its name stands
+  // in a folder other users may change, and another user moved it away
+  // while the run worked and put a folder of their own under the name,
+  // which the run then wrote into, handed to musicfit with a link to a
+  // private recording in it, and renamed into place; or put a private
+  // folder of the person's under it, which the run's cleanup removed whole.
+  // On Linux every read, write, rename and removal of the run's inside it
+  // goes through that descriptor, /proc/self/fd/<n>, and so does every
+  // ffprobe and ffmpeg the run starts, given it at that number (see media's
+  // passed); elsewhere the name is looked at against it before each step
+  // (see look). It is renamed or removed by its name only while that name
+  // is still the folder held (see finish and removeHeld).
+  let held;
+  try {
+    held = openFolder(work);
+  } catch {
+    throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
+  }
+  const at = reach(held, work);
+  // The descriptor let go once the run is done with the folder: nothing
+  // reaches it through `at` after that.
+  const letGo = () => {
+    if (held.fd === null) return;
+    media.letFolderGo(held.fd);
+    try {
+      fs.closeSync(held.fd);
+    } catch {
+      // Closed already.
+    }
+    held.fd = null;
+  };
+  if (!held.folder || (OWN !== null && held.uid !== OWN)) {
+    letGo();
+    throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
+  }
+  if (THROUGH && held.fd !== null) media.holdFolder(held.fd, work);
+  const asMade = held.mode & 0o7777;
+  const setMode = (mode) => (held.fd !== null ? fs.fchmodSync(held.fd, mode) : fs.chmodSync(work, mode));
+  setMode(0o700);
+  // A name put in it before it was the run's own stops the run, and the
+  // folder is left as it is: a folder that came in its place may be the
+  // person's own, which no removal of the run's may touch.
+  if (fs.readdirSync(at).length) {
+    letGo();
     throw new Error(`Files were put in ${work} as it was made, so the run did not use it`);
   }
-  const temp = path.join(work, ".work");
+  // The mark that tells a later run's sweep this is a run's folder (see
+  // removeStale), written once the folder is the run's own.
+  fs.writeFileSync(path.join(at, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
+  const temp = path.join(at, ".work");
   fs.mkdirSync(temp, { mode: 0o700 });
+  // Off Linux the name is looked at against the folder held before each
+  // step that reaches the folder by it: another folder there stops the run.
+  const look = () => {
+    if (THROUGH && held.fd !== null) return;
+    if (!isHeldFolder(work, held)) throw hiddenGone(plan, work);
+  };
+  const gone = (dir) => {
+    try {
+      fs.rmdirSync(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   // The files are in: a stop from here on leaves them.
   const filledIn = () => {
     live.delete(state);
@@ -857,25 +1058,47 @@ function stage(plan) {
     dir: target,
     // The folder as it was given, which a stop names.
     named: plan.dir,
-    work,
+    // How the run reaches its folder, and the folder's name.
+    work: at,
+    hidden: work,
     temp,
     keep: false,
-    file: (name) => path.join(work, name),
-    tempFile: (name) => path.join(temp, name),
+    look,
+    file: (name) => {
+      look();
+      return path.join(at, name);
+    },
+    tempFile: (name) => {
+      look();
+      return path.join(temp, name);
+    },
     // The run's report, written last of its files (see writeReport).
-    report: (name, result, names) => writeReport(work, name, result, names),
+    report: (name, result, names) => {
+      look();
+      return writeReport(at, name, result, names);
+    },
     async finish(whose = null) {
-      // Removed with retries, and left when a file in it is still held (on
-      // Windows): the next run in this place sweeps it.
-      remove(temp);
+      look();
+      // Emptied through the folder held, and left where a file in it is
+      // still held open (on Windows): the next run in this place sweeps it.
+      const tempGone = clearInside(temp) && gone(temp);
       // A folder the run makes is the work folder renamed, unless what it
       // could not remove would go along: then the files go in one by one.
+      // Its mark goes, the mode mkdir gave it comes back, and its name is
+      // looked at against the folder held right before the rename, so
+      // another folder under the name is never put in place (S14).
       let madeHere = false;
       if (!fs.existsSync(target)) {
-        if (!fs.existsSync(temp)) {
-          fs.chmodSync(work, asMade);
+        if (tempGone) {
+          fs.unlinkSync(path.join(at, MARK));
+          setMode(asMade);
+          if (!isHeldFolder(work, held)) {
+            setMode(0o700);
+            throw hiddenGone(plan, work);
+          }
           rename(work, target);
           filledIn();
+          letGo();
           return { removed: [], ...also };
         }
         fs.mkdirSync(target);
@@ -895,7 +1118,7 @@ function stage(plan) {
       // What the new files replace, and what an earlier run wrote that this
       // one does not, is moved aside first; then the new files go in. Any
       // move that fails puts back what was moved.
-      const old = path.join(work, ".old");
+      const old = path.join(at, ".old");
       fs.mkdirSync(old);
       const done = [];
       const move = (from, to, file) => {
@@ -938,7 +1161,7 @@ function stage(plan) {
       try {
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {
-          const from = path.join(work, name);
+          const from = path.join(at, name);
           const to = path.join(target, name);
           const ours = earlier.has(name);
           const fresh = fs.existsSync(from);
@@ -994,7 +1217,7 @@ function stage(plan) {
         let keptAt = null;
         if (stuck.length) {
           state.keep = true;
-          keptAt = keepAside(work, stuck, asMade);
+          keptAt = keepAside(work, held, stuck, asMade);
         }
         if (madeHere) {
           try {
@@ -1016,14 +1239,19 @@ function stage(plan) {
       // file is in by now, so a file in it still held open (on Windows)
       // leaves the folder behind, for the next run here to sweep, rather
       // than fail a run that has done its work.
-      remove(work);
+      removeHeld(work, held);
       filledIn();
+      letGo();
       return replacedBy({ removed, ...also }, replaces);
     },
     abort() {
       live.delete(state);
-      if (state.keep) return;
-      remove(work);
+      if (state.keep) {
+        letGo();
+        return;
+      }
+      removeHeld(work, held);
+      letGo();
       // Folders made for this run alone go too, when nothing else is in them.
       for (const folder of [...made].reverse()) {
         try {

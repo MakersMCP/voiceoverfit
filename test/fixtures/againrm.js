@@ -10,14 +10,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const real = fs.rmSync;
 let sent = false;
-fs.rmSync = function (at) {
-  if (!sent && process.env.AGAIN_SIGNAL && path.basename(String(at)).startsWith(".voiceoverfit-")) {
-    sent = true;
-    process.kill(process.pid, process.env.AGAIN_SIGNAL);
-    const until = Date.now() + 100;
-    while (Date.now() < until);
-  }
-  return real.apply(this, arguments);
-};
+for (const method of ["rmSync", "rmdirSync"]) {
+  const real = fs[method];
+  fs[method] = function (at) {
+    if (!sent && process.env.AGAIN_SIGNAL && path.basename(String(at)).startsWith(".voiceoverfit-")) {
+      sent = true;
+      process.kill(process.pid, process.env.AGAIN_SIGNAL);
+      const until = Date.now() + 100;
+      while (Date.now() < until);
+    }
+    return real.apply(this, arguments);
+  };
+}

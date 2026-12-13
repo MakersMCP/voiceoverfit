@@ -41,9 +41,12 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
     assert.equal(r.status, 0, `${file}: ${r.stderr}`);
     const lines = fitMd(out);
     const args = JSON.parse(lines[1]);
-    // In the run's own work folder, by an absolute path, never the track's.
+    // In a folder of musicfit's own in the system's temp folder, by an
+    // absolute path, never the track's (S14 of the third review round).
     assert.equal(path.basename(args[0]), handed, file);
-    assert.match(args[0], /^\/.*\/\.voiceoverfit-\d+-[0-9a-f]+\/\.work\/music/);
+    assert.equal(path.dirname(path.dirname(args[0])), require("node:os").tmpdir(), args[0]);
+    assert.match(path.basename(path.dirname(args[0])), /^voiceoverfit-music-/);
+    assert.ok(!fs.existsSync(path.dirname(args[0])), "musicfit's folder went with its fit");
     assert.ok(!args.some((a) => a.includes(file)), JSON.stringify(args));
     assert.deepEqual(JSON.parse(lines[2]), { name: handed, link: false, names: 1, mode: 0o600, sha: sha(track) }, file);
     // The work folder went with the run, and the track is as it was, with
@@ -99,6 +102,75 @@ test("a track behind ID3 tags goes to musicfit as a copy from its first byte aft
   const r2 = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", twice, "--out", out2, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
   assert.equal(r2.status, 0, r2.stderr);
   assert.equal(JSON.parse(fitMd(out2)[2]).sha, sha(fs.readFileSync(mp3)));
+});
+
+// The run's hidden folder moved away while musicfit works, and another
+// folder renamed onto its name, in a shared folder with no sticky bit, where
+// the output folder is new, so its hidden folder stands in that shared one
+// (test/fixtures/swaphidden.js); on Linux, and taking this machine for
+// macOS, where the folder is reached by its name, looked at before each step.
+const tree = (d) => fs.readdirSync(d, { recursive: true }).sort().map((n) => {
+  const at = path.join(d, n);
+  const st = fs.lstatSync(at);
+  return st.isFile() ? [n, require("node:crypto").createHash("sha256").update(fs.readFileSync(at)).digest("hex")] : [n, st.isSymbolicLink() ? `-> ${fs.readlinkSync(at)}` : "folder"];
+});
+const swapped = (at, plant, args, env = {}, darwin = false) => {
+  const mark = path.join(at, "..", `${path.basename(at)}-mark.txt`);
+  const r = require("node:child_process").spawnSync(process.execPath, [...(darwin ? ["--require", path.join(__dirname, "fixtures", "darwin.js")] : []), "--require", path.join(__dirname, "fixtures", "swaphidden.js"), CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), SWAP_HOME: at, SWAP_PLANT: plant, SWAP_MARK: mark, ...env } });
+  assert.ok(fs.existsSync(mark), `the swap was made: ${r.stderr}`);
+  return { r, hidden: fs.readFileSync(mark, "utf8") };
+};
+
+test("the run's hidden folder moved away while musicfit works, and another user's folder put under its name holding a link to a private recording where the copy of the track went, is never used by that name: musicfit fits the music in a folder of its own, the run writes through the folder it holds, and stops where it would put the other folder in place, the output folder and the other folder as they were (S14 of the third review round)", () => {
+  const voice = take("hidden-moved-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "hidden-moved-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const secret = path.join(dir, "hidden-moved-private.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=20", "-f", "wav", secret]);
+  const secretSha = require("node:crypto").createHash("sha256").update(fs.readFileSync(secret)).digest("hex");
+  for (const darwin of [false, true]) {
+    const at = path.join(dir, `hidden-moved-${darwin ? "darwin" : "linux"}`);
+    const plant = path.join(at, "plant");
+    fs.mkdirSync(path.join(plant, ".work"), { recursive: true });
+    fs.symlinkSync(secret, path.join(plant, ".work", "music.wav"));
+    fs.copyFileSync(voice, path.join(plant, "voice.wav"));
+    const planted = tree(plant);
+    const out = path.join(at, "vo-new");
+    const { r, hidden } = swapped(at, plant, ["--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], {}, darwin);
+    assert.equal(r.status, 2, r.stderr);
+    assert.ok(r.stderr.includes(`another folder came in the place of the run's hidden folder ${hidden} while it worked`), r.stderr);
+    assert.ok(!fs.existsSync(out), "the output folder as it was");
+    assert.deepEqual(tree(hidden), planted, "the other folder as it was put");
+    // Nothing anywhere holds what a musicfit read of the private recording.
+    for (const name of fs.readdirSync(at, { recursive: true })) {
+      if (path.basename(name) === "FIT.md") assert.ok(!fs.readFileSync(path.join(at, name), "utf8").includes(secretSha), name);
+    }
+    // On Linux the folder moved away, the run's own, is emptied through the
+    // descriptor the run held it by.
+    if (!darwin) assert.deepEqual(fs.readdirSync(path.join(at, ".moved-away")), []);
+  }
+});
+
+test("a folder of the person's own renamed onto the run's hidden folder's name while musicfit works, after the hidden folder was moved away, is left whole when the run stops, as only what lies inside the folder the run holds is removed, and the folder itself by its name only while that name is still that folder (S14 of the third review round)", () => {
+  const voice = take("hidden-victim-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "hidden-victim-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  for (const darwin of [false, true]) {
+    const at = path.join(dir, `hidden-victim-${darwin ? "darwin" : "linux"}`);
+    const victim = path.join(at, "my-private");
+    fs.mkdirSync(path.join(victim, "drafts"), { recursive: true });
+    fs.writeFileSync(path.join(victim, "notes.txt"), "the person's notes\n");
+    fs.writeFileSync(path.join(victim, "drafts", "d1.txt"), "a draft\n");
+    fs.chmodSync(victim, 0o700);
+    const before = tree(victim);
+    const out = path.join(at, "vo-new");
+    // musicfit fails, so the run stops and cleans up after itself.
+    const { r, hidden } = swapped(at, victim, ["--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { FAKE_MUSICFIT_FAIL: "1" }, darwin);
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(r.stderr.includes("musicfit failed"), r.stderr);
+    assert.deepEqual(tree(hidden), before, "the person's folder whole");
+    assert.ok(!fs.existsSync(out), "the output folder as it was");
+  }
 });
 
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {

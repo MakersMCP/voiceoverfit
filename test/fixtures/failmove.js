@@ -12,7 +12,8 @@ const path = require("node:path");
 const real = fs.renameSync;
 fs.renameSync = function (from, to) {
   const busy = () => Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}' -> '${to}'`), { code: "EBUSY" });
-  if (path.basename(to) === "cues.json" && !to.includes(".voiceoverfit-")) throw busy();
+  const intoRun = to.includes(".voiceoverfit-") || to.startsWith("/proc/self/fd/");
+  if (path.basename(to) === "cues.json" && !intoRun) throw busy();
   if (from.includes(`${path.sep}.old${path.sep}`) && path.basename(from) === "VOICE.md") throw busy();
   if (process.env.FAIL_KEPT && path.basename(to).startsWith("voiceoverfit-kept-")) throw busy();
   return real.apply(this, arguments);

@@ -237,9 +237,10 @@ const ownWords = (lines) => lines.map((l) => l.replace(NAMED, "")).join("\n");
 // for its descriptor's (see media's shownAs).
 const shown = (line, names) => line.replace(NAMED, (m, k) => media.shownAs(names[Number(k)]));
 
-// The stdio of a child that reads `args`: the three of `std`, then each
-// held file the arguments name, at the descriptor they name it by (see
-// media's passed).
+// The stdio of a child that reads or writes `args`: the three of `std`,
+// then each held file and held folder the arguments name through
+// /proc/self/fd, at the number they name it by, which is its number here,
+// the run's hidden folder among them (see media's passed and out's stage).
 function stdioFor(std, args) {
   const stdio = [...std];
   for (const [child, fd] of media.passed(args)) {

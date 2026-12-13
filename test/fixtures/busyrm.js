@@ -11,10 +11,12 @@ require("./win32");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const real = fs.rmSync;
-fs.rmSync = function (at) {
-  const name = path.basename(String(at));
-  const held = process.env.BUSY_RM === "temp" ? name === ".work" : name.startsWith(".voiceoverfit-");
-  if (held) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${at}'`), { code: "EBUSY" });
-  return real.apply(this, arguments);
-};
+for (const method of ["rmSync", "rmdirSync"]) {
+  const real = fs[method];
+  fs[method] = function (at) {
+    const name = path.basename(String(at));
+    const held = process.env.BUSY_RM === "temp" ? name === ".work" : name.startsWith(".voiceoverfit-");
+    if (held) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${at}'`), { code: "EBUSY" });
+    return real.apply(this, arguments);
+  };
+}
