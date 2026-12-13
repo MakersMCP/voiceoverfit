@@ -16,7 +16,11 @@ const real = fs.promises.open;
 fs.promises.open = async function (file, flags, ...rest) {
   const at = path.resolve(String(file));
   const copying = new Error().stack.includes("handOver");
-  if (copying && at === path.resolve(track) && (how === "pipe" || how === "folder")) fs.renameSync(target, track);
+  if (copying && at === path.resolve(track) && (how === "pipe" || how === "folder")) {
+    // A folder takes no file's name by a rename, so the track goes first.
+    if (how === "folder") fs.unlinkSync(track);
+    fs.renameSync(target, track);
+  }
   if (how === "link" && typeof flags === "number" && flags & fs.constants.O_EXCL && /[\\/]\.work[\\/]music(\.|$)/.test(at)) fs.symlinkSync(target, at);
   const handle = await real.call(this, file, flags, ...rest);
   if (copying && how === "grow" && at === path.resolve(track)) {
