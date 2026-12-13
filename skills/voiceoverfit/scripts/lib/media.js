@@ -386,7 +386,7 @@ function verdict(file, what, now, how) {
     throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which counts where its samples lie from the file's first byte, so ${them === "the tag" ? "the tag sends" : "the tags send"} every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
   }
   const skip = what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -558,15 +558,15 @@ function roomLeft() {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, skip: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
 }
 
-// How a call opens a file of the run's: { format, skip }, the format it
-// names with -f and the bytes of ID3v2 tags it passes by before it, as told
-// (see tell), while the file is the one told, else told again now in the
+// How a call opens a file of the run's: { format, skip, start }, the format
+// it names with -f and the bytes of ID3v2 tags it passes by before it, and
+// the first byte after all its leading tags, as told (see tell), while the file is the one told, else told again now in the
 // same way, so no call opens a file of the run's without -f, a file it
 // wrote and reads back included (its voice.wav, a video's MP4).
 function toldOf(file) {
@@ -586,5 +586,9 @@ function toldOf(file) {
 }
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
+// Where a copy of the file that holds what was told starts: after all its
+// leading ID3v2 tags, as musicfit's copy of the music does (see its
+// handOver), whatever ffmpeg's own reads pass by.
+const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
