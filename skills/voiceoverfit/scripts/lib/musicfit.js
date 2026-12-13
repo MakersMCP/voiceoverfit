@@ -402,8 +402,9 @@ let scratchHooked = false;
 // user put in its place, and wrote its fit into that folder, which nothing
 // that rests on how musicfit opens its paths could stop. The run takes
 // musicfit's files back into its hidden folder through the folder it holds.
+// Its name holds the run's process number, which tells whose it is.
 function makeScratch() {
-  const at = fs.mkdtempSync(path.join(os.tmpdir(), "voiceoverfit-music-"));
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`));
   SCRATCH.add(at);
   if (!scratchHooked) {
     scratchHooked = true;

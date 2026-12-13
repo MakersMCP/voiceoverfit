@@ -656,7 +656,7 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
   // test).
   const eio = path.join(root, "eio", "ffmpeg");
   fs.mkdirSync(path.dirname(eio), { recursive: true });
-  fs.writeFileSync(eio, `#!/bin/bash\nprev=\nfor a in "$@"; do\n  if [ "$prev" = "-i" ]; then case "$a" in */.voiceoverfit-*/voice.wav) echo "[in#0 @ 0x55d0] Error opening input: Input/output error" >&2; exit 1;; esac; fi\n  prev="$a"\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(eio, `#!/bin/bash\nprev=\nfor a in "$@"; do\n  if [ "$prev" = "-i" ]; then case "$a" in */.voiceoverfit-*/voice.wav|/proc/self/fd/*/voice.wav) echo "[in#0 @ 0x55d0] Error opening input: Input/output error" >&2; exit 1;; esac; fi\n  prev="$a"\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`, { mode: 0o755 });
   const io = run(["clean", mp3, "--out", path.join(root, "eio-clean")], { env: { ...env, FFMPEG_PATH: eio } });
   assert.equal(io.status, 1, io.stdout + io.stderr);
   assert.ok(!fs.existsSync(path.join(root, "eio-clean")));
