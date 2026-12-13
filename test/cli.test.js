@@ -2161,7 +2161,7 @@ test("a named pipe where a run reads a file is refused before any read, with exi
   const p = pipe(path.join(at, "pipe"));
   // Each refused at once: no run waits on a pipe nothing writes to.
   const refused = (args, said, env = musicfitEnv()) => {
-    const r = run(args, { timeout: 30000, env });
+    const r = run(args, { timeout: 30000, killSignal: "SIGKILL", env });
     assert.equal(r.signal, null, `${args.join(" ")}: killed`);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);
@@ -2224,7 +2224,7 @@ test("a socket where a run reads a file is refused before any read, with exit 2 
   }
   assert.ok(fs.statSync(sock).isSocket(), sock);
   const refused = (args, said, env = musicfitEnv()) => {
-    const r = run(args, { timeout: 30000, env });
+    const r = run(args, { timeout: 30000, killSignal: "SIGKILL", env });
     assert.equal(r.signal, null, `${args.join(" ")}: killed`);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.ok(r.stderr.includes(said), `${args.join(" ")}: ${r.stderr}`);

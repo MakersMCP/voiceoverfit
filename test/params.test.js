@@ -192,7 +192,8 @@ test("--params-once and --params read only a regular file of the user who runs t
       [fifo, "is a named pipe, not a file"],
       [big, `holds ${64 * 1048576 + 1} bytes, more than the 64 MiB any parameters may hold`],
     ]) {
-      const r = kit([flag, file], { timeout: 30000 });
+      const r = kit([flag, file], { timeout: 30000, killSignal: "SIGKILL" });
+      assert.equal(r.signal, null, `${flag} ${file}: held`);
       assert.equal(r.status, 2, `${flag} ${file}: ${r.stderr}`);
       assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${file} ${said}`);
     }
@@ -245,7 +246,7 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     const other = path.join(dir, `swap-${kind}-other`);
     if (kind === "pipe") assert.equal(spawnSync("mkfifo", [other]).status, 0);
     else fs.symlinkSync(write(`swap-${kind}-target.json`, { voice: "other.wav", cues: "0,4", "dry-run": true }), other);
-    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 30000, env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
+    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL", env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
     assert.equal(r.signal, null, `${kind}: held`);
     assert.equal(r.status, 2, r.stderr);
     assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${file}: it is a link`);
