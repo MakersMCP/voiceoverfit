@@ -496,7 +496,19 @@ function addresses(o) {
 // video's length is held against the cues, --length and --hit, and the
 // folder is looked at, so what the run would refuse before any sound is
 // refused now. With a file missing, what can be told without it is.
+// The dry run lets go of every file it held to tell it (see media's
+// tellFile `hold`), a video a document names and a folder's line files,
+// before it returns, where they stayed held to the process's end (W8 of
+// the whole review).
 async function dryRun(o) {
+  try {
+    return await planDry(o);
+  } finally {
+    await require("./lib/media").releaseAll();
+  }
+}
+
+async function planDry(o) {
   const path = require("node:path");
   const { claim, removes } = require("./lib/out");
   const exists = (p) => (p ? fs.existsSync(p) : false);

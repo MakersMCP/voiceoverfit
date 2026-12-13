@@ -727,6 +727,24 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
+test("a dry run lets go of every file it held to tell it, the video a steps.json names and a folder's line files, before it returns (W8 of the whole review)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "dry-held");
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  const one = take("01.wav", { at: lines, seconds: 4, spans: [[0.3, 3.6]] });
+  const two = take("02.wav", { at: lines, seconds: 4, spans: [[0.3, 3.6]], seed: 23 });
+  const video = path.join(at, "demo.mp4");
+  ffmpeg([...moving(9), "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const steps = path.join(at, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
+  const held = path.join(at, "held.json");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "heldatexit.js"), CLI, lines, "--cues", steps, "--dry-run"], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HELD_PATHS: JSON.stringify([video, one, two]), HELD_TO: held } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes("demo.mp4"), r.stdout);
+  assert.deepEqual(JSON.parse(fs.readFileSync(held, "utf8")), []);
+});
+
 test("a video a document names, or that an earlier fit's cues.json vouches for, is read through the descriptor it was told and hashed from, so a link put in its place while the run works brings no other file into mix.mp4 nor its hash into cues.json", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
   const { CLI } = require("./helpers");
   const { wholeSumOf } = lib("cues");
