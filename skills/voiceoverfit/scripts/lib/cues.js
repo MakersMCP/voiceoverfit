@@ -420,10 +420,18 @@ async function vouchVideo(cueSet) {
 // The size and a hash of all of a file the run holds open (see media's
 // tellFile `hold`), as wholeSumOf gives them, read a megabyte at a time from
 // that descriptor without holding the main thread, each read at a place of
-// its own, so no reader's offset moves; null for a file over SUM_MOST.
+// its own, so no reader's offset moves; null for a file over SUM_MOST. Read
+// once a run, kept by what tells the file from another or from itself
+// changed since (its device, inode, size and times), so the sum the vouch
+// for an earlier fit's video found is the one cues.json keeps of it, and a
+// dry run's two looks at the cues file hash it once, where each hashed the
+// whole video again (W3 of the whole review).
+const handleSums = new Map();
 async function handleSum(handle) {
   const stat = await handle.stat();
   if (!stat.isFile() || stat.size > SUM_MOST) return null;
+  const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  if (handleSums.has(key)) return handleSums.get(key);
   const hash = crypto.createHash("sha256");
   const buf = Buffer.alloc(1 << 20);
   for (let at = 0; at < stat.size; ) {
@@ -432,7 +440,9 @@ async function handleSum(handle) {
     hash.update(buf.subarray(0, bytesRead));
     at += bytesRead;
   }
-  return `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
+  const sum = `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
+  handleSums.set(key, sum);
+  return sum;
 }
 
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";

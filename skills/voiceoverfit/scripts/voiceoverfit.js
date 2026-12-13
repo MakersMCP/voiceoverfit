@@ -496,7 +496,19 @@ function addresses(o) {
 // video's length is held against the cues, --length and --hit, and the
 // folder is looked at, so what the run would refuse before any sound is
 // refused now. With a file missing, what can be told without it is.
+// The dry run lets go of every file it held to tell it (see media's
+// tellFile `hold`), a video a document names and a folder's line files,
+// before it returns, where they stayed held to the process's end (W8 of
+// the whole review).
 async function dryRun(o) {
+  try {
+    return await planDry(o);
+  } finally {
+    await require("./lib/media").releaseAll();
+  }
+}
+
+async function planDry(o) {
   const path = require("node:path");
   const { claim, removes } = require("./lib/out");
   const exists = (p) => (p ? fs.existsSync(p) : false);
@@ -806,12 +818,8 @@ function checkSummary({ dir, result: r, folder }) {
   return lines.map(oneLine).join("\n");
 }
 
-// JSON as stdout gets it: every character that acts on a terminal or hides
-// in text, which JSON.stringify writes as it is past C0, written as a \u
-// escape, as JSON's own rules allow, so the value reads back the same and a
-// name in it turns no text around and sets no title (kit lessons 3.18).
-const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
-const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+// JSON as stdout gets it (see lib/json.js toJson).
+const { toJson } = require("./lib/json");
 
 // The report as JSON, with what was found in a folder that was there.
 const asJson = (r) => toJson(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, 2) + "\n";

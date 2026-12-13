@@ -136,4 +136,13 @@ function whereItBreaks(text) {
   return `it breaks at line ${line}, column ${fault.at - start + 1}`;
 }
 
-module.exports = { jsonBreak, whereItBreaks };
+// JSON as stdout gets it: every character that acts on a terminal or hides
+// in text, which JSON.stringify writes as it is past C0, written as a \u
+// escape, as JSON's own rules allow, so the value reads back the same and a
+// name in it turns no text around and sets no title (kit lessons 3.18).
+// Every line on stdout is written so, a stopped run's too (W2 of the whole
+// review).
+const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+
+module.exports = { jsonBreak, whereItBreaks, toJson };

@@ -727,6 +727,24 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
+test("a dry run lets go of every file it held to tell it, the video a steps.json names and a folder's line files, before it returns (W8 of the whole review)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "dry-held");
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  const one = take("01.wav", { at: lines, seconds: 4, spans: [[0.3, 3.6]] });
+  const two = take("02.wav", { at: lines, seconds: 4, spans: [[0.3, 3.6]], seed: 23 });
+  const video = path.join(at, "demo.mp4");
+  ffmpeg([...moving(9), "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const steps = path.join(at, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
+  const held = path.join(at, "held.json");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "heldatexit.js"), CLI, lines, "--cues", steps, "--dry-run"], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HELD_PATHS: JSON.stringify([video, one, two]), HELD_TO: held } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes("demo.mp4"), r.stdout);
+  assert.deepEqual(JSON.parse(fs.readFileSync(held, "utf8")), []);
+});
+
 test("a video a document names, or that an earlier fit's cues.json vouches for, is read through the descriptor it was told and hashed from, so a link put in its place while the run works brings no other file into mix.mp4 nor its hash into cues.json", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
   const { CLI } = require("./helpers");
   const { wholeSumOf } = lib("cues");
@@ -953,6 +971,25 @@ test("a link among a folder's line files is refused before any work, the dry run
   // The way out, tried: line files given by their names are the user's.
   const named = run([voice, path.join(lines, "02.wav"), "--cues", "0,9", "--length", "18", "--out", path.join(at, "by-name")]);
   assert.equal(named.status, 0, named.stderr);
+});
+
+test("a video an earlier fit's cues.json vouches for is hashed whole once in a run, the sum the vouch found serving as the one the new cues.json keeps, and once in a dry run (W3 of the whole review)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "vouched-once");
+  fs.mkdirSync(at, { recursive: true });
+  const film = path.join(at, "vid.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const voice = take("vouched-once-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const earlier = path.join(at, "earlier");
+  assert.equal(run([voice, "--cues", "0,3", "--video", film, "--out", earlier]).status, 0);
+  for (const dry of [[], ["--dry-run"]]) {
+    const counted = path.join(at, `hashes${dry.length}.txt`);
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "hashcount.js"), CLI, voice, "--cues", path.join(earlier, "cues.json"), ...dry, "--out", path.join(at, `again${dry.length}`)], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HASH_SIZE: String(fs.statSync(film).size), HASH_TO: counted } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(counted, "utf8"), "1", dry.length ? "the dry run" : "the run");
+  }
+  assert.equal(read(path.join(at, "again0", "cues.json")).video, "mix.mp4");
+  assert.equal(read(path.join(at, "again0", "cues.json")).source.videoSum, read(path.join(earlier, "cues.json")).source.videoSum);
 });
 
 test("a new take on an earlier fit's cues.json takes the video where that fit had it only while the whole file is the one that fit was on: a video changed in its middle at the same size is not, and a cues.json of voiceoverfit 0.1, which kept a hash of its ends alone, vouches for none", () => {

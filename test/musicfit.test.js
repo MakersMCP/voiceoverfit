@@ -303,6 +303,27 @@ test("a fit killed outright while musicfit works leaves musicfit's own folder wi
   assert.ok(!fs.existsSync(at), "the killed run's folder was swept");
 });
 
+test("a fit with music that finds no room in the system's temp folder, where musicfit works, says so and names TMPDIR as the way out, whether musicfit or the run's own copy of the track met the full disk (W1 of the whole review)", () => {
+  const { spawnSync } = require("node:child_process");
+  const temp = path.join(dir, "full-temp");
+  fs.mkdirSync(temp, { recursive: true });
+  const voice = take("full-temp-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "full-temp-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const room = `musicfit works in a folder of its own in the system's temp folder, ${temp}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
+  for (const [name, env, preload, said] of [
+    ["musicfit", { FAKE_MUSICFIT_FAIL: "full" }, null, "voiceoverfit: musicfit failed: Cannot write to "],
+    ["copy", {}, path.join(__dirname, "fixtures", "fulltemp.js"), "voiceoverfit: Could not copy the music full-temp-track.wav for musicfit (the disk is full). "],
+  ]) {
+    const out = path.join(dir, `full-temp-${name}`);
+    const r = spawnSync(process.execPath, [...(preload ? ["--require", preload] : []), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), TMPDIR: temp, ...env } });
+    assert.equal(r.status, 1, `${name}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(said), `${name}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(room), `${name}: ${r.stderr}`);
+    assert.ok(!fs.existsSync(out), name);
+  }
+});
+
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });

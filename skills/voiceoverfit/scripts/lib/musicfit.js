@@ -279,8 +279,9 @@ function handedName(track, format) {
   return (GOES_BY.get(format) || [row.copy]).includes(ext.toLowerCase()) ? `music.${ext}` : `music.${row.copy}`;
 }
 
-// The track as musicfit is given it: a copy of the kit's own in its work
-// folder, under the kit's own name, so the person's name for it reaches
+// The track as musicfit is given it: a copy of the kit's own in musicfit's
+// own folder in the system's temp folder (see makeScratch), under the kit's
+// own name, so the person's name for it reaches
 // neither musicfit's command line nor the lines it prints nor its FIT.md,
 // where a line break in it added lines of its own (V09, V10, V28 and V34 of
 // the injection audit), and so musicfit reads only what the run told. The
@@ -299,7 +300,7 @@ function handedName(track, format) {
 async function handOver(track, file) {
   const name = path.basename(String(track));
   const changed = () => new Error(`The music ${name} changed while the run worked, so it was not given to musicfit`);
-  const failed = (err) => new Error(`Could not copy the music ${name} for musicfit (${err.code || err.message})`);
+  const failed = (err) => new Error(`Could not copy the music ${name} for musicfit (${FULL[err.code] || err.code || err.message})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
   const { O_RDONLY, O_NONBLOCK = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
   const skip = startOf(track);
   let from;
@@ -391,7 +392,15 @@ async function copyOver(from, to, { most, mode }) {
 
 // Why a copy (see copyOver) did not go, in words: a link where the file is,
 // something where the copy goes, else what the check said, or the code.
-const whyNot = (err) => ({ ELOOP: "it is a link", EEXIST: "a file was there already" })[err.code] || err.code || err.message;
+const whyNot = (err) => ({ ELOOP: "it is a link", EEXIST: "a file was there already", ...FULL })[err.code] || err.code || err.message;
+
+// A full disk, in words, and where musicfit works and what it fills there,
+// for a run that found no room in the system's temp folder: TMPDIR moves
+// that folder, as where the temp folder is a small tmpfs held in memory, on
+// which a fit that voiceoverfit 0.1.1 made in its work folder failed once
+// musicfit worked in the temp folder (W1 of the whole review).
+const FULL = { ENOSPC: "the disk is full", EDQUOT: "the disk quota is used up" };
+const tempRoom = () => `musicfit works in a folder of its own in the system's temp folder, ${os.tmpdir()}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
 
 // The folders of musicfit's own this process made, each removed as its fit
 // ends, and as the process ends however it ends.
@@ -484,7 +493,7 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
   try {
     await copyOver(voice, voiced, { most: MOST("voice.wav"), mode: 0o600 });
   } catch (err) {
-    throw new Error(`Could not copy voice.wav for musicfit (${whyNot(err)})`);
+    throw new Error(`Could not copy voice.wav for musicfit (${whyNot(err)})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
   }
   const into = path.join(scratch, "out");
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
@@ -522,7 +531,10 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
       const why = failureOf(stdout, stderr) || `exit ${code}`;
-      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/[.!\s]+$/, "")}`), { musicfit: true }));
+      // A full disk where musicfit writes, as musicfit says it, is the temp
+      // folder's, where its folder is.
+      const full = /: the disk (?:is full|quota is used up)(?:\.|$)/.test(why);
+      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/[.!\s]+$/, "")}${full ? `. ${tempRoom()}` : ""}`), { musicfit: true }));
     });
   });
   // musicfit's files taken into the run's folder, through the folder the
