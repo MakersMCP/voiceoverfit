@@ -1860,6 +1860,8 @@ test("the work folder of a run killed outright is removed by a later run, once i
     fs.mkdirSync(path.join(at, ".work"), { recursive: true });
     fs.writeFileSync(path.join(at, ".work", "voice.f32"), "raw");
     if (mark) fs.writeFileSync(path.join(at, ".voiceoverfit"), `voiceoverfit ${gone}\n`);
+    // A run makes its folder 0700 before it marks it.
+    fs.chmodSync(at, 0o700);
     if (age) for (const p of [path.join(at, ".work", "voice.f32"), path.join(at, ".work"), ...(mark ? [path.join(at, ".voiceoverfit")] : []), at]) fs.utimesSync(p, age, age);
     return at;
   };
@@ -1874,6 +1876,32 @@ test("the work folder of a run killed outright is removed by a later run, once i
   assert.ok(fs.existsSync(path.join(unmarked, ".work", "voice.f32")), "a folder with no run's mark is left whole");
   assert.ok(fs.existsSync(fresh), "one changed lately may be a run this machine cannot see");
   assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
+});
+
+test("a folder of the person's own that another user may write into, given the run's mark and renamed onto a killed run's hidden folder's name in a shared folder, is left whole by the sweep, which takes only a folder of mode 0700, as a run makes its own before it marks it, and no other user can give a folder that mode or write into one that has it (S15 of the fourth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const at = path.join(dir, "sweep-shared");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("sweep-shared-take.wav", { at });
+  // The person's group writable folder, with a subfolder only the person
+  // may change; another user writes the run's mark into it and renames it
+  // onto the name of a run that is gone, unchanged for 20 minutes.
+  const assets = path.join(at, "assets");
+  fs.mkdirSync(path.join(assets, "raw"), { recursive: true });
+  fs.writeFileSync(path.join(assets, "notes.txt"), "the person's notes\n");
+  fs.writeFileSync(path.join(assets, "raw", "take1.wav"), "the person's take\n");
+  fs.chmodSync(path.join(assets, "raw"), 0o2755);
+  fs.chmodSync(assets, 0o2775);
+  fs.writeFileSync(path.join(assets, ".voiceoverfit"), "voiceoverfit 4000001\n");
+  const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const named = path.join(at, `.voiceoverfit-${gone}-abcdef`);
+  fs.renameSync(assets, named);
+  const then = Date.now() / 1000 - 20 * 60;
+  for (const p of [path.join(named, "raw", "take1.wav"), path.join(named, "raw"), path.join(named, "notes.txt"), path.join(named, ".voiceoverfit"), named]) fs.utimesSync(p, then, then);
+  const r = run(["check", voice, "--out", path.join(at, "chk")]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.equal(fs.readFileSync(path.join(named, "notes.txt"), "utf8"), "the person's notes\n");
+  assert.equal(fs.readFileSync(path.join(named, "raw", "take1.wav"), "utf8"), "the person's take\n");
 });
 
 test("a signal once a run's files are in its folder says they are there, not that the folder is as it was", () => {
