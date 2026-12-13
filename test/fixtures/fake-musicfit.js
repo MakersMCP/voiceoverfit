@@ -14,7 +14,11 @@
 // arguments, which comes before it reads --json, on stderr alone.
 // FAKE_MUSICFIT_SAY is printed on stderr first, as lines a track's name
 // could bring, and FIT.md's third line says how the track came: its name,
-// and whether it is a link and how many names its file has.
+// whether it is a link, how many names its file has, its mode and the
+// SHA-256 of what it reads there. As another program could change the
+// person's track once musicfit runs, FAKE_MUSICFIT_REWRITE names a file it
+// writes over in place with an HLS playlist, and FAKE_MUSICFIT_RENAME one it
+// puts a playlist in the place of, before it reads its track.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -54,6 +58,12 @@ if (process.env.FAKE_MUSICFIT_FAIL) {
   process.exit(1);
 }
 if (!json) process.stderr.write("Reading the track\n");
+const playlist = "#EXTM3U\n#EXTINF:1,\nother.wav\n";
+if (process.env.FAKE_MUSICFIT_REWRITE) fs.writeFileSync(process.env.FAKE_MUSICFIT_REWRITE, playlist);
+if (process.env.FAKE_MUSICFIT_RENAME) {
+  fs.writeFileSync(`${process.env.FAKE_MUSICFIT_RENAME}.swap`, playlist);
+  fs.renameSync(`${process.env.FAKE_MUSICFIT_RENAME}.swap`, process.env.FAKE_MUSICFIT_RENAME);
+}
 setTimeout(() => {
   const out = flag("--out");
   const length = Number(flag("--length"));
@@ -67,7 +77,8 @@ setTimeout(() => {
   const cues = { musicfit: "fake", track: path.basename(args[0]), fps, frames: Math.round(length * fps), beats: [], bars: [], hits: [] };
   fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify(cues));
   const came = fs.lstatSync(args[0]);
-  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n${JSON.stringify({ name: path.basename(args[0]), link: came.isSymbolicLink(), names: came.nlink })}\n`);
+  const sha = require("node:crypto").createHash("sha256").update(fs.readFileSync(args[0])).digest("hex");
+  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n${JSON.stringify({ name: path.basename(args[0]), link: came.isSymbolicLink(), names: came.nlink, mode: came.mode & 0o777, sha })}\n`);
   fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
   process.stdout.write(json ? `${JSON.stringify(cues, null, 2)}\n` : `Fitted the track to ${length} s\n`);
 }, Number(process.env.FAKE_MUSICFIT_WAIT) || 0);
