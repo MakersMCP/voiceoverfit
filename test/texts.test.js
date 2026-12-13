@@ -191,6 +191,18 @@ test("a check's own folder is never the check of another file whose name slugs t
   assert.equal(read(path.join(at, "check-c-wav", "check.json")).file, "c.wav");
 });
 
+test("prose escapes a period or a bracket right after the digits that start a text, which would start a numbered list, and drops the white space before it, which would make code (T15 of the round 1 review)", () => {
+  const { prose, words } = require("../skills/voiceoverfit/scripts/lib/report");
+  for (const write of [prose, words]) {
+    assert.equal(write("1. Open the page"), "1\\. Open the page");
+    assert.equal(write("12) Then the button"), "12\\) Then the button");
+    // Elsewhere a period before a space and a bracket are left as they are.
+    assert.equal(write("Step 1. Open (it)"), "Step 1. Open (it)");
+    assert.equal(write("    four spaces"), "four spaces");
+    assert.equal(write("  \u00a0 # heading"), "\\# heading");
+  }
+});
+
 test("a cues file or a words file that is not JSON is refused saying where it breaks, quoting nothing of what it holds (the round of 2026-11-25)", () => {
   const at = path.join(dir, "json-faults");
   fs.mkdirSync(at, { recursive: true });
@@ -595,6 +607,12 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   fs.writeFileSync(path.join(at, "zqup-words.json"), fs.readFileSync(path.join(proj, "words.json")));
   const up = forge("forged-c", (r) => Object.assign(r.settings, { words: "../zqup-words.json", out: "forged-c" }), true);
   assert.doesNotMatch(up.md, /zqup/, up.md);
+  // A plain name of another folder beside it, sealed again: the folder is
+  // only the checked file's own (T15 of the round 1 review).
+  fs.mkdirSync(path.join(proj, "zqother"), { recursive: true });
+  const other = forge("forged-o", (r) => Object.assign(r.settings, { out: "zqother" }), true);
+  assert.doesNotMatch(other.md, /zqother/, other.md);
+  assert.ok(other.made.settings && other.made.settings.again === false, JSON.stringify(other.made));
   // Plain names edited by hand, the sum left as it was: that clean.json
   // vouches for nothing, and its settings are none (T3).
   const edited = forge("edited", (r) => Object.assign(r.settings, { out: "edited", maxPause: 0.2, skip: ["denoise", "hum"] }), false);
