@@ -511,6 +511,42 @@ test("an MP3 or an ADTS AAC whose frames start after other bytes, as a stream re
   }
 });
 
+test("an MP3 or an ADTS AAC whose first frames after other bytes break off before 32, by damage, a dropout or more junk, is read from the first of three or more frames of the long run's kind, ffmpeg passing by what lies between, so none of its first sound is lost and its read is 0.1.1's, a read that probes the whole file (O6 of the third review round)", () => {
+  const { tell, skipOf } = lib("media");
+  const { INPUT } = lib("ffmpeg");
+  const at = path.join(dir, "frames-broken");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("broken-take.wav", { seconds: 20, spans: [[0.12, 0.65], [1.2, 6.5], [7.5, 11.9], [13.4, 19.5]], at });
+  // MPEG-1 Layer III at 48 kHz and 128 kb/s, every frame 384 bytes, and ADTS.
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg(["-i", voice, "-ac", "1", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const aac = path.join(at, "bare.aac");
+  ffmpeg(["-i", voice, "-ac", "1", "-c:a", "aac", "-f", "adts", aac]);
+  const frames = fs.readFileSync(mp3);
+  assert.equal(frames.length % 384, 0);
+  const adts = fs.readFileSync(aac);
+  const bounds = [0];
+  while (bounds[bounds.length - 1] < adts.length) {
+    const p = bounds[bounds.length - 1];
+    bounds.push(p + (((adts[p + 3] & 3) << 11) | (adts[p + 4] << 3) | (adts[p + 5] >> 5)));
+  }
+  const junk = (n) => Buffer.from(Array.from({ length: n }, (_, i) => 1 + ((i * 37 + 11) % 250)));
+  const md5 = (args) => spawnSync("ffmpeg", ["-v", "error", ...args, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  // 700 bytes, frames 2 to 21, 500 bytes, then the rest from frame 22; and
+  // a tag, 100 bytes, three frames, 700 bytes, the rest.
+  for (const [name, bytes, lead] of [
+    ["few20.mp3", Buffer.concat([junk(700), frames.subarray(384, 384 * 21), junk(500), frames.subarray(384 * 21)]), 700],
+    ["few20.aac", Buffer.concat([junk(700), adts.subarray(bounds[1], bounds[21]), junk(500), adts.subarray(bounds[21])]), 700],
+    ["few3tag.mp3", Buffer.concat([id3(), junk(100), frames.subarray(0, 384 * 3), junk(700), frames.subarray(384 * 3)]), 512 + 100],
+  ]) {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, bytes);
+    assert.equal(tell(file).format, path.extname(name).slice(1), name);
+    assert.equal(skipOf(file), lead, name);
+    assert.equal(md5(INPUT(file)), md5(["-i", file]), name);
+  }
+});
+
 test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in every call, its samples those of its copy with no tag, as a WAV, an AIFF, a CAF, a Matroska file, a WMA, an AVI, an FLV, an AMR and a picture; an MP4 or a MOV behind one is refused before any work with the copy without the tag as the way out, which reads; an MP3, an AAC, a FLAC and an Ogg behind one read as before", async () => {
   const { probe, decodeAll } = lib("ffmpeg");
   const { tell } = lib("media");

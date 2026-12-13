@@ -130,9 +130,10 @@ function runOf(b, at, frame, kind, rest) {
 // bytes up to SCAN, three frames in a row or fewer that end the file, which
 // ffmpeg's demuxers read as they are ({ lead: 0 }); or, where other bytes
 // come first, as in a stream recorded from its middle, a file cut at a byte
-// or one with junk in front, at the first place within SCAN from which RUN
-// frames of one kind follow one another, or as many as end the file, with
-// `lead` the bytes before it, which every read passes by (see verdict);
+// or one with junk in front, where RUN frames of one kind follow one
+// another from a place within SCAN, or as many as end the file, with
+// `lead` the bytes before the first frames of that kind (see firstOf),
+// which every read passes by (see verdict);
 // else null. Three chained frames after other bytes are no file of this
 // row: they turned up in a raw DV, in an MPEG-PS with no pack header first
 // and in a 24-bit AU, three or four of them, which were then read as MP3
@@ -146,9 +147,25 @@ function framesAt(b, frame, kind, rest) {
   for (let q = 0; q <= end; q++) {
     if (b[q] !== 0xff || !frame(b, q)) continue;
     const run = runOf(b, q, frame, kind, rest);
-    if (run.n >= RUN || run.whole) return { lead: q };
+    if (run.n >= RUN || run.whole) return { lead: firstOf(b, frame, kind, rest, kind(b, q), q) };
   }
   return null;
+}
+
+// Where the read of a stream told by its long run at `upTo` starts: at the
+// first frame of the earliest run of three or more frames of that run's
+// kind (`k`) after the bytes before it, with ffmpeg's demuxer passing by
+// whatever lies between that run and the long one, as voiceoverfit 0.1.1's
+// read passed it by. Started at the long run, a read lost the frames
+// before it where they broke off before RUN, by damage, a dropout or more
+// junk: up to 64 KiB, the take's first word with it (O6 of the third
+// review round).
+function firstOf(b, frame, kind, rest, k, upTo) {
+  for (let p = 0; p < upTo; p++) {
+    if (b[p] !== 0xff || !frame(b, p) || kind(b, p) !== k) continue;
+    if (runOf(b, p, frame, kind, rest).n >= 3) return p;
+  }
+  return upTo;
 }
 
 // What reads as frames of one of the two streams after other bytes in a
