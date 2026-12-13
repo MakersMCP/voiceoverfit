@@ -762,6 +762,29 @@ test("a folder's line files are read through the descriptors they were told from
   assert.equal(sound(path.join(out, "voice.wav")), sound(path.join(plain, "voice.wav")));
 });
 
+test("the checks that hold a line file to the size and hash an earlier run's report beside it keeps read it through the descriptor it is held by on Linux, so a file put in its place since is not what they hash (round 1b's open item)", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, async () => {
+  const media = lib("media");
+  const cues = lib("cues");
+  const at = path.join(dir, "held-sums");
+  fs.mkdirSync(at, { recursive: true });
+  const line = take("02.wav", { at, seconds: 2, spans: [[0.2, 1.8]] });
+  const other = take("held-sums-other.wav", { at, seconds: 3, spans: [[0.2, 2.8]], seed: 7 });
+  const was = cues.wholeSumOf(line);
+  await media.tellFile(line, { follow: false, hold: true });
+  fs.renameSync(other, line);
+  try {
+    assert.equal(cues.wholeSumOf(line, was), was);
+    assert.equal(cues.holdsSum(line, was), true);
+    assert.equal(await cues.heldSum(line, was), true);
+    assert.equal(await cues.writtenSumOf(line), was);
+    assert.equal(await cues.keptSumOf(line), was);
+  } finally {
+    await media.release(line);
+  }
+  // Let go, its name leads to the other file.
+  assert.notEqual(cues.wholeSumOf(line), was);
+});
+
 test("on macOS and Windows, where a folder's line files are opened by their names, a line file whose name leads to another file than the one told is refused, a file of its own as a link is, so no other recording is laid as its line (D18 of the third review round)", () => {
   const { CLI } = require("./helpers");
   const at = path.join(dir, "lines-by-name");
