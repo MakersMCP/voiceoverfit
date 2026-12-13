@@ -683,7 +683,9 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
 });
 
 // Every 50 ms, the command line and the environment of every process on the
-// machine this user may read, as I9 asks: where one holds a canary.
+// machine this user may read, as I9 asks: where one holds a canary, its pid,
+// its program and which argument or which variable holds it, never their
+// text, which would carry the machine's own variables into a test's log.
 function watcher(canaries) {
   const seen = [];
   const look = () => {
@@ -695,13 +697,22 @@ function watcher(canaries) {
     }
     for (const pid of pids) {
       for (const what of ["cmdline", "environ"]) {
-        let text;
+        let parts;
         try {
-          text = fs.readFileSync(`/proc/${pid}/${what}`, "latin1");
+          parts = fs.readFileSync(`/proc/${pid}/${what}`, "latin1").split("\0");
         } catch {
           continue;
         }
-        for (const c of canaries) if (text.includes(c)) seen.push(`${pid} ${what}: ${text.split("\0").join(" ").slice(0, 400)}`);
+        parts.forEach((part, i) => {
+          if (!canaries.some((c) => part.includes(c))) return;
+          let program = "a program gone";
+          try {
+            program = fs.readFileSync(`/proc/${pid}/comm`, "latin1").trim();
+          } catch {
+            // Ended since.
+          }
+          seen.push(`${pid} ${program}: ${what === "cmdline" ? `argument ${i}` : `variable ${part.split("=")[0]}`}`);
+        });
       }
     }
   };
@@ -720,6 +731,12 @@ test("the canary of I9: a dry run and a real fit given through --params -, --par
   const voice = take("canary-take.wav", { seconds: 9, spans: [[0.5, 1.8], [2.6, 4.6], [5.6, 8.4]] });
   const script = `Open the ${canary} board.\nDrag ${canary} to done.\nThat is ${canary} all.`;
   const params = (extra) => ({ voice, cues: `0,${cues.join(",")}`, script, ...extra });
+  const file = write("canary-once.json", params({ out: path.join(dir, "canary-once") }));
+  const kept = write("canary-kept.json", params({ "dry-run": true }));
+  // Every file in the test's folder, the output folders' parent, with its
+  // size and time, so each file the runs wrote or changed there is read.
+  const files = () => new Map(fs.readdirSync(dir, { recursive: true }).map((name) => [path.join(dir, name), fs.lstatSync(path.join(dir, name))]).filter(([, s]) => s.isFile()).map(([at, s]) => [at, `${s.size} ${s.mtimeMs}`]));
+  const before = files();
   const stop = watcher([canary, ...cues]);
   let seen;
   try {
@@ -727,11 +744,9 @@ test("the canary of I9: a dry run and a real fit given through --params -, --par
     assert.equal(dry.status, 0, dry.stderr);
     const fit = await runAsync(["--params", "-"], { input: JSON.stringify(params({ out: path.join(dir, "canary-fit") })) });
     assert.equal(fit.status, 0, fit.stderr);
-    const file = write("canary-once.json", params({ out: path.join(dir, "canary-once") }));
     const once = await runAsync(["--params-once", file]);
     assert.equal(once.status, 0, once.stderr);
     assert.ok(!fs.existsSync(file));
-    const kept = write("canary-kept.json", params({ "dry-run": true }));
     const job = await runAsync(["--params", kept]);
     assert.equal(job.status, 0, job.stderr);
     assert.ok(fs.existsSync(kept));
@@ -739,5 +754,16 @@ test("the canary of I9: a dry run and a real fit given through --params -, --par
     seen = stop();
   }
   assert.deepEqual(seen, []);
-  assert.match(fs.readFileSync(path.join(dir, "canary-fit", "captions.srt"), "utf8"), new RegExp(canary));
+  // The fits write the canary, in UTF-8 or UTF-16, only where they write the
+  // user's words: the captions, phrases.json, VOICE.md and cues.json of
+  // their own folders.
+  const words = new Set(["captions.srt", "captions.vtt", "phrases.json", "VOICE.md", "cues.json"]);
+  const holders = [];
+  for (const [at, stamp] of files()) {
+    if (before.get(at) === stamp) continue;
+    const bytes = fs.readFileSync(at);
+    if (bytes.includes(canary) || bytes.includes(Buffer.from(canary, "utf16le"))) holders.push(path.relative(dir, at));
+  }
+  assert.deepEqual(holders.filter((at) => !(words.has(path.basename(at)) && /^canary-(fit|once)[\\/][^\\/]+$/.test(at))), []);
+  for (const out of ["canary-fit", "canary-once"]) assert.ok(holders.includes(path.join(out, "captions.srt")), holders.join(", "));
 });
