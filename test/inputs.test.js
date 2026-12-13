@@ -141,6 +141,44 @@ test("an MXF, a raw DV and an AU, which voiceoverfit 0.1.1 read, are told by the
   }
 });
 
+test("an animated PNG is read as the moving picture it is, and an animated WebP where the build has a reader for it, else refused as a still as before, while a PNG or a WebP of one picture stays a still", () => {
+  const { tell } = lib("media");
+  const at = path.join(dir, "animated");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("animated-take.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const frames = ["-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=5"];
+  const apng = path.join(at, "moving.png");
+  ffmpeg([...frames, "-f", "apng", apng]);
+  const still = path.join(at, "still.png");
+  ffmpeg([...frames, "-frames:v", "1", still]);
+  const webp = path.join(at, "moving.webp");
+  ffmpeg([...frames, "-c:v", "libwebp_anim", "-loop", "0", "-f", "webp", webp]);
+  const one = path.join(at, "still.webp");
+  ffmpeg([...frames, "-frames:v", "1", "-c:v", "libwebp", one]);
+  assert.equal(tell(apng).format, "apng");
+  assert.equal(tell(still).format, "png_pipe");
+  assert.equal(tell(one).format, "webp_pipe");
+  // A build has a reader for an animated WebP where it lists webp_anim.
+  const lists = (tool) => /^Demuxer webp_anim\b/m.test(spawnSync(tool, ["-hide_banner", "-h", "demuxer=webp_anim"], { encoding: "utf8" }).stdout);
+  const animated = lists("ffprobe") && lists("ffmpeg");
+  assert.equal(tell(webp).format, animated ? "webp_anim" : "webp_pipe");
+  const fit = (video, name) => run([voice, "--cues", "0", "--video", video, "--out", path.join(at, name)]);
+  const moving = fit(apng, "fit-apng");
+  assert.equal(moving.status, 0, moving.stderr);
+  assert.equal(read(path.join(at, "fit-apng", "cues.json")).video, "mix.mp4");
+  const anim = fit(webp, "fit-webp");
+  if (animated) {
+    assert.equal(anim.status, 0, anim.stderr);
+    assert.equal(read(path.join(at, "fit-webp", "cues.json")).video, "mix.mp4");
+  } else {
+    assert.equal(anim.status, 2, anim.stderr);
+    assert.match(anim.stderr, /moving\.webp is a still picture, not a video/);
+  }
+  const stills = fit(still, "fit-still");
+  assert.equal(stills.status, 2, stills.stderr);
+  assert.match(stills.stderr, /still\.png is a still picture, not a video/);
+});
+
 test("a name image2 reads as a numbered sequence, a glob or planes is read as the one file it names, as a take, a line of a fit, a video and music, the dry runs too, and named pipes where image2 would look hold no run", () => {
   const at = path.join(dir, "patterns");
   const pipes = [];
