@@ -29,7 +29,12 @@ function refuseLarge(file, { most, kind, what }) {
     // Not there, or a folder: the read says so.
     return;
   }
-  if (size > most) throw new ArgumentError(`${path.basename(file)} is ${Math.round(size / 1048576)} MB, far more than ${kind} holds; ${what}`);
+  // Near the bound in KB, rounded up, so a file one byte past it reads as
+  // past it and never as the bound itself; far past it in MB.
+  const kb = (n) => Math.ceil(n / 1024);
+  const mb = (n) => Math.round(n / 1048576);
+  const said = size < 2 * most ? `${kb(size)} KB, more than the ${kb(most)} KB` : `${mb(size)} MB, more than the ${mb(most)} MB`;
+  if (size > most) throw new ArgumentError(`${path.basename(file)} is ${said} ${kind} may hold; ${what}`);
 }
 
 // What a file is that is no regular file, in words: a named pipe, a

@@ -1790,10 +1790,10 @@ test("mistakes that need no sound to find exit with 2, and the dry run finds the
   fs.closeSync(fs.openSync(huge, "w"));
   fs.truncateSync(huge, 600 * 1048576);
   for (const [args, said] of [
-    [[voice, "--cues", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a cues file holds; --cues takes easyscreenshotkit's steps\.json/],
-    [[voice, "--cues", "0,3", "--script", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a script holds; --script takes the words, one line per cue/],
-    [[voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a words file holds; --words takes a speech-to-text JSON with a start and an end for each word, an SRT or a VTT\n/],
-    [["clean", voice, "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, far more than a words file holds; --words takes a speech-to-text JSON with a start and an end for each word, one that keeps the fillers\n/],
+    [[voice, "--cues", huge], /^voiceoverfit: huge\.mp4 is 600 MB, more than the 16 MB a cues file may hold; --cues takes easyscreenshotkit's steps\.json/],
+    [[voice, "--cues", "0,3", "--script", huge], /^voiceoverfit: huge\.mp4 is 600 MB, more than the 4 MB a script may hold; --script takes the words, one line per cue/],
+    [[voice, "--cues", "0,3", "--script", "One.\nTwo.", "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, more than the 64 MB a words file may hold; --words takes a speech-to-text JSON with a start and an end for each word, an SRT or a VTT\n/],
+    [["clean", voice, "--words", huge], /^voiceoverfit: huge\.mp4 is 600 MB, more than the 64 MB a words file may hold; --words takes a speech-to-text JSON with a start and an end for each word, one that keeps the fillers\n/],
   ]) {
     for (const extra of [[], ["--dry-run"]]) {
       const r = run([...args, ...extra, "--out", path.join(dir, "dry-huge")]);

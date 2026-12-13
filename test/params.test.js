@@ -638,9 +638,14 @@ test("on the command line --script takes a file: text with a line break there is
   fs.closeSync(fs.openSync(huge, "w"));
   fs.truncateSync(huge, 5 * 1048576);
   const flag = kit([voice, "--cues", "0,3,6,9", "--script", huge, "--dry-run"]);
-  assert.equal(first(flag.stderr), "voiceoverfit: huge-script.md is 5 MB, far more than a script holds; --script takes the words, one line per cue, in a text file");
+  assert.equal(first(flag.stderr), "voiceoverfit: huge-script.md is 5120 KB, more than the 4096 KB a script may hold; --script takes the words, one line per cue, in a text file");
   const member = runParams({ voice, cues: "0,3,6,9", script: huge, "dry-run": true });
-  assert.equal(first(member.stderr), "voiceoverfit: huge-script.md is 5 MB, far more than a script holds; --script takes the words, one line per cue, in a text file or as text with a line break in it");
+  assert.equal(first(member.stderr), "voiceoverfit: huge-script.md is 5120 KB, more than the 4096 KB a script may hold; --script takes the words, one line per cue, in a text file or as text with a line break in it");
+  // One byte past the bound is said as past it, never as the bound itself.
+  const over = path.join(dir, "over-script.md");
+  fs.closeSync(fs.openSync(over, "w"));
+  fs.truncateSync(over, 4 * 1048576 + 1);
+  assert.equal(first(kit([voice, "--cues", "0,3,6,9", "--script", over, "--dry-run"]).stderr), "voiceoverfit: over-script.md is 4097 KB, more than the 4096 KB a script may hold; --script takes the words, one line per cue, in a text file");
 });
 
 // I8 of the injection plan, and runs of touch that make RAN if any runs.
