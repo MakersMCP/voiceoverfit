@@ -390,8 +390,10 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   const ownRun = { command: "fit", voice: talk, cues: "0,3.4,5.6", video: talk, "video-sound": "duck", fps: 25, lufs: -14, out: own };
   assert.deepEqual(fitOf(checked(path.join(own, "mix.wav"), "k-own-mix.wav")), [ownRun]);
   // In words, with no flag: a fit two folders down from its take, with
-  // another take of its name beside its folder, and
-  // copies of a fit's folder whose cues.json was edited and left with its
+  // another take of its name beside its folder, a fit whose video beside
+  // its folder became a link, one on a cues file whose name another file
+  // beside its folder has, and copies of a fit's folder whose cues.json
+  // was edited and left with its
   // old sum, or sealed again naming a take up the tree, with the hash of
   // where it is, a video elsewhere or a script that is not the words its
   // lines give.
@@ -416,8 +418,32 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   fs.mkdirSync(path.join(dir, "zqelsewhere"), { recursive: true });
   fs.copyFileSync(film, path.join(dir, "zqelsewhere", "film.mp4"));
   fs.writeFileSync(path.join(at, "other.txt"), "Open the page.\nClick it.\nThat is all.\n");
+  // A fit whose video beside its folder is now a link to a file elsewhere,
+  // in that video's place (TN1 of the round 2 review).
+  const linked = path.join(at, "lk");
+  fs.mkdirSync(linked, { recursive: true });
+  fs.copyFileSync(voice, path.join(linked, "take.wav"));
+  fs.copyFileSync(film, path.join(linked, "film.mp4"));
+  assert.equal(run([path.join(linked, "take.wav"), "--cues", "0,6,10", "--video", path.join(linked, "film.mp4"), "--out", path.join(linked, "fit")]).status, 0);
+  fs.copyFileSync(film, path.join(dir, "zqprivate.mp4"));
+  fs.unlinkSync(path.join(linked, "film.mp4"));
+  fs.symlinkSync(path.join("..", "..", "zqprivate.mp4"), path.join(linked, "film.mp4"));
+  // A fit on a cues file two folders up from its folder, and another cues
+  // file of that name beside its folder, with its take and its video
+  // (TN2).
+  const cuesAt = path.join(at, "cf");
+  fs.mkdirSync(path.join(cuesAt, "audio"), { recursive: true });
+  fs.writeFileSync(path.join(cuesAt, "cues.list.json"), JSON.stringify(["0", "6", "10"]));
+  fs.copyFileSync(voice, path.join(cuesAt, "audio", "take.wav"));
+  fs.copyFileSync(film, path.join(cuesAt, "audio", "film.mp4"));
+  assert.equal(run([path.join(cuesAt, "audio", "take.wav"), "--cues", path.join(cuesAt, "cues.list.json"), "--video", path.join(cuesAt, "audio", "film.mp4"), "--out", path.join(cuesAt, "audio", "vo")]).status, 0);
+  fs.writeFileSync(path.join(cuesAt, "audio", "cues.list.json"), JSON.stringify(["0", "6", "10"]));
   const folders = [
     deep,
+    path.join(linked, "fit"),
+    path.join(cuesAt, "audio", "vo"),
+    // A typed cue moved and the copy sealed again (TN3).
+    forge("moved", (r) => Object.assign(r.lines[1], { cueTime: 3 }), true),
     forge("edited", (r) => Object.assign(r.settings, { lead: 0.5 }), false),
     forge("up", (r, copy) => Object.assign(r.source, { voice: ["../zqup.wav"], job: { ...r.source.job, voice: jobOf([path.join(dir, "zqup.wav")], copy) } }), true),
     forge("away", (r) => Object.assign(r.source, { videoAt: "../../zqelsewhere/film.mp4" }), true),

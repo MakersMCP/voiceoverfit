@@ -2324,7 +2324,10 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // and the stretches where no line was laid, for a sound of the video's
   // own that is silent there (v12 third round, item 6 of the v12 second
   // rechecks).
-  assert.match(voiceMd, /- `npx launch-film@latest check mix\.mp4`, run in this folder, measures the finished video's sound and picture\. Leave launch-film's --lufs out: mix\.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that\./);
+  // The line ends with who runs that check, and where (TN6 of the round 2
+  // review).
+  const quietLine = voiceMd.split("\n").find((l) => l.startsWith("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that."));
+  assert.ok(quietLine && quietLine.endsWith(` ${require("../skills/voiceoverfit/scripts/lib/report").LAUNCH}`), voiceMd);
   const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
   assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\`, where the table above has no line, passes them,`), voiceMd);
   assert.doesNotMatch(voiceMd, /--lufs -16/);
