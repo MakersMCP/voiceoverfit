@@ -153,7 +153,7 @@ const words = (text) =>
 const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
 // How a reader makes such a run, said once in a report that gives one.
-const RUNS = "A run given here is its parameters, a JSON object with the paths the run found its files at: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads the file and removes it before the run starts.";
+const RUNS = "Each run given here is written as its parameters, a JSON object with the paths of its files as this run found them: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it before it starts.";
 
 // The parameters of a fit like the one `options` describe (as voiceoverfit's
 // command line or its --params give them), with `more` in place of what
