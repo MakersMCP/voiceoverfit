@@ -618,6 +618,50 @@ test("a video a document names, or that an earlier fit's cues.json vouches for, 
   assert.equal(read(path.join(again, "cues.json")).source.videoSum, wholeSumOf(was));
 });
 
+test("a folder's line files are read through the descriptors they were told from, so a link put in a line file's place while the run works, and taken out again between its reads, brings no other recording into voice.wav", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "held-lines");
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  take("01.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002, at: lines });
+  take("02.wav", { seconds: 9, spans: [[0.5, 4.1], [4.8, 8.2]], noise: 0.002, at: lines, seed: 23 });
+  const secret = take("held-lines-secret.wav", { seconds: 9, spans: [[0.5, 8.5]], at, seed: 41 });
+  fs.symlinkSync(secret, path.join(at, "swap.wav"));
+  const sound = (file) => spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  const args = (out) => [lines, "--cues", "0,9", "--length", "18", "--out", out];
+  const plain = path.join(at, "plain");
+  assert.equal(run(args(plain)).status, 0);
+  // 02.wav swapped for a link to the secret around every read of its sound,
+  // after the look that told it, and put back after each.
+  const mark = path.join(at, "swaps.txt");
+  const out = path.join(at, "swapped");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swapline.js"), CLI, ...args(out)], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: path.join(at, "swap.wav"), SWAP_TO: path.join(lines, "02.wav"), SWAP_WHEN: "pcm_f32le", SWAP_MARK: mark } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(mark), "a link was put in its place");
+  assert.ok(fs.lstatSync(path.join(lines, "02.wav")).isFile());
+  assert.equal(sound(path.join(out, "voice.wav")), sound(path.join(plain, "voice.wav")));
+});
+
+test("a folder of more line files than the run may hold open beside what its work needs is refused before any work, the dry run too, in words that say why and what to do", { skip: (process.platform !== "linux" && "line files are held on Linux alone") || (spawnSync("prlimit", ["--version"]).status !== 0 && "no prlimit to lower the limit with") }, () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "many-lines");
+  // With 100 files open at most, 120 line files run out as they are
+  // opened, and 40 leave too few for the run's work.
+  for (const count of [120, 40]) {
+    const lines = path.join(at, `lines${count}`);
+    fs.mkdirSync(lines, { recursive: true });
+    for (let i = 1; i <= count; i++) take(`${String(i).padStart(3, "0")}.wav`, { seconds: 0.8, spans: [[0.1, 0.7]], at: lines, seed: i });
+    const cues = Array.from({ length: count }, (_, i) => i).join(",");
+    for (const dry of [["--dry-run"], []]) {
+      const out = path.join(at, `out${count}-${dry.length}`);
+      const r = spawnSync("prlimit", ["--nofile=100:100", process.execPath, CLI, lines, "--cues", cues, "--length", String(count + 5), ...dry, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+      assert.equal(r.status, 2, `${count} line files: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(`lines${count} holds ${count} line files, and voiceoverfit keeps each open from the look that tells it to the end of the run, so that a file put in a line file's place while the run works brings no other recording into the fit; this process may not have that many open beside the ones its work needs (ulimit -n): raise that limit and run it again`), r.stderr);
+      assert.ok(!fs.existsSync(out));
+    }
+  }
+});
+
 test("each layer that keeps a link from leading a run to another file holds on its own: the look at a file a document names, and the open of a file without following a link, with one name where asked", () => {
   // A fit refuses such a file twice, as the cues file is read and again as
   // the file is opened, and the mutation pass found each covering the
