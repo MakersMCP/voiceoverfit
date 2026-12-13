@@ -447,7 +447,7 @@ test("CHECK.md gives each run it suggests as its parameters with the paths the c
 
 test("launch-film's check, which takes its file on its command line, is given in VOICE.md and CHECK.md as mix.mp4 alone, run in the fit's folder only by one who named that folder, never by going into a folder named by someone else (D6, S5 and D12 of the round 1 review)", () => {
   const { LAUNCH, named } = require("../skills/voiceoverfit/scripts/lib/report");
-  assert.match(String(LAUNCH), /only in a fit's folder you named yourself/);
+  assert.match(String(LAUNCH), /only in a fit's folder you named yourself with `--out`,/);
   const at = path.join(dir, "d6");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("take.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3104, noise: 0.002 });

@@ -1399,8 +1399,11 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.ok(md.includes("Run the fit again at -30 LUFS; it sets the mix's loudness with the voice's"), md);
     // The refusal names every file of the fit's that changed, which moving
     // this mix alone left in the way (v8 round).
-    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names."), md);
-    assert.doesNotMatch(md, /`--lufs|`--out`/);
+    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), md);
+    // The folder by the kit's own flag, which makersmcp writes as the
+    // parameter it stands for (D15 of the round 2 review), and no loudness
+    // flag for a run the report does not give.
+    assert.doesNotMatch(md, /`--lufs/);
   }
   // musicfit's music/mix.wav in that fit's folder, whose size and hash the
   // fit's cues.json in the folder above keeps, as claim holds it: as
@@ -1435,7 +1438,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.deepEqual(t.c.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
     assert.ok(t.md.includes("It is a fit's mix (the fit's cues.json in the folder above it says so): the voice over the music; it has changed since voiceoverfit wrote it, as the size and hash that cues.json keeps tell. Only its loudness, true peak and clipping are checked here"), t.md);
     assert.doesNotMatch(t.md, /on the timeline of its cues/);
-    assert.ok(t.md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names."), t.md);
+    assert.ok(t.md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), t.md);
     const again = run([voice, "--cues", "0,6", "--length", "12", "--music", track, "--lufs", "-30", "--out", m, "--dry-run"], { env: musicfitEnv() });
     assert.equal(again.status, 2, again.stderr);
     // With the fit's own mix.wav trimmed above too: the refusal names both.
@@ -1452,7 +1455,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(n.c.changedSince, "cues.json");
     assert.equal(n.c.keptNoSum, true);
     assert.ok(n.md.includes("the voice over the music; that cues.json keeps no size and hash of it."), n.md);
-    assert.ok(n.md.includes("The fit's cues.json in the folder above keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its `out`."), n.md);
+    assert.ok(n.md.includes("The fit's cues.json in the folder above keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), n.md);
     fs.writeFileSync(report, was);
     fs.writeFileSync(music, kept);
   }
@@ -1480,7 +1483,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(run(["check", path.join(s2, "mix.wav"), "--lufs", "-30", "--out", out]).status, 1);
     const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
     assert.ok(md.includes("the voice over mixed-sound\\.mp4's own sound; its cues.json keeps no size and hash of it."), md);
-    assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its `out`."), md);
+    assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), md);
     assert.doesNotMatch(md, /This mix is not as the fit wrote it/);
   }
 });

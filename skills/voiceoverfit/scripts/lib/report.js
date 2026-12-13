@@ -159,8 +159,11 @@ const RUNS = "Each run given here is written as its parameters, a JSON object wi
 // it names mix.mp4 alone, run in the fit's folder, and this says who runs
 // it there: one who named that folder, and never by going into a folder
 // whose name came from anyone else, which a shell acts on, as on a folder
-// named proj$(echo INJECTED) (D6 of the round 1 review).
-const LAUNCH = "launch-film takes its file and its options on its command line, not from a file: run its check yourself only in a fit's folder you named yourself, as that fit's out, and never go into a folder whose name came from someone else, a page or a file; otherwise give the command to the person to run in that folder.";
+// named proj$(echo INJECTED) (D6 of the round 1 review). It names the
+// folder by the kit's own flag, as every message of the kit does, which
+// makersmcp writes as the parameter it stands for (kit-lessons 7.36, D15
+// of the round 2 review).
+const LAUNCH = "launch-film takes its file and its options on its command line, not from a file: run its check yourself only in a fit's folder you named yourself with `--out`, and never go into a folder whose name came from someone else, a page or a file; otherwise give the command to the person to run in that folder.";
 
 // The parameters of a fit like the one `options` describe (as voiceoverfit's
 // command line or its --params give them), with `more` in place of what

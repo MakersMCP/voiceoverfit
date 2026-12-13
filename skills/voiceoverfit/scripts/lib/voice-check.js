@@ -1866,8 +1866,8 @@ function checkMarkdown(r) {
     // it changed, and moving it did not let a run through where that
     // report keeps none at all: another folder does.
     if (m !== t && fixes.some((f) => f.includes("Run the fit again"))) {
-      if (r.keptNoSum) fixes.push(`${m.above ? "The fit's cues.json in the folder above" : "Its cues.json"} keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its \`out\`.`);
-      else fixes.push("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names.");
+      if (r.keptNoSum) fixes.push(`${m.above ? "The fit's cues.json in the folder above" : "Its cues.json"} keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with \`--out\`.`);
+      else fixes.push("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names.");
     }
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
