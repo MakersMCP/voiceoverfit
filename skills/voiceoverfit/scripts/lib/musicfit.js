@@ -19,7 +19,7 @@ const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
-const { TABLE, READS, tell, formatOf, skipOf } = require("./media");
+const { TABLE, READS, tell, formatOf, startOf } = require("./media");
 
 const SCRIPT = /\.(c?js|mjs)$/i;
 // voiceoverfit's own package folder, four folders above this one
@@ -286,9 +286,12 @@ function handedName(track, format) {
 // and known as a regular file by what was opened; its bytes are read from
 // that descriptor, up to the size it had then, so a track that grows while
 // it is read fills no disk, into a new file only the kit may write (O_EXCL,
-// mode 0600), byte for byte from the first byte after an ID3v2 tag the run
-// reads past (media.js skipOf), as musicfit's ffmpeg 9 reads no WAV behind
-// such a tag, which is told again before musicfit runs (see fitMusic). Handed over through a link to the person's file, a track
+// mode 0600), byte for byte from the first byte after all its leading ID3v2
+// tags (media.js startOf), for every format, as musicfit's ffmpeg 9 reads no
+// WAV behind such a tag, and the probe of musicfit's ffprobe, which reads
+// with no -f, passes the first tag alone, so a second one holding an SDP
+// line was read as SDP (S12 of the second review round); the copy is told
+// again before musicfit runs (see fitMusic). Handed over through a link to the person's file, a track
 // written over or another file put in its place once musicfit ran gave
 // musicfit's ffmpeg, which reads with no -f, a DASH manifest (S1).
 async function handOver(track, file) {
@@ -296,7 +299,7 @@ async function handOver(track, file) {
   const changed = () => new Error(`The music ${name} changed while the run worked, so it was not given to musicfit`);
   const failed = (err) => new Error(`Could not copy the music ${name} for musicfit (${err.code || err.message})`);
   const { O_RDONLY, O_NONBLOCK = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
-  const skip = skipOf(track);
+  const skip = startOf(track);
   let from;
   try {
     from = await fs.promises.open(path.resolve(String(track)), O_RDONLY | O_NONBLOCK);

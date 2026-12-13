@@ -4776,6 +4776,25 @@ test("a stretch of a file is read as its own samples on every ffmpeg, also just 
   await assert.rejects(decodeAll(named, { channels: 1, seek: 60, length: 1, timeline: 0 }), (err) => /read the stretch of its sound from 60\.00 s without an error, but gave no sound for it\. A video whose sound runs on more than 5 s past its picture's end, or whose picture starts more than 100 s after its sound or past the file's first 100 MB, can be refused so: give its sound as a file of its own, and to clean it, clean that file with --max-pause 0, which keeps its length and its pauses\.$/.test(err.message) && !/damaged|FFMPEG_PATH|before its picture|mix\.mp4/.test(err.message));
 });
 
+test("a WAV behind an ID3 tag is opened with -skip_initial_bytes and the tag's length before -f in every input a call gives, a read with a seek too, on every ffmpeg, where only ffmpeg 9, which reads no WAV behind a tag, failed a run without it (TN4 of the second review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { INPUT, soundFrom } = require(path.join(lib, "ffmpeg"));
+  const bare = path.join(dir, "tn4-bare.wav");
+  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=2", "-c:a", "pcm_s16le", bare], { encoding: "utf8", timeout: 120000 });
+  assert.equal(made.status, 0, made.stderr);
+  // An ID3v2.3 tag of 512 bytes, its header and then padding, in front.
+  const n = 502;
+  const tagged = path.join(dir, "tn4-tagged.wav");
+  fs.writeFileSync(tagged, Buffer.concat([Buffer.from("ID3\x03\x00\x00", "latin1"), Buffer.from([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127]), Buffer.alloc(n), fs.readFileSync(bare)]));
+  const window = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+  const opened = ["-skip_initial_bytes", "512", "-f", "wav", ...window, "-i", tagged];
+  assert.deepEqual(INPUT(tagged), opened);
+  assert.deepEqual(soundFrom(tagged, {}).input, [...opened, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  assert.deepEqual(soundFrom(tagged, { seek: 12, length: 1 }).input, ["-ss", "7.000000", "-t", "6.000000", ...opened, "-map", "0:a:0", "-vn", "-sn", "-dn"]);
+  // The same WAV with no tag is opened with no bytes passed by.
+  assert.deepEqual(INPUT(bare), ["-f", "wav", ...window, "-i", bare]);
+});
+
 test("a stretch of a video whose seek would start before its picture, as probe() last read the file, is read from the file's start with no seek, and one further in with a seek, as ffmpeg seeks a video by its picture, which every read learns in the window, and a seek before that picture lands on its first frame, past the sound before it, where a read that seeks went without the window, so an MPEG-PS whose sound starts after its first 5 MB had no sound stream to read (D31 of the v13 decisions, items 3, 5, 11 and 12 of the v13 first rechecks)", async () => {
   const { spawnSync } = require("node:child_process");
   const { probe, soundFrom } = require(path.join(lib, "ffmpeg"));

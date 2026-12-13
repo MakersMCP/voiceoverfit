@@ -66,7 +66,7 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
   }
 });
 
-test("a track behind an ID3 tag, which voiceoverfit reads past with -skip_initial_bytes, goes to musicfit as a copy from its first byte after the tag, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it", () => {
+test("a track behind ID3 tags goes to musicfit as a copy from its first byte after all of them, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it, and a second tag of an MP3 that holds an SDP line never reaches musicfit's ffprobe, whose probe passes only the first (S12 of the second review round)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("tagged-take.wav", { seconds: 8, spans: SPANS });
   const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
@@ -84,6 +84,21 @@ test("a track behind an ID3 tag, which voiceoverfit reads past with -skip_initia
   const r = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fitMd(out)[2]).sha, sha(fs.readFileSync(bare)));
+  // An MP3, which voiceoverfit's own reads take behind its tags as it is,
+  // behind that tag and a second whose header holds no zero byte, so the
+  // text ffmpeg's SDP probe reads runs on into its body, which starts with
+  // such a line: the copy starts after both.
+  const mp3 = path.join(dir, "tagged-bare.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=20", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const sdp = Buffer.from("\nc=IN IP4 127.0.0.1\nm=audio 5004 RTP/AVP 14\n", "latin1");
+  // Its size, 2^21 + 2^14 + 2^7 + 1, is the least with no zero among its four bytes.
+  const second = Buffer.concat([Buffer.from("ID3\x03\x01\x01\x01\x01\x01\x01", "latin1"), sdp, Buffer.alloc(0x204081 - sdp.length)]);
+  const twice = path.join(dir, "tagged-twice.mp3");
+  fs.writeFileSync(twice, Buffer.concat([tag, second, fs.readFileSync(mp3)]));
+  const out2 = path.join(dir, "handover-tagged-twice");
+  const r2 = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", twice, "--out", out2, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(JSON.parse(fitMd(out2)[2]).sha, sha(fs.readFileSync(mp3)));
 });
 
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {

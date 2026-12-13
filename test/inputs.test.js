@@ -388,7 +388,7 @@ test("a file of no format of the table is refused before any work, naming the fo
   assert.ok(back.status === 0 || back.status === 1, back.stderr);
 });
 
-test("an MP3 or an ADTS AAC is told only by frames from the first byte after its ID3 tags, zero bytes before them passed by, so frames that come after other bytes, and an MPEG-PS with no pack header first, are refused as of no format of the table", () => {
+test("an MP3 or an ADTS AAC is told by frames from the first byte after its ID3 tags, zero bytes before them passed by, and an MPEG-PS with no pack header first, in which three chained frames turned up after other bytes, is refused as of no format of the table", () => {
   const { tell, READS } = lib("media");
   const at = path.join(dir, "frames");
   fs.mkdirSync(at, { recursive: true });
@@ -411,18 +411,102 @@ test("an MP3 or an ADTS AAC is told only by frames from the first byte after its
   assert.equal(tell(write("zeros.aac", Buffer.alloc(2000), fs.readFileSync(aac))).format, "aac");
   const read = run(["check", zeros, "--out", path.join(at, "check-zeros")]);
   assert.ok(read.status === 0 || read.status === 1, read.stderr);
-  // Frames after other bytes, and an MPEG-PS whose first pack header is cut
-  // off so it starts with its system header, hold no row of the table: as
-  // MP3 frames they were read as noise, or called damaged.
+  // An MPEG-PS whose first pack header is cut off so it starts with its
+  // system header holds no row of the table: as MP3 frames it was read as
+  // noise, or called damaged. Frames after other bytes are told only by a
+  // long run of them (see the next test).
   const cut = fs.readFileSync(ps).subarray(12);
   assert.deepEqual([...cut.subarray(0, 4)], [0, 0, 1, 0xbb]);
-  for (const file of [write("junk.mp3", Buffer.alloc(100, 0x41), fs.readFileSync(mp3)), write("junk.aac", Buffer.alloc(100, 0x41), fs.readFileSync(aac)), write("nopack.mpg", cut)]) {
+  for (const file of [write("nopack.mpg", cut)]) {
     const said = `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`;
     assert.throws(() => tell(file), (err) => err.message === said);
     for (const dry of [[], ["--dry-run"]]) {
       const r = run(["check", file, ...dry, "--out", path.join(at, "check-none")]);
       assert.equal(r.status, 2, r.stderr);
       assert.ok(r.stderr.includes(said), r.stderr);
+    }
+  }
+});
+
+test("an MP3 or an ADTS AAC whose frames start after other bytes, as a stream recorded from its middle, a file cut at a byte or one with junk in front, is told when 32 or more frames of one kind follow one another from a place in its first 64 KiB, or run to its end, and read from that frame on with -skip_initial_bytes, its samples those of the stream from there; with fewer it is refused in words that name the bytes before its first frame, with the command that converts it (O5 of the second review round)", () => {
+  const { tell, skipOf, startOf } = lib("media");
+  const { INPUT } = lib("ffmpeg");
+  const at = path.join(dir, "frames-later");
+  fs.mkdirSync(at, { recursive: true });
+  // MPEG-1 Layer III at 48 kHz and 128 kb/s: every frame is 384 bytes.
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=4", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const aac = path.join(at, "bare.aac");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=4", "-c:a", "aac", "-f", "adts", aac]);
+  const frames = fs.readFileSync(mp3);
+  assert.equal(frames.length % 384, 0);
+  // The same in stereo: frames of the same size, of another kind.
+  const mp3Stereo = path.join(at, "bare-stereo.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=4", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3Stereo]);
+  const stereo = fs.readFileSync(mp3Stereo);
+  assert.equal(stereo.length % 384, 0);
+  // Junk with no zero byte and no 0xFF in it, as a stream's start can hold.
+  const junk = Buffer.from(Array.from({ length: 700 }, (_, i) => 1 + ((i * 37 + 11) % 250)));
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts));
+    return file;
+  };
+  const md5 = (args) => spawnSync("ffmpeg", ["-v", "error", ...args, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  // Each is told, opened past what comes before the run, and read as the
+  // bytes from there, written as a file of their own, read.
+  const aacStart = (() => {
+    const b = fs.readFileSync(aac);
+    let p = 0;
+    while (p < 301) p += ((b[p + 3] & 3) << 11) | (b[p + 4] << 3) | (b[p + 5] >> 5);
+    return p;
+  })();
+  const cases = [
+    ["cut.mp3", "mp3", frames.subarray(20001), 384 - (20001 % 384), 0],
+    ["junk.mp3", "mp3", Buffer.concat([junk, frames]), 700, 0],
+    ["tag-junk.mp3", "mp3", Buffer.concat([id3(), junk, frames]), 700, 512],
+    ["thirty-two.mp3", "mp3", Buffer.concat([junk, frames.subarray(0, 32 * 384), junk]), 700, 0],
+    ["to-the-end.mp3", "mp3", Buffer.concat([junk, frames.subarray(0, 5 * 384)]), 700, 0],
+    ["cut.aac", "aac", fs.readFileSync(aac).subarray(301), aacStart - 301, 0],
+    ["junk.aac", "aac", Buffer.concat([junk, fs.readFileSync(aac)]), 700, 0],
+  ];
+  for (const [name, format, bytes, lead, tag] of cases) {
+    const file = write(name, bytes);
+    assert.equal(tell(file).format, format, name);
+    assert.equal(skipOf(file), tag + lead, name);
+    assert.equal(startOf(file), tag + lead, name);
+    assert.deepEqual(INPUT(file).slice(0, 4), ["-skip_initial_bytes", String(tag + lead), "-f", format], name);
+    const from = write(`from-${name}`, bytes.subarray(tag + lead));
+    assert.equal(md5(INPUT(file)), md5(["-f", format, "-i", from]), name);
+  }
+  // ADTS frames of 5000 bytes, of which fewer than 32 fit in what is read to
+  // tell a file, run on past its end, and tell it too.
+  const big = Buffer.concat([Buffer.from([0xff, 0xf1, 0x4c, 0x82, 0x71, 0x1f, 0xfc]), Buffer.alloc(5000 - 7)]);
+  const wide = write("wide.aac", junk, ...Array(40).fill(big));
+  assert.equal(tell(wide).format, "aac");
+  assert.equal(skipOf(wide), 700);
+  // A run of the command line reads one, the dry run too.
+  for (const dry of [[], ["--dry-run"]]) {
+    const r = run(["check", path.join(at, "junk.mp3"), ...dry, "--out", path.join(at, `check-junk${dry.length}`)]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  }
+  // Fewer frames of one kind in a row after other bytes are refused, by the
+  // bytes before the first of them, behind the tags.
+  for (const [name, bytes, words] of [
+    ["thirty-one.mp3", Buffer.concat([junk, frames.subarray(0, 31 * 384), junk]), "700 bytes come before what reads as its first MP3 frame, and only 31 frames of one kind follow it in a row"],
+    ["tag-few.mp3", Buffer.concat([id3(), junk, frames.subarray(0, 3 * 384), junk]), "700 bytes after its ID3 tags come before what reads as its first MP3 frame, and only 3 frames of one kind follow it in a row"],
+    // Frames that follow one another by their lengths, 20 in mono and 20 in
+    // stereo, are no run of one kind.
+    ["mixed.mp3", Buffer.concat([junk, frames.subarray(0, 20 * 384), stereo.subarray(0, 20 * 384), junk]), "700 bytes come before what reads as its first MP3 frame, and only 20 frames of one kind follow it in a row"],
+  ]) {
+    const file = write(name, bytes);
+    const said = `Cannot read ${name}: ${words}, where voiceoverfit reads a stream whose frames start after other bytes only when 32 or more do, or run to its end, as one recorded from its middle or cut at a byte does. A copy converted reads, and this command writes one: ffmpeg -i <this file> <the copy>.wav`;
+    assert.throws(() => tell(file), (err) => err.message === said, name);
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run(["check", file, ...dry, "--out", path.join(at, "check-few")]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(r.stderr.includes(said), r.stderr);
+      assert.ok(!fs.existsSync(path.join(at, "check-few")));
     }
   }
 });
@@ -660,6 +744,48 @@ test("a folder of more line files than the run may hold open beside what its wor
       assert.ok(!fs.existsSync(out));
     }
   }
+});
+
+test("on macOS and Windows, where ffmpeg opens a held video by its name, that name is looked at against the descriptor the video was told from before each call, so a link put in its place while the run works stops the run before any later call reads through it (S13 of the second review round)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "held-by-name");
+  const own = privateVideo(path.join(at, "proj", "demo.mp4"));
+  const secret = path.join(at, "private", "secret.mp4");
+  fs.mkdirSync(path.dirname(secret), { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", secret]);
+  const voice = take("by-name-take.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002 });
+  // The run takes this machine for macOS, and the link goes in as the first
+  // call that opens the video, the probe's ffprobe, starts; every call after
+  // opens the name again.
+  const swapped = (from, to, args, out) => {
+    const link = fs.lstatSync(from).isSymbolicLink();
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: from, SWAP_TO: to, SWAP_WHEN: to } });
+    assert.ok(link ? fs.lstatSync(to).isSymbolicLink() : !fs.existsSync(from), "the swap was made");
+    assert.ok(r.status === 1 || r.status === 2, r.stdout + r.stderr);
+    assert.ok(!fs.existsSync(path.join(out, "mix.mp4")));
+    return r;
+  };
+  const steps = path.join(at, "proj", "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
+  fs.symlinkSync(secret, path.join(at, "proj", "swap.mp4"));
+  const r = swapped(path.join(at, "proj", "swap.mp4"), own, [voice, "--cues", steps], path.join(at, "fit-steps"));
+  assert.ok(r.stderr.includes("steps.json names demo.mp4 as its video, and demo.mp4 there is a link"), r.stderr);
+  // An earlier fit's video, vouched for by its hash where that fit had it,
+  // a link put in its place, and then another file of its own.
+  const src = path.join(at, "src");
+  fs.mkdirSync(src, { recursive: true });
+  const clip = path.join(src, "clip.mp4");
+  fs.copyFileSync(secret, clip);
+  const earlier = path.join(at, "earlier");
+  assert.equal(run([voice, "--cues", "0,4.5", "--video", clip, "--out", earlier]).status, 0);
+  fs.symlinkSync(own, path.join(src, "swap.mp4"));
+  const again = swapped(path.join(src, "swap.mp4"), clip, [voice, "--cues", path.join(earlier, "cues.json")], path.join(at, "fit-again"));
+  assert.ok(again.stderr.includes(`${clip} is a link`), again.stderr);
+  fs.unlinkSync(clip);
+  fs.copyFileSync(secret, clip);
+  fs.copyFileSync(own, path.join(src, "other.mp4"));
+  const other = swapped(path.join(src, "other.mp4"), clip, [voice, "--cues", path.join(earlier, "cues.json")], path.join(at, "fit-other"));
+  assert.ok(other.stderr.includes(`Cannot read ${clip}: another file came in its place while the run worked`), other.stderr);
 });
 
 test("each layer that keeps a link from leading a run to another file holds on its own: the look at a file a document names, and the open of a file without following a link, with one name where asked", () => {

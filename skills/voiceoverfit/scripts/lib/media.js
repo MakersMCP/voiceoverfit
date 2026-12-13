@@ -31,8 +31,12 @@ const HEAD = 128 * 1024;
 const LIST_MOST = 5 * 1000 * 1000;
 // How many zero bytes may lie between the tags and an MPEG audio or ADTS
 // stream's first frame, as a tagger can leave them, and ffmpeg's demuxers
-// pass them by.
+// pass them by; and how far in, after other bytes, the long run of frames
+// that tells a stream recorded from its middle or cut at a byte may start
+// (see framesAt), as ffmpeg's mp3 demuxer looks as far for its first frame.
 const SCAN = 64 * 1024;
+// How many frames of one kind in a row tell such a stream (see framesAt).
+const RUN = 32;
 // How many ID3v2 tags in a row are looked past.
 const TAGS_MOST = 1000;
 
@@ -96,16 +100,75 @@ function chained(b, at, frame, rest) {
   return true;
 }
 
-// Where such frames start: at the first byte after the tags, or after
-// zero bytes up to SCAN; -1 where they do not. Frames found further in,
-// after other bytes, are no file of this row: three chained headers turned
-// up in a raw DV, in an MPEG-PS with no pack header first and in a 24-bit
-// AU, which were then read as MP3 noise or called damaged.
-function framesAt(b, frame, rest) {
+// Frames of one kind: an MPEG audio frame's version, layer, sample rate,
+// channel mode and flags, as ffmpeg's mp3 demuxer takes two frames for one
+// stream's (MP3_MASK), and an ADTS frame's version, layer, profile, sample
+// rate and channels, which its fixed header keeps the same in a stream.
+const mpaKind = (b, at) => (b.readUInt32BE(at) & 0xfffe0ccf) >>> 0;
+const adtsKind = (b, at) => ((b[at + 1] & 0x0f) << 16) | ((b[at + 2] & 0xfd) << 8) | (b[at + 3] & 0xc0);
+
+// How many frames of the kind of the one at `at` follow one another from it
+// (`n`, up to RUN), and whether they run to the file's end, `rest` bytes
+// from the start of `b`, or past the end of `b` where it holds less of the
+// file (`whole`): no frame is over 8 KiB, so such a run holds 8 frames or
+// more over the 64 KiB from SCAN to the end of `b`.
+function runOf(b, at, frame, kind, rest) {
+  const k = kind(b, at);
+  let n = 0;
+  for (let p = at; ; ) {
+    if (p + 8 > b.length && b.length < rest) return { n, whole: true };
+    const length = frame(b, p);
+    if (!length || kind(b, p) !== k) return { n, whole: false };
+    n++;
+    p += length;
+    if (p === rest) return { n, whole: true };
+    if (n >= RUN) return { n, whole: false };
+  }
+}
+
+// Where such frames start: at the first byte after the tags, or after zero
+// bytes up to SCAN, three frames in a row or fewer that end the file, which
+// ffmpeg's demuxers read as they are ({ lead: 0 }); or, where other bytes
+// come first, as in a stream recorded from its middle, a file cut at a byte
+// or one with junk in front, at the first place within SCAN from which RUN
+// frames of one kind follow one another, or as many as end the file, with
+// `lead` the bytes before it, which every read passes by (see verdict);
+// else null. Three chained frames after other bytes are no file of this
+// row: they turned up in a raw DV, in an MPEG-PS with no pack header first
+// and in a 24-bit AU, three or four of them, which were then read as MP3
+// noise or called damaged (O1), where a stream from its middle held
+// hundreds (O5 of the second review round).
+function framesAt(b, frame, kind, rest) {
   const end = Math.min(SCAN, b.length - 4);
   let p = 0;
   while (p <= end && b[p] === 0) p++;
-  return p <= end && b[p] === 0xff && chained(b, p, frame, rest) ? p : -1;
+  if (p <= end && b[p] === 0xff && chained(b, p, frame, rest)) return { lead: 0 };
+  for (let q = 0; q <= end; q++) {
+    if (b[q] !== 0xff || !frame(b, q)) continue;
+    const run = runOf(b, q, frame, kind, rest);
+    if (run.n >= RUN || run.whole) return { lead: q };
+  }
+  return null;
+}
+
+// What reads as frames of one of the two streams after other bytes in a
+// file no row tells (see framesAt): the bytes before the first three frames
+// of one kind in a row within SCAN (`before`), how many follow (`frames`)
+// and of which stream (`kind`), the earlier of the two; null for none.
+function framesSeen(b, rest) {
+  let seen = null;
+  for (const [frame, kind, name] of [[mpaFrame, mpaKind, "MP3"], [adtsFrame, adtsKind, "AAC (ADTS)"]]) {
+    const end = Math.min(SCAN, b.length - 4, seen ? seen.before - 1 : SCAN);
+    for (let q = 0; q <= end; q++) {
+      if (b[q] !== 0xff || !frame(b, q)) continue;
+      const run = runOf(b, q, frame, kind, rest);
+      if (run.n >= 3) {
+        seen = { before: q, frames: run.n, kind: name };
+        break;
+      }
+    }
+  }
+  return seen;
 }
 
 // MPEG-TS: five packets in a row, each starting with its sync byte, in
@@ -225,8 +288,8 @@ const TABLE = [
   { format: "tiff_pipe", name: "TIFF picture", said: "a TIFF picture", copy: "tif", picture: true, test: (b) => bytes(b, 0, [0x49, 0x49, 0x2a, 0x00]) || bytes(b, 0, [0x4d, 0x4d, 0x00, 0x2a]) },
   { format: "mpegts", name: "MPEG-TS", said: "an MPEG-TS", copy: "ts", test: transport },
   { format: "mpeg", name: "MPEG-PS", said: "an MPEG-PS", copy: "mpg", test: (b) => bytes(b, 0, [0x00, 0x00, 0x01, 0xba]) },
-  { format: "mp3", name: "MP3", said: "an MP3", copy: "mp3", test: (b, rest) => framesAt(b, mpaFrame, rest) >= 0 },
-  { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, rest) >= 0 },
+  { format: "mp3", name: "MP3", said: "an MP3", copy: "mp3", test: (b, rest) => framesAt(b, mpaFrame, mpaKind, rest) },
+  { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, adtsKind, rest) },
 ];
 // The sound and video formats, in words, as a refusal names them.
 const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
@@ -318,9 +381,12 @@ function* textOf(at, head) {
 }
 
 // What a file of `size` bytes is, by its first bytes: { format, name, said,
-// picture, copy, tag, tags } (`tag`, the bytes of the `tags` ID3v2 tags
-// before them), or { list } (the kind of list), or { empty }, or null for
-// none of the table.
+// picture, copy, tag, tags, lead } (`tag`, the bytes of the `tags` ID3v2
+// tags before them, and `lead`, those after the tags before an MPEG audio
+// or ADTS stream's long run of frames, see framesAt), or { list } (the kind
+// of list), or { empty }, or { none, tag, before, frames, kind } for none
+// of the table where frames show after other bytes (see framesSeen), or
+// null for none of the table.
 function* telling(size) {
   if (!size) return { empty: true };
   let at = 0;
@@ -335,8 +401,12 @@ function* telling(size) {
   const text = yield* textOf(at, head);
   const list = LISTS.find((l) => l.test(text));
   if (list) return { list: list.name };
-  const row = TABLE.find((r) => r.test(head, size - at));
-  return row ? { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags } : null;
+  for (const row of TABLE) {
+    const found = row.test(head, size - at);
+    if (found) return { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags, lead: found.lead || 0 };
+  }
+  const seen = framesSeen(head, size - at);
+  return seen ? { none: true, tag: at, ...seen } : null;
 }
 
 // The format told of each file, by its full path, with what tells it from a
@@ -379,14 +449,18 @@ function verdict(file, what, now, how) {
   const name = path.basename(file);
   if (what && what.list) throw new ArgumentError(`Cannot read ${name}: it is ${what.list}, a list of other files or streams for ffmpeg to open, and voiceoverfit reads media files: give the recording or the video itself`);
   if (what && what.empty) throw new ArgumentError(`Cannot read ${name}: it is empty`);
+  if (what && what.none) throw new ArgumentError(`Cannot read ${name}: ${what.before} bytes${what.tag ? " after its ID3 tags" : ""} come before what reads as its first ${what.kind} frame, and only ${what.frames} frames of one kind follow it in a row, where voiceoverfit reads a stream whose frames start after other bytes only when ${RUN} or more do, or run to its end, as one recorded from its middle or cut at a byte does. A copy converted reads, and this command writes one: ffmpeg -i <this file> <the copy>.wav`);
   if (!what) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`);
   if (what.tag && what.format === "mov") {
     const tags = what.tags === 1 ? "an ID3 tag" : `${what.tags} ID3 tags`;
     const them = what.tags === 1 ? "the tag" : "the tags";
     throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which counts where its samples lie from the file's first byte, so ${them === "the tag" ? "the tag sends" : "the tags send"} every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
   }
-  const skip = what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  // A stream told by its long run of frames after other bytes is read from
+  // that run's first frame, its tags and the bytes before it passed by, as
+  // ffmpeg's aac demuxer took a sync in random bytes before it for a frame.
+  const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -463,7 +537,7 @@ async function tellFile(file, how = {}) {
     }
     const told = verdict(file, what, now, how);
     if (how.hold) {
-      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file) });
+      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file), dev: now.dev, ino: now.ino });
       handle = null;
     }
     return told;
@@ -558,22 +632,28 @@ function roomLeft() {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, skip: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
 }
 
-// How a call opens a file of the run's: { format, skip }, the format it
-// names with -f and the bytes of ID3v2 tags it passes by before it, as told
-// (see tell), while the file is the one told, else told again now in the
-// same way, so no call opens a file of the run's without -f, a file it
-// wrote and reads back included (its voice.wav, a video's MP4).
+// How a call opens a file of the run's: { format, skip, start }, the format
+// it names with -f, the bytes it passes by before it (ID3v2 tags, and the
+// bytes before an MPEG audio or ADTS stream's long run of frames, see
+// verdict), and the first byte of what was told (see startOf), as told (see
+// tell), while the file is the one told, else told again now in the same
+// way, so no call opens a file of the run's without -f, a file it wrote and
+// reads back included (its voice.wav, a video's MP4).
 function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
-  // A held file is the one told, whatever its name leads to now.
-  if (kept && HELD.has(full)) return kept;
+  // A held file is the one told, whatever its name leads to now, where it
+  // is read through its descriptor; elsewhere its name is looked at first.
+  if (kept && HELD.has(full)) {
+    if (!THROUGH) stillHeld(file, full, kept);
+    return kept;
+  }
   if (kept) {
     try {
       if (key(fs.statSync(full)) === kept.key) return kept;
@@ -584,7 +664,33 @@ function toldOf(file) {
   tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
 }
+// On macOS and Windows, where ffmpeg opens a held file by its name, that
+// name is looked at before each call against the descriptor the file was
+// told from: a link, or another file, in its place is refused, as a look by
+// the name refused it before files were held (b639491), where a held video
+// was looked at no more there and a link swapped in reached mix.mp4 (S13 of
+// the second review round). A file put in its place between this look and
+// ffmpeg's open is not caught there, as README's Limits says.
+function stillHeld(file, full, kept) {
+  const held = HELD.get(full);
+  let st = null;
+  try {
+    st = fs.lstatSync(full);
+  } catch {
+    // Gone: refused below.
+  }
+  if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
+  if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
+  if (kept.refuse) throw new ArgumentError(kept.refuse("link"));
+  throw new ArgumentError(st.isSymbolicLink() ? `${file} is a link` : `Cannot read ${file}: another file came in its place while the run worked`);
+}
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
+// Where a copy of the file that holds what was told starts: after all its
+// leading ID3v2 tags, and for an MPEG audio or ADTS stream told by a long
+// run of frames after other bytes, at that run's first frame, as musicfit's
+// copy of the music does (see its handOver), whatever ffmpeg's own reads
+// pass by.
+const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
