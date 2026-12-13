@@ -367,10 +367,10 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
     [{ voice: "a.wav", "lu\nfs\u202e": 1 }, "Unknown option: --lu?fs?"],
     [{ help: true }, "--help is not an option of the parameters; see voiceoverfit --help"],
     [{ version: false }, "--version is not an option of the parameters; see voiceoverfit --version"],
-    [{ voice: "a.wav", cues: "0,4", lufs: true }, "--lufs takes a text or a number, not true"],
-    [{ voice: "a.wav", cues: "0,4", out: { dir: "x" } }, '--out takes a text or a number, not {"dir":"x"}'],
-    [{ voice: "a.wav", cues: [0, 4] }, "--cues takes a text or a number, not [0,4]"],
-    ['{"voice": "a.wav", "cues": "0,4", "lufs": 1e400}', "--lufs takes a text or a number, not Infinity"],
+    [{ voice: "a.wav", cues: "0,4", lufs: true }, "--lufs takes a text or a finite number, not true"],
+    [{ voice: "a.wav", cues: "0,4", out: { dir: "x" } }, '--out takes a text or a finite number, not {"dir":"x"}'],
+    [{ voice: "a.wav", cues: [0, 4] }, "--cues takes a text or a finite number, not [0,4]"],
+    ['{"voice": "a.wav", "cues": "0,4", "lufs": 1e400}', "--lufs takes a text or a finite number, not Infinity"],
     [{ voice: "a.wav", cues: "0,4", "dry-run": "yes" }, '--dry-run takes true or false, not "yes"'],
     [{ voice: "a.wav", cues: "0,4", skip: 5 }, "--skip takes a text or a list of texts, not 5"],
     [{ voice: "a.wav", cues: "0,4", skip: ["hum", 5] }, '--skip takes a text or a list of texts, not ["hum",5]'],
@@ -389,7 +389,7 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
     assert.equal(r.stdout, "");
   }
   // json true sends the error to stdout as JSON, as --json does a flag's.
-  for (const [params, error] of [[{ voice: "a.wav", cues: "0,4", lufs: true, json: true }, "--lufs takes a text or a number, not true"], [{ json: true, voice: "a.wav", wat: 1 }, "Unknown option: --wat"], [{ json: true, command: "clean", voice: "a.wav", "max-pause": 11 }, "--max-pause takes 0 to 10 seconds, not 11"]]) {
+  for (const [params, error] of [[{ voice: "a.wav", cues: "0,4", lufs: true, json: true }, "--lufs takes a text or a finite number, not true"], [{ json: true, voice: "a.wav", wat: 1 }, "Unknown option: --wat"], [{ json: true, command: "clean", voice: "a.wav", "max-pause": 11 }, "--max-pause takes 0 to 10 seconds, not 11"]]) {
     const r = runParams(params);
     assert.equal(r.status, 2, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), { ok: false, error });
@@ -402,8 +402,10 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
 
 test("the parameters hold a script's text to the 4 MB a script file may hold, cues given as text to 1 MiB, and every path to 4096 bytes, refused with exit 2 before any work", () => {
   for (const [params, said] of [
-    [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(5 * 1048576)}` }, "--script's text is 5 MB, far more than a script holds; give the words, one line per cue"],
-    [{ voice: "a.wav", cues: `0,${"1,".repeat(600000)}1` }, "--cues is 1172 KB of text, far more than cues given as text hold; give them in a cues file"],
+    [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(5 * 1048576)}` }, "--script's text is 5121 KB, more than the 4096 KB a script may hold; give the words, one line per cue"],
+    [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(4 * 1048576 - 4)}` }, "--script's text is 4097 KB, more than the 4096 KB a script may hold; give the words, one line per cue"],
+    [{ voice: "a.wav", cues: `0,${"1,".repeat(600000)}1` }, "--cues is 1172 KB of text, more than the 1024 KB cues given as text may hold; give them in a cues file"],
+    [{ voice: "a.wav", cues: `0,${"1,".repeat(524287)}1` }, "--cues is 1025 KB of text, more than the 1024 KB cues given as text may hold; give them in a cues file"],
     [{ voice: "a".repeat(5000), cues: "0,4" }, `A voice file's name is 5000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
     [{ voice: ["a.wav", "b".repeat(4097)], cues: "0,4" }, `A voice file's name is 4097 bytes, longer than any file's path: ${"b".repeat(100)}...`],
     [{ voice: "a.wav", cues: "0,4", out: "o".repeat(5000) }, `--out takes a path, and was given 5000 bytes, longer than any file's path: ${"o".repeat(100)}...`],

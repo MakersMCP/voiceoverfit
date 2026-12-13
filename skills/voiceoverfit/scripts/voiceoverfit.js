@@ -353,8 +353,8 @@ function readObject(object) {
       const list = kind === "skip" && Array.isArray(value) && value.every((v) => typeof v === "string");
       if (value === "") throw new Error(`${label} needs a value`);
       // --skip takes a text of steps or a list of them; every other option a
-      // text or a number.
-      if (!list && !(typeof value === "string" || (kind !== "skip" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "skip" ? "a text or a list of texts" : "a text or a number"}, not ${shown(value)}`);
+      // text or a finite number.
+      if (!list && !(typeof value === "string" || (kind !== "skip" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "skip" ? "a text or a list of texts" : "a text or a finite number"}, not ${shown(value)}`);
       // A number as JavaScript writes it, as a flag's value is read.
       r.raw.set(name, typeof value === "number" ? String(value) : list ? [...value] : value);
       r.given.push(label);
@@ -380,11 +380,11 @@ function build(r) {
   const long = (value) => bytes(value) > PATH_MOST;
   for (const input of rest) if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
   for (const key of ["video", "music", "words", "out"]) if (raw[key] !== undefined && long(raw[key])) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
-  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.round(bytes(raw.script) / 1048576)} MB, far more than a script holds; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
+  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
   // Cues given as text are held to 1 MiB, a hundred thousand cues and more,
   // before any pattern meets them: a list of times past 2 MB took the
   // reading of times past its stack.
-  if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.round(bytes(raw.cues) / 1024)} KB of text, far more than cues given as text hold; give them in a cues file`);
+  if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.ceil(bytes(raw.cues) / 1024)} KB of text, more than the ${CUES_TEXT_MOST / 1024} KB cues given as text may hold; give them in a cues file`);
   if (raw.cues !== undefined && !typed(raw.cues) && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
   const options = { command, ...flags, inputs: rest };
   // A script given as text comes only in the parameters: on the command
