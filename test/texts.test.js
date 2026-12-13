@@ -132,6 +132,39 @@ test("a folder name cut from a file's name holds no half of a character (T16 of 
   assert.doesNotMatch(made[0], half, made[0]);
 });
 
+test("a check's own folder of a name cut short ends in a short hash of the whole name, so two names that part only past the cut keep folders of their own, with -2 after it where that is taken (kit-lessons 3.15)", () => {
+  const at = path.join(dir, "v36-hash");
+  fs.mkdirSync(at, { recursive: true });
+  const long = "narration take for the onboarding video of the new dashboard and its settings page";
+  const one = take(`${long} one.wav`, { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3605, noise: 0.002 });
+  const two = path.join(at, `${long} two.wav`);
+  fs.copyFileSync(one, two);
+  const cut = "narration-take-for-the-onboarding-video-of-the-new-da";
+  const folders = [];
+  for (const file of [one, two]) {
+    const before = new Set(checkFolders(at));
+    assert.equal(run(["check", file]).status, 0);
+    const made = checkFolders(at).filter((n) => !before.has(n));
+    assert.equal(made.length, 1, JSON.stringify(made));
+    assert.match(made[0], new RegExp(`^check-${cut}-[0-9a-f]{6}$`), made[0]);
+    assert.ok(Array.from(made[0].slice("check-".length)).length <= 60, made[0]);
+    folders.push(made[0]);
+  }
+  assert.notEqual(folders[0], folders[1]);
+  // Taken by what is no folder, at that name and with the extension, the
+  // next is -2 after the hash.
+  fs.renameSync(path.join(at, folders[0]), path.join(at, "moved"));
+  fs.writeFileSync(path.join(at, folders[0]), "");
+  fs.writeFileSync(path.join(at, `${folders[0]}-wav`), "");
+  assert.equal(run(["check", one]).status, 0);
+  assert.equal(read(path.join(at, `${folders[0]}-2`, "check.json")).file, path.basename(one));
+  // A name not cut short keeps no hash.
+  const short = path.join(at, "short take.wav");
+  fs.copyFileSync(one, short);
+  assert.equal(run(["check", short]).status, 0);
+  assert.ok(fs.existsSync(path.join(at, "check-short-take", "check.json")));
+});
+
 test("a check's own folder is never the check of another file whose name slugs the same, nor a link planted in its place (V36)", () => {
   const at = path.join(dir, "v36-taken");
   fs.mkdirSync(at, { recursive: true });

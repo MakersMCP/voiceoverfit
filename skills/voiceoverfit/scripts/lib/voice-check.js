@@ -1000,15 +1000,18 @@ function fitAbove(file) {
 // check-<name>-2/, -3/ and on that holds no check of another file. A file
 // in a fit's music/ is checked next to that folder, as check-music-<name>/
 // in the fit's folder, so music/ keeps to musicfit's own files. The name
-// takes nothing from the file's name but letters and digits (see slug), so
-// no line break, escape or shell character of an extension goes into it,
+// takes nothing from the file's name but letters and digits (see slug),
+// and a name cut short ends in a short hash of the whole name, so two files
+// whose names part only past the cut take folders of their own
+// (kit-lessons 3.15), and no line break, escape or shell character of an
+// extension goes into it,
 // where they went in as they were and a long extension failed the run at
 // its end with ENAMETOOLONG (V36 of the injection audit), and it stays
 // within 255 bytes. A link or a file where a folder of these names would
 // go is passed by, so a check writes through no link it did not make.
 function checkDir(file) {
   const dir = path.dirname(file);
-  const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
+  const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file, { hash: true })}`) : path.join(dir, `check-${slug(file, { hash: true })}`);
   const name = path.basename(file);
   const free = (at) => {
     const s = fs.lstatSync(at, { throwIfNoEntry: false });

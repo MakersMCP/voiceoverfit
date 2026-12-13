@@ -54,8 +54,10 @@ const and = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -
 // lower case, the rest as dashes, cut to 60 UTF-16 units, one fewer where
 // the cut would fall between the two halves of a character, where it left
 // the first half alone and the disk wrote U+FFFD in its place (T16 of the
-// round 1 review).
-function slug(file) {
+// round 1 review). With `hash`, a name cut short ends in a short hash of
+// the whole name instead, within the same 60, so two files whose names
+// part only past the cut never share a folder (kit-lessons 3.15).
+function slug(file, { hash = false } = {}) {
   const base = path.basename(String(file).replace(/[\\/]+$/, "")).replace(/\.[^.]+$/, "");
   // Letters of any script are kept; what a folder name cannot hold is not.
   const cleaned = base
@@ -63,8 +65,9 @@ function slug(file) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "");
-  const most = cleaned.length > 60 && /[\ud800-\udbff]/.test(cleaned[59]) ? 59 : 60;
-  return cleaned.slice(0, most).replace(/-+$/, "") || "voice";
+  const cut = (most) => cleaned.slice(0, cleaned.length > most && /[\ud800-\udbff]/.test(cleaned[most - 1]) ? most - 1 : most).replace(/-+$/, "");
+  if (hash && cleaned.length > 60) return `${cut(53)}-${crypto.createHash("sha256").update(base.normalize("NFC")).digest("hex").slice(0, 6)}`;
+  return cut(60) || "voice";
 }
 
 // Where a link that leads nowhere points, or null when `at` is no link.
