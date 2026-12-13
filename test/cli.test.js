@@ -991,6 +991,26 @@ test("a work folder kept with what a run could not put back gets back the mode m
   assert.equal((fs.statSync(kept[1]).mode & 0o7777).toString(8), "2775");
 });
 
+test("a link put in the place of the run's hidden folder right after its mkdir is never followed: the run refuses the folder, and the person's folder the link leads to keeps its mode and what is in it (R4N1 of the fourth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "linked-work");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("linked-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const mine = path.join(at, "mine");
+  fs.mkdirSync(mine);
+  fs.writeFileSync(path.join(mine, "notes.txt"), "the person's notes\n");
+  fs.chmodSync(mine, 0o755);
+  const out = path.join(at, "vo");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "linkhidden.js"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, LINK_TO: mine } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /Another folder came in the place of \S*\.voiceoverfit-\d+-[0-9a-f]{6} as it was made, so the run did not use it/);
+  assert.equal((fs.statSync(mine).mode & 0o777).toString(8), "755");
+  assert.deepEqual(fs.readdirSync(mine), ["notes.txt"]);
+  assert.equal(fs.readFileSync(path.join(mine, "notes.txt"), "utf8"), "the person's notes\n");
+  assert.ok(!fs.existsSync(out));
+});
+
 test("a name put in the run's hidden folder before the run makes it its own stops the run with exit 1, the output folder as it was, and the folder is left as it was found, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
