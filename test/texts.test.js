@@ -203,6 +203,42 @@ test("prose escapes a period or a bracket right after the digits that start a te
   }
 });
 
+test("the kit's own file names stand in VOICE.md's and CHECK.md's text with no backslash, and a fit's mix names its video as every name is named, while a name from outside keeps its escapes (D7 of the round 1 review)", () => {
+  const { prose, words } = require("../skills/voiceoverfit/scripts/lib/report");
+  for (const write of [prose, words]) {
+    assert.equal(write("listen there in wave.png."), "listen there in wave.png.");
+    assert.equal(write("as cues.json, clean.json and check.json keep, in voice.wav, mix.wav, mix.mp4 and clean.mp4"), "as cues.json, clean.json and check.json keep, in voice.wav, mix.wav, mix.mp4 and clean.mp4");
+    // Not as part of another name, an address or a path.
+    assert.equal(write("www.wave.png"), "www\\.wave\\.png");
+    assert.equal(write("evil.png and my-wave.png and wave.png2"), "evil\\.png and my-wave\\.png and wave\\.png2");
+    assert.equal(write("http://x/wave.png"), "http\\:\\/\\/x\\/wave.png");
+    // A name a linkify reads as an address keeps its escape.
+    assert.equal(write("VOICE.md"), "VOICE\\.md");
+  }
+  // A fit's note that names wave.png, and the check of its mix over the
+  // video's own sound, which names that video.
+  const synth = require("./synth");
+  const at = path.join(dir, "d7");
+  fs.mkdirSync(at, { recursive: true });
+  const x = synth.voice(12, [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], { seed: 707, peak: 0.5, rate: 48000 });
+  synth.addPink(x, { level: 0.01, seed: 708 });
+  const voice = path.join(at, "take.wav");
+  synth.wav(voice, [x]);
+  const demo = path.join(at, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", demo]);
+  const fit = path.join(at, "fit");
+  assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--video", demo, "--out", fit]).status, 0);
+  const vmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
+  assert.match(vmd, / in wave\.png/, vmd);
+  assert.doesNotMatch(vmd, /wave\\\.png/, vmd);
+  const k = run(["check", path.join(fit, "mix.wav"), "--lufs", "-14", "--out", path.join(at, "k")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const md = fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8");
+  assert.ok(md.includes("It is a fit's mix (the fit's cues.json is next to it): the voice over `demo.mp4`'s own sound, on the video's timeline."), md);
+  assert.ok(md.includes("| voice | info |  | a fit's mix: the voice over `demo.mp4`'s own sound |"), md);
+  assert.doesNotMatch(md, /demo\\\.mp4/, md);
+});
+
 test("a cues file or a words file that is not JSON is refused saying where it breaks, quoting nothing of what it holds (the round of 2026-11-25)", () => {
   const at = path.join(dir, "json-faults");
   fs.mkdirSync(at, { recursive: true });

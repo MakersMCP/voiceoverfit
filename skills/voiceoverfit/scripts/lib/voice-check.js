@@ -1742,6 +1742,14 @@ function checkMarkdown(r) {
   // musicfit's mix in a fit's music/, that is the fit's cues.json in the
   // folder above, which the mix sentence names first (D15).
   const sinceBy = m && m.above ? "that cues.json" : `its ${r.changedSince}`;
+  // What a fit's mix holds under the voice, as its cues.json or its mark
+  // says, the video's name in it written as every name is (see report's
+  // named), where it went in as text with its period escaped (D7 of the
+  // round 1 review).
+  const bedSaid = (bed) => {
+    const of = /^(the music and )?(.+)'s own sound$/.exec(bed);
+    return of && of[2] !== "the video" ? `${of[1] || ""}${named(of[2])}'s own sound` : prose(bed);
+  };
   const sinceSaid = r.changedSince ? (r.keptNoSum ? `${sinceBy} keeps no size and hash of it` : `it has changed since voiceoverfit wrote it, as the size and hash ${sinceBy} keeps tell`) : "";
   if (m) {
     // The fit's folder, where its cues.json is, the folder above it for
@@ -1776,7 +1784,7 @@ function checkMarkdown(r) {
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
     // launch-film takes its file on its command line: who runs it, and
     // where (see report's LAUNCH).
-    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${prose(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
+    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
   }
   // No pause of a fit's track is held against it, between its lines or
   // inside one: a pause a line keeps is the take's own, where this sentence
@@ -1796,7 +1804,12 @@ function checkMarkdown(r) {
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   // What a check found can name a file or quote a mark: as text, its bars
   // escaped with the rest (see report's prose).
-  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found)} |`);
+  // A fit's mix's voice row names the video under the voice so too.
+  const found = (c) => {
+    const mixed = c.key === "speech" ? /^a fit's mix: the voice over (.+)$/.exec(c.found || "") : null;
+    return mixed ? `a fit's mix: the voice over ${bedSaid(mixed[1])}` : prose(c.found);
+  };
+  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${found(c)} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
@@ -1884,7 +1897,7 @@ function checkMarkdown(r) {
     const failed = by.loudness && by.loudness.status === "fail";
     const quiet = failed && m.quiet && Number.isFinite(r.audio.integrated) && Number(asked) > r.audio.integrated;
     if (failed && !(quiet && Number(asked) === m.target)) fixes.push(`${fitAgain}; it sets the mix's loudness with the voice's${quiet ? ", as far as the next point lets it" : ""}.`);
-    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${prose(m.bed)} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
+    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${bedSaid(m.bed)} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again at a lower loudness.`);
     // Changed since, it stops a fit run again into the fit's folder, as a
     // file of that fit's the user changed (see out's claim), the folder

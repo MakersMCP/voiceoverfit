@@ -313,7 +313,8 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   const namedOut = path.join(dir, "checked-mix-named");
   run(["check", path.join(overNamed, "mix.mp4"), "--lufs", "-14", "--out", namedOut]);
   const namedMd = fs.readFileSync(path.join(namedOut, "CHECK.md"), "utf8");
-  assert.match(namedMd, /the voice over the music video\\\.mp4's own sound, on the video's timeline/);
+  // The video's name as every name is (D7 of the round 1 review).
+  assert.ok(namedMd.includes("the voice over `the music video.mp4`'s own sound, on the video's timeline"), namedMd);
   assert.match(namedMd, /the finished video's sound and picture, with the `--allow` stretches the fit's VOICE\.md gives/);
   assert.equal(read(path.join(namedOut, "check.json")).timeline.ownSound, true);
   const cut = path.join(overNamed, "cut.mp4");
@@ -342,7 +343,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     run(["check", file, "--lufs", "-14", "--out", path.join(dir, out)]);
     const md = fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8");
     assert.match(md, known, out);
-    assert.match(md, /the voice over the music and (?:the video's|check-mix-film\\\.mp4's) own sound/, out);
+    assert.match(md, /the voice over the music and (?:the video's|`check-mix-film\.mp4`'s) own sound/, out);
     assert.match(md, /(?:`npx launch-film@latest check mix\.mp4`, run in `[^`]+`,|launch-film's check of this file) measures the finished video's sound and picture\./, out);
     assert.doesNotMatch(md, /--allow/, out);
     assert.equal(read(path.join(dir, out, "check.json")).timeline.ownSound, undefined, out);
@@ -1408,7 +1409,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(c.changedSince, "cues.json");
     assert.equal(c.mix.bed, bed);
     assert.deepEqual(c.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
-    assert.ok(md.includes(`It is a fit's mix (the fit's cues.json is next to it): the voice over ${prose(bed)}; it has changed since voiceoverfit wrote it, as the size and hash its cues.json keeps tell. Only its loudness, true peak and clipping are checked here`), md);
+    assert.ok(md.includes(`It is a fit's mix (the fit's cues.json is next to it): the voice over ${bed.replace(/^(.+)'s own sound$/, (all, video) => `${named(video)}'s own sound`)}; it has changed since voiceoverfit wrote it, as the size and hash its cues.json keeps tell. Only its loudness, true peak and clipping are checked here`), md);
     assert.doesNotMatch(md.slice(0, md.indexOf("## How it was measured")), /voiceoverfit clean|read as a take/);
   };
   asMix(mix, "mixed-music-check", "the music");
@@ -1502,7 +1503,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     const out = path.join(dir, "mixed-sounding-nosums");
     assert.equal(run(["check", path.join(s2, "mix.wav"), "--lufs", "-30", "--out", out]).status, 1);
     const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
-    assert.ok(md.includes("the voice over mixed-sound\\.mp4's own sound; its cues.json keeps no size and hash of it."), md);
+    assert.ok(md.includes("the voice over `mixed-sound.mp4`'s own sound; its cues.json keeps no size and hash of it."), md);
     assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), md);
     assert.doesNotMatch(md, /This mix is not as the fit wrote it/);
   }

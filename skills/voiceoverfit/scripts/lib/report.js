@@ -83,9 +83,19 @@ function named(text) {
 // GitHub's Markdown, and a renderer's linkify finds no address in it (V18
 // and V27 of the injection audit).
 const PUNCTUATION = /[!-/:-@[-`{-~]/g;
+// The kit's own files, which its notes and steps name in their own words:
+// the period in such a name is no address, so it stands as the kit's own
+// sentences write it, where the raw VOICE.md read wave\.png (D7 of the
+// round 1 review). A name of the same spelling from outside is that name,
+// which makes no link either; one that is part of another name, an
+// address or a domain keeps its escapes, and so do VOICE.md and CHECK.md,
+// whose .md a renderer's linkify reads as a country's domain.
+const OWN_FILES = /(?<![\p{L}\p{N}._-])(?:voice\.wav|mix\.wav|mix\.mp4|clean\.mp4|cues\.json|clean\.json|check\.json|phrases\.json|captions\.srt|captions\.vtt|wave\.png|fitted\.wav)(?![\p{L}\p{N}_-])/gu;
 function asText(text) {
+  const own = new Set(Array.from(text.matchAll(OWN_FILES), (m) => m.index + m[0].indexOf(".")));
   const lead = /^\d+/.exec(text);
   return text.replace(PUNCTUATION, (ch, i) => {
+    if (own.has(i)) return ch;
     const before = text[i - 1];
     const after = text[i + 1];
     const digit = (c) => c !== undefined && c >= "0" && c <= "9";
