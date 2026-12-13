@@ -1362,6 +1362,12 @@ test("--music runs the musicfit installed with voiceoverfit only where voiceover
   const nested = kitCopy(path.join("tree-nested", "node_modules", "a", "node_modules", "voiceoverfit"));
   fakePackage(path.join(dir, "tree-nested", "node_modules", "musicfit"));
   ran(fit(nested, path.join(dir, "fit-nested")), path.join(dir, "fit-nested"), "tree-nested/node_modules/musicfit/musicfit.js");
+  // voiceoverfit under a scoped package, node_modules/@org/pkg/node_modules,
+  // its musicfit hoisted to the top: the climb passes the scope's folder,
+  // which is no node_modules itself.
+  const scoped = kitCopy(path.join("tree-scoped", "node_modules", "@org", "pkg", "node_modules", "voiceoverfit"));
+  fakePackage(path.join(dir, "tree-scoped", "node_modules", "musicfit"));
+  ran(fit(scoped, path.join(dir, "fit-scoped")), path.join(dir, "fit-scoped"), "tree-scoped/node_modules/musicfit/musicfit.js");
   // A package on the way that lies in no node_modules ends the climb: a
   // musicfit beside it belongs to no install of voiceoverfit's.
   fakePackage(path.join(dir, "tree-stops", "node_modules", "musicfit"), { script: decoy });
