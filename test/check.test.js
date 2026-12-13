@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, CLI, run, take, ffmpeg, read, literal, vouched, musicfitEnv } = require("./helpers");
+const { dir, CLI, run, take, ffmpeg, ffmpegOneOf, read, literal, vouched, musicfitEnv } = require("./helpers");
 // A name as CHECK.md and VOICE.md write it in their sentences (see report's
 // named).
 const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
@@ -121,7 +121,7 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   // The fit again as its parameters, its cues.json vouching for the take
   // beside the fit's folder and the cues typed in (D4 of the round 1
   // review).
-  assert.ok(md.includes(`Run the fit ${params({ command: "fit", voice, cues: "0,6,12", length: 16, fps: 30, lufs: -14, out: fit })} again, or the clean ${params({ command: "clean", voice: path.join(fit, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level and keeps its timing`), md);
+  assert.ok(md.includes(`Run the fit ${params({ command: "fit", voice, cues: "0,6,12", length: 16, lufs: -14, out: fit })} again, or the clean ${params({ command: "clean", voice: path.join(fit, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level and keeps its timing`), md);
   assert.doesNotMatch(md, /`--lufs/);
   assert.doesNotMatch(md, /--max-pause 2/);
   // A plain track's pause advice names the file.
@@ -247,7 +247,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     // it was given, the take and the video beside the fit's folder, and in
     // words over music, whose path no cues.json keeps (D4 of the round 1
     // review).
-    if (folder === withSound) assert.ok(md.includes(`Run the fit ${params({ command: "fit", voice, cues: "0,6,10", video: film, fps: 25, lufs: -14, out: withSound })} again; it sets the mix's loudness with the voice's`), md);
+    if (folder === withSound) assert.ok(md.includes(`Run the fit ${params({ command: "fit", voice, cues: "0,6,10", video: film, lufs: -14, out: withSound })} again; it sets the mix's loudness with the voice's`), md);
     else assert.ok(md.includes("Run the fit again at -14 LUFS; it sets the mix's loudness with the voice's"), md);
     assert.doesNotMatch(md, /`--lufs/);
     assert.doesNotMatch(md, /voiceoverfit clean/, "no cleaning of a mix: the music is not noise");
@@ -373,21 +373,38 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   assert.equal(run([voice, "--cues", "0,6,10", "--script", script, "--video", film, "--lead", "0.3", "--skip", "highpass", "--out", fit]).status, 0);
   const typed = path.join(at, "typed");
   assert.equal(run([voice, "--cues", "0,6,10", "--script", words, "--video", film, "--out", typed]).status, 0);
-  const given = { command: "fit", voice, cues: "0,6,10", script, video: film, lead: 0.3, fps: 25, lufs: -14, skip: "highpass", out: fit };
-  for (const [folder, want] of [[fit, given], [typed, { command: "fit", voice, cues: "0,6,10", script: words, video: film, fps: 25, lufs: -14, out: typed }]]) {
+  // Its frame rate only where it is not the video's own, or 30 with no
+  // video, which a run with no --fps counts at (C's note of fix round 1).
+  const given = { command: "fit", voice, cues: "0,6,10", script, video: film, lead: 0.3, lufs: -14, skip: "highpass", out: fit };
+  const fps30 = path.join(at, "fps30");
+  assert.equal(run([voice, "--cues", "0,6,10", "--video", film, "--fps", "30", "--out", fps30]).status, 0);
+  for (const [folder, want] of [[fit, given], [typed, { command: "fit", voice, cues: "0,6,10", script: words, video: film, lufs: -14, out: typed }], [fps30, { command: "fit", voice, cues: "0,6,10", video: film, fps: 30, lufs: -14, out: fps30 }]]) {
     for (const file of ["voice.wav", "mix.wav", "mix.mp4"]) {
       const md = checked(path.join(folder, file), `k-${path.basename(folder)}-${file}`);
       assert.deepEqual(fitOf(md), [want], md);
       assert.ok(md.includes(`Run the fit ${params(want)} again`), md);
     }
   }
+  // A video whose frame rate varies: the fit again counts at its nominal
+  // rate with no --fps, and so keeps the warning that says so.
+  const vfr = path.join(at, "vfr.mp4");
+  const select = "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'";
+  ffmpegOneOf(["-i", film, "-vf", select, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", vfr], ["-i", film, "-vf", select, "-vsync", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", vfr]);
+  const varying = path.join(at, "varying");
+  assert.equal(run([voice, "--cues", "0,6,10", "--video", vfr, "--out", varying]).status, 0);
+  const varies = /changes its frame rate as it plays/;
+  assert.match(fs.readFileSync(path.join(varying, "VOICE.md"), "utf8"), varies);
+  const vfrRun = { command: "fit", voice, cues: "0,6,10", video: vfr, lufs: -14, out: varying };
+  assert.deepEqual(fitOf(checked(path.join(varying, "voice.wav"), "k-varying-voice.wav")), [vfrRun]);
+  assert.equal(runGiven(vfrRun).status, 0);
+  assert.match(fs.readFileSync(path.join(varying, "VOICE.md"), "utf8"), varies);
   // A video given as its own voice too, its sound kept under the voice on
   // request where it is left out by default.
   const talk = path.join(at, "talk.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
   const own = path.join(at, "own");
   assert.equal(run([talk, "--cues", "0,3.4,5.6", "--video", talk, "--video-sound", "duck", "--out", own]).status, 0);
-  const ownRun = { command: "fit", voice: talk, cues: "0,3.4,5.6", video: talk, "video-sound": "duck", fps: 25, lufs: -14, out: own };
+  const ownRun = { command: "fit", voice: talk, cues: "0,3.4,5.6", video: talk, "video-sound": "duck", lufs: -14, out: own };
   assert.deepEqual(fitOf(checked(path.join(own, "mix.wav"), "k-own-mix.wav")), [ownRun]);
   // In words, with no flag: a fit two folders down from its take, with
   // another take of its name beside its folder, a fit whose video beside

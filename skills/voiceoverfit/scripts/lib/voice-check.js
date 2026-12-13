@@ -15,7 +15,7 @@ const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
-const { wholeSumOf, holdsSum, heldSum, readScript } = require("./cues");
+const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues } = require("./cues");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
@@ -868,6 +868,21 @@ function fitAgainAt(dir) {
   };
 }
 
+// A video's frame rate as a fit counts at it with no --fps (see voice-fit's
+// planFit): its nominal rate where its rate varies, to a thousandth, within
+// 1 to 240, else null, and null where ffprobe cannot read it now.
+async function videoRate(file) {
+  try {
+    const v = (await probe(file)).video;
+    if (!v) return null;
+    const varies = v.baseFps && v.fps && Math.abs(v.baseFps - v.fps) / v.baseFps > 0.01;
+    const rate = Math.round((varies ? v.baseFps : v.fps) * 1000) / 1000;
+    return rate >= 1 && rate <= 240 ? rate : null;
+  } catch {
+    return null;
+  }
+}
+
 // The steps a report says its run left out on request, the kit's own step
 // names alone, in the kit's order: a clean.json or a fit's cues.json may
 // come from anyone, and a clean writes these steps into the mark of what it
@@ -1225,6 +1240,12 @@ async function checkVoice(input, options = {}) {
   // on its timeline, as it wrote it, beside that cues.json, or musicfit's
   // mix in its music/ folder.
   const fitAgain = timeline && timeline.by === "fit" && timeline.report ? fitAgainAt(timeline.above ? path.dirname(path.dirname(path.resolve(file))) : path.dirname(path.resolve(file))) : null;
+  // Its frame rate goes in only where a run with no --fps would count at
+  // another: the video's own, as the fit reads it, or 30 for cues typed in
+  // with no video, where the fit again always gave it and a run of it on a
+  // video whose rate varies lost VOICE.md's warning of that (C's note of
+  // fix round 1).
+  if (fitAgain && fitAgain.fps !== undefined && (fitAgain.video ? (await videoRate(fitAgain.video)) === fitAgain.fps : typedCues(fitAgain.cues) && fitAgain.fps === 30)) delete fitAgain.fps;
   // A fit's mix holds the music or the video's own sound under the voice:
   // only what a mix is held to is checked, and the voice alone is
   // voice.wav's to check. So does one changed since that fit wrote it, as
