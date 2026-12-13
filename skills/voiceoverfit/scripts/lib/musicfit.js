@@ -88,16 +88,36 @@ function scriptPackage(file) {
   }
 }
 
-// The musicfit installed with voiceoverfit, found from voiceoverfit's own
-// package folder, the one whose package.json names voiceoverfit: in its
-// node_modules, or beside it in the node_modules that holds it, as npm puts
-// a dependency, never in the current folder or one above. { script } where
-// it is one, { folder, why } where it is no musicfit, {} where there is none.
+// The node_modules folder a package's folder lies in, through a scope's
+// folder (@scope/name), or null where it lies in none.
+function holderOf(pkg) {
+  const up = path.dirname(pkg);
+  if (path.basename(up) === "node_modules") return up;
+  return path.basename(up).startsWith("@") && path.basename(path.dirname(up)) === "node_modules" ? path.dirname(up) : null;
+}
+
+// The musicfit installed with voiceoverfit, looked for only where
+// voiceoverfit is itself an installed package, its own package folder, the
+// one whose package.json names voiceoverfit, in a node_modules folder as npm
+// and npx put it: in its own node_modules, then in the node_modules that
+// holds it, and on up the install tree, as Node finds a dependency, through
+// the node_modules that holds each package on the way while that package
+// lies in one. A checkout of voiceoverfit or a copy of the skill in a
+// project is no installed package, so a musicfit in its node_modules, a
+// project's or the current folder's is never run, where a project's
+// .claude/package.json and .claude/node_modules/musicfit beside a copied
+// skill ran (S4). { script } where it is one, { folder, why } where it is no
+// musicfit, {} where there is none.
 function installed() {
+  let holder = holderOf(OWN);
+  if (!holder) return {};
   const own = packageOf(OWN);
   if (!own || own.name !== "voiceoverfit") return {};
   const places = [path.join(OWN, "node_modules", "musicfit")];
-  if (path.basename(path.dirname(OWN)) === "node_modules") places.push(path.join(path.dirname(OWN), "musicfit"));
+  while (holder) {
+    places.push(path.join(holder, "musicfit"));
+    holder = holderOf(path.dirname(holder));
+  }
   for (const folder of places) {
     if (!fs.existsSync(folder)) continue;
     const p = packageScript(folder);

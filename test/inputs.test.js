@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, run, ffmpeg, take, read, plainDir } = require("./helpers");
+const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv } = require("./helpers");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 
 const tone = (seconds = 2) => ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${seconds}`];
@@ -162,8 +162,11 @@ test("a name image2 reads as a numbered sequence, a glob or planes is read as th
       const r = runs([voice, "--cues", "0,3", "--video", video, ...dry], [0]);
       if (!dry.length) assert.equal(read(path.join(dir, `patterns-out-${n - 1}`, "cues.json")).video, "mix.mp4", r.stdout);
     }
-    // The music is read as the run reads it, before any work.
-    runs([voice, "--cues", "0,3", "--music", music, "--length", "8", "--dry-run"], [0]);
+    // The music is read as the run reads it, before any work, with the
+    // tests' musicfit named, as this repository is no install of voiceoverfit.
+    const m = run([voice, "--cues", "0,3", "--music", music, "--length", "8", "--dry-run", "--out", path.join(dir, `patterns-out-${n++}`)], { timeout: 120000, env: musicfitEnv() });
+    assert.equal(m.signal, null, "the music: killed, held by a pipe");
+    assert.equal(m.status, 0, m.stderr);
   } finally {
     // A reader held by one of the pipes is let go.
     for (const p of pipes) {
@@ -215,7 +218,7 @@ test("a list of other files saved under a media file's name, an ffconcat list, a
     for (const args of [["check", file], ["clean", file], [file, "--cues", "0,4"], [voice, "--cues", "0,4", "--video", file], [voice, "--cues", "0,4", "--music", file, "--length", "8"]]) {
       for (const dry of [[], ["--dry-run"]]) {
         const out = path.join(dir, `lists-out-${n++}`);
-        const r = run([...args, ...dry, "--out", out], { cwd: here, timeout: 60000 });
+        const r = run([...args, ...dry, "--out", out], { cwd: here, timeout: 60000, env: musicfitEnv() });
         assert.equal(r.status, 2, `${[...args, ...dry].join(" ")}: ${r.stdout}${r.stderr}`);
         assert.ok(r.stderr.includes(said), `${[...args, ...dry].join(" ")}: ${r.stderr}`);
         assert.ok(!fs.existsSync(out), `${[...args, ...dry].join(" ")}: wrote ${out}`);

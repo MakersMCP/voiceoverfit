@@ -83,6 +83,22 @@ function fakePackage(folder, { name = "musicfit", bin = "musicfit.js", script = 
   return folder;
 }
 
+// voiceoverfit installed as npm installs a package and its dependency, in
+// an install tree of its own under the test's folder: <name>/node_modules/
+// voiceoverfit, its scripts and package.json, and beside it <name>/
+// node_modules/musicfit, a copy of the package folder `musicfit` names, by
+// default the musicfit this repository installed (0.2.3). The CLI of that
+// copy, which takes that musicfit as installed with it, as the kit runs a
+// musicfit installed with it only where it is itself an installed package.
+function installTree(name, musicfit = path.join(__dirname, "..", "node_modules", "musicfit")) {
+  const modules = path.join(dir, name, "node_modules");
+  const kit = path.join(modules, "voiceoverfit");
+  fs.cpSync(path.join(__dirname, "..", "skills"), path.join(kit, "skills"), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "..", "package.json"), path.join(kit, "package.json"));
+  fs.cpSync(musicfit, path.join(modules, "musicfit"), { recursive: true, dereference: true });
+  return path.join(kit, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");
+}
+
 // A run with its parameters as one JSON object on stdin.
 function runParams(params, options = {}) {
   return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
@@ -313,4 +329,4 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, runParams, paramsOf, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+module.exports = { dir, CLI, run, runParams, paramsOf, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };

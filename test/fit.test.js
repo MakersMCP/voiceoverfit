@@ -1319,7 +1319,7 @@ function kitCopy(name, musicfit = null, { alone = false } = {}) {
   return path.join(root, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");
 }
 
-test("--music runs the musicfit installed with voiceoverfit, found from voiceoverfit's own package folder, in its node_modules or beside it in the node_modules that holds it, never one on PATH, in the folder the run is in or in a project above a copy of the skill, and with none is refused before any work, in the dry run too, and never fetched (V08, L8)", () => {
+test("--music runs the musicfit installed with voiceoverfit only where voiceoverfit is an installed package, its folder in a node_modules: in its own node_modules, or in the node_modules that hold it up the install tree while each package on the way lies in one, never a checkout's or a copied skill's node_modules, one on PATH, in the folder a run is in or in a project above, and with none it is refused before any work, in the dry run too, and never fetched (S4, V08, L8)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("installed-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "installed-track.wav");
@@ -1336,49 +1336,62 @@ test("--music runs the musicfit installed with voiceoverfit, found from voiceove
   const env = { ...process.env, PATH: bin };
   delete env.VOICEOVERFIT_MUSICFIT;
   const fit = (cli, out, extra = [], options = {}) => spawnSync(process.execPath, [cli, voice, "--cues", "0,4,8", "--music", track, ...extra, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env, ...options });
+  const ran = (r, out, at) => {
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, new RegExp(`Fitting the music with node \\S*${at.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\n`));
+    assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
+  };
+  const NONE = "voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.";
+  const none = (cli, name, options = {}) => {
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = fit(cli, path.join(dir, name), dry, options);
+      assert.equal(r.status, 2, `${name}: ${r.stderr}`);
+      assert.equal(r.stderr.split("\n")[0], NONE, name);
+      assert.doesNotMatch(r.stderr, /Reading|npx -y/);
+    }
+    assert.ok(!fs.existsSync(path.join(dir, name)));
+  };
   // In voiceoverfit's own node_modules, as a global install puts it.
-  const nested = kitCopy("kit-with-musicfit", FAKE_MUSICFIT);
-  const r = fit(nested, path.join(dir, "fit-installed"));
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /Fitting the music with node \S*kit-with-musicfit\/node_modules\/musicfit\/skills\/musicfit\/scripts\/musicfit\.js/);
-  assert.ok(fs.existsSync(path.join(dir, "fit-installed", "music", "mix.wav")));
+  ran(fit(kitCopy(path.join("tree-global", "node_modules", "voiceoverfit"), FAKE_MUSICFIT), path.join(dir, "fit-global")), path.join(dir, "fit-global"), "tree-global/node_modules/voiceoverfit/node_modules/musicfit/skills/musicfit/scripts/musicfit.js");
   // Beside it in the node_modules that holds it, as npx and npm install put it.
-  const beside = kitCopy(path.join("kit-npx", "node_modules", "voiceoverfit"));
-  fakePackage(path.join(dir, "kit-npx", "node_modules", "musicfit"));
-  const b = fit(beside, path.join(dir, "fit-beside"));
-  assert.equal(b.status, 0, b.stderr);
-  assert.match(b.stderr, /Fitting the music with node \S*kit-npx\/node_modules\/musicfit\/musicfit\.js/);
-  // A copy of the skill alone in a project's .claude, with a musicfit
-  // package planted in the project's node_modules and in the folder the run
-  // is in: neither is installed with voiceoverfit, and none runs.
+  const npx = kitCopy(path.join("tree-npx", "node_modules", "voiceoverfit"));
+  fakePackage(path.join(dir, "tree-npx", "node_modules", "musicfit"));
+  ran(fit(npx, path.join(dir, "fit-npx")), path.join(dir, "fit-npx"), "tree-npx/node_modules/musicfit/musicfit.js");
+  // voiceoverfit nested under another package, its musicfit hoisted to the
+  // top of the tree, as npm does where two versions meet.
+  const nested = kitCopy(path.join("tree-nested", "node_modules", "a", "node_modules", "voiceoverfit"));
+  fakePackage(path.join(dir, "tree-nested", "node_modules", "musicfit"));
+  ran(fit(nested, path.join(dir, "fit-nested")), path.join(dir, "fit-nested"), "tree-nested/node_modules/musicfit/musicfit.js");
+  // A package on the way that lies in no node_modules ends the climb: a
+  // musicfit beside it belongs to no install of voiceoverfit's.
+  fakePackage(path.join(dir, "tree-stops", "node_modules", "musicfit"), { script: decoy });
+  none(kitCopy(path.join("tree-stops", "a", "node_modules", "voiceoverfit")), "fit-stops");
+  // A checkout of voiceoverfit, its package.json and its own node_modules,
+  // in no node_modules: a person who runs one names musicfit.
+  none(kitCopy("kit-checkout", decoy), "fit-checkout");
+  // A copy of the skill in a project's .claude, with a package.json there
+  // that names voiceoverfit and a musicfit in .claude/node_modules, and
+  // musicfit packages planted in the project's node_modules and in the
+  // folder the run is in: none of them is run (S4).
   const project = path.join(dir, "kit-project");
-  const alone = kitCopy(path.join("kit-project", ".claude"), null, { alone: true });
-  for (const at of [path.join(project, "node_modules", "musicfit"), path.join(project, "work", "node_modules", "musicfit"), path.join(project, ".claude", "node_modules", "musicfit")]) fakePackage(at, { script: decoy });
-  for (const dry of [[], ["--dry-run"]]) {
-    const none = fit(alone, path.join(dir, "fit-none"), dry, { cwd: path.join(project, "work") });
-    assert.equal(none.status, 2, none.stderr);
-    assert.equal(none.stderr.split("\n")[0], "voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.");
-    assert.doesNotMatch(none.stderr, /Reading|npx -y/);
-  }
-  assert.ok(!fs.existsSync(path.join(dir, "fit-none")));
+  const claude = kitCopy(path.join("kit-project", ".claude"));
+  for (const at of [path.join(project, ".claude", "node_modules", "musicfit"), path.join(project, "node_modules", "musicfit"), path.join(project, "work", "node_modules", "musicfit")]) fakePackage(at, { script: decoy });
+  none(claude, "fit-claude", { cwd: path.join(project, "work") });
   // A copy laid out as npm lays a package, but in a folder that is no
-  // node_modules, beside a planted musicfit: that one is no dependency.
-  const sibling = kitCopy(path.join("kit-sibling", "voiceoverfit"));
+  // node_modules, beside a planted musicfit.
   fakePackage(path.join(dir, "kit-sibling", "musicfit"), { script: decoy });
-  const far = fit(sibling, path.join(dir, "fit-sibling"));
-  assert.equal(far.status, 2, far.stderr);
-  assert.match(far.stderr, /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is\./);
+  none(kitCopy(path.join("kit-sibling", "voiceoverfit")), "fit-sibling");
   assert.ok(!fs.existsSync(mark), fs.existsSync(mark) ? fs.readFileSync(mark, "utf8") : "");
   // The way out the refusal gives: VOICEOVERFIT_MUSICFIT names one.
-  const given = fit(alone, path.join(dir, "fit-given"), [], { env: { ...env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE } });
+  const given = fit(claude, path.join(dir, "fit-given"), [], { env: { ...env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE } });
   assert.equal(given.status, 0, given.stderr);
   // An installed musicfit that is no musicfit package is named, and runs
   // nothing.
-  const swapped = kitCopy("kit-swapped");
-  fakePackage(path.join(dir, "kit-swapped", "node_modules", "musicfit"), { bin: "../../../installed-decoy.js" });
+  const swapped = kitCopy(path.join("tree-swapped", "node_modules", "voiceoverfit"));
+  fakePackage(path.join(dir, "tree-swapped", "node_modules", "voiceoverfit", "node_modules", "musicfit"), { bin: "../../../../../installed-decoy.js" });
   const s = fit(swapped, path.join(dir, "fit-swapped"));
   assert.equal(s.status, 2, s.stderr);
-  assert.match(s.stderr.split("\n")[0], /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and \S*kit-swapped\/node_modules\/musicfit names a musicfit script that lies outside it, \S*installed-decoy\.js\. Run voiceoverfit from npm/);
+  assert.match(s.stderr.split("\n")[0], /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and \S*tree-swapped\/node_modules\/voiceoverfit\/node_modules\/musicfit names a musicfit script that lies outside it, \S*installed-decoy\.js\. Run voiceoverfit from npm/);
   assert.ok(!fs.existsSync(mark));
 });
 
