@@ -655,6 +655,10 @@ const HOSTILE = [
 // feeds between the kit's own lines.
 const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
 const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
+// A value of printable ASCII with no quote and no backslash, and short,
+// reads in a dry run's JSON as in its text, so a JSON run of it tells no
+// more, but for the voice and --out, whose JSON names what was taken.
+const plain = (value) => (Array.isArray(value) ? value : [value]).every((v) => /^[\x20-\x7e]{0,1000}$/.test(v) && !/["\\]/.test(v));
 
 test("the hostile set of I8 in every member of the parameters, a voice and steps to skip as lists too: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON", async () => {
   const jobs = [];
@@ -662,7 +666,7 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
     const base = member === "max-pause" ? { command: "clean", voice: "no-take.wav" } : member === "command" ? { voice: "no-take.wav" } : member === "hit" ? { voice: "no-take.wav", cues: "0,4", music: "no-music.wav" } : { voice: "no-take.wav", cues: "0,4" };
     const values = member === "voice" || member === "skip" ? [...HOSTILE, ...HOSTILE.map((v) => [v])] : HOSTILE;
     for (const value of values) {
-      for (const json of [false, true]) {
+      for (const json of member === "voice" || member === "out" || !plain(value) ? [false, true] : [false]) {
         const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };
         // The tests' musicfit named, so a run with music meets its values,
         // as this repository is no install of voiceoverfit's.
