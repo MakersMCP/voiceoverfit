@@ -60,7 +60,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // rechecks).
   // The formats it reads, told by a file's first bytes, and no list of
   // other files (V20 of the injection audit of 2026-11-23).
-  assert.match(flat, /A file in WAV, Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC, MP4, M4A, MOV, 3GP, Matroska, WebM, WMA, WMV, MPEG-TS, MPEG-PS, FLV, AVI or AMR, told by its first bytes, whose sound mixes down to one or two channels, works given by its name, a video's sound included, but a file, not an address, and not a list of other files such as an HLS playlist\./);
+  assert.match(flat, /A file in WAV, Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC, MP4, M4A, MOV, 3GP, Matroska, WebM, MXF, DV, WMA, WMV, MPEG-TS, MPEG-PS, FLV, AVI or AMR, told by its first bytes, whose sound mixes down to one or two channels, works given by its name, a video's sound included, but a file, not an address, and not a list of other files such as an HLS playlist\./);
   // A folder of line files gives its files by their endings, which it
   // did not say (v9 round), and what a fit or a clean wrote there among
   // them, where it named a fit's voice.wav alone, and a name of those that

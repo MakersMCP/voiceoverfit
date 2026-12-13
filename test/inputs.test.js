@@ -47,6 +47,11 @@ function formats(at) {
     ["a.mpg", "mpeg", [...moving(), ...tone(), "-c:v", "mpeg1video", "-c:a", "mp2", "-shortest", "-f", "mpeg"]],
     ["a.flv", "flv", [...moving(), ...tone(), "-c:v", "flv", "-c:a", "aac", "-shortest"]],
     ["a.avi", "avi", [...moving(), ...tone(), "-c:v", "mpeg4", "-c:a", "pcm_s16le", "-shortest"]],
+    ["a.mxf", "mxf", [...moving(2, "720x576"), ...tone(), "-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le", "-shortest", "-f", "mxf"]],
+    ["a.dv", "dv", [...moving(2, "720x576"), ...tone(), "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv"]],
+    ["a-ntsc.dv", "dv", ["-f", "lavfi", "-i", "testsrc=size=720x480:rate=30000/1001:duration=2", ...tone(), "-c:v", "dvvideo", "-pix_fmt", "yuv411p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv"]],
+    ["a.au", "au", [...tone(), "-c:a", "pcm_s16be", "-f", "au"]],
+    ["a24.au", "au", [...tone(), "-c:a", "pcm_s24be", "-f", "au"]],
     ["a.png", "png_pipe", [...moving(1), "-frames:v", "1"]],
     ["a.jpg", "jpeg_pipe", [...moving(1), "-frames:v", "1"]],
   ];
@@ -109,7 +114,72 @@ test("one small file of each format the table holds, made with ffmpeg, is told b
   }
 });
 
-test("a name image2 reads as a numbered sequence, a glob or planes is read as the one file it names, as a take, a line of a fit, a video and music, the dry runs too, and named pipes where image2 would look hold no run", () => {
+test("an MXF, a raw DV and an AU, which voiceoverfit 0.1.1 read, are told by their first bytes and read as before: checked as a take, and fitted over as a video", () => {
+  const { READS } = lib("media");
+  for (const name of ["MXF", "DV", "AU"]) assert.ok(READS.includes(name), READS);
+  const at = path.join(dir, "rows-mxf-dv-au");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("rows-take.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const loud = ["-f", "lavfi", "-i", "aevalsrc=0.2*sin(2*PI*330*t):s=48000:d=5"];
+  const mxf = path.join(at, "camera.mxf");
+  ffmpeg([...moving(5, "720x576"), ...loud, "-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le", "-shortest", "-f", "mxf", mxf]);
+  const dv = path.join(at, "tape.dv");
+  ffmpeg([...moving(5, "720x576"), ...loud, "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv", dv]);
+  const au = path.join(at, "take.au");
+  ffmpeg(["-i", voice, "-c:a", "pcm_s24be", "-f", "au", au]);
+  let n = 0;
+  for (const file of [au, dv, mxf]) {
+    const r = run(["check", file, "--out", path.join(at, `check-${n++}`)]);
+    assert.ok(r.status === 0 || r.status === 1, `${path.basename(file)}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(at, `check-${n - 1}`, "check.json")), r.stderr);
+  }
+  for (const video of [dv, mxf]) {
+    const out = path.join(at, `fit-${n++}`);
+    const r = run([voice, "--cues", "0", "--video", video, "--out", out]);
+    assert.equal(r.status, 0, `${path.basename(video)}: ${r.stderr}`);
+    assert.equal(read(path.join(out, "cues.json")).video, "mix.mp4");
+  }
+});
+
+test("an animated PNG is read as the moving picture it is, and an animated WebP where the build has a reader for it, else refused as a still as before, while a PNG or a WebP of one picture stays a still", () => {
+  const { tell } = lib("media");
+  const at = path.join(dir, "animated");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("animated-take.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const frames = ["-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=5"];
+  const apng = path.join(at, "moving.png");
+  ffmpeg([...frames, "-f", "apng", apng]);
+  const still = path.join(at, "still.png");
+  ffmpeg([...frames, "-frames:v", "1", still]);
+  const webp = path.join(at, "moving.webp");
+  ffmpeg([...frames, "-c:v", "libwebp_anim", "-loop", "0", "-f", "webp", webp]);
+  const one = path.join(at, "still.webp");
+  ffmpeg([...frames, "-frames:v", "1", "-c:v", "libwebp", one]);
+  assert.equal(tell(apng).format, "apng");
+  assert.equal(tell(still).format, "png_pipe");
+  assert.equal(tell(one).format, "webp_pipe");
+  // A build has a reader for an animated WebP where it lists webp_anim.
+  const lists = (tool) => /^Demuxer webp_anim\b/m.test(spawnSync(tool, ["-hide_banner", "-h", "demuxer=webp_anim"], { encoding: "utf8" }).stdout);
+  const animated = lists("ffprobe") && lists("ffmpeg");
+  assert.equal(tell(webp).format, animated ? "webp_anim" : "webp_pipe");
+  const fit = (video, name) => run([voice, "--cues", "0", "--video", video, "--out", path.join(at, name)]);
+  const moving = fit(apng, "fit-apng");
+  assert.equal(moving.status, 0, moving.stderr);
+  assert.equal(read(path.join(at, "fit-apng", "cues.json")).video, "mix.mp4");
+  const anim = fit(webp, "fit-webp");
+  if (animated) {
+    assert.equal(anim.status, 0, anim.stderr);
+    assert.equal(read(path.join(at, "fit-webp", "cues.json")).video, "mix.mp4");
+  } else {
+    assert.equal(anim.status, 2, anim.stderr);
+    assert.match(anim.stderr, /moving\.webp is a still picture, not a video/);
+  }
+  const stills = fit(still, "fit-still");
+  assert.equal(stills.status, 2, stills.stderr);
+  assert.match(stills.stderr, /still\.png is a still picture, not a video/);
+});
+
+test("a name image2 reads as a numbered sequence, a glob or planes is read as the one file it names, as a take, a line of a fit, a video with or without sound in MP4, FLV and Matroska, and music, the dry runs too, and named pipes where image2 would look hold no run", () => {
   const at = path.join(dir, "patterns");
   const pipes = [];
   const pipe = (file) => {
@@ -143,6 +213,17 @@ test("a name image2 reads as a numbered sequence, a glob or planes is read as th
   pipe(path.join(at, "E", "v1.png"));
   const music = as(path.join(at, "F", "m%d.png"), voice);
   pipe(path.join(at, "F", "m1.png"));
+  // Videos with sound in FLV and Matroska, whose reads list their packets
+  // and find where their sound starts and where it has gaps (packetEnd,
+  // packetsUpTo, firstSound, soundGaps), each naming the format with -f.
+  const flvFilm = path.join(dir, "patterns-film.flv");
+  ffmpeg([...moving(7, "160x90"), "-i", voice, "-c:v", "flv", "-c:a", "aac", "-shortest", flvFilm]);
+  const mkvFilm = path.join(dir, "patterns-film.mkv");
+  ffmpeg([...moving(7, "160x90"), "-i", voice, "-c:v", "mpeg4", "-c:a", "flac", "-shortest", mkvFilm]);
+  const flv = as(path.join(at, "G", "f%d.png"), flvFilm);
+  pipe(path.join(at, "G", "f1.png"));
+  const mkv = as(path.join(at, "H", "k%d.png"), mkvFilm);
+  pipe(path.join(at, "H", "k1.png"));
   try {
     let n = 0;
     const runs = (args, ok = [0, 1]) => {
@@ -167,6 +248,12 @@ test("a name image2 reads as a numbered sequence, a glob or planes is read as th
     const m = run([voice, "--cues", "0,3", "--music", music, "--length", "8", "--dry-run", "--out", path.join(dir, `patterns-out-${n++}`)], { timeout: 120000, env: musicfitEnv() });
     assert.equal(m.signal, null, "the music: killed, held by a pipe");
     assert.equal(m.status, 0, m.stderr);
+    for (const film of [flv, mkv]) {
+      runs(["check", film]);
+      runs(["clean", film], [0]);
+      const r = runs([voice, "--cues", "0,3", "--video", film], [0]);
+      assert.equal(read(path.join(dir, `patterns-out-${n - 1}`, "cues.json")).video, "mix.mp4", r.stdout);
+    }
   } finally {
     // A reader held by one of the pipes is let go.
     for (const p of pipes) {
@@ -241,6 +328,42 @@ test("a list of other files saved under a media file's name, an ffconcat list, a
   assert.ok(missing.stderr.includes("Cannot read dash.wav: it is a DASH manifest"), missing.stderr);
 });
 
+test("each list rule mirrors its demuxer's probe in ffmpeg on the text before the file's first NUL byte after its ID3 tags: #EXTM3U and ffconcat version at its start, <MPD and <CompositionPlaylist anywhere in any case, and a line that starts c=IN IP", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "list-rules");
+  fs.mkdirSync(at, { recursive: true });
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg([...tone(), "-c:a", "libmp3lame", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const wav = path.join(at, "bare.wav");
+  ffmpeg([...tone(), "-c:a", "pcm_s16le", wav]);
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p, "latin1")))));
+    return file;
+  };
+  const list = (file, kind) => assert.throws(() => tell(file), (err) => err.message.startsWith(`Cannot read ${path.basename(file)}: it is ${kind}, a list of other files or streams`), path.basename(file));
+  const none = (file) => assert.throws(() => tell(file), (err) => err.message === `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`, path.basename(file));
+  // ffmpeg's SDP probe takes a line that starts c=IN IP anywhere before the
+  // first NUL, however the text starts and whatever follows it.
+  list(write("sdp-mp3.mp3", "v=1\r\nc=IN IP4 127.0.0.1\r\nm=audio 5004 RTP/AVP 14\r\n", fs.readFileSync(mp3)), "an SDP description");
+  list(write("sdp-far.wav", "a line\n".repeat(30000), "c=IN IP6 ::1\n"), "an SDP description");
+  list(write("sdp-crlf.wav", "o=x\n\rc=IN IP4 10.0.0.1\n"), "an SDP description");
+  // Its DASH and IMF probes look for their marks anywhere, in any case.
+  list(write("dash-plain.wav", "Notes on a stream\n<mpd profiles=\"urn:mpeg:dash:profile:isoff-live:2011\">\n"), "a DASH manifest");
+  list(write("imf-plain.mp4", "x <compositionplaylist>\n"), "an IMF composition");
+  list(write("hls.wav", "#EXTM3U\n#EXTINF:1,\nx.ts\n"), "an HLS playlist");
+  list(write("concat.wav", "ffconcat version 1.0\nfile x.wav\n"), "an ffconcat list");
+  list(write("id3-sdp.wav", id3(), "c=IN IP4 127.0.0.1\n"), "an SDP description");
+  // What none of those probes takes is no list: a BOM before #EXTM3U, a
+  // space before ffconcat, an SDP text with no c=IN IP line, a mark after
+  // a NUL byte, and a media file whose bytes after its header hold one.
+  none(write("bom-hls.wav", "\xEF\xBB\xBF#EXTM3U\nx.ts\n"));
+  none(write("space-concat.wav", " ffconcat version 1.0\nfile x.wav\n"));
+  none(write("v0.wav", "v=0\no=- 0 0 IN IP4 x\ns=x\n"));
+  none(write("after-nul.wav", "text\u0000<MPD>c=IN IP4 1.2.3.4\n"));
+  assert.equal(tell(write("wav-mark.wav", fs.readFileSync(wav), "\nc=IN IP4 1.2.3.4\n<MPD>")).format, "wav");
+});
+
 test("a file of no format of the table is refused before any work, naming the formats voiceoverfit reads, and so is an empty one", () => {
   const at = path.join(dir, "noformat");
   fs.mkdirSync(at, { recursive: true });
@@ -265,43 +388,110 @@ test("a file of no format of the table is refused before any work, naming the fo
   assert.ok(back.status === 0 || back.status === 1, back.stderr);
 });
 
-test("a file whose sound ffmpeg 9 does not read behind an ID3 tag, as a WAV, an M4A or a Matroska file, is refused before any work with the copy without the tag as the way out, which reads, while an MP3, an AAC, a FLAC and an Ogg behind one read as before", () => {
+test("an MP3 or an ADTS AAC is told only by frames from the first byte after its ID3 tags, zero bytes before them passed by, so frames that come after other bytes, and an MPEG-PS with no pack header first, are refused as of no format of the table", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "frames");
+  fs.mkdirSync(at, { recursive: true });
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg([...tone(), "-c:a", "libmp3lame", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const aac = path.join(at, "bare.aac");
+  ffmpeg([...tone(), "-c:a", "aac", "-f", "adts", aac]);
+  const ps = path.join(at, "full.mpg");
+  ffmpeg([...moving(), ...tone(), "-c:v", "mpeg1video", "-c:a", "mp2", "-shortest", "-f", "mpeg", ps]);
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts));
+    return file;
+  };
+  // Zero bytes before the first frame, as a tagger can leave after a tag,
+  // are passed by, as ffmpeg's demuxers pass them, and read as before.
+  const zeros = write("zeros.mp3", Buffer.alloc(2000), fs.readFileSync(mp3));
+  assert.equal(tell(zeros).format, "mp3");
+  assert.equal(tell(write("tag-zeros.mp3", id3(), Buffer.alloc(300), fs.readFileSync(mp3))).format, "mp3");
+  assert.equal(tell(write("zeros.aac", Buffer.alloc(2000), fs.readFileSync(aac))).format, "aac");
+  const read = run(["check", zeros, "--out", path.join(at, "check-zeros")]);
+  assert.ok(read.status === 0 || read.status === 1, read.stderr);
+  // Frames after other bytes, and an MPEG-PS whose first pack header is cut
+  // off so it starts with its system header, hold no row of the table: as
+  // MP3 frames they were read as noise, or called damaged.
+  const cut = fs.readFileSync(ps).subarray(12);
+  assert.deepEqual([...cut.subarray(0, 4)], [0, 0, 1, 0xbb]);
+  for (const file of [write("junk.mp3", Buffer.alloc(100, 0x41), fs.readFileSync(mp3)), write("junk.aac", Buffer.alloc(100, 0x41), fs.readFileSync(aac)), write("nopack.mpg", cut)]) {
+    const said = `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`;
+    assert.throws(() => tell(file), (err) => err.message === said);
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run(["check", file, ...dry, "--out", path.join(at, "check-none")]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(r.stderr.includes(said), r.stderr);
+    }
+  }
+});
+
+test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in every call, its samples those of its copy with no tag, as a WAV, an AIFF, a CAF, a Matroska file, a WMA, an AVI, an FLV, an AMR and a picture; an MP4 or a MOV behind one is refused before any work with the copy without the tag as the way out, which reads; an MP3, an AAC, a FLAC and an Ogg behind one read as before", async () => {
+  const { probe, decodeAll } = lib("ffmpeg");
+  const { tell } = lib("media");
   const at = path.join(dir, "tagged");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("tagged-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
-  const made = { wav: voice, m4a: path.join(at, "take.m4a"), mkv: path.join(at, "take.mkv"), mp3: path.join(at, "take.mp3"), aac: path.join(at, "take.aac"), flac: path.join(at, "take.flac"), ogg: path.join(at, "take.ogg") };
-  ffmpeg(["-i", voice, "-c:a", "aac", made.m4a]);
-  ffmpeg(["-i", voice, "-c:a", "flac", made.mkv]);
-  ffmpeg(["-i", voice, "-c:a", "libmp3lame", "-id3v2_version", "0", made.mp3]);
-  ffmpeg(["-i", voice, "-c:a", "aac", "-f", "adts", made.aac]);
-  ffmpeg(["-i", voice, made.flac]);
-  ffmpeg(["-i", voice, "-c:a", "libvorbis", made.ogg]);
+  const made = { wav: voice };
+  for (const [ext, args] of [["aiff", ["-c:a", "pcm_s16be"]], ["caf", ["-c:a", "pcm_s16le"]], ["mkv", ["-c:a", "flac"]], ["wma", ["-c:a", "wmav2"]], ["avi", ["-c:a", "pcm_s16le"]], ["flv", ["-c:a", "aac", "-f", "flv"]], ["m4a", ["-c:a", "aac"]], ["mp3", ["-c:a", "libmp3lame", "-id3v2_version", "0"]], ["aac", ["-c:a", "aac", "-f", "adts"]], ["flac", []], ["ogg", ["-c:a", "libvorbis"]]]) {
+    made[ext] = path.join(at, `take.${ext}`);
+    ffmpeg(["-i", voice, ...args, made[ext]]);
+  }
+  // AMR by hand, which few ffmpegs write: its mark, then frames of mode 7.
+  made.amr = path.join(at, "take.amr");
+  fs.writeFileSync(made.amr, Buffer.concat([Buffer.from("#!AMR\n", "latin1"), ...Array.from({ length: 150 }, (_, i) => Buffer.concat([Buffer.from([0x3c]), Buffer.alloc(31, (i * 37) & 0xff)]))]));
+  made.png = path.join(at, "still.png");
+  ffmpeg([...moving(1), "-frames:v", "1", made.png]);
   const tagged = (ext) => {
     const file = path.join(at, `id3-take.${ext}`);
     fs.writeFileSync(file, Buffer.concat([id3(512), fs.readFileSync(made[ext])]));
     return file;
   };
-  for (const [ext, said, copy] of [["wav", "a WAV", "wav"], ["m4a", "an MP4 or a MOV", "mp4"], ["mkv", "a Matroska or WebM file", "mkv"]]) {
+  const samples = async (file) => {
+    await probe(file);
+    const x = await decodeAll(file, { channels: 1 });
+    return Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+  };
+  for (const [ext, format] of [["wav", "wav"], ["aiff", "aiff"], ["caf", "caf"], ["mkv", "matroska"], ["wma", "asf"], ["avi", "avi"], ["flv", "flv"], ["amr", "amr"]]) {
     const file = tagged(ext);
-    const words = `Cannot read id3-take.${ext}: it starts with an ID3 tag of 512 bytes before ${said}, which ffmpeg 9 does not read behind such a tag, so voiceoverfit takes it on no ffmpeg. A copy without the tag reads, and this command writes one: ffmpeg -skip_initial_bytes 512 -f data -i <this file> -map 0 -c copy -f data <the copy>.${copy}`;
-    for (const args of [["check", file], ["clean", file], [file, "--cues", "0,3"]]) {
-      for (const dry of [[], ["--dry-run"]]) {
-        const r = run([...args, ...dry, "--out", path.join(at, "out")]);
-        assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
-        assert.ok(r.stderr.includes(words), r.stderr);
-      }
-    }
-    // The command the refusal gives, with the file and a copy in its tags,
-    // writes a file a run reads, the very bytes before the tag.
-    const command = /this command writes one: (ffmpeg .*)$/m.exec(run(["check", file]).stderr)[1];
-    const out = path.join(at, `copy-${ext}.${copy}`);
-    const args = command.replace("<this file>", "\u0000in").replace(`<the copy>.${copy}`, "\u0000out").split(" ").slice(1).map((w) => (w === "\u0000in" ? file : w === "\u0000out" ? out : w));
-    const wrote = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" });
-    assert.equal(wrote.status, 0, wrote.stderr);
-    assert.deepEqual(fs.readFileSync(out), fs.readFileSync(made[ext]));
-    const back = run(["check", out, "--out", path.join(at, `check-copy-${ext}`)]);
-    assert.ok(back.status === 0 || back.status === 1, back.stderr);
+    assert.equal(tell(file).format, format, ext);
+    assert.ok((await samples(file)).equals(await samples(made[ext])), `${ext}: the samples behind the tag differ from the copy's`);
   }
+  // A picture behind a tag is read too, as the still it is.
+  const picture = tagged("png");
+  assert.equal(tell(picture).format, "png_pipe");
+  const stillInfo = await probe(picture);
+  assert.ok(stillInfo.video && stillInfo.video.still && !stillInfo.audio);
+  // A check of a tagged WAV gives the numbers of its copy with no tag.
+  const numbers = (file, out) => {
+    const r = run(["check", file, "--out", path.join(at, out), "--json"]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.ok(j.audio && Number.isFinite(j.audio.integrated), r.stdout);
+    return JSON.stringify([j.audio, j.checks, j.pass]);
+  };
+  assert.equal(numbers(tagged("wav"), "check-tagged-wav"), numbers(made.wav, "check-plain-wav"));
+  // An MP4 or a MOV keeps where its samples lie from the file's first byte.
+  const m4a = tagged("m4a");
+  const words = "Cannot read id3-take.m4a: it starts with an ID3 tag of 512 bytes before an MP4 or a MOV, which counts where its samples lie from the file's first byte, so the tag sends every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without the tag reads, and this command writes one: ffmpeg -skip_initial_bytes 512 -f data -i <this file> -map 0 -c copy -f data <the copy>.mp4";
+  for (const args of [["check", m4a], ["clean", m4a], [m4a, "--cues", "0,3"]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run([...args, ...dry, "--out", path.join(at, "out")]);
+      assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(words), r.stderr);
+    }
+  }
+  // The command the refusal gives, with the file and a copy in place of its
+  // tags, writes a file a run reads, the very bytes after the tag.
+  const command = /this command writes one: (ffmpeg .*)$/m.exec(run(["check", m4a]).stderr)[1];
+  const out = path.join(at, "copy-m4a.mp4");
+  const args = command.replace("<this file>", "\u0000in").replace("<the copy>.mp4", "\u0000out").split(" ").slice(1).map((w) => (w === "\u0000in" ? m4a : w === "\u0000out" ? out : w));
+  const wrote = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" });
+  assert.equal(wrote.status, 0, wrote.stderr);
+  assert.deepEqual(fs.readFileSync(out), fs.readFileSync(made.m4a));
+  const back = run(["check", out, "--out", path.join(at, "check-copy-m4a")]);
+  assert.ok(back.status === 0 || back.status === 1, back.stderr);
   for (const ext of ["mp3", "aac", "flac", "ogg"]) {
     const r = run(["check", tagged(ext), "--out", path.join(at, `check-${ext}`)]);
     assert.ok(r.status === 0 || r.status === 1, `${ext}: ${r.stderr}`);
@@ -383,6 +573,51 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
+test("a video a document names, or that an earlier fit's cues.json vouches for, is read through the descriptor it was told and hashed from, so a link put in its place while the run works brings no other file into mix.mp4 nor its hash into cues.json", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
+  const { CLI } = require("./helpers");
+  const { wholeSumOf } = lib("cues");
+  const at = path.join(dir, "held");
+  const own = privateVideo(path.join(at, "proj", "demo.mp4"));
+  const secret = path.join(at, "private", "secret.mp4");
+  fs.mkdirSync(path.dirname(secret), { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", secret]);
+  const voice = take("held-take.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002 });
+  const picture = (file) => spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  // A copy of each video as it was, as the swap unlinks the one in place.
+  const was = path.join(at, "was-demo.mp4");
+  fs.copyFileSync(own, was);
+  const swapped = (from, to, args, out) => {
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: from, SWAP_TO: to, SWAP_WHEN: "0:v:0" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(fs.lstatSync(to).isSymbolicLink(), "the swap was made");
+    return r;
+  };
+  // A steps.json's video next to it, swapped for a link to the secret one
+  // right before the call that puts its picture into mix.mp4.
+  const steps = path.join(at, "proj", "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
+  fs.symlinkSync(secret, path.join(at, "proj", "swap.mp4"));
+  const out = path.join(at, "fit-steps");
+  swapped(path.join(at, "proj", "swap.mp4"), own, [voice, "--cues", steps], out);
+  assert.equal(picture(path.join(out, "mix.mp4")), picture(was));
+  assert.notEqual(picture(path.join(out, "mix.mp4")), picture(secret));
+  assert.equal(read(path.join(out, "cues.json")).source.videoSum, wholeSumOf(was));
+  // An earlier fit's video where that fit had it, vouched for by its hash,
+  // swapped the same way after the hash.
+  const src = path.join(at, "src");
+  fs.mkdirSync(src, { recursive: true });
+  const clip = path.join(src, "clip.mp4");
+  fs.copyFileSync(was, clip);
+  const earlier = path.join(at, "earlier");
+  assert.equal(run([voice, "--cues", "0,4.5", "--video", clip, "--out", earlier]).status, 0);
+  fs.symlinkSync(secret, path.join(src, "swap.mp4"));
+  const again = path.join(at, "fit-again");
+  swapped(path.join(src, "swap.mp4"), clip, [voice, "--cues", path.join(earlier, "cues.json")], again);
+  assert.equal(read(path.join(again, "cues.json")).video, "mix.mp4");
+  assert.equal(picture(path.join(again, "mix.mp4")), picture(was));
+  assert.equal(read(path.join(again, "cues.json")).source.videoSum, wholeSumOf(was));
+});
+
 test("each layer that keeps a link from leading a run to another file holds on its own: the look at a file a document names, and the open of a file without following a link, with one name where asked", () => {
   // A fit refuses such a file twice, as the cues file is read and again as
   // the file is opened, and the mutation pass found each covering the
@@ -398,12 +633,12 @@ test("each layer that keeps a link from leading a run to another file holds on i
   fs.symlinkSync("demo.mp4", path.join(at, "link.mp4"));
   fs.symlinkSync("nowhere.mp4", path.join(at, "dangling.mp4"));
   fs.linkSync(other, path.join(at, "hard.mp4"));
-  assert.equal(beside(at, own), "ok");
-  assert.equal(beside(at, path.join(at, "link.mp4")), "link");
-  assert.equal(beside(at, path.join(at, "dangling.mp4")), "link");
-  assert.equal(beside(at, path.join(at, "hard.mp4")), "names");
-  assert.equal(beside(at, path.join(at, "none.mp4")), null);
-  assert.equal(beside(path.dirname(at), at), null);
+  assert.equal(beside(own), "ok");
+  assert.equal(beside(path.join(at, "link.mp4")), "link");
+  assert.equal(beside(path.join(at, "dangling.mp4")), "link");
+  assert.equal(beside(path.join(at, "hard.mp4")), "names");
+  assert.equal(beside(path.join(at, "none.mp4")), null);
+  assert.equal(beside(at), null);
   const words = (why) => `refused for ${why}`;
   assert.throws(() => tell(path.join(at, "link.mp4"), { follow: false, refuse: words }), /^ArgumentError: refused for link$/);
   assert.throws(() => tell(path.join(at, "hard.mp4"), { follow: false, oneName: true, refuse: words }), /^ArgumentError: refused for names$/);

@@ -29,8 +29,9 @@ const HEAD = 128 * 1024;
 // (kit-lessons 2.10), and ffmpeg reads up to 1 MiB of a file to tell its
 // format. Read up to the first NUL byte, as ffmpeg's probes stop there.
 const LIST_MOST = 5 * 1000 * 1000;
-// How far an MPEG audio or ADTS stream may start after the tags, as ffmpeg's
-// mp3 demuxer skips up to 64 KiB of other bytes before its first frame.
+// How many zero bytes may lie between the tags and an MPEG audio or ADTS
+// stream's first frame, as a tagger can leave them, and ffmpeg's demuxers
+// pass them by.
 const SCAN = 64 * 1024;
 // How many ID3v2 tags in a row are looked past.
 const TAGS_MOST = 1000;
@@ -95,11 +96,16 @@ function chained(b, at, frame, rest) {
   return true;
 }
 
-// The first place within SCAN where such frames start, or -1.
+// Where such frames start: at the first byte after the tags, or after
+// zero bytes up to SCAN; -1 where they do not. Frames found further in,
+// after other bytes, are no file of this row: three chained headers turned
+// up in a raw DV, in an MPEG-PS with no pack header first and in a 24-bit
+// AU, which were then read as MP3 noise or called damaged.
 function framesAt(b, frame, rest) {
   const end = Math.min(SCAN, b.length - 4);
-  for (let p = 0; p <= end; p++) if (b[p] === 0xff && chained(b, p, frame, rest)) return p;
-  return -1;
+  let p = 0;
+  while (p <= end && b[p] === 0) p++;
+  return p <= end && b[p] === 0xff && chained(b, p, frame, rest) ? p : -1;
 }
 
 // MPEG-TS: five packets in a row, each starting with its sync byte, in
@@ -135,6 +141,48 @@ function matroska(b) {
 const ASF = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
 const W64_RIFF = [0x72, 0x69, 0x66, 0x66, 0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00];
 const W64_WAVE = [0x77, 0x61, 0x76, 0x65, 0xf3, 0xac, 0xd3, 0x11, 0x8c, 0xd1, 0x00, 0xc0, 0x4f, 0x8e, 0xdb, 0x8a];
+// An animated PNG: a PNG with an acTL chunk before its first IDAT.
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+function apng(b) {
+  if (!bytes(b, 0, PNG)) return false;
+  for (let at = 8; at + 8 <= b.length; ) {
+    const type = b.toString("latin1", at + 4, at + 8);
+    if (type === "acTL") return true;
+    if (type === "IDAT") return false;
+    at += 12 + b.readUInt32BE(at);
+  }
+  return false;
+}
+
+// An animated WebP: a WebP with an ANIM chunk.
+function webpAnim(b) {
+  if (!(ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP"))) return false;
+  for (let at = 12; at + 8 <= b.length; ) {
+    if (ascii(b, at, "ANIM")) return true;
+    const size = b.readUInt32LE(at + 4);
+    at += 8 + size + (size & 1);
+  }
+  return false;
+}
+
+// Whether the ffprobe and the ffmpeg a run uses each list a demuxer, as
+// asked of each once a run (kit-lessons 2.30): ffmpeg 9 reads an animated
+// WebP with webp_anim, which 8.0.1 and 4.4.2 do not have.
+const LISTED = new Map();
+function listed(demuxer) {
+  const { ffprobePath, ffmpegPath } = require("./ffmpeg");
+  return [ffprobePath(), ffmpegPath()].every((program) => {
+    const key = `${program}\0${demuxer}`;
+    if (!LISTED.has(key)) {
+      const r = require("node:child_process").spawnSync(program, ["-hide_banner", "-h", `demuxer=${demuxer}`], { encoding: "utf8", timeout: 120000, maxBuffer: 1 << 20 });
+      LISTED.set(key, new RegExp(`^Demuxer ${demuxer}\\b`, "m").test(`${r.stdout || ""}`));
+    }
+    return LISTED.get(key);
+  });
+}
+
+// MXF: the key of a header partition pack, which an MXF starts with.
+const MXF = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02];
 const riff = (b, form) => (ascii(b, 0, "RIFF") || ascii(b, 0, "RF64") || ascii(b, 0, "BW64")) && ascii(b, 8, form);
 
 // The formats voiceoverfit reads, each as the -f that names ffmpeg's demuxer
@@ -157,7 +205,19 @@ const TABLE = [
   { format: "avi", name: "AVI", said: "an AVI", copy: "avi", test: (b) => (ascii(b, 0, "RIFF") && ["AVI ", "AVIX", "AVI\x19", "AMV "].some((f) => ascii(b, 8, f))) || (ascii(b, 0, "ON2 ") && ascii(b, 8, "ON2f")) },
   { format: "flv", name: "FLV", said: "an FLV", copy: "flv", test: (b) => ascii(b, 0, "FLV") && b.length >= 9 && b[3] < 5 && b[5] === 0 && b.readUInt32BE(5) > 8 },
   { format: "amr", name: "AMR", said: "an AMR", copy: "amr", test: (b) => ascii(b, 0, "#!AMR\n") || ascii(b, 0, "#!AMR-WB\n") },
-  { format: "png_pipe", name: "PNG picture", said: "a PNG picture", copy: "png", picture: true, test: (b) => bytes(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+  // A camera's or a broadcast's MXF, a raw DV from a tape (its first DIF
+  // block, of 525 lines at 60 fields or 625 at 50) and an AU, whose header
+  // is 24 bytes or more: 0.1.1 read them, and with -f each demuxer opens no
+  // file but the one it is given, as strace showed on 8.0.1 and 9.0.2.
+  { format: "mxf", name: "MXF", said: "an MXF", copy: "mxf", test: (b) => bytes(b, 0, MXF) },
+  { format: "dv", name: "DV", said: "a DV", copy: "dv", test: (b) => bytes(b, 0, [0x1f, 0x07, 0x00]) && (b[3] === 0x3f || b[3] === 0xbf) },
+  { format: "au", name: "AU", said: "an AU", copy: "au", test: (b) => ascii(b, 0, ".snd") && b.length >= 8 && b.readUInt32BE(4) >= 24 },
+  // An animated PNG is a moving picture, read with apng, as ffmpeg's own
+  // probe reads it, where png_pipe made it a still; an animated WebP too,
+  // with webp_anim where the build has it, else as a still, as before.
+  { format: "apng", name: "animated PNG", said: "an animated PNG", copy: "png", test: apng },
+  { format: "webp_anim", name: "animated WebP", said: "an animated WebP", copy: "webp", test: (b) => webpAnim(b) && listed("webp_anim") },
+  { format: "png_pipe", name: "PNG picture", said: "a PNG picture", copy: "png", picture: true, test: (b) => bytes(b, 0, PNG) },
   { format: "jpeg_pipe", name: "JPEG picture", said: "a JPEG picture", copy: "jpg", picture: true, test: (b) => bytes(b, 0, [0xff, 0xd8, 0xff]) },
   { format: "gif", name: "GIF picture", said: "a GIF picture", copy: "gif", picture: true, test: (b) => ascii(b, 0, "GIF87a") || ascii(b, 0, "GIF89a") },
   { format: "webp_pipe", name: "WebP picture", said: "a WebP picture", copy: "webp", picture: true, test: (b) => ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP") },
@@ -169,26 +229,36 @@ const TABLE = [
   { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, rest) >= 0 },
 ];
 // The sound and video formats, in words, as a refusal names them.
-const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
-// The formats ffmpeg 9 reads behind an ID3v2 tag. 4.4.2 and 8.0.1 hand every
-// demuxer the file past its tags, and 9.0.2 only these; it reads no WAV,
-// AIFF, CAF, MP4, MOV, Matroska, WebM, ASF, AVI, FLV or AMR behind one, -f
-// named or not, and 8.0.1 reads an MP4 or a MOV there from the wrong place
-// (kit-lessons 2.30). Such a file is refused on every ffmpeg, so a run reads
-// it the same everywhere, with a copy without the tag as the way out.
+const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
+// The formats ffmpeg 9 reads behind an ID3v2 tag as they are. 4.4.2 and
+// 8.0.1 hand every demuxer the file past its tags, and 9.0.2 only these; it
+// reads no WAV, AIFF, CAF, Matroska, WebM, ASF, AVI, FLV or AMR behind one,
+// -f named or not (kit-lessons 2.30). So every other format behind a tag
+// is read with -skip_initial_bytes and the tags' length before -f, in every
+// call that opens it, which gives its samples as the copy with no tag has
+// them on every build. Not an MP4 or a MOV: it counts where its samples lie
+// from the file's first byte, so a tag in front sends every read to the
+// wrong place, which 8.0.1 reads as its sound and 9.0.2 not at all; it is
+// refused, with a copy without the tag as the way out.
 const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"]);
 
-// Lists of other files or streams, by the marks ffmpeg's probes look for in
-// a text: at its start for an HLS playlist, an ffconcat list and an SDP
-// description, anywhere in an XML document for a DASH manifest and an IMF
-// composition. Decoded as latin1, so a UTF-8 BOM is "\xEF\xBB\xBF".
-const XML = /^(?:\xEF\xBB\xBF)?\s*</;
+// Lists of other files or streams, each by the marks its demuxer's probe in
+// ffmpeg looks for in the text before a file's first NUL byte, after its
+// ID3v2 tags (hls_probe, concat_probe, dash_probe, imf_probe, sdp_probe),
+// so a file a probe without -f would take for one is refused whatever else
+// it holds: #EXTM3U at its start, ffconcat version at its start, <MPD or
+// <CompositionPlaylist anywhere in any case, as av_stristr stops only at a
+// NUL, and a line that starts c=IN IP, as the SDP probe reads lines, a CR
+// after a line feed passed by. A text that only started v=0 was taken for
+// an SDP description, and one that started otherwise and held such a line
+// before MP3 frames was told as an MP3 and handed to musicfit, whose
+// ffmpeg read it as SDP. Decoded as latin1.
 const LISTS = [
-  { name: "an HLS playlist", test: (t) => /^(?:\xEF\xBB\xBF)?\s*#EXTM3U/.test(t) },
-  { name: "an ffconcat list", test: (t) => /^(?:\xEF\xBB\xBF)?\s*ffconcat\s+version/i.test(t) },
-  { name: "a DASH manifest", test: (t) => XML.test(t) && /<MPD/i.test(t) },
-  { name: "an IMF composition", test: (t) => XML.test(t) && /<CompositionPlaylist/i.test(t) },
-  { name: "an SDP description", test: (t) => /^(?:\xEF\xBB\xBF)?\s*v=0\s*$/.test(t.split("\n")[0]) },
+  { name: "an HLS playlist", test: (t) => t.startsWith("#EXTM3U") },
+  { name: "an ffconcat list", test: (t) => t.startsWith("ffconcat version") },
+  { name: "a DASH manifest", test: (t) => /<MPD/i.test(t) },
+  { name: "an IMF composition", test: (t) => /<CompositionPlaylist/i.test(t) },
+  { name: "an SDP description", test: (t) => /(?:^|\n\r?)c=IN IP/.test(t) },
 ];
 
 // The reads that tell a file (see telling) are handed out as [at, length]
@@ -227,15 +297,15 @@ async function readsAsync(handle, telling) {
 }
 
 // The text a list is looked for in: what follows the tags, as latin1, up
-// to its first NUL byte, and for an XML document read on past `head` up to
-// LIST_MOST while no NUL comes, as a DASH manifest or an IMF composition can
+// to its first NUL byte, read on past `head` up to LIST_MOST while no NUL
+// comes, as a DASH manifest, an IMF composition or an SDP description can
 // hold its mark far in.
 function* textOf(at, head) {
   const nul = head.indexOf(0);
   if (nul >= 0) return head.toString("latin1", 0, nul);
   const parts = [head];
   let read = head.length;
-  let more = read === HEAD && XML.test(head.toString("latin1", 0, 1024));
+  let more = read === HEAD;
   while (more && read < LIST_MOST) {
     const want = Math.min(1 << 20, LIST_MOST - read);
     const piece = yield [at + read, want];
@@ -302,12 +372,13 @@ function verdict(file, what, now, how) {
   if (what && what.list) throw new ArgumentError(`Cannot read ${name}: it is ${what.list}, a list of other files or streams for ffmpeg to open, and voiceoverfit reads media files: give the recording or the video itself`);
   if (what && what.empty) throw new ArgumentError(`Cannot read ${name}: it is empty`);
   if (!what) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`);
-  if (what.tag && !BEHIND_TAG.has(what.format)) {
+  if (what.tag && what.format === "mov") {
     const tags = what.tags === 1 ? "an ID3 tag" : `${what.tags} ID3 tags`;
     const them = what.tags === 1 ? "the tag" : "the tags";
-    throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which ffmpeg 9 does not read behind such a tag, so voiceoverfit takes it on no ffmpeg. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
+    throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which counts where its samples lie from the file's first byte, so ${them === "the tag" ? "the tag sends" : "the tags send"} every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
   }
-  TOLD.set(path.resolve(file), { format: what.format, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  const skip = what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
+  TOLD.set(path.resolve(file), { format: what.format, skip, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -356,6 +427,9 @@ function tell(file, how = {}) {
 }
 
 async function tellFile(file, how = {}) {
+  // A held file is told once, from its descriptor, whatever its name
+  // leads to now.
+  if (HELD.has(path.resolve(file))) return TOLD.get(path.resolve(file));
   const follow = how.follow !== false;
   let st;
   try {
@@ -379,10 +453,63 @@ async function tellFile(file, how = {}) {
     } catch (err) {
       throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
     }
-    return verdict(file, what, now, how);
+    const told = verdict(file, what, now, how);
+    if (how.hold) {
+      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file) });
+      handle = null;
+    }
+    return told;
   } finally {
-    await handle.close();
+    if (handle) await handle.close();
   }
+}
+
+// The files the run holds open from the look that told them to its end (see
+// tellFile's `hold`), by full path: { handle, child, file }, `child` the
+// descriptor a child process that reads it is given it as, from 3 up. A
+// video a document names, or that an earlier fit's cues.json vouches for,
+// was told and hashed by its name and opened by it again by every call, so
+// a link put in its place between two of them brought another file's
+// picture into mix.mp4 and its hash into cues.json (S2 and S3 of the first
+// review round). Held, it is hashed from its descriptor, and on Linux every
+// ffprobe and ffmpeg reads it through that descriptor, inherited, at
+// /proc/self/fd/<child>, whose open starts at an offset of its own (see
+// inputName). macOS's /dev/fd shares one offset between two readers, and
+// Windows has neither, so there they open its name, and README's Limits
+// says that a file another user puts in its place between the look and
+// ffmpeg's open is not caught there.
+const HELD = new Map();
+let nextChild = 3;
+const THROUGH = process.platform === "linux";
+const isHeld = (file) => HELD.has(path.resolve(file));
+const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null;
+// The name ffprobe and ffmpeg open a file by: its descriptor's, for a file
+// held on Linux, else the name as given.
+function inputName(file) {
+  const held = HELD.get(path.resolve(file));
+  return held && THROUGH ? `/proc/self/fd/${held.child}` : file;
+}
+// The descriptors a child process that reads `args` is to be given, as
+// [child, parent's descriptor], for each held file they name.
+function passed(args) {
+  const out = [];
+  for (const held of HELD.values()) if (args.includes(`/proc/self/fd/${held.child}`)) out.push([held.child, held.handle.fd]);
+  return out;
+}
+// A name as a message gives it: a held file's own for its descriptor's.
+function shownAs(name) {
+  const m = /^\/proc\/self\/fd\/(\d+)$/.exec(String(name));
+  if (!m) return name;
+  for (const held of HELD.values()) if (held.child === Number(m[1])) return held.file;
+  return name;
+}
+// Lets a held file go, as when it turned out not to be the one vouched for.
+async function release(file) {
+  const held = HELD.get(path.resolve(file));
+  if (!held) return;
+  HELD.delete(path.resolve(file));
+  TOLD.delete(path.resolve(file));
+  await held.handle.close();
 }
 
 // A file the run wrote, in the format it wrote it in (wav, mov), kept as
@@ -390,27 +517,33 @@ async function tellFile(file, how = {}) {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
 }
 
-// The format a call names with -f before the file it opens: the one told of
-// it (see tell), while the file is the one told, else told again now in the
+// How a call opens a file of the run's: { format, skip }, the format it
+// names with -f and the bytes of ID3v2 tags it passes by before it, as told
+// (see tell), while the file is the one told, else told again now in the
 // same way, so no call opens a file of the run's without -f, a file it
 // wrote and reads back included (its voice.wav, a video's MP4).
-function formatOf(file) {
+function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
+  // A held file is the one told, whatever its name leads to now.
+  if (kept && HELD.has(full)) return kept;
   if (kept) {
     try {
-      if (key(fs.statSync(full)) === kept.key) return kept.format;
+      if (key(fs.statSync(full)) === kept.key) return kept;
     } catch {
       // Told again below, which says what is wrong.
     }
   }
-  return tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {}).format;
+  tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
+  return TOLD.get(full);
 }
+const formatOf = (file) => toldOf(file).format;
+const skipOf = (file) => toldOf(file).skip;
 
-module.exports = { tell, tellFile, wrote, formatOf, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

@@ -14,6 +14,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 const { whereItBreaks } = require("./json");
+const media = require("./media");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -102,16 +103,18 @@ function isFile(f) {
 
 // A file a document names by a plain name next to it (a steps.json's or a
 // timeline's video, an earlier fit's video beside its cues.json), as taken:
-// "ok" for a regular file of its own there, with one name and no link,
-// whose real path lies in the document's folder; "link" for a link, and
-// "names" for a regular file with more than one name, neither of which a
-// fit takes; null where no such file is there (none, a folder, a named
-// pipe). A link left next to a steps.json, a timeline or a cues.json, as a
+// "ok" for a regular file of its own there, with one name and no link;
+// "link" for a link, and "names" for a regular file with more than one
+// name, neither of which a fit takes; null where no such file is there
+// (none, a folder, a named pipe). The fit opens what it takes once, without
+// following a link, and reads it through that descriptor alone (see
+// voice-fit's planFit and media's tellFile `hold`), so no later look by its
+// name decides anything. A link left next to a steps.json, a timeline or a cues.json, as a
 // shared repository, an archive or a folder another user can write brings
 // one, had a fit put a private video's picture and sound in mix.mp4
 // (kit-lessons 3.1 and 3.14; V21 and V22 of the injection audit of
 // 2026-11-23).
-function beside(dir, file) {
+function beside(file) {
   let st;
   try {
     st = fs.lstatSync(file);
@@ -120,12 +123,7 @@ function beside(dir, file) {
   }
   if (st.isSymbolicLink()) return "link";
   if (!st.isFile()) return null;
-  if (st.nlink !== 1) return "names";
-  try {
-    return fs.realpathSync(file) === path.join(fs.realpathSync(dir), path.basename(file)) ? "ok" : "link";
-  } catch {
-    return null;
-  }
+  return st.nlink === 1 ? "ok" : "names";
 }
 
 // The refusal of a fit that would take such a video ("link" or "names"),
@@ -390,15 +388,47 @@ async function vouchVideo(cueSet) {
     // Nothing there: the run says where it was looked for.
   }
   if (!stat || !stat.isFile()) return cueSet;
-  if (stat.size === size && size <= SUM_MOST && (await heldSum(v.at, v.sum))) {
-    cueSet.video = v.at;
-    cueSet.namedAt = null;
-    delete cueSet.namedRefused;
-    return cueSet;
+  if (stat.size === size && size <= SUM_MOST) {
+    // Opened once and held for the run, and hashed from that descriptor,
+    // so every read after is of the file the hash vouched for (see media's
+    // tellFile `hold`), where a link put in its place after the hash had a
+    // fit read a private video into mix.mp4.
+    let held = false;
+    try {
+      await media.tellFile(v.at, { hold: true });
+      held = true;
+    } catch {
+      // No media file there now: not the one.
+    }
+    if (held && (await handleSum(media.heldHandle(v.at))) === v.sum) {
+      cueSet.video = v.at;
+      cueSet.namedAt = null;
+      delete cueSet.namedRefused;
+      return cueSet;
+    }
+    if (held) await media.release(v.at);
   }
   if (stat.size === size && sumOf(v.at) === v.sum) cueSet.namedUnvouched = true;
   else cueSet.namedOther = true;
   return cueSet;
+}
+
+// The size and a hash of all of a file the run holds open (see media's
+// tellFile `hold`), as wholeSumOf gives them, read a megabyte at a time from
+// that descriptor without holding the main thread, each read at a place of
+// its own, so no reader's offset moves; null for a file over SUM_MOST.
+async function handleSum(handle) {
+  const stat = await handle.stat();
+  if (!stat.isFile() || stat.size > SUM_MOST) return null;
+  const hash = crypto.createHash("sha256");
+  const buf = Buffer.alloc(1 << 20);
+  for (let at = 0; at < stat.size; ) {
+    const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, stat.size - at), at);
+    if (!bytesRead) break;
+    hash.update(buf.subarray(0, bytesRead));
+    at += bytesRead;
+  }
+  return `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
 }
 
 const WHAT = "--cues takes easyscreenshotkit's steps.json, launch-film's film.timeline.json, an earlier fit's cues.json, a JSON list of seconds, a JSON file of cuts in frames like {\"fps\": 30, \"cuts\": [96, 225]}, or seconds like 0,4.5,9";
@@ -466,7 +496,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   // for a link or a file of more names, the refusal a fit that would take
   // it gives (`namedRefused`).
   const nearBy = (named, { timeline = false } = {}) => {
-    const near = named ? beside(dir, named) : null;
+    const near = named ? beside(named) : null;
     if (near === "ok") return { video: named, besideVideo: true };
     if (near === "link" || near === "names") return { video: null, namedRefused: besideWords(near, { where, name: path.basename(named), timeline }) };
     return { video: null };
@@ -822,4 +852,4 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   return { lines: placed, from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, vouchVideo, beside, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
+module.exports = { typed, readCues, vouchVideo, handleSum, beside, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
