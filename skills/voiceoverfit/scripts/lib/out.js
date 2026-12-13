@@ -923,6 +923,30 @@ function sweep(folder) {
   return kept;
 }
 
+// The folders of musicfit's own runs of this user's left in the system's
+// temp folder, named `prefix`<pid>-<six of mkdtemp's characters> (see
+// musicfit's makeScratch), where musicfit or the run was killed outright
+// and nothing removed what it held: each removed as a killed run's hidden
+// folder is (see removeStale), once its run is gone and nothing in it has
+// changed for 15 minutes (kit-lessons 1.47).
+function sweepScratch(folder, prefix) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory() || !e.name.startsWith(prefix)) continue;
+    const m = /^(\d+)-[A-Za-z0-9]{6}$/.exec(e.name.slice(prefix.length));
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const at = path.join(folder, e.name);
+    if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
+    removeStale(at);
+  }
+}
+
 // A hidden folder a killed run left, removed as the run's own are (see
 // removeHeld), only where it is certainly a run's (kit-lessons 1.47): a
 // folder of this user's, opened without following a link, of mode 0700, as
@@ -1271,4 +1295,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, jobOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT };
