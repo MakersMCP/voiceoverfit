@@ -721,3 +721,54 @@ test("VOICE.md gives the fit again with a video given as the voice as the fit's 
   assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
   assert.doesNotMatch(live(md), /<img/, md);
 });
+
+test("a run VOICE.md or CHECK.md gives carries a script given as text only up to a bound, and past it is said in words, so neither report holds a line of the whole script (W4 of the whole review)", () => {
+  const at = path.join(dir, "w4");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("talk.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3204, noise: 0.002 });
+  const talk = path.join(at, "talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  // Four lines of 3,000 characters or so, the last ending in a canary no
+  // report may quote whole.
+  const line = (n) => `Line ${n} says ${"a long sentence of the narration ".repeat(90)}`.trim();
+  const long = `${line(1)}.\n${line(2)}.\n${line(3)}.\n${line(4)} zqendcanary.\n`;
+  assert.ok(long.length > 10000, `${long.length}`);
+  const short = "One.\nTwo.\nThree.\nFour.\n";
+  const longest = (text) => Math.max(...text.split("\n").map((l) => l.length));
+  // VOICE.md's fit again of a video given as the voice: as its parameters
+  // with the short script, in words with the long one.
+  for (const [name, script] of [["short", short], ["long", long]]) {
+    const out = path.join(at, `fit-${name}`);
+    const r = run([talk, "--cues", "0,3.5,7,10.5", "--script", script, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+    const runs = runsOf(md);
+    if (name === "short") assert.deepEqual(runs, [{ command: "fit", voice: talk, cues: "0,3.5,7,10.5", script, video: talk, out }], md);
+    else {
+      assert.deepEqual(runs, [], md);
+      assert.ok(md.includes("follows the cues' timeline, not `talk.mp4`'s: fit again with `talk.mp4` as the video too, with the script and the cues this fit was given, before laying it under that video."), md);
+      assert.doesNotMatch(md, /zqendcanary/, "the whole script quoted");
+      assert.ok(longest(md) < 6000, `${longest(md)} characters on one line`);
+    }
+  }
+  // CHECK.md's fit again of a fit given that script as text, the take
+  // beside its folder: in words with the long one.
+  for (const [name, script] of [["short", short], ["long", long]]) {
+    const out = path.join(at, `take-${name}`);
+    assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--script", script, "--length", "12", "--out", out]).status, 0);
+    const k = run(["check", path.join(out, "voice.wav"), "--lufs", "-14", "--out", path.join(at, `k-${name}`)]);
+    assert.equal(k.status, 1, k.stderr);
+    const md = fs.readFileSync(path.join(at, `k-${name}`, "CHECK.md"), "utf8");
+    const fits = runsOf(md).filter((x) => x.command === "fit");
+    if (name === "short") assert.deepEqual(fits, [{ command: "fit", voice, cues: "0,3.5,7,10.5", script, length: 12, lufs: -14, out }], md);
+    else {
+      assert.deepEqual(fits, [], md);
+      assert.ok(md.includes("Run the fit again at -14 LUFS"), md);
+      assert.doesNotMatch(md, /zqendcanary/);
+      assert.ok(!md.includes(line(1)), "the script's first line quoted whole");
+    }
+  }
+  // The bound both reports hold a script given as text to.
+  const { SCRIPT_MOST } = require("../skills/voiceoverfit/scripts/lib/report");
+  assert.ok(Number.isInteger(SCRIPT_MOST) && SCRIPT_MOST >= short.length && SCRIPT_MOST < long.length, String(SCRIPT_MOST));
+});

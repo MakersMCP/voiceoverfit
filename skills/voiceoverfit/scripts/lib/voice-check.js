@@ -15,9 +15,10 @@ const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
-const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues } = require("./cues");
+const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
+const { formatOf } = require("./media");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -825,6 +826,9 @@ function fitAgainAt(dir) {
     const tagged = s.lines === "tags";
     if (typeof s.script !== "string" || !lines.every((l) => typeof l.text === "string" && l.text)) return null;
     script = s.script === "--script" ? `${lines.map((l) => (tagged ? `[${l.cue}] ${l.text}` : l.text)).join("\n")}\n` : kind(s.script) === "file" ? path.join(at, s.script) : null;
+    // Words typed in past the bound go in no run (see report's
+    // SCRIPT_MOST): the fit again is said in words.
+    if (script && s.script === "--script" && script.length > SCRIPT_MOST) return null;
     let read = null;
     try {
       read = script ? readScript(script).lines : null;
@@ -868,16 +872,33 @@ function fitAgainAt(dir) {
   };
 }
 
-// A video's frame rate as a fit counts at it with no --fps (see voice-fit's
-// planFit): its nominal rate where its rate varies, to a thousandth, within
-// 1 to 240, else null, and null where ffprobe cannot read it now.
+// The rate a fit counts a video's frames at with no --fps, and whether that
+// rate varies (`varies`): one rule for the fit (see voice-fit's planFit) and
+// for the check's fit again, where the check kept a copy of the rule that
+// left out the raw DV's case (W6 of the whole review). A video whose frame
+// rate varies (a screen recording, often) is counted at its nominal rate,
+// the one an editor conforms it to. A raw DV runs at its header's one
+// rate, which ffprobe gives as its nominal rate beside an average of 60000
+// frames a second for every raw DV, so it is counted at that rate and its
+// rate does not vary, where a fit said a DV changed its rate as it played
+// (O7 of the final verify). `rate` is to a thousandth, null where ffprobe
+// gives none; `info` is ffprobe's reading of `file` (see ffmpeg's probe).
+function frameRate(info, file) {
+  const v = info && info.video;
+  if (!v) return { rate: null, varies: false };
+  const constant = Boolean(v.baseFps) && formatOf(file) === "dv";
+  const varies = !constant && Boolean(v.baseFps && v.fps && Math.abs(v.baseFps - v.fps) / v.baseFps > 0.01);
+  const fps = varies || constant ? v.baseFps : v.fps;
+  return { rate: fps ? Math.round(fps * 1000) / 1000 : null, varies };
+}
+
+// A video's frame rate as a fit counts at it with no --fps (see frameRate),
+// where voiceoverfit counts frames at it, 1 to 240, else null, and null
+// where ffprobe cannot read it now.
 async function videoRate(file) {
   try {
-    const v = (await probe(file)).video;
-    if (!v) return null;
-    const varies = v.baseFps && v.fps && Math.abs(v.baseFps - v.fps) / v.baseFps > 0.01;
-    const rate = Math.round((varies ? v.baseFps : v.fps) * 1000) / 1000;
-    return rate >= 1 && rate <= 240 ? rate : null;
+    const { rate } = frameRate(await probe(file), file);
+    return counts(rate) ? rate : null;
   } catch {
     return null;
   }
@@ -1815,8 +1836,9 @@ function checkMarkdown(r) {
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
   // A track on a video's timeline keeps its pauses and its length: clean
   // with --max-pause 0 cuts nothing in time, and clean never cuts a video's
-  // sound. Every fix keeps the loudness the check asked for, and names the
-  // file as the check was given it, quoted when a shell needs it to be; a
+  // sound. Every fix keeps the loudness the check asked for, and gives the
+  // file by its path inside the run's JSON object (see report's params),
+  // where it named the file quoted for a shell (W5 of the whole review); a
   // voice.wav that clean made is cleaned again from its own take.
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
   const lufs = asked !== null ? { lufs: Number(asked) } : {};
@@ -2196,4 +2218,4 @@ function checkMarkdown(r) {
   return lines.join("\n") + "\n";
 }
 
-module.exports = { checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, unnotchedSaid, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, RULES, NAMES };
+module.exports = { frameRate, checkVoice, planCheck, checkMarkdown, timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitMix, sameFitVoice, fitOwnVoice, primeOwnVoice, mixBeds, madeBy, cleanMade, fitAbove, fitOf, fitFromCues, unnotchedSaid, readOptions, roomOf, roomReadOf, humMeasured, keptWhy, checkDir, cleanedFrom, RULES, NAMES };

@@ -2682,3 +2682,35 @@ test("a sound whose channels and rate ffprobe does not give, as one that starts 
   assert.ok([0, 1].includes(w.status), w.stdout + w.stderr);
   assert.match(read(path.join(dir, "check-very-late-sound-own", "check.json")).checks.find((c) => c.key === "speech").found, /in 2 stretches/);
 });
+
+test("a fit and the check's fit again count a video's frames by one rule: a raw DV at its header's rate with no rate that varies, a video whose rate varies at its nominal rate, so the check of a DV's fit gives the fit again with no --fps (W6 of the whole review)", async () => {
+  const { frameRate } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const { probe } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  const at = path.join(dir, "rate-rule");
+  fs.mkdirSync(at, { recursive: true });
+  const dv = path.join(at, "tape.dv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=720x576:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=8", "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv", dv]);
+  const plain = path.join(at, "plain.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", plain]);
+  const vfr = path.join(at, "vfr.mp4");
+  const select = "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'";
+  ffmpegOneOf(["-i", plain, "-vf", select, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr], ["-i", plain, "-vf", select, "-vsync", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr]);
+  // ffprobe gives every raw DV an average rate of 60000 a second.
+  const dvInfo = await probe(dv);
+  assert.ok(dvInfo.video.fps > 1000, String(dvInfo.video.fps));
+  assert.deepEqual(frameRate(dvInfo, dv), { rate: 25, varies: false });
+  assert.deepEqual(frameRate(await probe(plain), plain), { rate: 25, varies: false });
+  const v = frameRate(await probe(vfr), vfr);
+  assert.deepEqual(v, { rate: 25, varies: true });
+  assert.deepEqual(frameRate(null, null), { rate: null, varies: false });
+  // The check of a fit over the DV, its take beside its folder: the fit
+  // again counts at the DV's rate as the fit did, with no --fps.
+  const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const out = path.join(at, "vo");
+  assert.equal(run([voice, "--cues", "0,3", "--video", dv, "--out", out]).status, 0);
+  assert.equal(read(path.join(out, "cues.json")).fps, 25);
+  const k = run(["check", path.join(out, "voice.wav"), "--lufs", "-14", "--out", path.join(at, "k")]);
+  assert.equal(k.status, 1, k.stderr);
+  const fits = runsOf(fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8")).filter((x) => x.command === "fit");
+  assert.deepEqual(fits, [{ command: "fit", voice, cues: "0,3", video: dv, lufs: -14, out }]);
+});
