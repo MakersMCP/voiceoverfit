@@ -141,6 +141,8 @@ function matroska(b) {
 const ASF = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
 const W64_RIFF = [0x72, 0x69, 0x66, 0x66, 0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00];
 const W64_WAVE = [0x77, 0x61, 0x76, 0x65, 0xf3, 0xac, 0xd3, 0x11, 0x8c, 0xd1, 0x00, 0xc0, 0x4f, 0x8e, 0xdb, 0x8a];
+// MXF: the key of a header partition pack, which an MXF starts with.
+const MXF = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02];
 const riff = (b, form) => (ascii(b, 0, "RIFF") || ascii(b, 0, "RF64") || ascii(b, 0, "BW64")) && ascii(b, 8, form);
 
 // The formats voiceoverfit reads, each as the -f that names ffmpeg's demuxer
@@ -163,6 +165,13 @@ const TABLE = [
   { format: "avi", name: "AVI", said: "an AVI", copy: "avi", test: (b) => (ascii(b, 0, "RIFF") && ["AVI ", "AVIX", "AVI\x19", "AMV "].some((f) => ascii(b, 8, f))) || (ascii(b, 0, "ON2 ") && ascii(b, 8, "ON2f")) },
   { format: "flv", name: "FLV", said: "an FLV", copy: "flv", test: (b) => ascii(b, 0, "FLV") && b.length >= 9 && b[3] < 5 && b[5] === 0 && b.readUInt32BE(5) > 8 },
   { format: "amr", name: "AMR", said: "an AMR", copy: "amr", test: (b) => ascii(b, 0, "#!AMR\n") || ascii(b, 0, "#!AMR-WB\n") },
+  // A camera's or a broadcast's MXF, a raw DV from a tape (its first DIF
+  // block, of 525 lines at 60 fields or 625 at 50) and an AU, whose header
+  // is 24 bytes or more: 0.1.1 read them, and with -f each demuxer opens no
+  // file but the one it is given, as strace showed on 8.0.1 and 9.0.2.
+  { format: "mxf", name: "MXF", said: "an MXF", copy: "mxf", test: (b) => bytes(b, 0, MXF) },
+  { format: "dv", name: "DV", said: "a DV", copy: "dv", test: (b) => bytes(b, 0, [0x1f, 0x07, 0x00]) && (b[3] === 0x3f || b[3] === 0xbf) },
+  { format: "au", name: "AU", said: "an AU", copy: "au", test: (b) => ascii(b, 0, ".snd") && b.length >= 8 && b.readUInt32BE(4) >= 24 },
   { format: "png_pipe", name: "PNG picture", said: "a PNG picture", copy: "png", picture: true, test: (b) => bytes(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
   { format: "jpeg_pipe", name: "JPEG picture", said: "a JPEG picture", copy: "jpg", picture: true, test: (b) => bytes(b, 0, [0xff, 0xd8, 0xff]) },
   { format: "gif", name: "GIF picture", said: "a GIF picture", copy: "gif", picture: true, test: (b) => ascii(b, 0, "GIF87a") || ascii(b, 0, "GIF89a") },
@@ -175,7 +184,7 @@ const TABLE = [
   { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, rest) >= 0 },
 ];
 // The sound and video formats, in words, as a refusal names them.
-const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
+const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
 // The formats ffmpeg 9 reads behind an ID3v2 tag. 4.4.2 and 8.0.1 hand every
 // demuxer the file past its tags, and 9.0.2 only these; it reads no WAV,
 // AIFF, CAF, MP4, MOV, Matroska, WebM, ASF, AVI, FLV or AMR behind one, -f

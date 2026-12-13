@@ -47,6 +47,11 @@ function formats(at) {
     ["a.mpg", "mpeg", [...moving(), ...tone(), "-c:v", "mpeg1video", "-c:a", "mp2", "-shortest", "-f", "mpeg"]],
     ["a.flv", "flv", [...moving(), ...tone(), "-c:v", "flv", "-c:a", "aac", "-shortest"]],
     ["a.avi", "avi", [...moving(), ...tone(), "-c:v", "mpeg4", "-c:a", "pcm_s16le", "-shortest"]],
+    ["a.mxf", "mxf", [...moving(2, "720x576"), ...tone(), "-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le", "-shortest", "-f", "mxf"]],
+    ["a.dv", "dv", [...moving(2, "720x576"), ...tone(), "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv"]],
+    ["a-ntsc.dv", "dv", ["-f", "lavfi", "-i", "testsrc=size=720x480:rate=30000/1001:duration=2", ...tone(), "-c:v", "dvvideo", "-pix_fmt", "yuv411p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv"]],
+    ["a.au", "au", [...tone(), "-c:a", "pcm_s16be", "-f", "au"]],
+    ["a24.au", "au", [...tone(), "-c:a", "pcm_s24be", "-f", "au"]],
     ["a.png", "png_pipe", [...moving(1), "-frames:v", "1"]],
     ["a.jpg", "jpeg_pipe", [...moving(1), "-frames:v", "1"]],
   ];
@@ -106,6 +111,33 @@ test("one small file of each format the table holds, made with ffmpeg, is told b
     assert.equal(info.format, JSON.parse(plain.stdout).format.format_name, name);
     if (picture) assert.ok(info.video && info.video.still && !info.audio, name);
     else assert.ok(info.audio, name);
+  }
+});
+
+test("an MXF, a raw DV and an AU, which voiceoverfit 0.1.1 read, are told by their first bytes and read as before: checked as a take, and fitted over as a video", () => {
+  const { READS } = lib("media");
+  for (const name of ["MXF", "DV", "AU"]) assert.ok(READS.includes(name), READS);
+  const at = path.join(dir, "rows-mxf-dv-au");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("rows-take.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const loud = ["-f", "lavfi", "-i", "aevalsrc=0.2*sin(2*PI*330*t):s=48000:d=5"];
+  const mxf = path.join(at, "camera.mxf");
+  ffmpeg([...moving(5, "720x576"), ...loud, "-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le", "-shortest", "-f", "mxf", mxf]);
+  const dv = path.join(at, "tape.dv");
+  ffmpeg([...moving(5, "720x576"), ...loud, "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv", dv]);
+  const au = path.join(at, "take.au");
+  ffmpeg(["-i", voice, "-c:a", "pcm_s24be", "-f", "au", au]);
+  let n = 0;
+  for (const file of [au, dv, mxf]) {
+    const r = run(["check", file, "--out", path.join(at, `check-${n++}`)]);
+    assert.ok(r.status === 0 || r.status === 1, `${path.basename(file)}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(at, `check-${n - 1}`, "check.json")), r.stderr);
+  }
+  for (const video of [dv, mxf]) {
+    const out = path.join(at, `fit-${n++}`);
+    const r = run([voice, "--cues", "0", "--video", video, "--out", out]);
+    assert.equal(r.status, 0, `${path.basename(video)}: ${r.stderr}`);
+    assert.equal(read(path.join(out, "cues.json")).video, "mix.mp4");
   }
 });
 
