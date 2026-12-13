@@ -19,6 +19,7 @@ const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
+const { TABLE, READS, tell, formatOf } = require("./media");
 
 const SCRIPT = /\.(c?js|mjs)$/i;
 // voiceoverfit's own package folder, four folders above this one
@@ -231,11 +232,29 @@ async function runMusicfit(track, options) {
   }
 }
 
-// The name musicfit is given the track under, the kit's own: music, and
-// the file's own extension where that is letters and digits (I7).
-function handedName(track) {
+// The extensions people give a file of each format of media.js's table.
+// musicfit's ffmpeg tells a file by its name as well as by its first bytes,
+// and a name like music.y can make it take a short MP3 for planes of a
+// picture, so the track goes over under an extension of its own format.
+const GOES_BY = new Map([
+  ["wav", ["wav", "wave"]],
+  ["aiff", ["aif", "aiff", "aifc"]],
+  ["ogg", ["ogg", "oga", "opus"]],
+  ["mov", ["mp4", "m4a", "mov", "3gp", "m4v"]],
+  ["matroska", ["mkv", "mka", "webm"]],
+  ["asf", ["asf", "wma", "wmv"]],
+  ["mpegts", ["ts", "m2ts", "mts"]],
+  ["mpeg", ["mpg", "mpeg"]],
+]);
+
+// The name musicfit is given the track under, the kit's own (I7): music,
+// and the track's own extension where its format, told by its first bytes,
+// goes by it, else the extension the table gives that format.
+function handedName(track, format) {
+  const row = TABLE.find((r) => r.format === format && !r.picture);
+  if (!row) throw new ArgumentError(`--music takes a music track, in one of the formats voiceoverfit reads: ${READS}`);
   const ext = path.extname(String(track)).slice(1);
-  return /^[a-z0-9]{1,16}$/i.test(ext) ? `music.${ext}` : "music";
+  return (GOES_BY.get(format) || [row.copy]).includes(ext.toLowerCase()) ? `music.${ext}` : `music.${row.copy}`;
 }
 
 // The track as musicfit is given it: under the kit's own name in its work
@@ -284,7 +303,17 @@ function failureOf(stdout, stderr) {
 
 async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp, log = () => {} }) {
   const cmd = command();
-  const handed = handOver(track, temp(handedName(track)));
+  const format = formatOf(track);
+  const handed = handOver(track, temp(handedName(track, format)));
+  // The file handed over is the one told, or the run stops: a track put in
+  // the place of the one told before the hand over is not given to musicfit.
+  let now = null;
+  try {
+    now = tell(handed).format;
+  } catch {
+    // A list or no media file now, which tell names by the handed name.
+  }
+  if (now !== format) throw new Error(`The music ${path.basename(String(track))} changed while the run worked, so it was not given to musicfit`);
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
   // numbers at, as a fit does (any other is left to musicfit's default), and
   // fits a track to 1 second or more: a timeline under a second gets a

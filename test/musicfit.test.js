@@ -17,22 +17,25 @@ const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
 const NOLINK = path.join(__dirname, "fixtures", "nolink.js");
 const fitMd = (out) => fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n");
 
-test("the name musicfit is given the track under is the kit's own: music, and the track's extension where that is letters and digits, sixteen at most", () => {
+test("the name musicfit is given the track under is the kit's own: music, and the track's extension where its format goes by it, else the one the format of its first bytes goes by", () => {
   const { handedName } = require("../skills/voiceoverfit/scripts/lib/musicfit");
-  for (const [name, handed] of [
-    ["track.wav", "music.wav"], ["Track.MP3", "music.MP3"], ["/a/b/song.m4a", "music.m4a"], ["x.tar.gz", "music.gz"], ["noext", "music"], [".wav", "music"], ["-report", "music"],
-    ["a.w@v", "music"], ["a.wa v", "music"], ["a.\u00fcn\u00ef", "music"], ["a.%d", "music"], ["a.y", "music.y"], [`a.${"x".repeat(16)}`, `music.${"x".repeat(16)}`], [`a.${"x".repeat(17)}`, "music"],
-    ["m zq\nmusicfit: forged.wav", "music.wav"], ["song.wav\nNext: x", "music"],
-  ]) assert.equal(handedName(name), handed, JSON.stringify(name));
+  for (const [name, format, handed] of [
+    ["track.wav", "wav", "music.wav"], ["Track.MP3", "mp3", "music.MP3"], ["/a/b/song.m4a", "mov", "music.m4a"], ["song.webm", "matroska", "music.webm"], ["song.opus", "ogg", "music.opus"],
+    ["x.tar.gz", "wav", "music.wav"], ["noext", "flac", "music.flac"], [".wav", "wav", "music.wav"], ["-report", "mp3", "music.mp3"], ["a.w@v", "wav", "music.wav"], ["a.wa v", "aac", "music.aac"],
+    ["a.\u00fcn\u00ef", "wav", "music.wav"], ["a.%d", "wav", "music.wav"], ["a.y", "wav", "music.wav"], ["a.mp3", "wav", "music.wav"], ["a.m3u8", "mp3", "music.mp3"], ["a.png", "mov", "music.mp4"],
+    [`a.${"x".repeat(17)}`, "asf", "music.asf"], ["m zq\nmusicfit: forged.wav", "wav", "music.wav"], ["song.wav\nNext: x", "wav", "music.wav"],
+  ]) assert.equal(handedName(name, format), handed, JSON.stringify([name, format]));
 });
 
 test("musicfit is handed the track under the kit's own name in the run's work folder, as a hard link where the system makes one, else a link, else a copy, and the fit is the same", () => {
   const voice = take("handed-take.wav", { seconds: 8, spans: SPANS });
-  for (const [file, handed] of [["trk7q song.WAV", "music.WAV"], ["-trk7q.wav", "music.wav"], ["trk7q.w@v", "music"], ["trk7q", "music"]]) {
+  // A WAV named .y is handed over as music.wav: musicfit's ffmpeg, which
+  // tells a file by its name too, would read music.y as planes of a picture.
+  for (const [at, [file, handed]] of [["trk7q song.WAV", "music.WAV"], ["-trk7q.wav", "music.wav"], ["trk7q.w@v", "music.wav"], ["trk7q", "music.wav"], ["trk7q.y", "music.wav"]].entries()) {
     const track = path.join(dir, file);
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
     for (const [how, preload, env, link, names] of [["hard", [], {}, false, 2], ["link", ["--require", NOLINK], {}, true, 1], ["copy", ["--require", NOLINK], { NOLINK: "all" }, false, 1]]) {
-      const out = path.join(dir, `handover-${how}-${handed}`);
+      const out = path.join(dir, `handover-${how}-${at}`);
       const r = require("node:child_process").spawnSync(process.execPath, [...preload, CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...env } });
       assert.equal(r.status, 0, `${file} ${how}: ${r.stderr}`);
       const lines = fitMd(out);
@@ -48,6 +51,18 @@ test("musicfit is handed the track under the kit's own name in the run's work fo
       assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
     }
   }
+});
+
+test("a track put in the place of the one told before it is handed over is not given to musicfit, and the run stops with the folder as it was", () => {
+  const voice = take("swapped-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "swapped-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const out = path.join(dir, "swapped-out");
+  const r = require("node:child_process").spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swap-music.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), SWAP_MUSIC: track } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes("voiceoverfit: The music swapped-track.wav changed while the run worked, so it was not given to musicfit"), r.stderr);
+  assert.doesNotMatch(r.stderr, /Fitting the music with/);
+  assert.equal(fs.existsSync(out), false);
 });
 
 // Every 50 ms, each process this user may read: the canary in its command
