@@ -170,9 +170,10 @@ reads it and keeps the file. Such a file is read only as a regular file,
 not a link, owned by the user who runs voiceoverfit, which is not checked
 on Windows. Its members are command (fit, clean or check), voice (a path,
 or a list of paths) and each option by its flag's name without the two
-dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}. On the command line
--- ends the options: every word after it is a voice file, also one whose
-name starts with a dash.
+dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}, and skip takes its
+steps as text or as a list, as {"skip": ["denoise", "deess"]}. On the
+command line -- ends the options: every word after it is a voice file,
+also one whose name starts with a dash.
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. A file in WAV,

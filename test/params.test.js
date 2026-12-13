@@ -421,6 +421,17 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
   assert.equal(at.status, 0, at.stderr);
 });
 
+test("the README and --help say that skip takes its steps as a text or as a list of them, as the parameters take them", () => {
+  const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  assert.match(readme.replace(/\s+/g, " "), /`skip` takes its steps as text or as a list, as `\["denoise", "deess"\]`/);
+  assert.match(USAGE.replace(/\s+/g, " "), /skip takes its steps as text or as a list, as \{"skip": \["denoise", "deess"\]\}/);
+  // As they say: a list is taken, a number is not.
+  const list = runParams({ voice: "no.wav", cues: "0,4", skip: ["denoise", "deess"], "dry-run": true, json: true });
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(first(runParams({ voice: "no.wav", cues: "0,4", skip: 5 }).stderr), "voiceoverfit: --skip takes a text or a list of texts, not 5");
+});
+
 test("a value of 60 MB that a refusal shows is cut before it is split into characters: a voice's name, a member's name, the command, a voice list that holds an object and a step to skip are each refused with exit 2 and their head within a heap of 256 MB, where splitting each whole took 1.6 GB", () => {
   const big = "a".repeat(60 * 1000 * 1000);
   const file = path.join(dir, "huge-params.json");
