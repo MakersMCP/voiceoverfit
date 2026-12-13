@@ -111,6 +111,27 @@ test("a check's own folder takes no character of the file's extension but letter
   assert.equal(read(path.join(at, "check-a-mp3", "check.json")).file, "a.mp3");
 });
 
+test("a folder name cut from a file's name holds no half of a character (T16 of the round 1 review)", () => {
+  const { slug } = require("../skills/voiceoverfit/scripts/lib/out");
+  const half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  for (const name of [`a${"\u{20000}".repeat(100)}.wav`, `${"\u{20000}".repeat(40)}.wav`, `ab${"\u{1f600}x".repeat(40)}.wav`]) {
+    const cut = slug(name);
+    assert.doesNotMatch(cut, half, JSON.stringify(cut));
+    assert.ok(cut.length <= 60 && cut.length >= 58, `${cut.length}`);
+    assert.equal(Buffer.from(cut, "utf8").toString("utf8"), cut);
+  }
+  // A real file of such a name, and its check's own folder.
+  const at = path.join(dir, "t16");
+  fs.mkdirSync(at, { recursive: true });
+  const file = path.join(at, `a${"\u{20000}".repeat(60)}.wav`);
+  take(path.basename(file), { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 1601, noise: 0.002 });
+  assert.equal(run(["check", file]).status, 0);
+  const made = checkFolders(at);
+  assert.equal(made.length, 1, JSON.stringify(made));
+  assert.doesNotMatch(made[0], /\ufffd/, made[0]);
+  assert.doesNotMatch(made[0], half, made[0]);
+});
+
 test("a check's own folder is never the check of another file whose name slugs the same, nor a link planted in its place (V36)", () => {
   const at = path.join(dir, "v36-taken");
   fs.mkdirSync(at, { recursive: true });

@@ -50,6 +50,11 @@ const FOLDS = process.platform === "darwin" || process.platform === "win32";
 const fold = (name) => (FOLDS ? name.toLowerCase() : name);
 const and = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
+// A file's name as a folder name: its letters and digits in any script,
+// lower case, the rest as dashes, cut to 60 UTF-16 units, one fewer where
+// the cut would fall between the two halves of a character, where it left
+// the first half alone and the disk wrote U+FFFD in its place (T16 of the
+// round 1 review).
 function slug(file) {
   const base = path.basename(String(file).replace(/[\\/]+$/, "")).replace(/\.[^.]+$/, "");
   // Letters of any script are kept; what a folder name cannot hold is not.
@@ -57,10 +62,9 @@ function slug(file) {
     .normalize("NFC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60)
-    .replace(/-+$/, "");
-  return cleaned || "voice";
+    .replace(/^-+|-+$/g, "");
+  const most = cleaned.length > 60 && /[\ud800-\udbff]/.test(cleaned[59]) ? 59 : 60;
+  return cleaned.slice(0, most).replace(/-+$/, "") || "voice";
 }
 
 // Where a link that leads nowhere points, or null when `at` is no link.
