@@ -537,7 +537,7 @@ async function tellFile(file, how = {}) {
     }
     const told = verdict(file, what, now, how);
     if (how.hold) {
-      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file) });
+      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file), dev: now.dev, ino: now.ino });
       handle = null;
     }
     return told;
@@ -646,8 +646,12 @@ function wrote(file, format) {
 function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
-  // A held file is the one told, whatever its name leads to now.
-  if (kept && HELD.has(full)) return kept;
+  // A held file is the one told, whatever its name leads to now, where it
+  // is read through its descriptor; elsewhere its name is looked at first.
+  if (kept && HELD.has(full)) {
+    if (!THROUGH) stillHeld(file, full, kept);
+    return kept;
+  }
   if (kept) {
     try {
       if (key(fs.statSync(full)) === kept.key) return kept;
@@ -657,6 +661,26 @@ function toldOf(file) {
   }
   tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
+}
+// On macOS and Windows, where ffmpeg opens a held file by its name, that
+// name is looked at before each call against the descriptor the file was
+// told from: a link, or another file, in its place is refused, as a look by
+// the name refused it before files were held (b639491), where a held video
+// was looked at no more there and a link swapped in reached mix.mp4 (S13 of
+// the second review round). A file put in its place between this look and
+// ffmpeg's open is not caught there, as README's Limits says.
+function stillHeld(file, full, kept) {
+  const held = HELD.get(full);
+  let st = null;
+  try {
+    st = fs.lstatSync(full);
+  } catch {
+    // Gone: refused below.
+  }
+  if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
+  if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
+  if (kept.refuse) throw new ArgumentError(kept.refuse("link"));
+  throw new ArgumentError(st.isSymbolicLink() ? `${file} is a link` : `Cannot read ${file}: another file came in its place while the run worked`);
 }
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
