@@ -719,12 +719,14 @@ function sealed(r, name) {
 // The settings a clean.json says its clean was given, each held to what
 // clean takes, else null: clean.json may come from someone else, and
 // CHECK.md goes by them and puts them in a run it suggests. The words file
-// and the folder are kept only as plain names beside the take (see
-// plainName), as clean writes them by default and of a words file in the
-// take's folder; a path that goes up or down a folder is kept as none
-// (`plain` false), and that clean is not given again (see againAt), where
-// `..` led the run CHECK.md suggested to /etc/passwd and to a folder
-// elsewhere on the disk (V32 of the injection audit, kit-lessons 3.14).
+// is kept only as a plain name beside the take (see plainName), as clean
+// writes one in the take's folder; a path that goes up or down a folder is
+// kept as none (`plain` false), and that clean is not given again (see
+// againAt), where `..` led the run CHECK.md suggested to /etc/passwd
+// (V32 of the injection audit, kit-lessons 3.14). The folder is held to
+// the name of the checked file's own (see againAt), which no other name
+// passes, `..` that led that run to a folder elsewhere on the disk among
+// them, so no other look at it is kept (T8 of the round 1 review).
 function cleanSettings(s) {
   if (!s || typeof s !== "object") return null;
   const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
@@ -732,15 +734,15 @@ function cleanSettings(s) {
   if (s.length !== null && !num(s.length, 1, 4 * 3600)) return null;
   if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
   const words = s.words === null ? null : plainName(s.words);
-  const out = plainName(s.out);
+  const out = typeof s.out === "string" && s.out ? s.out : null;
   return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
 }
 
 // The clean that made `file` as a run can be made again (`again`): its
 // settings with the take (or video) it was given, its words file and its
 // folder where the kit finds them itself, by the clean.json beside the
-// file: its folder is the one the file is in, of the plain name its
-// settings give, and the take of the name it gives and its words file sit
+// file: its folder is the one the file is in, of the name its settings
+// give, and the take of the name it gives and its words file sit
 // in the folder that one is in, each a regular file there. Else its
 // settings name no file and `again` is false: no run of that clean is
 // suggested. A clean.json that does not hold its own sum as that clean
@@ -1026,7 +1028,9 @@ function checkDir(file) {
     return !(earlier && earlier.voiceoverfit && earlier.kind === "check" && typeof earlier.file === "string" && earlier.file !== name);
   };
   const ext = path.extname(name).replace(/^\./, "").toLowerCase();
-  const named = /^[a-z0-9]{1,8}$/.test(ext) && Buffer.byteLength(path.basename(base)) + 1 + ext.length <= 255 ? [`${base}-${ext}`] : [];
+  // Within 255 bytes as it is: check-music- and a slug of 60 UTF-16 units,
+  // three bytes each at most, -, eight letters (T8 of the round 1 review).
+  const named = /^[a-z0-9]{1,8}$/.test(ext) ? [`${base}-${ext}`] : [];
   const tries = [base, ...named, ...Array.from({ length: 98 }, (_, k) => `${base}-${k + 2}`)];
   return tries.find(free) || base;
 }

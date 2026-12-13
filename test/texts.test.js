@@ -553,6 +553,15 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.equal(again.words, path.join(proj, "words.json"));
   assert.equal(again.out, cleaned);
   assert.equal(again["max-pause"], 0.3);
+  // A clean's own folder whose name a Windows name could not hold, or that
+  // starts with a dash, is its folder all the same, and the clean again
+  // writes there by its path (T8 of the round 1 review).
+  const odd = path.join(proj, "-we?ird");
+  assert.equal(run(["clean", voice, "--words", path.join(proj, "words.json"), "--out", odd]).status, 0);
+  const omd = run(["check", path.join(odd, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, "k-odd")]);
+  assert.ok(omd.status === 0 || omd.status === 1, omd.stderr);
+  const oddAgain = runsOf(fs.readFileSync(path.join(at, "k-odd", "CHECK.md"), "utf8")).find((x) => x.voice === voice);
+  assert.ok(oddAgain && oddAgain.out === odd, JSON.stringify(oddAgain));
   // Copies of the clean's folder whose clean.json was changed, each sealed
   // again or left with its old sum, and the check of each one's voice.wav:
   // no run of that clean, only cleans of that voice.wav itself.
