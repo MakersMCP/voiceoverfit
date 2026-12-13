@@ -925,10 +925,14 @@ function sweep(folder) {
 
 // A hidden folder a killed run left, removed as the run's own are (see
 // removeHeld), only where it is certainly a run's (kit-lessons 1.47): a
-// folder of this user's, opened without following a link, holding the mark
-// a run writes in its folder once it is the run's own (see stage). A folder
-// of the person's that another user renamed onto such a name holds no mark,
-// and is left whole.
+// folder of this user's, opened without following a link, of mode 0700, as
+// a run makes its folder before it writes its mark there (see stage), and
+// holding that mark. No other user can give a folder of the person's that
+// mode, or write into one that has it, so a folder of the person's that
+// another user renamed onto such a name is left whole: the mark alone, a
+// plain file, another user who may write into a group's folder of the
+// person's wrote there, and that folder was swept with what the person
+// alone could change in it (S15 of the fourth review round).
 function removeStale(at) {
   let held;
   try {
@@ -937,7 +941,7 @@ function removeStale(at) {
     return;
   }
   try {
-    if (!held.folder || (OWN !== null && held.uid !== OWN)) return;
+    if (!held.folder || (OWN !== null && (held.uid !== OWN || (held.mode & 0o777) !== 0o700))) return;
     const mark = lstat(path.join(reach(held, at), MARK));
     if (!mark || !mark.isFile()) return;
     removeHeld(at, held);

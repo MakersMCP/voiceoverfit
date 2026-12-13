@@ -369,8 +369,8 @@ async function copyOver(from, to, { most, mode }) {
   const src = await fs.promises.open(from, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
   try {
     const st = await src.stat();
-    if (!st.isFile()) throw Object.assign(new Error("not a file"), { code: "EFTYPE" });
-    if (st.size > most) throw Object.assign(new Error(`over ${most} bytes`), { code: "EFBIG" });
+    if (!st.isFile()) throw new Error("it is no file");
+    if (st.size > most) throw new Error(`it is over ${most >= 2 ** 30 ? `${most / 2 ** 30} GiB` : `${most / 2 ** 20} MiB`}`);
     const dst = await fs.promises.open(to, O_WRONLY | O_CREAT | O_EXCL, mode);
     try {
       const buf = Buffer.allocUnsafe(1 << 20);
@@ -387,6 +387,10 @@ async function copyOver(from, to, { most, mode }) {
     await src.close();
   }
 }
+
+// Why a copy (see copyOver) did not go, in words: a link where the file is,
+// something where the copy goes, else what the check said, or the code.
+const whyNot = (err) => ({ ELOOP: "it is a link", EEXIST: "a file was there already" })[err.code] || err.code || err.message;
 
 // The folders of musicfit's own this process made, each removed as its fit
 // ends, and as the process ends however it ends.
@@ -465,7 +469,7 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
   try {
     await copyOver(voice, voiced, { most: MOST("voice.wav"), mode: 0o600 });
   } catch (err) {
-    throw new Error(`Could not copy voice.wav for musicfit (${err.code || err.message})`);
+    throw new Error(`Could not copy voice.wav for musicfit (${whyNot(err)})`);
   }
   const into = path.join(scratch, "out");
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
@@ -517,7 +521,7 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
     try {
       await copyOver(from, path.join(dir, name), { most: MOST(name), mode: 0o666 });
     } catch (err) {
-      throw new Error(`Could not take musicfit's ${name} into the run's folder (${err.code || err.message})`);
+      throw new Error(`Could not take musicfit's ${name} into the run's folder (${whyNot(err)})`);
     }
   }
   let cues = null;

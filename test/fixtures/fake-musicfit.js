@@ -80,5 +80,19 @@ setTimeout(() => {
   const sha = require("node:crypto").createHash("sha256").update(fs.readFileSync(args[0])).digest("hex");
   fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify(args)}\n${JSON.stringify({ name: path.basename(args[0]), link: came.isSymbolicLink(), names: came.nlink, mode: came.mode & 0o777, sha })}\n`);
   fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
+  // Once its files are written, one left as what a musicfit should not
+  // leave: FAKE_MUSICFIT_LINK ("name:target") a link to target in that
+  // file's place, FAKE_MUSICFIT_FOLDER a folder, FAKE_MUSICFIT_BIG a file
+  // of 65 MiB with nothing written in it.
+  if (process.env.FAKE_MUSICFIT_LINK) {
+    const [name, target] = process.env.FAKE_MUSICFIT_LINK.split(/:(.*)/s);
+    fs.unlinkSync(path.join(out, name));
+    fs.symlinkSync(target, path.join(out, name));
+  }
+  if (process.env.FAKE_MUSICFIT_FOLDER) {
+    fs.unlinkSync(path.join(out, process.env.FAKE_MUSICFIT_FOLDER));
+    fs.mkdirSync(path.join(out, process.env.FAKE_MUSICFIT_FOLDER));
+  }
+  if (process.env.FAKE_MUSICFIT_BIG) fs.truncateSync(path.join(out, process.env.FAKE_MUSICFIT_BIG), 65 * 2 ** 20);
   process.stdout.write(json ? `${JSON.stringify(cues, null, 2)}\n` : `Fitted the track to ${length} s\n`);
 }, Number(process.env.FAKE_MUSICFIT_WAIT) || 0);
