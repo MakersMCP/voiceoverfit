@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, run, runParams, take, ffmpeg, read, vouched } = require("./helpers");
+const { dir, run, runParams, take, ffmpeg, read, vouched, musicfitEnv } = require("./helpers");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const markOf = (file) => spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "json", file], { encoding: "utf8" });
@@ -163,6 +163,25 @@ test("a check's own folder of a name cut short ends in a short hash of the whole
   fs.copyFileSync(one, short);
   assert.equal(run(["check", short]).status, 0);
   assert.ok(fs.existsSync(path.join(at, "check-short-take", "check.json")));
+  // So too a file in a fit's music/, checked as check-music-<name>/ in the
+  // fit's folder (HA2 of the final verify).
+  const track = path.join(at, "track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=12", track]);
+  const fit = path.join(at, "fit");
+  assert.equal(run([one, "--cues", "0,3", "--length", "8", "--music", track, "--out", fit], { env: musicfitEnv() }).status, 0);
+  const music = [];
+  for (const end of ["one", "two"]) {
+    const file = path.join(fit, "music", `${long} ${end}.wav`);
+    fs.copyFileSync(path.join(fit, "music", "mix.wav"), file);
+    const before = new Set(checkFolders(fit));
+    const k = run(["check", file]);
+    assert.ok(k.status === 0 || k.status === 1, k.stderr);
+    const made = checkFolders(fit).filter((n) => !before.has(n));
+    assert.equal(made.length, 1, JSON.stringify(made));
+    assert.match(made[0], new RegExp(`^check-music-${cut}-[0-9a-f]{6}$`), made[0]);
+    music.push(made[0]);
+  }
+  assert.notEqual(music[0], music[1]);
 });
 
 test("a check's own folder is never the check of another file whose name slugs the same, nor a link planted in its place (V36)", () => {
