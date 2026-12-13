@@ -250,7 +250,24 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     assert.equal(r.status, 2, r.stderr);
     assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${file}: it is a link`);
   }
-  if (process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0)) {
+  // Where a folder's mode keeps no file from being removed (root, Windows,
+  // a disk that keeps no modes, as Docker Desktop's bind mounts), no file
+  // can be made that cannot be removed: tried first in a folder of its own.
+  const probe = path.join(dir, "params-probe");
+  fs.mkdirSync(probe);
+  fs.writeFileSync(path.join(probe, "x"), "");
+  fs.chmodSync(probe, 0o555);
+  let stays = true;
+  try {
+    fs.unlinkSync(path.join(probe, "x"));
+    stays = false;
+  } catch {
+    // Kept, as the part below needs.
+  } finally {
+    fs.chmodSync(probe, 0o755);
+    fs.rmSync(probe, { recursive: true, force: true });
+  }
+  if (!stays) {
     t.diagnostic("a folder's mode keeps no file from being removed here: the file that cannot be removed is not tried");
     return;
   }
