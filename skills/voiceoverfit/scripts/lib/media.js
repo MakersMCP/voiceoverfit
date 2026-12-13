@@ -639,10 +639,12 @@ function wrote(file, format) {
 }
 
 // How a call opens a file of the run's: { format, skip, start }, the format
-// it names with -f and the bytes of ID3v2 tags it passes by before it, and
-// the first byte after all its leading tags, as told (see tell), while the file is the one told, else told again now in the
-// same way, so no call opens a file of the run's without -f, a file it
-// wrote and reads back included (its voice.wav, a video's MP4).
+// it names with -f, the bytes it passes by before it (ID3v2 tags, and the
+// bytes before an MPEG audio or ADTS stream's long run of frames, see
+// verdict), and the first byte of what was told (see startOf), as told (see
+// tell), while the file is the one told, else told again now in the same
+// way, so no call opens a file of the run's without -f, a file it wrote and
+// reads back included (its voice.wav, a video's MP4).
 function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
@@ -685,8 +687,10 @@ function stillHeld(file, full, kept) {
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
 // Where a copy of the file that holds what was told starts: after all its
-// leading ID3v2 tags, as musicfit's copy of the music does (see its
-// handOver), whatever ffmpeg's own reads pass by.
+// leading ID3v2 tags, and for an MPEG audio or ADTS stream told by a long
+// run of frames after other bytes, at that run's first frame, as musicfit's
+// copy of the music does (see its handOver), whatever ffmpeg's own reads
+// pass by.
 const startOf = (file) => toldOf(file).start;
 
 module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
