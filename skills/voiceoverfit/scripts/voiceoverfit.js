@@ -389,6 +389,9 @@ function build(r) {
   // A script given as text comes only in the parameters: on the command
   // line --script names a file (see readArgv).
   if (command === "fit") options.scriptText = r.from === "params";
+  // An example run as the run itself came: a command line after flags, the
+  // parameters' object after the parameters, which a reader writes to a file.
+  const example = (argv, object) => (r.from === "params" ? object : argv);
   options.fps = raw.fps !== undefined ? parseFps(raw.fps) : null;
   // clean has no frame rate to count frames at.
   if (command === "clean" && raw.length !== undefined && inFrames(raw.length)) throw new Error(`clean's --length takes seconds, like 30, minutes, like 1:05, or hours, like 1:30:00, not frames (${cut(raw.length)})`);
@@ -418,7 +421,7 @@ function build(r) {
   if (raw.words !== undefined) options.words = raw.words;
 
   if (command === "fit") {
-    if (!rest.length) throw new Error("Give the voice: one take, one file per line, or a folder of line files, for example: voiceoverfit take.wav --cues steps.json");
+    if (!rest.length) throw new Error(`Give the voice: one take, one file per line, or a folder of line files, for example: ${example("voiceoverfit take.wav --cues steps.json", '{"voice": "take.wav", "cues": "steps.json"}')}`);
     if (raw.cues === undefined) throw new Error("Give --cues: easyscreenshotkit's steps.json, launch-film's film.timeline.json, or seconds like 0,4.5,9");
     options.cues = raw.cues;
     // Times that are not all good, and no file of that name: the time that
@@ -456,7 +459,7 @@ function build(r) {
       if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck (or keep, as musicfit says it) or drop");
     }
     if (options.words && rest.length > 1) throw new Error("--words splits one take; with one file per line there is nothing to split");
-  } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: voiceoverfit ${command} take.wav`);
+  } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: ${example(`voiceoverfit ${command} take.wav`, `{"command": "${command}", "voice": "take.wav"}`)}`);
   return options;
 }
 
