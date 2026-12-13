@@ -96,7 +96,7 @@ test("with any of the three spellings nothing else stands on the command line: w
   ]) {
     const r = kit(argv, { input: "{}" });
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), `voiceoverfit: ${flag} takes nothing else on the command line, and ${named} with it: put every option in the parameters`);
+    assert.equal(r.stderr, `voiceoverfit: ${flag} takes nothing else on the command line, and ${named} with it: put every option in the parameters\n`);
   }
   assert.ok(fs.existsSync(file));
   for (const [argv, said] of [
@@ -108,7 +108,7 @@ test("with any of the three spellings nothing else stands on the command line: w
   ]) {
     const r = kit(argv, { input: "{}" });
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+    assert.equal(r.stderr, `voiceoverfit: ${said}\n`);
   }
   // After -- a spelling is a voice file's name, and as an option's value it
   // is that value.
@@ -150,6 +150,21 @@ test("--params - is refused with exit 2 past 64 MiB on stdin, when stdin has not
   const over = kit(["--params", "-"], { input: Buffer.concat([full, Buffer.from(" ")]) });
   assert.equal(over.status, 2, over.stderr);
   assert.equal(first(over.stderr), "voiceoverfit: --params - read more than 64 MiB on stdin, more than any parameters may hold");
+  // stdin that held nothing, as from a program that wrote no parameters:
+  // said as such, where it read as text that is no JSON. A closed stdin
+  // reads as an empty one, as Node gives it /dev/null.
+  const how = 'give the parameters as one JSON object, like {"voice": "take.wav", "cues": "0,4.5,9"}';
+  for (const [input, said] of [["", "nothing"], [" \n\t\r\n", "nothing but white space"], ["\ufeff\n", "nothing but white space"]]) {
+    const r = kit(["--params", "-"], { input });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stderr, `voiceoverfit: --params - read ${said} on stdin: ${how}\n`);
+  }
+  for (const redirect of ["</dev/null", "0<&-"]) {
+    if (process.platform === "win32") break;
+    const r = spawnSync("sh", ["-c", `exec "$0" "$1" --params - ${redirect}`, process.execPath, CLI], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL" });
+    assert.equal(r.status, 2, `${redirect}: ${r.stderr}`);
+    assert.equal(r.stderr, `voiceoverfit: --params - read nothing on stdin: ${how}\n`, redirect);
+  }
   // A pipe that stays open, with part of an object in it: refused once the
   // wait ends, set here to 0.4 s, where the kit gives it 120 s. The words
   // name the wait the kit held, so no clock of the test's tells it; and the
@@ -306,6 +321,27 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
   }
 });
 
+test("a refusal before any work is its one line on stderr after a run made with the parameters, in each spelling and for a spelling refused itself, and comes with the usage of the flags after a run made with flags, which a person types", () => {
+  const file = (name) => write(name, { voice: "a.wav", wat: 1 });
+  for (const [argv, input, said] of [
+    [["--params", "-"], JSON.stringify({ voice: "a.wav", wat: 1 }), "Unknown option: --wat"],
+    [["--params", "-"], JSON.stringify({ voice: "a.wav", wat: 1, json: true }), "Unknown option: --wat"],
+    [["--params-once", file("usage-once.json")], "", "Unknown option: --wat"],
+    [["--params", file("usage-kept.json")], "", "Unknown option: --wat"],
+    [["--params"], "", '--params needs a value: the file that holds the parameters, or "-" to read them from stdin'],
+    [["--params-once", "-"], "", "--params-once takes a file, which it removes once read; --params - reads the parameters from stdin"],
+  ]) {
+    const r = kit(argv, { input });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stderr, `voiceoverfit: ${said}\n`, argv.join(" "));
+  }
+  for (const argv of [["take.wav", "--cues", "0,4", "--wat"], ["--json", "take.wav", "--cues", "0,4", "--wat"]]) {
+    const r = kit(argv);
+    assert.equal(r.status, 2, r.stderr);
+    assert.ok(r.stderr.startsWith("voiceoverfit: Unknown option: --wat\n\nUsage: voiceoverfit <voice> --cues <cues> [options]\n"), r.stderr.slice(0, 200));
+  }
+});
+
 test("a --params-once file is gone before the run starts its first program, in a dry run and in a run that works", () => {
   const voice = take("once-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
   for (const [name, params] of [["dry", { command: "clean", voice, "dry-run": true }], ["clean", { command: "clean", voice, out: path.join(dir, "once-clean") }]]) {
@@ -330,6 +366,9 @@ test("each option's bounds and refusals, the very cases of the flags' tests, giv
     // run came (see the test of the example runs below).
     const words = (text) => first(text).replace(/, for example: .*$/, "");
     assert.equal(words(params.stderr), words(flags.stderr), args.join(" "));
+    // The usage of the flags follows a refusal before any work only after
+    // flags, for the person who typed them.
+    assert.doesNotMatch(params.stderr, /^Usage: voiceoverfit/m, args.join(" "));
     return flags;
   };
   for (const [args, said] of REFUSALS) {
@@ -387,7 +426,7 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
   const HOW = 'give the parameters as one JSON object, like {"voice": "take.wav", "cues": "0,4.5,9"}';
   for (const [input, said] of [
     ["nope", `What --params - read on stdin is not JSON: ${HOW}`],
-    ["", `What --params - read on stdin is not JSON: ${HOW}`],
+    ["", `--params - read nothing on stdin: ${HOW}`],
     ["[1]", `What --params - read on stdin holds a list, not one JSON object: ${HOW}`],
     ["null", `What --params - read on stdin holds null, not one JSON object: ${HOW}`],
     ["5", `What --params - read on stdin holds a number, not one JSON object: ${HOW}`],
@@ -419,7 +458,9 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
   ]) {
     const r = runParams(input);
     assert.equal(r.status, 2, `${JSON.stringify(input)}: ${r.stderr}`);
-    assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+    // The line alone: no usage of the flags after it, which no program or
+    // assistant that wrote the parameters reads.
+    assert.equal(r.stderr, `voiceoverfit: ${said}\n`);
     assert.equal(r.stdout, "");
   }
   // json true sends the error to stdout as JSON, as --json does a flag's.
@@ -427,6 +468,7 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
     const r = runParams(params);
     assert.equal(r.status, 2, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), { ok: false, error });
+    assert.equal(r.stderr, `voiceoverfit: ${error}\n`);
   }
   // A value of a megabyte is shown cut.
   const long = runParams({ voice: "a.wav", cues: "0,4", lufs: "9".repeat(1048576) });

@@ -837,6 +837,9 @@ async function main() {
   let options;
   // Asked for JSON by --json before any --, or by json in the parameters.
   let json = (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("--json");
+  // A run made with one of the parameters' spellings, which a program or an
+  // assistant writes: its refusals come without the usage of the flags.
+  const params = require("./lib/params").spellingAt(argv, VALUED) >= 0;
   try {
     // The parameters as one JSON object, read before any other work: a
     // --params-once file is gone before any program starts.
@@ -848,9 +851,11 @@ async function main() {
     } else options = parse(argv);
   } catch (err) {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
-    // too, as for any other failure; the usage stays on stderr.
+    // too, as for any other failure. The usage of the flags follows on
+    // stderr after a run made with flags, for the person who typed them, and
+    // not after one made with the parameters.
     if (json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`${stated(err)}\n\n${USAGE}\n`);
+    process.stderr.write(params ? `${stated(err)}\n` : `${stated(err)}\n\n${USAGE}\n`);
     process.exit(2);
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
