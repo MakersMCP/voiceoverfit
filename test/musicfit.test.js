@@ -248,7 +248,10 @@ test("a track put in the place of the one told before it is handed over is not g
 
 // Every 50 ms, each process this user may read: the canary in its command
 // line or its environment, other than as part of an absolute path given to
-// ffmpeg or ffprobe, the one place I3 lets a local run's file names go.
+// ffmpeg or ffprobe, the one place I3 lets a local run's file names go. A
+// process that holds it is named by its pid, its program and the argument
+// or the variable that holds it, never by their text, which would carry the
+// machine's own variables into a test's log.
 function watcher(canary) {
   const seen = [];
   const look = () => {
@@ -271,11 +274,11 @@ function watcher(canary) {
       } catch {
         // Another user's.
       }
-      if (environ.includes(canary)) seen.push(`${pid} environ`);
-      if (!cmdline.some((a) => a.includes(canary))) continue;
       const program = path.basename(cmdline[0]);
+      for (const variable of environ.split("\0")) if (variable.includes(canary)) seen.push(`${pid} ${program}: variable ${variable.split("=")[0]}`);
+      if (!cmdline.some((a) => a.includes(canary))) continue;
       const tolerated = /^ff(mpeg|probe)$/.test(program) && cmdline.every((a) => !a.includes(canary) || path.isAbsolute(a));
-      if (!tolerated) seen.push(`${pid}: ${cmdline.join(" ").slice(0, 300)}`);
+      if (!tolerated) cmdline.forEach((a, i) => a.includes(canary) && seen.push(`${pid} ${program}: argument ${i}`));
     }
   };
   look();
