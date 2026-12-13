@@ -359,10 +359,18 @@ function opened(file, st, now, { follow = true, oneName = false, refuse = null }
   if (!follow && (now.dev !== st.dev || now.ino !== st.ino)) throw new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
   if (oneName && now.nlink !== 1) throw new ArgumentError(refuse ? refuse("names") : `${file} has more than one name`);
 }
+// What the system is short of when it opens no more files, in words, as
+// each such refusal names it (`shortOf`, see voice-fit's holdLines).
+const SHORT = {
+  EMFILE: "this process has as many files open as it may (ulimit -n): raise that limit and run it again",
+  ENFILE: "the system has too many files open: run it again once fewer are",
+  ENOMEM: "the system has not enough memory free: free some and run it again",
+};
 function openError(file, err, refuse) {
   if (err.code === "ELOOP") return new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
   if (err.code === "EACCES" || err.code === "EPERM") return new ArgumentError(`Cannot read ${file}: permission denied`);
   if (err.code === "ENOENT") return new ArgumentError(`Cannot read ${file}: no such file`);
+  if (Object.hasOwn(SHORT, err.code)) return Object.assign(new ArgumentError(`Cannot read ${file}: ${SHORT[err.code]}`), { shortOf: err.code });
   return new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
 }
 
@@ -477,7 +485,12 @@ async function tellFile(file, how = {}) {
 // inputName). macOS's /dev/fd shares one offset between two readers, and
 // Windows has neither, so there they open its name, and README's Limits
 // says that a file another user puts in its place between the look and
-// ffmpeg's open is not caught there.
+// ffmpeg's open is not caught there. A folder's line files are held so on
+// Linux alone (`THROUGH`), where the reads go through them (see voice-fit's
+// holdLines): each look by a line file's name before a read found the file
+// told, and ffmpeg then opened the name, so a link put in its place and
+// taken out again between two reads laid another recording, a private one,
+// as that line of voice.wav (round 1b).
 const HELD = new Map();
 let nextChild = 3;
 const THROUGH = process.platform === "linux";
@@ -510,6 +523,34 @@ async function release(file) {
   HELD.delete(path.resolve(file));
   TOLD.delete(path.resolve(file));
   await held.handle.close();
+}
+// Lets every held file go, as the run ends, and before a failed run removes
+// its work folder, which takes descriptors of its own (kit-lessons 5.25).
+async function releaseAll() {
+  for (const file of [...HELD.keys()]) await release(file);
+}
+// Whether the descriptors the run's work needs are left beside the files it
+// holds and Node's own: ROOM of them, taken and given back at once, five
+// times what a fit of two line files took at most (it ran with 34 files open
+// allowed, and not with 30): its programs' pipes, three each, with two
+// programs at once reading a file's sound, and the files it writes and
+// reads back. Null when they are, else the code of what the system is short
+// of. A fit of 70 line files with 100 files open allowed held them all and
+// then could not start ffmpeg for its first line, a run that ends with 1
+// once its work has begun, and one that runs out later cannot remove its
+// work folder (kit-lessons 5.25).
+const ROOM = 64;
+function roomLeft() {
+  const fds = [];
+  try {
+    while (fds.length < ROOM) fds.push(fs.openSync(__filename, "r"));
+    return null;
+  } catch (err) {
+    if (err.code === "EMFILE" || err.code === "ENFILE") return err.code;
+    throw err;
+  } finally {
+    for (const fd of fds) fs.closeSync(fd);
+  }
 }
 
 // A file the run wrote, in the format it wrote it in (wav, mov), kept as
@@ -546,4 +587,4 @@ function toldOf(file) {
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

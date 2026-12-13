@@ -27,7 +27,7 @@ const { runMusicfit, musicfitRuns, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
-const { tell, heldHandle, release } = require("./media");
+const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
@@ -82,6 +82,33 @@ function tellThere(inputs, others = []) {
 // The refusal of a folder's line file that is a link (see planFit).
 function lineLink(folder, file) {
   return `${path.basename(folder)} holds ${path.basename(file)}, a link; voiceoverfit takes a folder's line files only as files of their own in that folder, never through a link, so that a link left there brings no other recording into the fit: put the file itself in the folder, or give the line files by their names`;
+}
+
+// A folder's line files, each opened as a file of its own in it and held
+// from that look to the run's end, on Linux, where every ffprobe and ffmpeg
+// reads it through that descriptor (see media's tellFile `hold`): each look
+// by a line file's name before a read found the file told, and ffmpeg then
+// opened the name, so a link put in its place and taken out again between
+// two reads laid another recording, a private one, as that line of
+// voice.wav. All are held before any is probed, and then the descriptors
+// the run's work needs have to be left (see media's roomLeft): a folder of
+// more line files than this process may have open is refused before any
+// work, in words that say why, where it would have run out part way, with
+// ffprobe or ffmpeg not started or its work folder not removed (kit-lessons
+// 5.25).
+async function holdLines(folder, files) {
+  let short;
+  try {
+    for (const f of files) await tellFile(f, { follow: false, hold: true, refuse: () => lineLink(folder, f) });
+    short = roomLeft();
+  } catch (err) {
+    if (!err.shortOf || err.shortOf === "ENOMEM") throw err;
+    short = err.shortOf;
+  }
+  if (!short) return;
+  await releaseAll();
+  const why = short === "ENFILE" ? "the system has too many files open now to keep them: run it again once fewer are" : "this process may not have that many open beside the ones its work needs (ulimit -n): raise that limit and run it again";
+  throw new ArgumentError(`${path.basename(folder)} holds ${files.length} line files, and voiceoverfit keeps each open from the look that tells it to the end of the run, so that a file put in a line file's place while the run works brings no other recording into the fit; ${why}`);
 }
 
 // A level (dB) at a gain: digital silence stays that at any loudness.
@@ -764,8 +791,18 @@ async function humAcross(reads) {
 // Everything a fit can tell before any sound is read: the voice files and
 // their lengths, the cues, the video and its length, the script on the
 // cues, and the folder. Every mistake found here is an argument's, and the
-// dry run makes the same plan.
+// dry run makes the same plan. A refusal lets go of the files held for the
+// run (see media's tellFile `hold`).
 async function planFit(inputs, options) {
+  try {
+    return await planning(inputs, options);
+  } catch (err) {
+    await releaseAll();
+    throw err;
+  }
+}
+
+async function planning(inputs, options) {
   const { files, folder } = voiceFiles(inputs);
   // A folder of line files has one file per line, and no take to split by
   // its words: refused as the same files given one by one are.
@@ -877,6 +914,8 @@ async function planFit(inputs, options) {
   // A folder's line files are opened as files of their own in it, never
   // through a link, which a folder from someone else can hold: a link named
   // 02.wav laid another recording, a private one, as line 2 of voice.wav.
+  // On Linux each is held from that look to the run's end (see holdLines).
+  if (folder && THROUGH) await holdLines(folder, files);
   const infos = [];
   for (const f of files) infos.push(await probe(f, folder ? { follow: false, refuse: () => lineLink(folder, f) } : {}));
   infos.forEach((info, i) => {
@@ -1090,7 +1129,17 @@ function defaultName(cuesFile, kind, voice) {
   return slug(voice);
 }
 
+// A fit, whose held files go as it ends, however it ends (see media's
+// tellFile `hold`).
 async function fitVoice(inputs, options) {
+  try {
+    return await fitting(inputs, options);
+  } finally {
+    await releaseAll();
+  }
+}
+
+async function fitting(inputs, options) {
   const log = options.log || (() => {});
   const p = await planFit(inputs, options);
   const { files, folder, videoFile, videoFound, videoInfo, fps, cueSet, picture, length, hit, script, plan, infos, folderPlan, warnings } = p;
@@ -2246,10 +2295,11 @@ async function fitVoice(inputs, options) {
     const which = result.hum && Number.isFinite(result.hum.afterBase) ? `the ${result.hum.afterBase} Hz hum at ` : "";
     const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${which}${dbfs(read.hum.level)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
     const humLine = !heardHum ? null : !notchedTakes.length ? `${hz}, left in on request` : someNotched ? `${hz}, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${hz}, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
-    // The video held for the run is let go once no read is left.
-    if (videoFile) await release(videoFile);
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
+    // The held files go first, so their descriptors are free for the
+    // removal of the work folder (kit-lessons 5.25).
+    await releaseAll();
     out.abort();
     throw err;
   }
