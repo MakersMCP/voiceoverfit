@@ -14,6 +14,7 @@
 // --music is refused before any work, in the dry run too.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const children = require("./children");
@@ -353,10 +354,102 @@ function failureOf(stdout, stderr) {
   return refused ? refused.slice("musicfit: ".length) : null;
 }
 
-async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp, log = () => {} }) {
+// What musicfit writes in the folder it is given, and the most of each the
+// run takes back from it: a WAV of up to 4 GiB, as no WAV is larger, and 64
+// MiB of each other file.
+const WRITES = ["fitted.wav", "mix.wav", "cues.json", "seams.png", "FIT.md"];
+const MOST = (name) => (name.endsWith(".wav") ? 2 ** 32 : 64 * 2 ** 20);
+
+// A file copied from what was opened, a regular file opened without waiting
+// and without following a link, up to `most` bytes, into a new file at `to`
+// (O_EXCL, so never through a link, `mode` before the umask), read a
+// megabyte at a time without holding the main thread (kit-lessons 3.8).
+async function copyOver(from, to, { most, mode }) {
+  const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  const src = await fs.promises.open(from, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  try {
+    const st = await src.stat();
+    if (!st.isFile()) throw Object.assign(new Error("not a file"), { code: "EFTYPE" });
+    if (st.size > most) throw Object.assign(new Error(`over ${most} bytes`), { code: "EFBIG" });
+    const dst = await fs.promises.open(to, O_WRONLY | O_CREAT | O_EXCL, mode);
+    try {
+      const buf = Buffer.allocUnsafe(1 << 20);
+      for (let at = 0; at < st.size; ) {
+        const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, st.size - at), at);
+        if (!bytesRead) break;
+        for (let put = 0; put < bytesRead; ) put += (await dst.write(buf, put, bytesRead - put, at + put)).bytesWritten;
+        at += bytesRead;
+      }
+    } finally {
+      await dst.close();
+    }
+  } finally {
+    await src.close();
+  }
+}
+
+// The folders of musicfit's own this process made, each removed as its fit
+// ends, and as the process ends however it ends.
+const SCRATCH = new Set();
+let scratchHooked = false;
+
+// A folder of musicfit's own for one run of it, made with mkdtemp in the
+// system's temp folder, which is the run's alone (mode 0700, in a folder
+// with the sticky bit), for its copy of the track, the voice and the folder
+// musicfit writes (S14 of the third review round): handed paths in the
+// run's hidden folder, which stands by its name in a folder other users may
+// change, musicfit read a link to a private recording in a folder another
+// user put in its place, and wrote its fit into that folder, which nothing
+// that rests on how musicfit opens its paths could stop. The run takes
+// musicfit's files back into its hidden folder through the folder it holds.
+// Its name holds the run's process number, which tells whose it is.
+function makeScratch() {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`));
+  SCRATCH.add(at);
+  if (!scratchHooked) {
+    scratchHooked = true;
+    process.on("exit", () => {
+      for (const s of [...SCRATCH]) dropScratch(s);
+    });
+  }
+  return at;
+}
+
+// A folder of musicfit's own removed by what the run made in it and what
+// musicfit writes there (kit-lessons 1.47): the copies, musicfit's files in
+// its folder, then that folder and the folder itself, each only empty, so
+// whatever else is in it keeps it.
+function dropScratch(at) {
+  SCRATCH.delete(at);
+  const quietly = (fn) => {
+    try {
+      fn();
+    } catch {
+      // Gone already, or kept by what else is in it.
+    }
+  };
+  const into = path.join(at, "out");
+  for (const name of WRITES) quietly(() => fs.unlinkSync(path.join(into, name)));
+  quietly(() => fs.rmdirSync(into));
+  let names = [];
+  quietly(() => (names = fs.readdirSync(at)));
+  for (const name of names) if (name === "voice.wav" || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
+  quietly(() => fs.rmdirSync(at));
+}
+
+async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, look = () => {}, log = () => {} }) {
+  const scratch = makeScratch();
+  try {
+    return await fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir, look, log });
+  } finally {
+    dropScratch(scratch);
+  }
+}
+
+async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir, look, log }) {
   const cmd = command();
   const format = formatOf(track);
-  const handed = await handOver(track, temp(handedName(track, format)));
+  const handed = await handOver(track, path.join(scratch, handedName(track, format)));
   // The file handed over is the one told, or the run stops: a track put in
   // the place of the one told before the hand over is not given to musicfit.
   let now = null;
@@ -366,15 +459,24 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp,
     // A list or no media file now, which tell names by the handed name.
   }
   if (now !== format) throw new Error(`The music ${path.basename(String(track))} changed while the run worked, so it was not given to musicfit`);
+  // The voice the run wrote, copied in beside it from the run's folder.
+  look();
+  const voiced = path.join(scratch, "voice.wav");
+  try {
+    await copyOver(voice, voiced, { most: MOST("voice.wav"), mode: 0o600 });
+  } catch (err) {
+    throw new Error(`Could not copy voice.wav for musicfit (${err.code || err.message})`);
+  }
+  const into = path.join(scratch, "out");
   // musicfit takes a frame rate of 1 to 240, which it counts its own frame
   // numbers at, as a fit does (any other is left to musicfit's default), and
   // fits a track to 1 second or more: a timeline under a second gets a
   // second of music, which the mix cuts to the timeline. Every value on its
-  // command line is a path the kit chose in its own work folder, absolute
+  // command line is a path the kit chose in musicfit's own folder, absolute
   // (the track under the kit's own name, the voice it wrote and the folder
   // musicfit writes), or a number the kit parsed and wrote itself; it moves
   // to --params - once musicfit takes the parameters on stdin.
-  const args = [handed, "--length", Math.max(1, length).toFixed(3), "--voice", voice, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", dir, "--json"];
+  const args = [handed, "--length", Math.max(1, length).toFixed(3), "--voice", voiced, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", into, "--json"];
   if (hit !== undefined && hit !== null) args.push("--hit", hit.toFixed(3));
   log(`Fitting the music with ${describe(cmd)}`);
   await new Promise((resolve, reject) => {
@@ -396,7 +498,7 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp,
     });
     child.on("error", (err) => reject(new Error(`musicfit could not be started (${err.code === "ENOENT" ? `${cmd[0]} was not found` : err.message}). ${HOW}`)));
     child.on("close", (code, signal) => {
-      if (code === 0 && fs.existsSync(path.join(dir, "mix.wav"))) return resolve();
+      if (code === 0 && fs.existsSync(path.join(into, "mix.wav"))) return resolve();
       // Stopped from outside: what it said last is not why.
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
@@ -404,6 +506,20 @@ async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp,
       reject(Object.assign(new Error(`musicfit failed: ${why.replace(/[.!\s]+$/, "")}`), { musicfit: true }));
     });
   });
+  // musicfit's files taken into the run's folder, through the folder the
+  // run holds where it can (see out's stage), each a regular file of no
+  // more than its MOST, opened without following a link.
+  look();
+  fs.mkdirSync(dir);
+  for (const name of WRITES) {
+    const from = path.join(into, name);
+    if (!fs.lstatSync(from, { throwIfNoEntry: false })) continue;
+    try {
+      await copyOver(from, path.join(dir, name), { most: MOST(name), mode: 0o666 });
+    } catch (err) {
+      throw new Error(`Could not take musicfit's ${name} into the run's folder (${err.code || err.message})`);
+    }
+  }
   let cues = null;
   try {
     cues = JSON.parse(fs.readFileSync(path.join(dir, "cues.json"), "utf8"));

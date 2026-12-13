@@ -1414,9 +1414,9 @@ test("a run stopped while musicfit runs stops musicfit and what it started too",
   let said = "";
   child.stderr.on("data", (d) => (said += d));
   const exited = new Promise((resolve) => child.on("exit", (c) => resolve(c)));
-  // The stand-in this run started, told by the run's work folder, which its
-  // arguments name: it is stopped once that runs.
-  const left = () => spawnSync("ps", ["-ww", "-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /fake-musicfit\.js/.test(l) && l.includes(`.voiceoverfit-${child.pid}-`));
+  // The stand-in this run started, told by the folder of musicfit's own the
+  // run made, which its arguments name: it is stopped once that runs.
+  const left = () => spawnSync("ps", ["-ww", "-eo", "args"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /fake-musicfit\.js/.test(l) && l.includes(`voiceoverfit-music-${child.pid}-`));
   for (let i = 0; i < 1200 && !left().length && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(left().length, 1, said);
   child.kill("SIGTERM");
@@ -1705,15 +1705,15 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
   const track = path.join(dir, "group-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
   // The processes running the stand-in package's script for the run whose
-  // process is `pid`, told by its work folder, which their arguments name,
-  // as [pid, process group]. Matched on the whole line, since the folders
-  // in it can have spaces.
+  // process is `pid`, told by the folder of musicfit's own the run made,
+  // which their arguments name, as [pid, process group]. Matched on the
+  // whole line, since the folders in it can have spaces.
   const script = path.join(FAKE_PACKAGE, "musicfit.js");
   const musicfits = (pid) =>
     spawnSync("ps", ["-ww", "-eo", "pid=,pgid=,args="], { encoding: "utf8" })
       .stdout.split("\n")
       .map((l) => l.trim())
-      .filter((l) => l.includes(script) && l.includes(`.voiceoverfit-${pid}-`) && !l.includes(CLI))
+      .filter((l) => l.includes(script) && l.includes(`voiceoverfit-music-${pid}-`) && !l.includes(CLI))
       .map((l) => l.split(/\s+/).slice(0, 2).map(Number));
   // Until the stand-in runs: no line of its is passed on now, so ps tells.
   const running = async (child) => {

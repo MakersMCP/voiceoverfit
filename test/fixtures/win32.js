@@ -7,7 +7,11 @@
 // FFPROBE_PATH, as found on PATH before the platform is changed.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+
+// Windows finds its temp folder by TEMP, which this machine need not set.
+if (!process.env.TEMP) process.env.TEMP = os.tmpdir();
 
 for (const [variable, name] of [["FFMPEG_PATH", "ffmpeg"], ["FFPROBE_PATH", "ffprobe"]]) {
   if (process.env[variable]) continue;

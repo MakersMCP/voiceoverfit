@@ -21,7 +21,7 @@ fs.promises.open = async function (file, flags, ...rest) {
     if (how === "folder") fs.unlinkSync(track);
     fs.renameSync(target, track);
   }
-  if (how === "link" && typeof flags === "number" && flags & fs.constants.O_EXCL && /[\\/]\.work[\\/]music(\.|$)/.test(at)) fs.symlinkSync(target, at);
+  if (how === "link" && typeof flags === "number" && flags & fs.constants.O_EXCL && /[\\/]voiceoverfit-music-[^\\/]+[\\/]music(\.|$)/.test(at)) fs.symlinkSync(target, at);
   const handle = await real.call(this, file, flags, ...rest);
   if (copying && how === "grow" && at === path.resolve(track)) {
     const read = handle.read.bind(handle);

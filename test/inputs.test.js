@@ -511,6 +511,42 @@ test("an MP3 or an ADTS AAC whose frames start after other bytes, as a stream re
   }
 });
 
+test("an MP3 or an ADTS AAC whose first frames after other bytes break off before 32, by damage, a dropout or more junk, is read from the first of three or more frames of the long run's kind, ffmpeg passing by what lies between, so none of its first sound is lost and its read is 0.1.1's, a read that probes the whole file (O6 of the third review round)", () => {
+  const { tell, skipOf } = lib("media");
+  const { INPUT } = lib("ffmpeg");
+  const at = path.join(dir, "frames-broken");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("broken-take.wav", { seconds: 20, spans: [[0.12, 0.65], [1.2, 6.5], [7.5, 11.9], [13.4, 19.5]], at });
+  // MPEG-1 Layer III at 48 kHz and 128 kb/s, every frame 384 bytes, and ADTS.
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg(["-i", voice, "-ac", "1", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const aac = path.join(at, "bare.aac");
+  ffmpeg(["-i", voice, "-ac", "1", "-c:a", "aac", "-f", "adts", aac]);
+  const frames = fs.readFileSync(mp3);
+  assert.equal(frames.length % 384, 0);
+  const adts = fs.readFileSync(aac);
+  const bounds = [0];
+  while (bounds[bounds.length - 1] < adts.length) {
+    const p = bounds[bounds.length - 1];
+    bounds.push(p + (((adts[p + 3] & 3) << 11) | (adts[p + 4] << 3) | (adts[p + 5] >> 5)));
+  }
+  const junk = (n) => Buffer.from(Array.from({ length: n }, (_, i) => 1 + ((i * 37 + 11) % 250)));
+  const md5 = (args) => spawnSync("ffmpeg", ["-v", "error", ...args, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  // 700 bytes, frames 2 to 21, 500 bytes, then the rest from frame 22; and
+  // a tag, 100 bytes, three frames, 700 bytes, the rest.
+  for (const [name, bytes, lead] of [
+    ["few20.mp3", Buffer.concat([junk(700), frames.subarray(384, 384 * 21), junk(500), frames.subarray(384 * 21)]), 700],
+    ["few20.aac", Buffer.concat([junk(700), adts.subarray(bounds[1], bounds[21]), junk(500), adts.subarray(bounds[21])]), 700],
+    ["few3tag.mp3", Buffer.concat([id3(), junk(100), frames.subarray(0, 384 * 3), junk(700), frames.subarray(384 * 3)]), 512 + 100],
+  ]) {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, bytes);
+    assert.equal(tell(file).format, path.extname(name).slice(1), name);
+    assert.equal(skipOf(file), lead, name);
+    assert.equal(md5(INPUT(file)), md5(["-i", file]), name);
+  }
+});
+
 test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in every call, its samples those of its copy with no tag, as a WAV, an AIFF, a CAF, a Matroska file, a WMA, an AVI, an FLV, an AMR and a picture; an MP4 or a MOV behind one is refused before any work with the copy without the tag as the way out, which reads; an MP3, an AAC, a FLAC and an Ogg behind one read as before", async () => {
   const { probe, decodeAll } = lib("ffmpeg");
   const { tell } = lib("media");
@@ -724,6 +760,24 @@ test("a folder's line files are read through the descriptors they were told from
   assert.ok(fs.existsSync(mark), "a link was put in its place");
   assert.ok(fs.lstatSync(path.join(lines, "02.wav")).isFile());
   assert.equal(sound(path.join(out, "voice.wav")), sound(path.join(plain, "voice.wav")));
+});
+
+test("on macOS and Windows, where a folder's line files are opened by their names, a line file whose name leads to another file than the one told is refused, a file of its own as a link is, so no other recording is laid as its line (D18 of the third review round)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "lines-by-name");
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  take("01.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002, at: lines });
+  const line = take("02.wav", { seconds: 9, spans: [[0.5, 4.1], [4.8, 8.2]], noise: 0.002, at: lines, seed: 23 });
+  const other = take("lines-by-name-other.wav", { seconds: 9, spans: [[0.5, 8.5]], at, seed: 41 });
+  // The run takes this machine for macOS, and the other file is renamed
+  // over 02.wav as the first call that opens it, its probe's ffprobe, starts.
+  const out = path.join(at, "out");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, lines, "--cues", "0,9", "--length", "18", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: other, SWAP_TO: line, SWAP_WHEN: line } });
+  assert.ok(!fs.existsSync(other), "the swap was made");
+  assert.ok(r.status === 1 || r.status === 2, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(`Cannot read ${line}: another file came in its place while the run worked`), r.stderr);
+  assert.ok(!fs.existsSync(out));
 });
 
 test("a folder of more line files than the run may hold open beside what its work needs is refused before any work, the dry run too, in words that say why and what to do", { skip: (process.platform !== "linux" && "line files are held on Linux alone") || (spawnSync("prlimit", ["--version"]).status !== 0 && "no prlimit to lower the limit with") }, () => {

@@ -1873,7 +1873,7 @@ async function fitting(inputs, options) {
       const bedFile = onDisk ? out.tempFile("bed.f32") : null;
       if (options.music) {
         const musicDir = out.file("music");
-        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, temp: (name) => out.tempFile(name), log });
+        const m = await runMusicfit(options.music, { voice: out.file("voice.wav"), length: seconds, lufs: options.lufs, fps, duck: options.duck, hit, dir: musicDir, look: out.look, log });
         music = { dir: "music", track: path.basename(options.music), musicfit: { version: m.version, from: m.from }, cues: m.cues };
         bed = await bedOf({ from: path.join(musicDir, "mix.wav"), frames: want, file: bedFile });
       } else bed = await bedOf({ voice: voiceOut, frames: want, file: bedFile });

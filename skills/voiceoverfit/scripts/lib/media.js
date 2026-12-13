@@ -130,9 +130,10 @@ function runOf(b, at, frame, kind, rest) {
 // bytes up to SCAN, three frames in a row or fewer that end the file, which
 // ffmpeg's demuxers read as they are ({ lead: 0 }); or, where other bytes
 // come first, as in a stream recorded from its middle, a file cut at a byte
-// or one with junk in front, at the first place within SCAN from which RUN
-// frames of one kind follow one another, or as many as end the file, with
-// `lead` the bytes before it, which every read passes by (see verdict);
+// or one with junk in front, where RUN frames of one kind follow one
+// another from a place within SCAN, or as many as end the file, with
+// `lead` the bytes before the first frames of that kind (see firstOf),
+// which every read passes by (see verdict);
 // else null. Three chained frames after other bytes are no file of this
 // row: they turned up in a raw DV, in an MPEG-PS with no pack header first
 // and in a 24-bit AU, three or four of them, which were then read as MP3
@@ -146,9 +147,25 @@ function framesAt(b, frame, kind, rest) {
   for (let q = 0; q <= end; q++) {
     if (b[q] !== 0xff || !frame(b, q)) continue;
     const run = runOf(b, q, frame, kind, rest);
-    if (run.n >= RUN || run.whole) return { lead: q };
+    if (run.n >= RUN || run.whole) return { lead: firstOf(b, frame, kind, rest, kind(b, q), q) };
   }
   return null;
+}
+
+// Where the read of a stream told by its long run at `upTo` starts: at the
+// first frame of the earliest run of three or more frames of that run's
+// kind (`k`) after the bytes before it, with ffmpeg's demuxer passing by
+// whatever lies between that run and the long one, as voiceoverfit 0.1.1's
+// read passed it by. Started at the long run, a read lost the frames
+// before it where they broke off before RUN, by damage, a dropout or more
+// junk: up to 64 KiB, the take's first word with it (O6 of the third
+// review round).
+function firstOf(b, frame, kind, rest, k, upTo) {
+  for (let p = 0; p < upTo; p++) {
+    if (b[p] !== 0xff || !frame(b, p) || kind(b, p) !== k) continue;
+    if (runOf(b, p, frame, kind, rest).n >= 3) return p;
+  }
+  return upTo;
 }
 
 // What reads as frames of one of the two streams after other bytes in a
@@ -460,7 +477,7 @@ function verdict(file, what, now, how) {
   // that run's first frame, its tags and the bytes before it passed by, as
   // ffmpeg's aac demuxer took a sync in random bytes before it for a frame.
   const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), dev: now.dev, ino: now.ino, follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -537,7 +554,9 @@ async function tellFile(file, how = {}) {
     }
     const told = verdict(file, what, now, how);
     if (how.hold) {
-      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file), dev: now.dev, ino: now.ino });
+      const entry = { handle, fd: handle.fd, file: path.resolve(file), dev: now.dev, ino: now.ino };
+      HELD.set(path.resolve(file), entry);
+      BY_FD.set(handle.fd, entry);
       handle = null;
     }
     return told;
@@ -547,15 +566,16 @@ async function tellFile(file, how = {}) {
 }
 
 // The files the run holds open from the look that told them to its end (see
-// tellFile's `hold`), by full path: { handle, child, file }, `child` the
-// descriptor a child process that reads it is given it as, from 3 up. A
+// tellFile's `hold`), by full path: { handle, fd, file, dev, ino }, `fd` the
+// descriptor, which a child process that reads it is given at that same
+// number, so a name through it is the same in both (see passed). A
 // video a document names, or that an earlier fit's cues.json vouches for,
 // was told and hashed by its name and opened by it again by every call, so
 // a link put in its place between two of them brought another file's
 // picture into mix.mp4 and its hash into cues.json (S2 and S3 of the first
 // review round). Held, it is hashed from its descriptor, and on Linux every
 // ffprobe and ffmpeg reads it through that descriptor, inherited, at
-// /proc/self/fd/<child>, whose open starts at an offset of its own (see
+// /proc/self/fd/<fd>, whose open starts at an offset of its own (see
 // inputName). macOS's /dev/fd shares one offset between two readers, and
 // Windows has neither, so there they open its name, and README's Limits
 // says that a file another user puts in its place between the look and
@@ -566,7 +586,10 @@ async function tellFile(file, how = {}) {
 // taken out again between two reads laid another recording, a private one,
 // as that line of voice.wav (round 1b).
 const HELD = new Map();
-let nextChild = 3;
+// The same by descriptor, and the folders the run holds open (see out's
+// stage), each by its descriptor with the name it was made under.
+const BY_FD = new Map();
+const FOLDERS = new Map();
 const THROUGH = process.platform === "linux";
 const isHeld = (file) => HELD.has(path.resolve(file));
 const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null;
@@ -574,27 +597,46 @@ const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null
 // held on Linux, else the name as given.
 function inputName(file) {
   const held = HELD.get(path.resolve(file));
-  return held && THROUGH ? `/proc/self/fd/${held.child}` : file;
+  return held && THROUGH ? `/proc/self/fd/${held.fd}` : file;
 }
-// The descriptors a child process that reads `args` is to be given, as
-// [child, parent's descriptor], for each held file they name.
+// The descriptor a name reaches through, /proc/self/fd/<n> or a name inside
+// the folder that is: n, else null.
+function throughOf(name) {
+  const m = /^\/proc\/self\/fd\/(\d+)(?=\/|$)/.exec(String(name));
+  return m ? Number(m[1]) : null;
+}
+// The descriptors a child process that reads or writes `args` is to be
+// given, as [child's, parent's], the same number: each held file and each
+// held folder they name through /proc/self/fd, an output in the run's
+// hidden folder among them (see out's stage).
 function passed(args) {
-  const out = [];
-  for (const held of HELD.values()) if (args.includes(`/proc/self/fd/${held.child}`)) out.push([held.child, held.handle.fd]);
-  return out;
+  const fds = new Set();
+  for (const a of args) {
+    const n = throughOf(a);
+    if (n !== null && (BY_FD.has(n) || FOLDERS.has(n))) fds.add(n);
+  }
+  return [...fds].map((n) => [n, n]);
 }
-// A name as a message gives it: a held file's own for its descriptor's.
+// A name as a message gives it: a held file's own for its descriptor's, and
+// a name in a held folder by that folder's own name.
 function shownAs(name) {
-  const m = /^\/proc\/self\/fd\/(\d+)$/.exec(String(name));
+  const m = /^\/proc\/self\/fd\/(\d+)(\/.*)?$/.exec(String(name));
   if (!m) return name;
-  for (const held of HELD.values()) if (held.child === Number(m[1])) return held.file;
+  const n = Number(m[1]);
+  if (!m[2] && BY_FD.has(n)) return BY_FD.get(n).file;
+  if (FOLDERS.has(n)) return `${FOLDERS.get(n)}${m[2] || ""}`;
   return name;
 }
+// A folder the run holds by its descriptor (see out's stage), for the
+// children that reach it so and the messages that name it; and let go.
+const holdFolder = (fd, name) => FOLDERS.set(fd, name);
+const letFolderGo = (fd) => FOLDERS.delete(fd);
 // Lets a held file go, as when it turned out not to be the one vouched for.
 async function release(file) {
   const held = HELD.get(path.resolve(file));
   if (!held) return;
   HELD.delete(path.resolve(file));
+  BY_FD.delete(held.fd);
   TOLD.delete(path.resolve(file));
   await held.handle.close();
 }
@@ -660,6 +702,22 @@ function toldOf(file) {
     } catch {
       // Told again below, which says what is wrong.
     }
+    // A file the run takes only as a file of its own, as a folder's line
+    // file is, and is not read through its descriptor, as on macOS and
+    // Windows, is the one told or none: another file in its place since is
+    // refused, as a link there is, where a line file swapped for another
+    // recording between two reads was told again and laid as its line, the
+    // run ending with exit 0 (D18 of the third review round). The same file
+    // changed in place is told again.
+    if (!kept.follow) {
+      let st = null;
+      try {
+        st = fs.lstatSync(full);
+      } catch {
+        // Gone: told again below, which says so.
+      }
+      if (st && !st.isSymbolicLink() && (st.dev !== kept.dev || st.ino !== kept.ino)) throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
+    }
   }
   tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
@@ -681,8 +739,8 @@ function stillHeld(file, full, kept) {
   }
   if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
   if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
-  if (kept.refuse) throw new ArgumentError(kept.refuse("link"));
-  throw new ArgumentError(st.isSymbolicLink() ? `${file} is a link` : `Cannot read ${file}: another file came in its place while the run worked`);
+  if (st.isSymbolicLink()) throw new ArgumentError(kept.refuse ? kept.refuse("link") : `${file} is a link`);
+  throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
 }
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
@@ -693,4 +751,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

@@ -19,39 +19,49 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+// A name through the run's folder, held by its descriptor on Linux
+// (/proc/self/fd/<n>/...), as that folder's own name.
+const real = (at) => {
+  const m = /^\/proc\/self\/fd\/(\d+)(\/.*)?$/.exec(String(at));
+  return m ? `${fs.readlinkSync(`/proc/self/fd/${m[1]}`)}${m[2] || ""}` : String(at);
+};
+
 let done = false;
 if (process.env.CAME_FROM) {
-  const real = fs.rmSync;
-  fs.rmSync = function (at) {
-    if (!done && path.basename(String(at)) === ".work") {
-      done = true;
-      fs.cpSync(process.env.CAME_FROM, process.env.CAME_INTO, { recursive: true });
-    }
-    return real.apply(this, arguments);
-  };
+  // The .work folder is emptied and then removed, as rmdir removes it.
+  for (const name of ["rmSync", "rmdirSync"]) {
+    const was = fs[name];
+    fs[name] = function (at) {
+      if (!done && path.basename(String(at)) === ".work") {
+        done = true;
+        fs.cpSync(process.env.CAME_FROM, process.env.CAME_INTO, { recursive: true });
+      }
+      return was.apply(this, arguments);
+    };
+  }
 } else if (process.env.CAME_EDIT || process.env.CAME_MOVE || process.env.CAME_WRITE) {
-  const real = fs.mkdirSync;
+  const was = fs.mkdirSync;
   const when = process.env.CAME_EDIT_AT === "work" ? ".work" : ".old";
   fs.mkdirSync = function (at) {
     if (!done && path.basename(String(at)) === when) {
       done = true;
-      const target = path.dirname(path.dirname(String(at)));
+      const target = path.dirname(path.dirname(real(at)));
       if (process.env.CAME_MOVE) fs.renameSync(path.join(target, process.env.CAME_MOVE), process.env.CAME_MOVE_TO);
       if (process.env.CAME_WRITE) fs.writeFileSync(path.join(target, process.env.CAME_WRITE), process.env.CAME_TEXT || "");
       if (process.env.CAME_EDIT) fs.appendFileSync(path.join(target, process.env.CAME_EDIT), Buffer.alloc(1000));
     }
-    return real.apply(this, arguments);
+    return was.apply(this, arguments);
   };
 } else {
-  const real = fs.mkdirSync;
+  const was = fs.mkdirSync;
   fs.mkdirSync = function (at) {
     if (!done && path.basename(String(at)) === ".old") {
       done = true;
-      const target = path.dirname(path.dirname(String(at)));
+      const target = path.dirname(path.dirname(real(at)));
       const file = path.join(target, process.env.CAME_NAME || "wave.png");
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, "the user's own file");
     }
-    return real.apply(this, arguments);
+    return was.apply(this, arguments);
   };
 }

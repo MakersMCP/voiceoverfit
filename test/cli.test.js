@@ -968,6 +968,45 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
+test("a work folder kept with what a run could not put back gets back the mode mkdir gave it, so in a shared group's setgid folder under umask 0002 it is 2775, as the folder it is in, and not the 0700 the run's own had (R3N1 of the third review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "kept-mode");
+  fs.mkdirSync(at, { recursive: true });
+  fs.chmodSync(at, 0o2775);
+  const voice = take("kept-mode-take.wav", { at });
+  const folder = path.join(at, "vo");
+  const was = process.umask(0o002);
+  let failed;
+  try {
+    assert.equal(spawnSync(process.execPath, [CLI, voice, "--cues", "0,3,6,9", "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000 }).status, 0);
+    failed = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "failmove.js"), CLI, voice, "--cues", "0,3,6,9", "--out", folder], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  } finally {
+    process.umask(was);
+  }
+  assert.equal(failed.status, 1, failed.stderr);
+  const kept = /they are in (.+?), which no later run removes\./.exec(failed.stderr);
+  assert.ok(kept, failed.stderr);
+  assert.match(path.basename(kept[1]), /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/);
+  assert.equal((fs.statSync(kept[1]).mode & 0o7777).toString(8), "2775");
+});
+
+test("a name put in the run's hidden folder before the run makes it its own stops the run with exit 1, the output folder as it was, and the folder is left as it was found, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "planted-work");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("planted-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const out = path.join(at, "vo");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "plantwork.js"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 1, r.stderr);
+  const left = fs.readdirSync(at).filter((n) => n.startsWith(".voiceoverfit-"));
+  assert.equal(left.length, 1, fs.readdirSync(at).join(", "));
+  assert.ok(r.stderr.includes(`Files were put in ${path.join(at, left[0])} as it was made, so the run did not use it`), r.stderr);
+  assert.ok(!fs.existsSync(out));
+  assert.deepEqual(fs.readdirSync(path.join(at, left[0])), ["planted.txt"]);
+});
+
 test("on Windows the musicfit installed with voiceoverfit runs with this node, never through cmd.exe, and npm's musicfit.cmd on PATH is no musicfit the run takes (L8, V08)", () => {
   const { spawnSync } = require("node:child_process");
   const { fakePackage } = require("./helpers");
@@ -1807,7 +1846,7 @@ test("a time just past the 30 minute bound is told rounded up, so it never reads
   assert.match(cues.stderr, /--cues reach 1800\.1 s; voiceoverfit places voice on up to 1800 s/);
 });
 
-test("the work folder of a run killed outright is removed by a later run, once its run is gone and it has sat for 15 minutes", () => {
+test("the work folder of a run killed outright is removed by a later run, once its run is gone and it has sat for 15 minutes, and only where it holds the mark a run writes in its folder, so a folder of the person's own put under such a name is left (kit-lessons 1.47)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("stale-take.wav");
   const parent = path.join(dir, "stale");
@@ -1816,20 +1855,23 @@ test("the work folder of a run killed outright is removed by a later run, once i
   // A process number no run has any more.
   const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
   const old = Date.now() / 1000 - 3600;
-  const leave = (folder, name, age) => {
+  const leave = (folder, name, age, mark = true) => {
     const at = path.join(folder, name);
     fs.mkdirSync(path.join(at, ".work"), { recursive: true });
     fs.writeFileSync(path.join(at, ".work", "voice.f32"), "raw");
-    if (age) for (const p of [path.join(at, ".work", "voice.f32"), path.join(at, ".work"), at]) fs.utimesSync(p, age, age);
+    if (mark) fs.writeFileSync(path.join(at, ".voiceoverfit"), `voiceoverfit ${gone}\n`);
+    if (age) for (const p of [path.join(at, ".work", "voice.f32"), path.join(at, ".work"), ...(mark ? [path.join(at, ".voiceoverfit")] : []), at]) fs.utimesSync(p, age, age);
     return at;
   };
   const dead = leave(parent, `.voiceoverfit-${gone}-abcdef`, old);
   const deadInside = leave(target, `.voiceoverfit-${gone}-abc123`, old);
   const fresh = leave(parent, `.voiceoverfit-${gone}-123456`, null);
   const alive = leave(parent, `.voiceoverfit-${process.pid}-fedcba`, old);
+  const unmarked = leave(parent, `.voiceoverfit-${gone}-0a0b0c`, old, false);
   const r = run(["clean", voice, "--out", target]);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(dead) && !fs.existsSync(deadInside), "the killed run's folders are gone");
+  assert.ok(fs.existsSync(path.join(unmarked, ".work", "voice.f32")), "a folder with no run's mark is left whole");
   assert.ok(fs.existsSync(fresh), "one changed lately may be a run this machine cannot see");
   assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
 });
