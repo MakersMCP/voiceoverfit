@@ -142,7 +142,7 @@ function besideWords(why, { where, name, timeline = false }) {
 function sumOf(file) {
   let fd;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    fd = fs.openSync(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;
     const size = stat.size;
@@ -185,13 +185,17 @@ function sumOf(file) {
 // and then known for what it is. Null when it cannot be read so.
 // A file is hashed once a run: the sum is kept by its full path and what
 // tells it from a file that came in its place, its device, inode, size and
-// times, as a check reads what made a track more than once.
+// times, as a check reads what made a track more than once. A file the run
+// holds by its descriptor, as a folder's line file on Linux, is read
+// through that descriptor (see media's inputName), here and in every sum
+// below, where the checks that hold a line file to what an earlier run's
+// report beside it keeps opened its name (round 1b's open item).
 const SUM_MOST = 8 * 2 ** 30;
 const sums = new Map();
 function wholeSumOf(file, expect = null) {
   let fd;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    fd = fs.openSync(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > SUM_MOST) return null;
     const size = stat.size;
@@ -224,7 +228,7 @@ function wholeSumOf(file, expect = null) {
 async function writtenSumOf(file) {
   let handle;
   try {
-    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    handle = await fs.promises.open(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > SUM_MOST) return null;
     const size = stat.size;
@@ -266,7 +270,7 @@ const sizeOf = (sum) => (typeof sum === "string" && /^\d+:[0-9a-f]{32}$/.test(su
 async function keptSumOf(file) {
   let handle;
   try {
-    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    handle = await fs.promises.open(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = await handle.stat();
     if (!stat.isFile()) return null;
     if (stat.size <= SUM_MOST) {
@@ -333,7 +337,7 @@ function holdsSum(file, sum) {
   if (size <= SUM_MOST) return wholeSumOf(file, sum) === sum;
   let fd;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    fd = fs.openSync(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = fs.fstatSync(fd);
     return stat.isFile() && stat.size === size && endsSync(fd, stat, file) === sum;
   } catch {
@@ -348,7 +352,7 @@ async function heldSum(file, sum) {
   if (size === null) return false;
   let handle;
   try {
-    handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    handle = await fs.promises.open(media.inputName(file), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size !== size) return false;
     if (size > SUM_MOST) return (await endsAsync(handle, stat, file)) === sum;

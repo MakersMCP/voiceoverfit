@@ -1011,6 +1011,54 @@ test("a link put in the place of the run's hidden folder right after its mkdir i
   assert.ok(!fs.existsSync(out));
 });
 
+test("a run whose hidden folder stands on a file system that keeps no modes, as FAT or exFAT, which refuses a change of mode with EPERM, works there, the folder as private as that file system makes it, as README's Limits says (D's suspicion of the fifth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "no-modes");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("no-modes-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  for (const args of [["check", voice], [voice, "--cues", "0,3", "--length", "8"]]) {
+    const out = path.join(at, args[0] === "check" ? "chk" : "vo");
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "nomodes.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    assert.ok(fs.existsSync(path.join(out, args[0] === "check" ? "check.json" : "cues.json")), r.stderr);
+  }
+  assert.deepEqual(fs.readdirSync(at).filter((n) => n.startsWith(".voiceoverfit-")), []);
+});
+
+test("a hidden folder that is no folder of the user the run runs as, as the run opens it right after its mkdir, is not used: the run stops before any work in it, with no output folder (R4N4 of the fourth review round)", { skip: typeof process.getuid !== "function" && "no user numbers here" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "other-owner");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("other-owner-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const out = path.join(at, "chk");
+  // The run takes itself for user 4242, whose the folder it makes is not.
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "getuid.js"), CLI, "check", voice, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /voiceoverfit: Another folder came in the place of \S*\.voiceoverfit-\d+-[0-9a-f]{6} as it was made, so the run did not use it/);
+  assert.ok(!fs.existsSync(out));
+});
+
+test("off Linux, where the run reaches its hidden folder by its name, a folder swapped in for it right as the mux starts, after the run's look, has the mux's failure said of the run's own mix, not of the video (D21 of the fourth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "mux-swapped");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("mux-swapped-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const video = path.join(at, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const plant = path.join(at, "plant");
+  fs.mkdirSync(plant);
+  fs.writeFileSync(path.join(plant, "planted.txt"), "the other user's\n");
+  const mark = path.join(dir, "mux-swapped-mark.txt");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swaphidden.js"), CLI, voice, "--cues", "0,3", "--video", video, "--out", path.join(at, "vo")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_HOME: at, SWAP_PLANT: plant, SWAP_MARK: mark, SWAP_WHEN: "0:v:0" } });
+  assert.ok(fs.existsSync(mark), `the swap was made: ${r.stderr}`);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes("voiceoverfit: Could not put the sound under demo.mp4: the mix.wav this run wrote to put under it is no longer where the run wrote it"), r.stderr);
+  assert.ok(!fs.existsSync(path.join(at, "vo")));
+});
+
 test("a name put in the run's hidden folder before the run makes it its own stops the run with exit 1, the output folder as it was, and the folder is left as it was found, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
@@ -2280,8 +2328,8 @@ test("a named pipe as the clean.json beside a checked track, as the check.json o
   assert.equal(a.status, 0, a.stderr);
 });
 
-test("a run's work folder and its .work are its own while it works, mode 0700 whatever the umask and a setgid group folder give, and the folder the run makes has the mode mkdir gives there (S11 of the round 2 review)", async () => {
-  const { spawn } = require("node:child_process");
+test("a run's work folder and its .work are its own while it works, mode 0700 whatever the umask and a setgid group folder give, and the folder the run makes has the mode mkdir gives there (S11 of the round 2 review)", (t) => {
+  const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const at = path.join(dir, "work-modes");
   fs.mkdirSync(at, { recursive: true });
@@ -2292,50 +2340,39 @@ test("a run's work folder and its .work are its own while it works, mode 0700 wh
   const track = path.join(at, "track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
   const out = path.join(at, "vo");
-  const was = process.umask(0o002);
-  let seen = null;
-  let probe = null;
-  let code = null;
-  try {
-    // musicfit waits three seconds before its work, its track in .work.
-    const child = spawn(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "8", "--music", track, "--out", out], { cwd: dir, env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "3000" }, stdio: "ignore" });
-    const ended = new Promise((resolve) => child.on("exit", (c) => resolve(c)));
-    const work = () => fs.readdirSync(at).find((n) => n.startsWith(`.voiceoverfit-${child.pid}-`));
-    for (let i = 0; i < 2000 && !seen; i++) {
-      const w = work();
-      if (w && fs.existsSync(path.join(at, w, ".work"))) seen = { work: fs.statSync(path.join(at, w)).mode, temp: fs.statSync(path.join(at, w, ".work")).mode };
-      else await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    code = await ended;
-    // A folder made there as mkdir makes it, for the mode the run's own
-    // should have once it is the output folder.
-    probe = path.join(at, "made-here");
-    fs.mkdirSync(probe);
-  } finally {
-    process.umask(was);
-  }
-  assert.equal(code, 0);
-  assert.ok(seen, "the work folder was seen with its .work");
+  // The umask goes to the run and to a mkdir of a process of its own, so
+  // this one's stays as it is; the modes are read as the run makes its
+  // .work, by a preload, not by watching (R3N5 of the third review round).
+  const umasked = path.join(__dirname, "fixtures", "umaskmodes.js");
+  const mkdirUnder = (umask, folder) => assert.equal(spawnSync(process.execPath, ["-e", `process.umask(0o${umask}); require("node:fs").mkdirSync(${JSON.stringify(folder)})`]).status, 0);
+  const modes = path.join(dir, "work-modes.json");
+  const r = spawnSync(process.execPath, ["--require", umasked, CLI, voice, "--cues", "0,3", "--length", "8", "--music", track, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), UMASK: "002", MODES_TO: modes } });
+  assert.equal(r.status, 0, r.stderr);
+  const seen = JSON.parse(fs.readFileSync(modes, "utf8"));
   assert.equal(seen.work & 0o077, 0, (seen.work & 0o7777).toString(8));
   assert.equal(seen.temp & 0o077, 0, (seen.temp & 0o7777).toString(8));
+  // A folder made there as mkdir makes it, for the mode the run's own
+  // should have once it is the output folder.
+  const probe = path.join(at, "made-here");
+  mkdirUnder("002", probe);
   assert.equal(fs.statSync(out).mode & 0o7777, fs.statSync(probe).mode & 0o7777);
   assert.equal(fs.statSync(out).mode & 0o7777, 0o2775);
   assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   // Under a folder's default ACL and umask 077, as on the hosted worker, the
   // folder the run makes has the ACL mkdir gives there, which lets the
-  // users the ACL names in (kit-lessons 3.11): where setfacl works.
-  const { spawnSync } = require("node:child_process");
+  // users the ACL names in (kit-lessons 3.11): where setfacl works, and
+  // said where it does not (R3N4 of the third review round).
   const acl = path.join(at, "acl");
   fs.mkdirSync(acl);
-  if (spawnSync("setfacl", ["-d", "-m", "u:nobody:rx,m:rwx", acl]).status !== 0 || spawnSync("setfacl", ["-m", "u:nobody:rx", acl]).status !== 0) return;
-  const facl = (f) => spawnSync("getfacl", ["-p", "-c", f], { encoding: "utf8" }).stdout;
-  const before = process.umask(0o077);
-  try {
-    assert.equal(run([voice, "--cues", "0,3", "--length", "8", "--out", path.join(acl, "vo")]).status, 0);
-    fs.mkdirSync(path.join(acl, "made-here"));
-  } finally {
-    process.umask(before);
+  const failed = [["-d", "-m", "u:nobody:rx,m:rwx", acl], ["-m", "u:nobody:rx", acl]].map((args) => spawnSync("setfacl", args, { encoding: "utf8" })).find((x) => x.status !== 0);
+  if (failed) {
+    t.diagnostic(`the default ACL half was not run, as setfacl ${failed.error ? `could not be started (${failed.error.code})` : `said: ${String(failed.stderr).trim() || `exit ${failed.status}`}`}`);
+    return;
   }
+  const facl = (f) => spawnSync("getfacl", ["-p", "-c", f], { encoding: "utf8" }).stdout;
+  const ra = spawnSync(process.execPath, ["--require", umasked, CLI, voice, "--cues", "0,3", "--length", "8", "--out", path.join(acl, "vo")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, UMASK: "077" } });
+  assert.equal(ra.status, 0, ra.stderr);
+  mkdirUnder("077", path.join(acl, "made-here"));
   assert.match(facl(path.join(acl, "vo")), /^user:nobody:r-x$/m);
   assert.equal(facl(path.join(acl, "vo")), facl(path.join(acl, "made-here")));
 });

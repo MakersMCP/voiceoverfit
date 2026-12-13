@@ -21,6 +21,7 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, formatOf, startOf } = require("./media");
+const { sweepScratch, MARK } = require("./out");
 
 const SCRIPT = /\.(c?js|mjs)$/i;
 // voiceoverfit's own package folder, four folders above this one
@@ -407,8 +408,13 @@ let scratchHooked = false;
 // that rests on how musicfit opens its paths could stop. The run takes
 // musicfit's files back into its hidden folder through the folder it holds.
 // Its name holds the run's process number, which tells whose it is.
+// It holds the run's mark, so a later run removes one that a musicfit or a
+// run killed outright left, as it removes a killed run's hidden folder
+// (see out's sweepScratch).
 function makeScratch() {
+  sweepScratch(os.tmpdir(), "voiceoverfit-music-");
   const at = fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`));
+  fs.writeFileSync(path.join(at, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
   SCRATCH.add(at);
   if (!scratchHooked) {
     scratchHooked = true;
@@ -437,7 +443,7 @@ function dropScratch(at) {
   quietly(() => fs.rmdirSync(into));
   let names = [];
   quietly(() => (names = fs.readdirSync(at)));
-  for (const name of names) if (name === "voice.wav" || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
+  for (const name of names) if (name === "voice.wav" || name === MARK || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
   quietly(() => fs.rmdirSync(at));
 }
 
