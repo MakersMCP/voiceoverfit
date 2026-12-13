@@ -27,7 +27,7 @@ const { runMusicfit, musicfitRuns, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
-const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH } = require("./media");
+const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH, formatOf } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
@@ -858,9 +858,14 @@ async function planning(inputs, options) {
   }
   const videoInfo = video && video.video ? video : null;
   // A video whose frame rate varies (a screen recording, often) is counted
-  // at its nominal rate, the one an editor conforms it to.
-  const vfr = videoInfo && videoInfo.video.baseFps && videoInfo.video.fps && Math.abs(videoInfo.video.baseFps - videoInfo.video.fps) / videoInfo.video.baseFps > 0.01;
-  const videoFps = videoInfo ? (vfr ? videoInfo.video.baseFps : videoInfo.video.fps) : null;
+  // at its nominal rate, the one an editor conforms it to. A raw DV runs at
+  // its header's one rate, which ffprobe gives as its nominal rate beside
+  // an average of 60000 frames a second for every raw DV, so it is counted
+  // at that rate with no note of a rate that varies, where one said a DV
+  // changed its rate as it played (O7 of the final verify).
+  const constant = Boolean(videoInfo) && Boolean(videoInfo.video.baseFps) && formatOf(videoFile) === "dv";
+  const vfr = !constant && videoInfo && videoInfo.video.baseFps && videoInfo.video.fps && Math.abs(videoInfo.video.baseFps - videoInfo.video.fps) / videoInfo.video.baseFps > 0.01;
+  const videoFps = videoInfo ? (vfr || constant ? videoInfo.video.baseFps : videoInfo.video.fps) : null;
   // Frames count at the video's rate when voiceoverfit counts frames at it:
   // a slide show of a frame every few seconds, or a rate past 240, counts
   // at the cues file's rate, else 30, and is said to, so every cues.json a
