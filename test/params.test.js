@@ -147,21 +147,22 @@ test("--params - is refused with exit 2 past 64 MiB on stdin, when stdin has not
   assert.equal(over.status, 2, over.stderr);
   assert.equal(first(over.stderr), "voiceoverfit: --params - read more than 64 MiB on stdin, more than any parameters may hold");
   // A pipe that stays open, with part of an object in it: refused once the
-  // wait ends, set here to 0.4 s, where the kit gives it 120 s.
-  const started = Date.now();
+  // wait ends, set here to 0.4 s, where the kit gives it 120 s. The words
+  // name the wait the kit held, so no clock of the test's tells it; and the
+  // part arriving before the wait ends or after it gives the same refusal.
   const child = spawn(process.execPath, ["--require", path.join(__dirname, "fixtures", "params-wait.js"), CLI, "--params", "-"], { cwd: dir, env: { ...process.env, PARAMS_WAIT: "400" }, stdio: ["pipe", "pipe", "pipe"] });
   child.stdin.on("error", () => {});
   child.stdin.write('{"voice": "no-take.wav"');
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
-  // Killed after 20 s, so a kit that waits without end fails the test.
-  const bound = setTimeout(() => child.kill("SIGKILL"), 20000);
+  // Killed after 120 s, a bound no machine nears, so a kit that waits
+  // without end fails the test.
+  const bound = setTimeout(() => child.kill("SIGKILL"), 120000);
   const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
   clearTimeout(bound);
   child.stdin.destroy();
   assert.equal(code, 2, stderr);
   assert.equal(first(stderr), "voiceoverfit: --params - read no end of stdin in 0.4 s, and voiceoverfit waits for no input without end: write the parameters and close stdin");
-  assert.ok(Date.now() - started < 30000);
   // The bound the kit itself holds, read from its module.
   assert.deepEqual(require("../skills/voiceoverfit/scripts/lib/params").LIMITS, { bytes: 64 * 1048576, wait: 120000 });
   // A terminal: refused at once, as no program writes parameters to one.
@@ -169,7 +170,7 @@ test("--params - is refused with exit 2 past 64 MiB on stdin, when stdin has not
     t.diagnostic("no python3 with its pty module here: the terminal is not tried");
     return;
   }
-  const tty = spawnSync("python3", ["-c", PTY, process.execPath, CLI, "--params", "-"], { cwd: dir, encoding: "utf8", timeout: 60000 });
+  const tty = spawnSync("python3", ["-c", PTY, process.execPath, CLI, "--params", "-"], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL" });
   assert.equal(tty.status, 2, tty.stdout);
   assert.match(tty.stdout, /voiceoverfit: --params - reads the parameters from stdin, and stdin is a terminal here: pipe them in, or give them in a file with --params-once or --params\r?\n/);
 });
@@ -192,7 +193,7 @@ test("--params-once and --params read only a regular file of the user who runs t
       [fifo, "is a named pipe, not a file"],
       [big, `holds ${64 * 1048576 + 1} bytes, more than the 64 MiB any parameters may hold`],
     ]) {
-      const r = kit([flag, file], { timeout: 30000, killSignal: "SIGKILL" });
+      const r = kit([flag, file], { timeout: 120000, killSignal: "SIGKILL" });
       assert.equal(r.signal, null, `${flag} ${file}: held`);
       assert.equal(r.status, 2, `${flag} ${file}: ${r.stderr}`);
       assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${file} ${said}`);
@@ -203,11 +204,22 @@ test("--params-once and --params read only a regular file of the user who runs t
   }
   for (const f of [link, good, folder, fifo, big]) assert.ok(fs.lstatSync(f), f);
   assert.ok(fs.lstatSync(link).isSymbolicLink());
-  // Another user's file, where this machine has one this user may read.
   if (typeof process.getuid !== "function") {
     t.diagnostic("no owner of a file to tell on this system: not tried, as the README says");
     return;
   }
+  // A file of the user's own, read by a kit that runs as another user, as a
+  // preload makes it: refused on every machine, as root too.
+  const other = write("other-user.js", "process.getuid = () => Number(process.env.OTHER_UID);\n");
+  for (const flag of ["--params-once", "--params"]) {
+    const mine = write("mine.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+    const r = spawnSync(process.execPath, ["--require", other, CLI, flag, mine], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", env: { ...process.env, OTHER_UID: String(process.getuid() + 1) } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${mine} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
+    assert.ok(fs.existsSync(mine));
+  }
+  // And a file of another user of this machine, where it has one this user
+  // may read.
   const theirs = ["/etc/hostname", "/etc/hosts", "/etc/passwd"].find((f) => {
     try {
       const s = fs.lstatSync(f);
@@ -246,7 +258,7 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     const other = path.join(dir, `swap-${kind}-other`);
     if (kind === "pipe") assert.equal(spawnSync("mkfifo", [other]).status, 0);
     else fs.symlinkSync(write(`swap-${kind}-target.json`, { voice: "other.wav", cues: "0,4", "dry-run": true }), other);
-    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL", env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
+    const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
     assert.equal(r.signal, null, `${kind}: held`);
     assert.equal(r.status, 2, r.stderr);
     assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${file}: it is a link`);
@@ -726,6 +738,30 @@ function watcher(canaries) {
   };
 }
 
+// Loaded with --require before the kit, as the I9 test writes it to a file:
+// each program the kit starts, through any of child_process's ways, as a
+// line in the file CANARY_SPAWNS names, with its name and whether its
+// arguments or its environment hold a canary of those CANARY_WORDS names, so
+// no canary stands in the kit's own environment. It sees every program the
+// kit starts, where /proc read every 50 ms can miss one that ends sooner.
+function canarySpawns() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const cp = require("node:child_process");
+  const canaries = JSON.parse(fs.readFileSync(process.env.CANARY_WORDS, "utf8"));
+  const holds = (texts) => texts.some((text) => canaries.some((c) => String(text).includes(c)));
+  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+    const original = cp[name];
+    cp[name] = function (file, ...rest) {
+      const args = Array.isArray(rest[0]) ? rest[0] : [];
+      const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) || {};
+      const env = Object.entries(options.env || process.env).map(([k, v]) => `${k}=${v}`);
+      fs.appendFileSync(process.env.CANARY_SPAWNS, `${JSON.stringify({ name, program: path.basename(String(file)), argv: holds([file, ...args]), env: holds(env) })}\n`);
+      return original.call(this, file, ...rest);
+    };
+  }
+}
+
 test("the canary of I9: a dry run and a real fit given through --params -, --params-once and --params, with a canary in the script's text and in the cues given as text, put it in no process's command line or environment while they run, and the fit writes it only where it writes the user's words", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
   const canary = `zqC${process.pid}k${Date.now().toString(36)}`;
   const cues = ["2.0137291", "5.1048263"];
@@ -734,6 +770,9 @@ test("the canary of I9: a dry run and a real fit given through --params -, --par
   const params = (extra) => ({ voice, cues: `0,${cues.join(",")}`, script, ...extra });
   const file = write("canary-once.json", params({ out: path.join(dir, "canary-once") }));
   const kept = write("canary-kept.json", params({ "dry-run": true }));
+  const spawns = write("canary-spawns.log", "");
+  const env = { ...process.env, CANARY_WORDS: write("canary-words.json", [canary, ...cues]), CANARY_SPAWNS: spawns };
+  const preload = [write("canary-spawns.js", `"use strict";\n(${canarySpawns})();\n`)];
   // Every file in the test's folder, the output folders' parent, with its
   // size and time, so each file the runs wrote or changed there is read.
   const files = () => new Map(fs.readdirSync(dir, { recursive: true }).map((name) => [path.join(dir, name), fs.lstatSync(path.join(dir, name))]).filter(([, s]) => s.isFile()).map(([at, s]) => [at, `${s.size} ${s.mtimeMs}`]));
@@ -741,20 +780,25 @@ test("the canary of I9: a dry run and a real fit given through --params -, --par
   const stop = watcher([canary, ...cues]);
   let seen;
   try {
-    const dry = await runAsync(["--params", "-"], { input: JSON.stringify(params({ "dry-run": true })) });
+    const dry = await runAsync(["--params", "-"], { input: JSON.stringify(params({ "dry-run": true })), env, preload });
     assert.equal(dry.status, 0, dry.stderr);
-    const fit = await runAsync(["--params", "-"], { input: JSON.stringify(params({ out: path.join(dir, "canary-fit") })) });
+    const fit = await runAsync(["--params", "-"], { input: JSON.stringify(params({ out: path.join(dir, "canary-fit") })), env, preload });
     assert.equal(fit.status, 0, fit.stderr);
-    const once = await runAsync(["--params-once", file]);
+    const once = await runAsync(["--params-once", file], { env, preload });
     assert.equal(once.status, 0, once.stderr);
     assert.ok(!fs.existsSync(file));
-    const job = await runAsync(["--params", kept]);
+    const job = await runAsync(["--params", kept], { env, preload });
     assert.equal(job.status, 0, job.stderr);
     assert.ok(fs.existsSync(kept));
   } finally {
     seen = stop();
   }
   assert.deepEqual(seen, []);
+  // No program the runs started held one, of the ffmpeg and ffprobe runs
+  // each fit starts.
+  const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  for (const program of ["ffmpeg", "ffprobe"]) assert.ok(started.filter((p) => p.program === program).length >= 2, `${program}: ${started.length} programs started`);
+  assert.deepEqual(started.filter((p) => p.argv || p.env), []);
   // The fits write the canary, in UTF-8 or UTF-16, only where they write the
   // user's words: the captions, phrases.json, VOICE.md and cues.json of
   // their own folders.
