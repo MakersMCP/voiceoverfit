@@ -243,6 +243,66 @@ test("a folder of musicfit's own that a run or a musicfit killed outright left i
   assert.deepEqual(fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${r.pid}-`)), []);
 });
 
+// What a later fit with music finds of a folder of musicfit's own once it
+// has sat untouched for 20 minutes, its run gone.
+const aged = (at) => {
+  const old = Date.now() / 1000 - 20 * 60;
+  const walk = (p) => {
+    if (fs.lstatSync(p).isDirectory()) for (const n of fs.readdirSync(p)) walk(path.join(p, n));
+    fs.utimesSync(p, old, old);
+  };
+  walk(at);
+};
+
+test("a folder of musicfit's own that its run cannot empty, as where musicfit left a folder in its fitted.wav's place, keeps the run's mark, so a later fit with music removes it once its run is gone and it has sat for 15 minutes (the lead's of the final verify)", () => {
+  const { spawnSync } = require("node:child_process");
+  const temp = path.join(dir, "kept-mark-temp");
+  fs.mkdirSync(temp, { recursive: true });
+  const voice = take("kept-mark-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "kept-mark-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const fit = (out, env = {}) => spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, out), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), TMPDIR: temp, ...env } });
+  const r = fit("kept-mark-one", { FAKE_MUSICFIT_FOLDER: "fitted.wav" });
+  assert.equal(r.status, 1, r.stderr);
+  const left = fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${r.pid}-`));
+  assert.equal(left.length, 1, fs.readdirSync(temp).join(", "));
+  const at = path.join(temp, left[0]);
+  assert.ok(fs.lstatSync(path.join(at, ".voiceoverfit")).isFile(), "the run's mark is kept");
+  aged(at);
+  assert.equal(fit("kept-mark-two").status, 0);
+  assert.ok(!fs.existsSync(at), "the folder was swept");
+});
+
+test("a fit killed outright while musicfit works leaves musicfit's own folder with the run's mark in it, so a later fit with music removes it, the copies of the track and of voice.wav with it, once its run is gone and it has sat for 15 minutes (FT1 of the final verify)", async () => {
+  const { spawn, spawnSync } = require("node:child_process");
+  const temp = path.join(dir, "killed-temp");
+  fs.mkdirSync(temp, { recursive: true });
+  const voice = take("killed-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "killed-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const env = { ...musicfitEnv(), TMPDIR: temp };
+  const child = spawn(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "killed-one"), "--", voice], { cwd: dir, stdio: "ignore", env: { ...env, FAKE_MUSICFIT_WAIT: "600000" } });
+  const exited = new Promise((resolve) => child.on("exit", resolve));
+  // The stand-in this run started, told by the folder of musicfit's own its
+  // arguments name; the run and it are killed outright once it runs, as a
+  // machine out of memory kills them.
+  const musicfits = () => spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(`voiceoverfit-music-${child.pid}-`) && l.includes("--length"));
+  for (let i = 0; i < 1200 && !musicfits().length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  const running = musicfits();
+  assert.ok(running.length >= 1, "musicfit runs");
+  child.kill("SIGKILL");
+  await exited;
+  for (const l of running) process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL");
+  const left = fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${child.pid}-`));
+  assert.equal(left.length, 1, fs.readdirSync(temp).join(", "));
+  const at = path.join(temp, left[0]);
+  assert.ok(fs.existsSync(path.join(at, "voice.wav")), "the copies are left");
+  aged(at);
+  const r = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "killed-two"), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(at), "the killed run's folder was swept");
+});
+
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
