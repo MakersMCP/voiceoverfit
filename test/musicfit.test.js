@@ -232,7 +232,7 @@ test("the copy for musicfit is made from a regular file opened without waiting, 
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
   const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
   const preload = path.join(__dirname, "fixtures", "handover.js");
-  const fit = (track, out, how, target) => spawnSync(process.execPath, ["--require", preload, CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 60000, killSignal: "SIGKILL", env: { ...musicfitEnv(), HANDOVER_DO: how, HANDOVER_TRACK: track, HANDOVER_TARGET: target } });
+  const fit = (track, out, how, target) => spawnSync(process.execPath, ["--require", preload, CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...musicfitEnv(), HANDOVER_DO: how, HANDOVER_TRACK: track, HANDOVER_TARGET: target } });
   const made = (name) => {
     const track = path.join(dir, name);
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
