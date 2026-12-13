@@ -2695,9 +2695,10 @@ test("a fit and the check's fit again count a video's frames by one rule: a raw 
   const vfr = path.join(at, "vfr.mp4");
   const select = "select='not(mod(n\\,3))+eq(mod(n\\,7)\\,1)'";
   ffmpegOneOf(["-i", plain, "-vf", select, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr], ["-i", plain, "-vf", select, "-vsync", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", vfr]);
-  // ffprobe gives every raw DV an average rate of 60000 a second.
+  // ffprobe 6 and later give every raw DV an average rate of 60000 a
+  // second; 4.4's gives its own 25. The rule counts it at 25 either way.
   const dvInfo = await probe(dv);
-  assert.ok(dvInfo.video.fps > 1000, String(dvInfo.video.fps));
+  assert.ok(dvInfo.video.fps > 1000 || dvInfo.video.fps === 25, String(dvInfo.video.fps));
   assert.deepEqual(frameRate(dvInfo, dv), { rate: 25, varies: false });
   assert.deepEqual(frameRate(await probe(plain), plain), { rate: 25, varies: false });
   const v = frameRate(await probe(vfr), vfr);
