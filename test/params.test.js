@@ -23,6 +23,10 @@ const write = (name, value) => {
 };
 const kit = (argv, options = {}) => spawnSync(process.execPath, [CLI, ...argv], { cwd: dir, encoding: "utf8", timeout: 300000, ...options });
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+// A file of parameters as the kit's words name it: its path cut after 100
+// characters, as lib/params.js cuts it, which a long TMPDIR makes a test's
+// paths reach.
+const asNamed = (file) => require("../skills/voiceoverfit/scripts/lib/params").cut(file);
 
 // The kit run without waiting, so a watcher in this process can look at
 // /proc while it works.
@@ -196,11 +200,11 @@ test("--params-once and --params read only a regular file of the user who runs t
       const r = kit([flag, file], { timeout: 120000, killSignal: "SIGKILL" });
       assert.equal(r.signal, null, `${flag} ${file}: held`);
       assert.equal(r.status, 2, `${flag} ${file}: ${r.stderr}`);
-      assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${file} ${said}`);
+      assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${asNamed(file)} ${said}`);
     }
     const missing = kit([flag, path.join(dir, "no-params.json")]);
     assert.equal(missing.status, 2, missing.stderr);
-    assert.equal(first(missing.stderr), `voiceoverfit: Cannot read ${path.join(dir, "no-params.json")}: no such file`);
+    assert.equal(first(missing.stderr), `voiceoverfit: Cannot read ${asNamed(path.join(dir, "no-params.json"))}: no such file`);
   }
   for (const f of [link, good, folder, fifo, big]) assert.ok(fs.lstatSync(f), f);
   assert.ok(fs.lstatSync(link).isSymbolicLink());
@@ -215,7 +219,7 @@ test("--params-once and --params read only a regular file of the user who runs t
     const mine = write("mine.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
     const r = spawnSync(process.execPath, ["--require", other, CLI, flag, mine], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", env: { ...process.env, OTHER_UID: String(process.getuid() + 1) } });
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${mine} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
+    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${asNamed(mine)} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
     assert.ok(fs.existsSync(mine));
   }
   // And a file of another user of this machine, where it has one this user
@@ -235,7 +239,7 @@ test("--params-once and --params read only a regular file of the user who runs t
   for (const flag of ["--params-once", "--params"]) {
     const r = kit([flag, theirs]);
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${theirs} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
+    assert.equal(first(r.stderr), `voiceoverfit: ${flag} ${asNamed(theirs)} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as`);
   }
   assert.ok(fs.existsSync(theirs));
 });
@@ -247,7 +251,7 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     const other = write(`swap-${at}-other.json`, { voice: "other.wav", cues: "0,4", "dry-run": true });
     const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", env: { ...process.env, SWAP_AT: at, SWAP_FROM: other, SWAP_TO: file } });
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), at === "open" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: --params-once ${file} changed while it was read, so it is not removed, and the run is refused`);
+    assert.equal(first(r.stderr), at === "open" ? `voiceoverfit: --params-once ${asNamed(file)} changed while it was opened, so it is not read` : `voiceoverfit: --params-once ${asNamed(file)} changed while it was read, so it is not removed, and the run is refused`);
     // What was put in its place is left as it is.
     assert.match(fs.readFileSync(file, "utf8"), /other\.wav/);
   }
@@ -261,7 +265,7 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
     const r = spawnSync(process.execPath, ["--require", swap, CLI, "--params-once", file], { cwd: dir, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", env: { ...process.env, SWAP_AT: "open", SWAP_FROM: other, SWAP_TO: file } });
     assert.equal(r.signal, null, `${kind}: held`);
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${file} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${file}: it is a link`);
+    assert.equal(first(r.stderr), kind === "pipe" ? `voiceoverfit: --params-once ${asNamed(file)} changed while it was opened, so it is not read` : `voiceoverfit: Cannot read ${asNamed(file)}: it is a link`);
   }
   // Where a folder's mode keeps no file from being removed (root, Windows,
   // a disk that keeps no modes, as Docker Desktop's bind mounts), no file
@@ -294,7 +298,7 @@ test("a --params-once file that cannot be removed refuses the run with exit 2 be
   try {
     const r = kit(["--params-once", file]);
     assert.equal(r.status, 2, r.stderr);
-    assert.equal(first(r.stderr), `voiceoverfit: --params-once ${file} could not be removed (permission denied), and the run is refused: --params-once removes its file before any other work, so give one in a folder you may write to, or keep the file with --params`);
+    assert.equal(first(r.stderr), `voiceoverfit: --params-once ${asNamed(file)} could not be removed (permission denied), and the run is refused: --params-once removes its file before any other work, so give one in a folder you may write to, or keep the file with --params`);
     assert.ok(fs.existsSync(file));
     assert.ok(!fs.existsSync(out));
   } finally {
