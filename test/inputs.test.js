@@ -726,6 +726,24 @@ test("a folder's line files are read through the descriptors they were told from
   assert.equal(sound(path.join(out, "voice.wav")), sound(path.join(plain, "voice.wav")));
 });
 
+test("on macOS and Windows, where a folder's line files are opened by their names, a line file whose name leads to another file than the one told is refused, a file of its own as a link is, so no other recording is laid as its line (D18 of the third review round)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "lines-by-name");
+  const lines = path.join(at, "lines");
+  fs.mkdirSync(lines, { recursive: true });
+  take("01.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002, at: lines });
+  const line = take("02.wav", { seconds: 9, spans: [[0.5, 4.1], [4.8, 8.2]], noise: 0.002, at: lines, seed: 23 });
+  const other = take("lines-by-name-other.wav", { seconds: 9, spans: [[0.5, 8.5]], at, seed: 41 });
+  // The run takes this machine for macOS, and the other file is renamed
+  // over 02.wav as the first call that opens it, its probe's ffprobe, starts.
+  const out = path.join(at, "out");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, lines, "--cues", "0,9", "--length", "18", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: other, SWAP_TO: line, SWAP_WHEN: line } });
+  assert.ok(!fs.existsSync(other), "the swap was made");
+  assert.ok(r.status === 1 || r.status === 2, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(`Cannot read ${line}: another file came in its place while the run worked`), r.stderr);
+  assert.ok(!fs.existsSync(out));
+});
+
 test("a folder of more line files than the run may hold open beside what its work needs is refused before any work, the dry run too, in words that say why and what to do", { skip: (process.platform !== "linux" && "line files are held on Linux alone") || (spawnSync("prlimit", ["--version"]).status !== 0 && "no prlimit to lower the limit with") }, () => {
   const { CLI } = require("./helpers");
   const at = path.join(dir, "many-lines");

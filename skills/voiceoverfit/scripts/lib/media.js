@@ -460,7 +460,7 @@ function verdict(file, what, now, how) {
   // that run's first frame, its tags and the bytes before it passed by, as
   // ffmpeg's aac demuxer took a sync in random bytes before it for a frame.
   const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), dev: now.dev, ino: now.ino, follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -660,6 +660,22 @@ function toldOf(file) {
     } catch {
       // Told again below, which says what is wrong.
     }
+    // A file the run takes only as a file of its own, as a folder's line
+    // file is, and is not read through its descriptor, as on macOS and
+    // Windows, is the one told or none: another file in its place since is
+    // refused, as a link there is, where a line file swapped for another
+    // recording between two reads was told again and laid as its line, the
+    // run ending with exit 0 (D18 of the third review round). The same file
+    // changed in place is told again.
+    if (!kept.follow) {
+      let st = null;
+      try {
+        st = fs.lstatSync(full);
+      } catch {
+        // Gone: told again below, which says so.
+      }
+      if (st && !st.isSymbolicLink() && (st.dev !== kept.dev || st.ino !== kept.ino)) throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
+    }
   }
   tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
@@ -681,8 +697,8 @@ function stillHeld(file, full, kept) {
   }
   if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
   if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
-  if (kept.refuse) throw new ArgumentError(kept.refuse("link"));
-  throw new ArgumentError(st.isSymbolicLink() ? `${file} is a link` : `Cannot read ${file}: another file came in its place while the run worked`);
+  if (st.isSymbolicLink()) throw new ArgumentError(kept.refuse ? kept.refuse("link") : `${file} is a link`);
+  throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
 }
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
