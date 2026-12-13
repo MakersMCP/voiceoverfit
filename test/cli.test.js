@@ -1011,6 +1011,25 @@ test("a link put in the place of the run's hidden folder right after its mkdir i
   assert.ok(!fs.existsSync(out));
 });
 
+test("off Linux, where the run reaches its hidden folder by its name, a folder swapped in for it right as the mux starts, after the run's look, has the mux's failure said of the run's own mix, not of the video (D21 of the fourth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "mux-swapped");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("mux-swapped-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const video = path.join(at, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const plant = path.join(at, "plant");
+  fs.mkdirSync(plant);
+  fs.writeFileSync(path.join(plant, "planted.txt"), "the other user's\n");
+  const mark = path.join(dir, "mux-swapped-mark.txt");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swaphidden.js"), CLI, voice, "--cues", "0,3", "--video", video, "--out", path.join(at, "vo")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_HOME: at, SWAP_PLANT: plant, SWAP_MARK: mark, SWAP_WHEN: "0:v:0" } });
+  assert.ok(fs.existsSync(mark), `the swap was made: ${r.stderr}`);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes("voiceoverfit: Could not put the sound under demo.mp4: the mix.wav this run wrote to put under it is no longer where the run wrote it"), r.stderr);
+  assert.ok(!fs.existsSync(path.join(at, "vo")));
+});
+
 test("a name put in the run's hidden folder before the run makes it its own stops the run with exit 1, the output folder as it was, and the folder is left as it was found, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

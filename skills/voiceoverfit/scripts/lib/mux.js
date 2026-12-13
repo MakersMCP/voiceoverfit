@@ -239,6 +239,12 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     await ffmpeg([...head(video), "-c:v", "copy", ...sound(0)]);
     picture = "copied";
   } catch (err) {
+    // The run's own WAV gone from where the run wrote it, as off Linux,
+    // where the run's hidden folder is reached by its name and another
+    // folder came in its place between the run's look and this call: said
+    // of that file, where ffmpeg's failure to open it was said of the video
+    // (D21 of the fourth review round). No encoder is tried after it.
+    if (!fs.existsSync(wav)) throw new Error(`Could not put the sound under ${path.basename(video)}: the ${path.basename(wav)} this run wrote to put under it is no longer where the run wrote it`);
     // An ffmpeg kept to some formats that will not open the video's or the
     // WAV this run wrote, said in its own lines: no encoder opens either,
     // where the run ended with ffmpeg's closing words, "Error opening
