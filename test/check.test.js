@@ -7,15 +7,21 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, read, literal, vouched, musicfitEnv } = require("./helpers");
+const { dir, CLI, run, take, ffmpeg, read, literal, vouched, musicfitEnv } = require("./helpers");
 // A name as CHECK.md and VOICE.md write it in their sentences (see report's
 // named).
 const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
 // The runs a report gives, as their parameters (see report's params), and a
-// run as the command line that makes it: its command, its voice, then each
-// option as its flag.
+// run made as the report says to make it: its parameters written to a file
+// and run with --params-once, with `extra` members added, such as a folder
+// of the test's own.
 const runsOf = (md) => [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) => JSON.parse(m[1]));
-const argvOf = (p) => [...(p.command !== "fit" ? [p.command] : []), ...[].concat(p.voice), ...Object.entries(p).filter(([k]) => k !== "command" && k !== "voice").flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, String(v)]))];
+let given = 0;
+function runGiven(p, extra = {}, options = {}) {
+  const file = path.join(dir, `given-run-${++given}.json`);
+  fs.writeFileSync(file, JSON.stringify({ ...p, ...extra }));
+  return require("node:child_process").spawnSync(process.execPath, [CLI, "--params-once", file], { encoding: "utf8", cwd: dir, timeout: 300000, ...options });
+}
 
 test("a clean voice at the asked loudness passes, and a check that fails exits with 1 and still writes its report", () => {
   const file = take("check-clean.wav");
@@ -250,7 +256,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   const relMd = fs.readFileSync(path.join(dir, "checked-rel", "CHECK.md"), "utf8");
   const voiceRun = runsOf(relMd).find((x) => x.command === "check");
   assert.deepEqual(voiceRun, { command: "check", voice: path.join(withSound, "voice.wav") });
-  const voiceCheck = run([...argvOf(voiceRun), "--out", path.join(dir, "checked-rel-voice")]);
+  const voiceCheck = runGiven(voiceRun, { out: path.join(dir, "checked-rel-voice") });
   assert.ok(voiceCheck.status === 0 || voiceCheck.status === 1, voiceCheck.stderr);
   // A copy of mix.mp4, known only by its mark: the video it is is named,
   // and the fit's voice.wav, which is not beside it, is given no command.
@@ -373,7 +379,7 @@ test("CHECK.md's runs work as given: each names the file by its path, a name wit
   for (const c of commands) assert.equal(c.voice, spaced, JSON.stringify(c));
   assert.doesNotMatch(md, /Run these where the check was run/);
   // Made as given, the first one works.
-  const again = run([...argvOf(commands[0]), "--out", path.join(dir, "check-typed-clean")]);
+  const again = runGiven(commands[0], { out: path.join(dir, "check-typed-clean") });
   assert.equal(again.status, 0, again.stderr);
   assert.ok(fs.existsSync(spaced));
   // A shell's characters stay characters of the name.
@@ -489,7 +495,7 @@ test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next che
   assert.ok(fix, loudMd);
   assert.deepEqual(JSON.parse(fix[1]), { command: "clean", voice: path.join(fit, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -12 });
   // Made as given, it changes only the level.
-  const leveled = run([...argvOf(JSON.parse(fix[1])), "--out", path.join(dir, "marked-leveled")]);
+  const leveled = runGiven(JSON.parse(fix[1]), { out: path.join(dir, "marked-leveled") });
   assert.equal(leveled.status, 0, leveled.stderr);
   const lc = read(path.join(dir, "marked-leveled", "clean.json"));
   assert.deepEqual(lc.steps.filter((x) => !/^Set the loudness/.test(x)), []);
@@ -601,7 +607,7 @@ test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that ch
   assert.ok(fix, md);
   // clean cuts nothing from a video's sound, so no max-pause is needed.
   assert.deepEqual(JSON.parse(fix[1]), { command: "clean", voice: path.join(fit, "mix.mp4"), skip: "highpass,hum,denoise,deess,compress", lufs: -12 });
-  const leveled = run([...argvOf(JSON.parse(fix[1])), "--out", path.join(dir, "bare-mix-leveled")]);
+  const leveled = runGiven(JSON.parse(fix[1]), { out: path.join(dir, "bare-mix-leveled") });
   assert.equal(leveled.status, 0, leveled.stderr);
   assert.doesNotMatch(leveled.stderr, /compression|high-pass/);
   assert.deepEqual(read(path.join(dir, "bare-mix-leveled", "clean.json")).steps.filter((x) => !/^Set the loudness/.test(x)), []);
@@ -669,7 +675,7 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   }
   // Made as given, the clean of the video runs again into its folder.
   const redo = runsOf(fs.readFileSync(path.join(dir, "check-made-voice.wav", "CHECK.md"), "utf8")).find((r) => r.voice === film);
-  const redone = run(argvOf(redo));
+  const redone = runGiven(redo);
   assert.equal(redone.status, 0, redone.stderr);
   assert.equal(read(path.join(fromFilm, "clean.json")).settings.lufs, -14);
   // The video in a folder of its own, cleaned with its noise reduction left
@@ -1023,7 +1029,7 @@ test("a track under 0.4 s is measured by its power, as clean levels it, so clean
   assert.equal(fail.status, 1);
   assert.match(fail.stdout, /fail {2}loudness: about -1\d\.\d LUFS by its power, too short for an integrated loudness \(asked for -20 LUFS, give or take 1\)/);
   const md = fs.readFileSync(path.join(dir, "check-short-20", "CHECK.md"), "utf8");
-  const fixed = run(argvOf(runsOf(md).find((x) => x.command === "clean")));
+  const fixed = runGiven(runsOf(md).find((x) => x.command === "clean"));
   assert.equal(fixed.status, 0, fixed.stderr);
   const into = /^Cleaned .+ into (.+)$/m.exec(fixed.stdout)[1];
   const again = run(["check", path.join(path.resolve(dir, into), "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-again")]);
@@ -1890,7 +1896,7 @@ test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, c
     const md = fs.readFileSync(path.join(cwd, fit, "check-voice", "CHECK.md"), "utf8");
     const command = runsOf(md).find((x) => x.skip === "highpass,hum,denoise,deess,compress" && x.lufs === -14);
     assert.ok(command, md);
-    const r = run(argvOf(command), { cwd });
+    const r = runGiven(command, {}, { cwd });
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /Replaced/);
     into.push(/^Cleaned voice\.wav into (.+)$/m.exec(r.stdout)[1]);
@@ -1928,7 +1934,7 @@ test("the runs CHECK.md gives for what clean made keep what that clean was given
   // The loudness: its level alone, which keeps its 16 s.
   const level = md.match(/Set the loudness with the clean `(\{"command":[^`]+\})`/);
   assert.ok(level, md);
-  const leveled = run([...argvOf(JSON.parse(level[1])), "--out", path.join(dir, "episode-leveled")]);
+  const leveled = runGiven(JSON.parse(level[1]), { out: path.join(dir, "episode-leveled") });
   assert.equal(leveled.status, 0, leveled.stderr);
   assert.equal(read(path.join(dir, "episode-leveled", "clean.json")).length.after, 16);
   // Its words file and folder up and down the tree are no plain names
@@ -1952,7 +1958,7 @@ test("the runs CHECK.md gives for what clean made keep what that clean was given
   assert.ok(bmd.includes("A clean of `episode-noisy.wav` here has the settings that clean had, and puts what it makes in place of what that clean made."), bmd);
   // Made as given, from anywhere: it finds its words, and makes the checked
   // folder again, and nothing else next to the take.
-  const again = run(argvOf(JSON.parse(redo.slice(1, -1))), { cwd: dir });
+  const again = runGiven(JSON.parse(redo.slice(1, -1)), {}, { cwd: dir });
   assert.equal(again.status, 0, again.stderr);
   const a = read(path.join(beside, "clean.json"));
   assert.equal(a.length.after, 16);
