@@ -26,19 +26,41 @@ test("the name musicfit is given the track under is the kit's own: music, and th
   ]) assert.equal(handedName(name, format), handed, JSON.stringify([name, format]));
 });
 
-test("musicfit is handed a copy of the told track, a new file of the kit's own under the kit's name in the run's work folder, with one name and mode 0600, byte for byte the person's track and never a link to it, so a track written over or put in the place of the one told once musicfit runs is not what musicfit reads (S1)", () => {
-  const { spawnSync } = require("node:child_process");
+test("musicfit is handed a copy of the told track, a new file of the kit's own under the kit's name in the run's work folder, with one name and mode 0600, byte for byte the person's track and never a link to it, so a track written over or put in the place of the one told once musicfit runs is not what musicfit reads (S1)", async () => {
   const voice = take("handed-take.wav", { seconds: 8, spans: SPANS });
   const sha = (file) => require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-  const fit = (track, out, env = {}) => spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...env } });
+  // Each fit started at once, as none waits on another, each held to 300 s.
+  const fit = (track, out, env = {}) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, env: { ...musicfitEnv(), ...env }, stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      const bound = setTimeout(() => child.kill("SIGKILL"), 300000);
+      child.on("close", (status, signal) => {
+        clearTimeout(bound);
+        resolve({ status, signal, stderr });
+      });
+    });
   // A WAV named .y is handed over as music.wav: musicfit's ffmpeg, which
   // tells a file by its name too, would read music.y as planes of a picture.
-  for (const [at, [file, handed]] of [["trk7q song.WAV", "music.WAV"], ["-trk7q.wav", "music.wav"], ["trk7q.w@v", "music.wav"], ["trk7q", "music.wav"], ["trk7q.y", "music.wav"]].entries()) {
+  const named = [["trk7q song.WAV", "music.WAV"], ["-trk7q.wav", "music.wav"], ["trk7q.w@v", "music.wav"], ["trk7q", "music.wav"], ["trk7q.y", "music.wav"]].map(([file, handed], at) => {
     const track = path.join(dir, file);
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
     const out = path.join(dir, `handover-${at}`);
-    const r = fit(track, out);
-    assert.equal(r.status, 0, `${file}: ${r.stderr}`);
+    return { file, handed, track, out, done: fit(track, out) };
+  });
+  // The person's track written over in place, or a playlist put in its
+  // place, once musicfit runs: musicfit reads the copy of what was told.
+  const changed = ["REWRITE", "RENAME"].map((how) => {
+    const track = path.join(dir, `changed-${how.toLowerCase()}.wav`);
+    ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+    const told = sha(track);
+    const out = path.join(dir, `handover-changed-${how.toLowerCase()}`);
+    return { how, track, told, out, done: fit(track, out, { [`FAKE_MUSICFIT_${how}`]: track }) };
+  });
+  for (const { file, handed, track, out, done } of named) {
+    const r = await done;
+    assert.equal(r.status, 0, `${file}: ${r.signal} ${r.stderr}`);
     const lines = fitMd(out);
     const args = JSON.parse(lines[1]);
     // In a folder of musicfit's own in the system's temp folder, by an
@@ -55,15 +77,9 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
     assert.equal(fs.lstatSync(track).nlink, 1);
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   }
-  // The person's track written over in place, or a playlist put in its
-  // place, once musicfit runs: musicfit reads the copy of what was told.
-  for (const how of ["REWRITE", "RENAME"]) {
-    const track = path.join(dir, `changed-${how.toLowerCase()}.wav`);
-    ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
-    const told = sha(track);
-    const out = path.join(dir, `handover-changed-${how.toLowerCase()}`);
-    const r = fit(track, out, { [`FAKE_MUSICFIT_${how}`]: track });
-    assert.equal(r.status, 0, `${how}: ${r.stderr}`);
+  for (const { how, track, told, out, done } of changed) {
+    const r = await done;
+    assert.equal(r.status, 0, `${how}: ${r.signal} ${r.stderr}`);
     assert.equal(JSON.parse(fitMd(out)[2]).sha, told, how);
     assert.match(fs.readFileSync(track, "utf8"), /^#EXTM3U/, `${how}: the stand-in changed the track`);
   }
@@ -292,7 +308,10 @@ test("a track put in the place of the one told before it is handed over is not g
 
 // Every 50 ms, each process this user may read: the canary in its command
 // line or its environment, other than as part of an absolute path given to
-// ffmpeg or ffprobe, the one place I3 lets a local run's file names go.
+// ffmpeg or ffprobe, the one place I3 lets a local run's file names go. A
+// process that holds it is named by its pid, its program and the argument
+// or the variable that holds it, never by their text, which would carry the
+// machine's own variables into a test's log.
 function watcher(canary) {
   const seen = [];
   const look = () => {
@@ -315,11 +334,11 @@ function watcher(canary) {
       } catch {
         // Another user's.
       }
-      if (environ.includes(canary)) seen.push(`${pid} environ`);
-      if (!cmdline.some((a) => a.includes(canary))) continue;
       const program = path.basename(cmdline[0]);
+      for (const variable of environ.split("\0")) if (variable.includes(canary)) seen.push(`${pid} ${program}: variable ${variable.split("=")[0]}`);
+      if (!cmdline.some((a) => a.includes(canary))) continue;
       const tolerated = /^ff(mpeg|probe)$/.test(program) && cmdline.every((a) => !a.includes(canary) || path.isAbsolute(a));
-      if (!tolerated) seen.push(`${pid}: ${cmdline.join(" ").slice(0, 300)}`);
+      if (!tolerated) cmdline.forEach((a, i) => a.includes(canary) && seen.push(`${pid} ${program}: argument ${i}`));
     }
   };
   look();
@@ -329,6 +348,33 @@ function watcher(canary) {
     look();
     return seen;
   };
+}
+
+// Loaded in each node process of a run through NODE_OPTIONS, as the test
+// writes it to a file: each program started, through any of child_process's
+// ways, as a line in the file CANARY_SPAWNS names, with its name and whether
+// its arguments, but for an absolute path given to ffmpeg or ffprobe, or its
+// environment hold the canary in the file CANARY_WORDS names. It sees every
+// program the kit and musicfit start, where /proc read every 50 ms can miss
+// one that ends sooner.
+function canarySpawns() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const cp = require("node:child_process");
+  const canary = fs.readFileSync(process.env.CANARY_WORDS, "utf8");
+  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+    const original = cp[name];
+    cp[name] = function (file, ...rest) {
+      const args = Array.isArray(rest[0]) ? rest[0] : [];
+      const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) || {};
+      const program = path.basename(String(file));
+      const held = [file, ...args].map(String).filter((a) => a.includes(canary));
+      const argv = held.length > 0 && !(/^ff(mpeg|probe)$/.test(program) && held.every((a) => path.isAbsolute(a)));
+      const env = Object.entries(options.env || process.env).some(([k, v]) => `${k}=${v}`.includes(canary));
+      fs.appendFileSync(process.env.CANARY_SPAWNS, `${JSON.stringify({ name, program, argv, env })}\n`);
+      return original.call(this, file, ...rest);
+    };
+  }
 }
 
 // The kit started as makersmcp starts it, its parameters on stdin; `cli`
@@ -364,6 +410,11 @@ test("a music file named with line breaks and musicfit's words, a forged failure
   const cli = installTree("forged-tree");
   const env = { ...process.env };
   delete env.VOICEOVERFIT_MUSICFIT;
+  const spawns = path.join(dir, "forged-spawns.log");
+  fs.writeFileSync(spawns, "");
+  fs.writeFileSync(path.join(dir, "forged-canary.txt"), canary);
+  fs.writeFileSync(path.join(dir, "forged-spawns.js"), `"use strict";\n(${canarySpawns})();\n`);
+  Object.assign(env, { CANARY_WORDS: path.join(dir, "forged-canary.txt"), CANARY_SPAWNS: spawns, NODE_OPTIONS: `${env.NODE_OPTIONS || ""} --require ${JSON.stringify(path.join(dir, "forged-spawns.js"))}`.trim() });
   const stop = watcher(canary);
   let text;
   let json;
@@ -376,6 +427,11 @@ test("a music file named with line breaks and musicfit's words, a forged failure
   assert.equal(text.status, 0, text.stderr);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(seen, []);
+  // No program the kit or musicfit started held it, of the ffmpeg and
+  // ffprobe runs both start and musicfit itself.
+  const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  for (const program of ["ffmpeg", "ffprobe", path.basename(process.execPath)]) assert.ok(started.some((p) => p.program === program), `${program}: ${started.length} programs started`);
+  assert.deepEqual(started.filter((p) => p.argv || p.env), []);
   assert.match(text.stderr, /Fitting the music with node \S*forged-tree\/node_modules\/musicfit\/skills\/musicfit\/scripts\/musicfit\.js\n/);
   assert.doesNotMatch(text.stderr, / {2}musicfit: /);
   for (const out of ["forged-text", "forged-json"]) {

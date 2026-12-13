@@ -170,9 +170,10 @@ reads it and keeps the file. Such a file is read only as a regular file,
 not a link, owned by the user who runs voiceoverfit, which is not checked
 on Windows. Its members are command (fit, clean or check), voice (a path,
 or a list of paths) and each option by its flag's name without the two
-dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}. On the command line
--- ends the options: every word after it is a voice file, also one whose
-name starts with a dash.
+dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}, and skip takes its
+steps as text or as a list, as {"skip": ["denoise", "deess"]}. On the
+command line -- ends the options: every word after it is a voice file,
+also one whose name starts with a dash.
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. A file in WAV,
@@ -234,7 +235,7 @@ const SCRIPT_MOST = 4 * 1048576;
 const CUES_TEXT_MOST = 1048576;
 // No file's path is longer: a value past it names no file.
 const PATH_MOST = 4096;
-const { cut } = require("./lib/params");
+const { cut, cutJson } = require("./lib/params");
 
 function parseFps(value) {
   const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
@@ -324,7 +325,7 @@ const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_N
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
-const shown = (value) => cut(typeof value === "number" ? String(value) : JSON.stringify(value), 60);
+const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : cutJson(value, 60));
 
 function readObject(object) {
   const r = record("params");
@@ -353,8 +354,8 @@ function readObject(object) {
       const list = kind === "skip" && Array.isArray(value) && value.every((v) => typeof v === "string");
       if (value === "") throw new Error(`${label} needs a value`);
       // --skip takes a text of steps or a list of them; every other option a
-      // text or a number.
-      if (!list && !(typeof value === "string" || (kind !== "skip" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "skip" ? "a text or a list of texts" : "a text or a number"}, not ${shown(value)}`);
+      // text or a finite number.
+      if (!list && !(typeof value === "string" || (kind !== "skip" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "skip" ? "a text or a list of texts" : "a text or a finite number"}, not ${shown(value)}`);
       // A number as JavaScript writes it, as a flag's value is read.
       r.raw.set(name, typeof value === "number" ? String(value) : list ? [...value] : value);
       r.given.push(label);
@@ -380,11 +381,11 @@ function build(r) {
   const long = (value) => bytes(value) > PATH_MOST;
   for (const input of rest) if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
   for (const key of ["video", "music", "words", "out"]) if (raw[key] !== undefined && long(raw[key])) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
-  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.round(bytes(raw.script) / 1048576)} MB, far more than a script holds; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
+  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
   // Cues given as text are held to 1 MiB, a hundred thousand cues and more,
   // before any pattern meets them: a list of times past 2 MB took the
   // reading of times past its stack.
-  if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.round(bytes(raw.cues) / 1024)} KB of text, far more than cues given as text hold; give them in a cues file`);
+  if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.ceil(bytes(raw.cues) / 1024)} KB of text, more than the ${CUES_TEXT_MOST / 1024} KB cues given as text may hold; give them in a cues file`);
   if (raw.cues !== undefined && !typed(raw.cues) && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
   const options = { command, ...flags, inputs: rest };
   // A script given as text comes only in the parameters: on the command
@@ -405,9 +406,17 @@ function build(r) {
   options.lufs = raw.lufs !== undefined ? number("--lufs", raw.lufs, -40, -5) : command === "check" ? undefined : -16;
   if (raw.skip !== undefined) {
     // A text of steps, as the command line gives it, or a list of them, as
-    // the parameters may: each item of a list is one step.
-    options.skip = (Array.isArray(raw.skip) ? raw.skip : String(raw.skip).split(",")).map((s) => s.trim().toLowerCase()).filter(Boolean);
-    const bad = options.skip.filter((s) => !STEPS.includes(s));
+    // the parameters may: each item of a list is one step. Of the words that
+    // are no step the first hundred fill what the message shows, as a word
+    // is one character at least and the comma two, so the reading stops
+    // there.
+    options.skip = [];
+    const bad = [];
+    for (const item of Array.isArray(raw.skip) ? raw.skip : String(raw.skip).split(",")) {
+      const step = item.trim().toLowerCase();
+      if (STEPS.includes(step)) options.skip.push(step);
+      else if (step && bad.push(step) === 100) break;
+    }
     if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${cut(bad.join(", "))}`);
   } else options.skip = [];
   if (raw.out !== undefined) options.out = raw.out;
