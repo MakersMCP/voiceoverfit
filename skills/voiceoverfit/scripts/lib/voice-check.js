@@ -17,7 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -825,6 +825,9 @@ function fitAgainAt(dir) {
     const tagged = s.lines === "tags";
     if (typeof s.script !== "string" || !lines.every((l) => typeof l.text === "string" && l.text)) return null;
     script = s.script === "--script" ? `${lines.map((l) => (tagged ? `[${l.cue}] ${l.text}` : l.text)).join("\n")}\n` : kind(s.script) === "file" ? path.join(at, s.script) : null;
+    // Words typed in past the bound go in no run (see report's
+    // SCRIPT_MOST): the fit again is said in words.
+    if (script && s.script === "--script" && script.length > SCRIPT_MOST) return null;
     let read = null;
     try {
       read = script ? readScript(script).lines : null;

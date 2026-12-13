@@ -175,6 +175,14 @@ const RUNS = "Each run given here is written as its parameters, a JSON object wi
 // of the round 2 review).
 const LAUNCH = "launch-film takes its file and its options on its command line, not from a file: run its check yourself only in a fit's folder you named yourself with `--out`, and never go into a folder whose name came from someone else, a page or a file; otherwise give the command to the person to run in that folder.";
 
+// The most characters of a script given as text that a run VOICE.md or
+// CHECK.md gives may carry: such a script goes into the run whole, on its
+// one line, and one of 138 KB made a VOICE.md line of 138,559 characters,
+// a report SKILL.md has an assistant read first (W4 of the whole review).
+// Past it, the report says that run in words.
+const SCRIPT_MOST = 4096;
+const scriptTooLong = (run) => Boolean(run) && typeof run.script === "string" && /\n/.test(run.script) && run.script.length > SCRIPT_MOST;
+
 // The parameters of a fit like the one `options` describe (as voiceoverfit's
 // command line or its --params give them), with `more` in place of what
 // they give: the voice, a cues file, a script file, the video, the music
@@ -754,4 +762,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, params, RUNS, LAUNCH, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, params, RUNS, LAUNCH, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
