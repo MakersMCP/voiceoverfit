@@ -28,10 +28,48 @@ const LONGEST_TIMER = 2 ** 31 - 1;
 const SPELLINGS = new Set(["--params", "--params-once"]);
 
 // A value as a message shows it: on one line, cut at a code point after
-// `most` characters, so a value of a megabyte prints no megabyte.
+// `most` characters, so a value of a megabyte prints no megabyte. Only the
+// head of a long value is split into code points: twice `most` code units
+// and two hold more than `most` code points, whole but for the last, so a
+// value of 60 MB is never spread whole to show a hundred characters.
 function cut(value, most = 100) {
-  const chars = Array.from(String(value));
+  const text = String(value);
+  const chars = Array.from(text.length > 2 * most + 2 ? text.slice(0, 2 * most + 2) : text);
   return chars.length > most ? `${chars.slice(0, most).join("")}...` : chars.join("");
+}
+
+// A value JSON.parse gave, as JSON.stringify writes it and cut as above.
+// Only the head is written: each text and each name to the code units cut
+// takes in, and no further member once the writing is past them, so a list
+// or an object of 60 MB is never written whole to be cut.
+function cutJson(value, most = 100) {
+  const room = 2 * most + 2;
+  const quoted = (text) => JSON.stringify(text.length > room ? text.slice(0, room) : text);
+  let out = "";
+  const write = (v) => {
+    if (typeof v === "string") out += quoted(v);
+    else if (Array.isArray(v)) {
+      out += "[";
+      for (let i = 0; i < v.length && out.length <= room; i++) {
+        if (i) out += ",";
+        write(v[i]);
+      }
+      out += "]";
+    } else if (v !== null && typeof v === "object") {
+      out += "{";
+      let first = true;
+      for (const name in v) {
+        if (out.length > room) break;
+        if (!Object.hasOwn(v, name)) continue;
+        out += `${first ? "" : ","}${quoted(name)}:`;
+        first = false;
+        write(v[name]);
+      }
+      out += "}";
+    } else out += JSON.stringify(v);
+  };
+  write(value);
+  return cut(out, most);
 }
 
 // What else stood on the command line, each word quoted as JSON writes it,
@@ -200,4 +238,4 @@ async function readParams({ flag, value }, limits = LIMITS) {
   return parsed(text, `${flag} ${cut(value)}`);
 }
 
-module.exports = { paramsForm, readParams, readInput, readFile, removeFile, parsed, cut, LIMITS };
+module.exports = { paramsForm, readParams, readInput, readFile, removeFile, parsed, cut, cutJson, LIMITS };

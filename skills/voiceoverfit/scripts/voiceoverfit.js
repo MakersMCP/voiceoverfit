@@ -234,7 +234,7 @@ const SCRIPT_MOST = 4 * 1048576;
 const CUES_TEXT_MOST = 1048576;
 // No file's path is longer: a value past it names no file.
 const PATH_MOST = 4096;
-const { cut } = require("./lib/params");
+const { cut, cutJson } = require("./lib/params");
 
 function parseFps(value) {
   const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
@@ -324,7 +324,7 @@ const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_N
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
-const shown = (value) => cut(typeof value === "number" ? String(value) : JSON.stringify(value), 60);
+const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : cutJson(value, 60));
 
 function readObject(object) {
   const r = record("params");
@@ -405,9 +405,17 @@ function build(r) {
   options.lufs = raw.lufs !== undefined ? number("--lufs", raw.lufs, -40, -5) : command === "check" ? undefined : -16;
   if (raw.skip !== undefined) {
     // A text of steps, as the command line gives it, or a list of them, as
-    // the parameters may: each item of a list is one step.
-    options.skip = (Array.isArray(raw.skip) ? raw.skip : String(raw.skip).split(",")).map((s) => s.trim().toLowerCase()).filter(Boolean);
-    const bad = options.skip.filter((s) => !STEPS.includes(s));
+    // the parameters may: each item of a list is one step. Of the words that
+    // are no step the first hundred fill what the message shows, as a word
+    // is one character at least and the comma two, so the reading stops
+    // there.
+    options.skip = [];
+    const bad = [];
+    for (const item of Array.isArray(raw.skip) ? raw.skip : String(raw.skip).split(",")) {
+      const step = item.trim().toLowerCase();
+      if (STEPS.includes(step)) options.skip.push(step);
+      else if (step && bad.push(step) === 100) break;
+    }
     if (bad.length) throw new Error(`--skip takes any of ${STEPS.join(", ")}, not ${cut(bad.join(", "))}`);
   } else options.skip = [];
   if (raw.out !== undefined) options.out = raw.out;

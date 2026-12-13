@@ -419,6 +419,111 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
   assert.equal(at.status, 0, at.stderr);
 });
 
+test("a value of 60 MB that a refusal shows is cut before it is split into characters: a voice's name, a member's name, the command, a voice list that holds an object and a step to skip are each refused with exit 2 and their head within a heap of 256 MB, where splitting each whole took 1.6 GB", () => {
+  const big = "a".repeat(60 * 1000 * 1000);
+  const file = path.join(dir, "huge-params.json");
+  try {
+    for (const [text, said] of [
+      [JSON.stringify({ voice: big }), `A voice file's name is 60000000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+      [`{${JSON.stringify(big)}: 1}`, `Unknown option: --${"a".repeat(100)}...`],
+      [JSON.stringify({ command: big }), `command takes fit, clean or check, not "${"a".repeat(59)}...`],
+      [JSON.stringify({ voice: ["take.wav", { x: big }] }), `voice takes a file's path, or a list of paths, not ["take.wav",{"x":"${"a".repeat(42)}...`],
+      [JSON.stringify({ voice: "take.wav", cues: "0,4", skip: [big] }), `--skip takes any of highpass, hum, denoise, deess, compress, pauses, not ${"a".repeat(100)}...`],
+    ]) {
+      fs.writeFileSync(file, text);
+      const r = spawnSync(process.execPath, ["--max-old-space-size=256", CLI, "--params", file], { cwd: dir, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL" });
+      assert.equal(r.signal, null, said);
+      assert.equal(r.status, 2, `${said}\n${r.stderr.slice(0, 600)}`);
+      assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
+    }
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});
+
+// A list or an object that counts how many of its members are read.
+function counted(target) {
+  let reads = 0;
+  const proxy = new Proxy(target, {
+    get(t, key, receiver) {
+      if (key !== "length" && Object.hasOwn(t, key)) reads++;
+      return Reflect.get(t, key, receiver);
+    },
+  });
+  return [proxy, () => reads];
+}
+
+test("a refusal writes only the head of the value it shows: no list of all its characters, no JSON text of all of it, no member of a list or an object read past what the message shows, and no step to skip read past the hundredth that is none", () => {
+  const { readObject, build } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+  const { cut, cutJson } = require("../skills/voiceoverfit/scripts/lib/params");
+  const big = "a".repeat(4 * 1048576);
+  const steps = "highpass, hum, denoise, deess, compress, pauses";
+  // The longest list Array.from made and the longest text JSON.stringify
+  // wrote while the kit read each object and refused it.
+  const longest = { from: 0, json: 0 };
+  const { from } = Array;
+  const { stringify } = JSON;
+  Array.from = function (...args) {
+    const made = from.apply(this, args);
+    longest.from = Math.max(longest.from, made.length);
+    return made;
+  };
+  JSON.stringify = function (...args) {
+    const text = stringify.apply(this, args);
+    longest.json = Math.max(longest.json, typeof text === "string" ? text.length : 0);
+    return text;
+  };
+  try {
+    for (const [object, said] of [
+      [{ voice: big, cues: "0,4" }, `A voice file's name is 4194304 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+      [{ [big]: 1 }, `Unknown option: --${"a".repeat(100)}...`],
+      [{ command: big }, `command takes fit, clean or check, not "${"a".repeat(59)}...`],
+      [{ voice: ["take.wav", { x: big }] }, `voice takes a file's path, or a list of paths, not ["take.wav",{"x":"${"a".repeat(42)}...`],
+      [{ voice: { [big]: 1 } }, `voice takes a file's path, or a list of paths, not {"${"a".repeat(58)}...`],
+      [{ voice: "take.wav", cues: "0,4", skip: [big] }, `--skip takes any of ${steps}, not ${"a".repeat(100)}...`],
+    ]) {
+      assert.throws(() => build(readObject(object)), (err) => err.message === said, said);
+    }
+  } finally {
+    Array.from = from;
+    JSON.stringify = stringify;
+  }
+  assert.ok(longest.from <= 1000, `Array.from made a list of ${longest.from}`);
+  assert.ok(longest.json <= 1000, `JSON.stringify wrote ${longest.json} characters`);
+  // A list and an object of many members: the members past the message's
+  // head are never read.
+  const [list, listReads] = counted(new Array(1000000).fill(1));
+  assert.equal(cutJson(list, 60), `[${"1,".repeat(29)}1...`);
+  assert.ok(listReads() < 100, `${listReads()} items read`);
+  const members = Object.fromEntries(Array.from({ length: 100000 }, (_, i) => [`k${i}`, 1]));
+  const [object, objectReads] = counted(members);
+  assert.equal(cutJson(object, 60), cut(JSON.stringify(members), 60));
+  assert.ok(objectReads() < 100, `${objectReads()} members read`);
+  // A list of steps to skip is read up to its hundredth word that is no
+  // step, as many as the message shows.
+  const r = readObject({ voice: "take.wav", cues: "0,4", skip: ["hum"] });
+  const [words, wordReads] = counted(new Array(1000000).fill("nope"));
+  r.raw.set("skip", words);
+  assert.throws(() => build(r), (err) => err.message === `--skip takes any of ${steps}, not ${"nope, ".repeat(16)}nope...`);
+  assert.ok(wordReads() <= 100, `${wordReads()} steps read`);
+});
+
+test("what a refusal shows of a value is what JSON.stringify writes of it and what a split into characters gives of a text, cut at the same character", () => {
+  const { cut, cutJson } = require("../skills/voiceoverfit/scripts/lib/params");
+  // Cut as it was, from the whole value.
+  const wholeCut = (value, most) => {
+    const chars = Array.from(String(value));
+    return chars.length > most ? `${chars.slice(0, most).join("")}...` : chars.join("");
+  };
+  const smile = "\u{1f600}";
+  const texts = ["", "a", "ab", "a".repeat(250), smile.repeat(250), `a${smile.repeat(250)}`, `${"a".repeat(201)}${smile}`, `${smile.repeat(101)}\ud800`, "\ud800".repeat(300), "\udc00a".repeat(150), `x\u0001"\\\n${smile}`.repeat(60)];
+  const values = [...texts, null, true, false, [], {}, [1, -0, Infinity, NaN, 1e21, 0.1], ...texts.map((t) => [t, t]), ...texts.map((t) => ({ [t]: t, b: [t] })), JSON.parse('{"__proto__": [1], "b": {"c": "d"}, "toJSON": "x"}'), JSON.parse('{"b": 1, "2": 2, "a": 3, "1": 4}'), JSON.parse(`${"[".repeat(400)}${"]".repeat(400)}`), JSON.parse(`${'{"a":'.repeat(300)}1${"}".repeat(300)}`), [[smile.repeat(200)], { [smile.repeat(200)]: 1 }]];
+  for (const most of [1, 2, 3, 7, 60, 100]) {
+    for (const text of texts) assert.equal(cut(text, most), wholeCut(text, most), `cut ${JSON.stringify(text).slice(0, 40)} at ${most}`);
+    for (const value of values) assert.equal(cutJson(value, most), wholeCut(JSON.stringify(value), most), `cutJson ${JSON.stringify(value).slice(0, 40)} at ${most}`);
+  }
+});
+
 test("every value the parameters give is a value, never an option: a voice named -take.wav, --help, -h, clean or --out=/tmp/x, a script that starts with --- front matter and holds words like options, an --out that reads like one", () => {
   for (const name of ["-take.wav", "--help", "-h", "-v", "clean", "--out=/tmp/x", "--", "-", "--params"]) {
     const r = runParams({ voice: name, cues: "0,4", "dry-run": true, json: true });
