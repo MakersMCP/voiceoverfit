@@ -3,7 +3,9 @@
 // VOICE.md and CHECK.md: what was done and what was found, in words, for
 // people and coding agents.
 
+const path = require("node:path");
 const { fillerOf } = require("./words");
+const { typed: typedCues } = require("./cues");
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
@@ -33,23 +35,81 @@ const leveled = (x, recorded) => (x === null || x === undefined ? "none" : !Numb
 // leveled), else, with none kept, by the figure.
 const silentAsRecorded = (x, recorded) => x !== null && x !== undefined && (Number.isFinite(recorded) ? recorded <= -100 : x <= -100);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-// Text that comes from an input (a file's name, what a words file or a
-// cues file says, a warning or a note that names one) as VOICE.md's or
-// CHECK.md's prose writes it: on one line, so it cannot start a heading or
-// a list of its own, and with every backslash and backtick escaped, so it
-// cannot start code there (a backslash alone would escape the next one).
 // The characters that turn text around or hide in it, as the terminal's
-// text has them (see terminal), stand as ?: zero width characters, the
-// direction marks, embeddings, overrides and isolates, and Unicode's tags,
-// where a name's U+202E went into VOICE.md and CHECK.md as it was and
-// turned the rest of a line around where makersmcp shows them (v12 round,
-// item 15 of the v11 second rechecks).
+// text has them (see terminal): zero width characters, the direction
+// marks, embeddings, overrides and isolates, and Unicode's tags, where a
+// name's U+202E went into VOICE.md and CHECK.md as it was and turned the
+// rest of a line around where makersmcp shows them (v12 round, item 15 of
+// the v11 second rechecks).
 const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
-const prose = (text) =>
-  String(text)
-    .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
-    .replace(new RegExp(HIDDEN.source, "gu"), "?")
-    .replace(/[\\`]/g, "\\$&");
+const UNSHOWN = new RegExp(`[\\p{Cc}\\u2028\\u2029]|${HIDDEN.source}`, "gu");
+
+// A name an input gave, a file's or a folder's, or one a report or a mark
+// from anyone gives, as VOICE.md and CHECK.md write it in their own
+// sentences: a code span it cannot close, its fence one backtick longer
+// than any run of backticks in it and a space inside each end where it
+// starts or ends with a backtick or a space, which CommonMark takes off
+// again, on one line, each control character, line and paragraph
+// separator and character that turns text around or hides in it as ?, as
+// the terminal shows them (see oneLine). Nothing in a code span is markup:
+// a name's image, link, emphasis, raw HTML or entity stays its text, where
+// they went into the reports as they were and a viewer fetched the image a
+// name gave and ran an img tag's onerror (V18 and V27 of the injection
+// audit). Not for a table cell, where a bar inside a code span still ends
+// the cell.
+function named(text) {
+  const shown = String(text).replace(UNSHOWN, "?");
+  if (!shown) return "(blank)";
+  const fence = "`".repeat(Math.max(0, ...(shown.match(/`+/g) || []).map((run) => run.length)) + 1);
+  const pad = /^[ `]|[ `]$/.test(shown) ? " " : "";
+  return `${fence}${pad}${shown}${pad}${fence}`;
+}
+
+// Text written as CommonMark's text, by its own escapes: a backslash
+// before every ASCII punctuation character, which CommonMark reads as the
+// character itself, but those that mean nothing where they stand, so the
+// reports still read as words. Anywhere but first: an apostrophe, a quote,
+// a comma, a semicolon, a question or exclamation mark, a round bracket
+// and a hyphen (a link or an image needs a square bracket, escaped, and a
+// list or a rule a hyphen first); a percent sign with no other beside it;
+// a period before a space, another period or the end, and a colon before a
+// space or the end (an address or a domain needs one before more of it);
+// and a period, a comma or a colon between two digits and a minus before
+// one, also first, as numbers and times write them. A period or a bracket
+// right after the digits that start the text, before a space or the end,
+// is escaped, as it would start a numbered list. So no text from outside
+// makes a link, an image, an autolink, emphasis, a heading, a list, raw
+// HTML, an entity or code, nor ends a table's cell, in CommonMark or
+// GitHub's Markdown, and a renderer's linkify finds no address in it (V18
+// and V27 of the injection audit).
+const PUNCTUATION = /[!-/:-@[-`{-~]/g;
+function asText(text) {
+  const lead = /^\d+/.exec(text);
+  return text.replace(PUNCTUATION, (ch, i) => {
+    const before = text[i - 1];
+    const after = text[i + 1];
+    const digit = (c) => c !== undefined && c >= "0" && c <= "9";
+    const space = (c) => c === undefined || /\s/.test(c);
+    if (ch === "-" && digit(after)) return ch;
+    if ((ch === "." || ch === "," || ch === ":") && digit(before) && digit(after)) return ch;
+    if (i === 0) return `\\${ch}`;
+    if (lead && i === lead[0].length && (ch === "." || ch === ")") && space(after)) return `\\${ch}`;
+    if ("'\",;?!()-".includes(ch)) return ch;
+    if (ch === "%" && before !== "%" && after !== "%") return ch;
+    if (ch === "." && (space(after) || after === ".")) return ch;
+    if (ch === ":" && space(after)) return ch;
+    return `\\${ch}`;
+  });
+}
+
+// Text that comes from an input, or names what an input gave (what a words
+// file or a cues file says, a warning, a note or a step that names a file),
+// as VOICE.md's or CHECK.md's prose writes it: on one line, each control
+// character, line and paragraph separator and character that turns text
+// around or hides in it as ?, so it cannot start a heading or a list of
+// its own, and as text (see asText), with no white space first, which
+// four spaces after a list's dash would make code of.
+const prose = (text) => asText(String(text).replace(UNSHOWN, "?").replace(/^\s+/, ""));
 // The words of a script, a step's note or a words file as VOICE.md quotes
 // them: as prose, but for the zero width non-joiner and joiner and the
 // direction marks, which keep the letters, the emoji and the marks beside
@@ -69,11 +129,60 @@ const prose = (text) =>
 const WORDS_LEFT_OUT = /[\u200b\u2060-\u2064\ufeff]/gu;
 const WORDS_HIDDEN = /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\u202a-\u202e\u2065-\u2069\u{e0000}-\u{e007f}]/gu;
 const words = (text) =>
-  String(text)
-    .replace(/[\r\n\u2028\u2029\p{Cc}]+/gu, " ")
-    .replace(WORDS_LEFT_OUT, "")
-    .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
-    .replace(/[\\`]/g, "\\$&");
+  asText(
+    String(text)
+      .replace(/[\p{Cc}\u2028\u2029]/gu, "?")
+      .replace(WORDS_LEFT_OUT, "")
+      .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
+      .replace(/^\s+/, ""),
+  );
+// A run a report suggests, as its parameters: the JSON object that
+// `voiceoverfit --params-once <file>` reads, the command and the voice
+// first and each option by its flag's name, with the paths the kit found
+// the files at, written on one line in a code span. Every character JSON
+// leaves as it is that would end the span or act on what shows it, a
+// backtick, a control character, a line or paragraph separator and one
+// that turns text around or hides in it, is written as its \u escape,
+// which JSON reads as that character, so a path keeps whatever its name
+// holds and no name an input gave stands in a command line, where the
+// commands CHECK.md suggested named a file as it was given, and a folder
+// named --cues=zz turned the check one suggested into a fit that read a
+// file outside the folder, and a clean.json from anyone chose what the
+// clean one suggested read and where it wrote (V31 and V32 of the
+// injection audit).
+const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
+// How a reader makes such a run, said once in a report that gives one.
+const RUNS = "Each run given here is written as its parameters, a JSON object with the paths of its files as this run found them: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it before it starts.";
+
+// The parameters of a fit like the one `options` describe (as voiceoverfit's
+// command line or its --params give them), with `more` in place of what
+// they give: the voice, a cues file, a script file, the video, the music
+// and the words file made absolute, the cues and the script given as text
+// kept as text, and each other option only where it is not its default.
+function fitParams(options, more = {}) {
+  const abs = (p) => path.resolve(String(p));
+  const voice = (options.inputs || []).map(abs);
+  const out = { voice: voice.length === 1 ? voice[0] : voice };
+  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : abs(options.cues);
+  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? String(options.script) : abs(options.script);
+  if (options.video !== undefined) out.video = abs(options.video);
+  if (options.music !== undefined) out.music = abs(options.music);
+  if (options.hit !== undefined) out.hit = options.hit;
+  if (options.length !== undefined) out.length = options.length;
+  if (options.lead !== undefined && options.lead !== 0.2) out.lead = options.lead;
+  if (options.gap !== undefined && options.gap !== 0.3) out.gap = options.gap;
+  if (options.maxSpeed !== undefined && options.maxSpeed !== 1.1) out["max-speed"] = options.maxSpeed;
+  if (options.duck !== undefined && options.duck !== 10) out.duck = options.duck;
+  if (options.videoSound !== undefined) out["video-sound"] = options.videoSound;
+  if (options.words !== undefined) out.words = abs(options.words);
+  if (options.fps !== undefined && options.fps !== null) out.fps = options.fps;
+  if (options.lufs !== undefined && options.lufs !== -16) out.lufs = options.lufs;
+  if (Array.isArray(options.skip) && options.skip.length) out.skip = options.skip.join(",");
+  if (options.noClean) out["no-clean"] = true;
+  return { command: "fit", ...out, ...more };
+}
+
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write
 // to its clipboard or erase a line there, so each stands as ? instead, and
@@ -235,8 +344,8 @@ function fitSilenceSaid({ only = false, of = null, sure = true, files = [], line
   if (of === "files") {
     // By line where the files share a name (see fitMarkdown).
     const one = (lines.length ? lines.length : files.length) <= 1;
-    const named = lines.length ? `${one ? "The file of line" : "The files of lines"} ${list(lines.map(String))}` : `${one ? "Line file" : "Line files"}${files.length ? ` ${list(files.map(prose))}` : ""}`;
-    const held = `${named} ${one ? (sure ? "holds" : "can hold") : sure ? "hold" : "can hold"} ${one ? "an earlier voiceoverfit fit's lines" : "earlier voiceoverfit fits' lines"}`;
+    const which = lines.length ? `${one ? "The file of line" : "The files of lines"} ${list(lines.map(String))}` : `${one ? "Line file" : "Line files"}${files.length ? ` ${list(files.map(named))}` : ""}`;
+    const held = `${which} ${one ? (sure ? "holds" : "can hold") : sure ? "hold" : "can hold"} ${one ? "an earlier voiceoverfit fit's lines" : "earlier voiceoverfit fits' lines"}`;
     return !many ? `${held}.` : `${held}: the silence between them ${sure ? "is" : "can be"} ${one ? "that fit's" : "those fits'"}, not ${one ? "its" : "their"} room, and this reading can take it for the room.`;
   }
   // A track read as a take, known to come from a fit: where that fit laid
@@ -490,8 +599,8 @@ const NOT_MEASURED = "The take's room tone is not measured.";
 // `unread`: the ffmpeg in use would not open that voice.wav (see
 // checkedAfter).
 function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.after, recorded: roomRecorded = given.room.recorded, unread = false } = {}) {
-  // The names in it as its prose writes them.
-  const c = { ...given, input: prose(given.input), fillers: given.fillers ? { ...given.fillers, file: prose(given.fillers.file) } : given.fillers };
+  // The names in it as its sentences write them (see named).
+  const c = { ...given, input: named(given.input), fillers: given.fillers ? { ...given.fillers, file: named(given.fillers.file) } : given.fillers };
   const lines = [];
   lines.push(`# ${c.input} cleaned`, "");
   const shorter = c.length.after < c.length.before - 0.01 ? ` (it was ${sec(c.length.before)})` : "";
@@ -625,4 +734,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, params, RUNS, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

@@ -10,6 +10,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { dir, run, read, decode, rms, ffmpeg, pngPixels, musicfitEnv } = require("./helpers");
+// A run VOICE.md gives, as its parameters (see report's params).
+const { params } = require("../skills/voiceoverfit/scripts/lib/report");
 const synth = require("./synth");
 
 const write = (name, x) => {
@@ -183,7 +185,7 @@ test("recorded line files with a room under their words and no pause, padded wit
   assert.deepEqual(s.before.unmeasured, ["line.wav", "line.wav"]);
   assert.deepEqual(s.before.unmeasuredLines, [1, 2]);
   assert.ok(s.notes.some((n) => n.startsWith("Line files line.wav (line 1) and line.wav (line 2): no pause between the words is long enough to hear the room in")), s.notes.join("\n"));
-  assert.ok(s.md.includes("Line files line.wav (line 1) and line.wav (line 2) have no pause between their words long enough to hear the room in"), s.md);
+  assert.ok(s.md.includes("Line files `line.wav` (line 1) and `line.wav` (line 2) have no pause between their words long enough to hear the room in"), s.md);
   assert.doesNotMatch(s.md, /line\.wav and line\.wav/);
 });
 
@@ -1333,8 +1335,9 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   assert.ok(f.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and no mix was made\. Give that video as --video too to have/.test(n)), f.notes.join("\n"));
   // VOICE.md no longer says it goes under the video as it is (the tenth
   // fix round).
-  assert.match(f.md, /It is on the cues' timeline alone, not on that of narr\.mp4, the video the voice comes from, as a note below says\./);
-  assert.match(f.md, /- `voice\.wav` follows the cues' timeline, not narr\.mp4's: fit again with narr\.mp4 as `--video` before laying it under that video\./);
+  assert.match(f.md, /It is on the cues' timeline alone, not on that of `narr\.mp4`, the video the voice comes from, as a note below says\./);
+  // The fit again with it as its video too is given as its parameters.
+  assert.ok(f.md.includes(`- \`voice.wav\` follows the cues' timeline, not \`narr.mp4\`'s: fit again with it as the video too, the fit ${params({ command: "fit", voice: narr, cues: "0,3,6", video: narr, out: path.join(dir, "fit-narr-novideo") })}, before laying it under that video.`), f.md);
   assert.doesNotMatch(f.md, /goes under it as it is|exactly as long as the timeline/);
   const g = fit([narr], "fit-narr-video", "--cues", "0,3,6", "--video", narr);
   assert.ok(!g.notes.some((n) => /has moving pictures, and no video was given/.test(n)), g.notes.join("\n"));
@@ -1354,7 +1357,7 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   synth.wav(track, [Float32Array.from({ length: 48000 * 20 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000))]);
   const m = fit([narr], "fit-narr-music", "--cues", "0,3,6", "--music", track, { env: musicfitEnv() });
   assert.ok(m.notes.some((n) => /^narr\.mp4 has moving pictures, and no video was given, so voice\.wav is on the timeline of the cues alone, ending half a second after its last line, and mix\.wav has the voice over the music alone, with no mix\.mp4\./.test(n)), m.notes.join("\n"));
-  assert.match(m.md, /- `mix\.wav` follows the cues' timeline, not narr\.mp4's/);
+  assert.match(m.md, /- `mix\.wav` follows the cues' timeline, not `narr\.mp4`'s/);
 });
 
 test("line files with a second and a half of their pink room before and after their words, 23 dB under the voice, and 0.3 s of the near silence a recorder leaves at each end, over a twentieth of the file, are read as the same files without it: check fails that room, and a fit and a clean run their noise reduction and say the room is loud; a sentence with no pause over a drone after such near silence, at -85 or -77 dBFS, has its room not measured, and a clean of it, a fit of it on one cue and a fit of three such line files say why no noise reduction ran, VOICE.md naming the line files whose room was not measured (rule 5, rule 13, the eighth fix round)", () => {
@@ -1399,7 +1402,7 @@ test("line files with a second and a half of their pink room before and after th
   }
   const g = fit([lineFiles("near-one-lines8", [0, 1].map((k) => one(k, -85)))], "fit-near-one-lines8", "--cues", "0,7", "--length", "14");
   assert.ok(g.notes.some((x) => /^Line files 01\.wav and 02\.wav: no pause between the words is long enough to hear the room in/.test(x)), g.notes.join("\n"));
-  assert.match(g.md, /Line files 01\.wav and 02\.wav have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured\./);
+  assert.match(g.md, /Line files `01\.wav` and `02\.wav` have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured\./);
 });
 
 test("a line file, or a take on one cue, in which no word rises 10 dB over a loud steady sound under it, though its sound rises over that sound in places, is laid whole with the notes that say so, and check and clean say no voice stands out in it; a take to be split shows no pause and is refused, saying so (rule 15, H18, the eighth fix round); two such files of one name are told apart by their lines, where check said every line of that name was laid whole (v8 round)", () => {
@@ -1420,13 +1423,13 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   const f = fit([at], "fit-faint-lines", "--cues", "0,9", "--length", "18");
   assert.ok(f.notes.some((n) => /^Line 2 \(02\.wav\) shows no speech that stands out from the sound under it, so where its words start and end is not known: all of the file's sound was laid as the line\.$/.test(n)), f.notes.join("\n"));
   assert.ok(f.notes.some((n) => /^Line file 02\.wav: no voice in the take rises 10 dB over the steady sound under it/.test(n)), f.notes.join("\n"));
-  assert.match(f.md, /Line file 02\.wav has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
+  assert.match(f.md, /Line file `02\.wav` has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
   // Check of the fit's track says the line laid whole holds no voice that
   // stands out, where it passed the track (the ninth fix round).
   const cf = check(f.voice, "check-fit-faint-lines");
   assert.equal(cf.row("speech").status, "warn", cf.row("speech").found);
   assert.match(cf.row("speech").found, /, but line 2 \(02\.wav\) holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
-  assert.match(cf.md, /- Line 2, 02\.wav, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  assert.match(cf.md, /- Line 2, `02\.wav`, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
   // A name with a backtick goes into the fix as the row and VOICE.md write
   // it, escaped, where the fix wrote it as it is and a name with two
   // backticks turned part of the sentence into code (item 8 of the v8
@@ -1437,7 +1440,7 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   fs.copyFileSync(faint, path.join(tick, "o`k.wav"));
   const ft = fit([path.join(tick, "01.wav"), path.join(tick, "o`k.wav")], "fit-faint-tick", "--cues", "0,9", "--length", "18");
   const ct = check(ft.voice, "check-fit-faint-tick");
-  assert.ok(ct.md.includes("- Line 2, o\\`k.wav, holds no voice that rises 10 dB over the steady sound under it"), ct.md);
+  assert.ok(ct.md.includes("- Line 2, ``o`k.wav``, holds no voice that rises 10 dB over the steady sound under it"), ct.md);
   assert.ok(!ct.md.includes("Line 2, o`k.wav,"), ct.md);
   // Too long for its cue, the line laid whole is told to be trimmed to its
   // words first, the sound before and after them in it.
@@ -1450,7 +1453,7 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   assert.match(two.stderr, /\nvoiceoverfit: faint-faint\.wav holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it/);
   const k = check(faint, "check-faint");
   assert.equal(k.row("speech").found, "none that stands out: nothing in it rises 10 dB over the steady sound under it");
-  assert.match(k.md, /- No voice stands out: faint-faint\.wav is not silent \([^)]*\), and its sound rises over the steady sound under it in places/);
+  assert.match(k.md, /- No voice stands out: `faint-faint\.wav` is not silent \([^)]*\), and its sound rises over the steady sound under it in places/);
   assert.doesNotMatch(k.md, /check that this is the right file and that its sound is not muted/);
   const c = run(["clean", faint, "--out", path.join(dir, "clean-faint")]);
   assert.equal(c.status, 1);
@@ -1466,13 +1469,13 @@ test("a line file, or a take on one cue, in which no word rises 10 dB over a lou
   const sf = fit(["a", "b"].map((k) => path.join(dir, "faint-shared", k, "line.wav")), "fit-faint-shared", "--cues", "0,9", "--length", "18");
   assert.deepEqual(sf.before.faint, ["line.wav"]);
   assert.deepEqual(sf.before.faintLines, [2]);
-  assert.match(sf.md, /Line file line\.wav \(line 2\) has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
+  assert.match(sf.md, /Line file `line\.wav` \(line 2\) has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured\./);
   assert.ok(sf.notes.some((n) => /^Line file line\.wav \(line 2\): no voice in the take rises 10 dB over the steady sound under it/.test(n)), sf.notes.join("\n"));
   assert.ok(sf.notes.some((n) => /^Line file line\.wav \(line 2\): no pause in it is long enough to look for a hum in/.test(n)), sf.notes.join("\n"));
   const sc = check(sf.voice, "check-fit-faint-shared");
   assert.match(sc.row("speech").found, /, but line 2 \(line\.wav\) holds no voice that stands out from the steady sound under it, as the fit read it, and was laid whole$/);
   assert.deepEqual(sc.row("speech").faintLines, [{ n: 2, file: "line.wav" }]);
-  assert.match(sc.md, /- Line 2, line\.wav, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
+  assert.match(sc.md, /- Line 2, `line\.wav`, holds no voice that rises 10 dB over the steady sound under it, so the fit laid all of its sound as the line/);
   assert.doesNotMatch(sc.md, /[Ll]ines 1 and 2/);
   // A cues.json that keeps no such lines, as one written before them, gives
   // no line a name two files share: the line laid whole is counted, as

@@ -12,6 +12,8 @@ const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
 const { dir, run, take, CLI } = require("./helpers");
+// A note as VOICE.md writes it, as text (see report's prose).
+const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 const programs = require("../skills/voiceoverfit/scripts/lib/programs");
 
 const INSTALL = "brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg";
@@ -601,7 +603,7 @@ test("which format an ffmpeg kept to some formats refused, the file's or the one
     assert.deepEqual(j.notes.filter((n) => / this run uses will not open WAV/.test(n)), [unread(after)], out);
     assert.equal(after ? j.room.after : j.room, null, out);
     const md = fs.readFileSync(path.join(root, out, "VOICE.md"), "utf8");
-    assert.ok(md.includes(`- ${unread(after)}`), md);
+    assert.ok(md.includes(`- ${prose(unread(after))}`), md);
     assert.ok(md.includes("and voice.wav was not read back to measure it, as a note below says."), md);
     assert.match(md, /\| Room tone at the new loudness \| -?\d+ dBFS \| not measured \|/);
     for (const f of ["voice.wav", "wave.png", "VOICE.md"]) assert.ok(fs.existsSync(path.join(root, out, f)), `${out}/${f}`);

@@ -9,6 +9,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir } = require("./helpers");
+// A name, a warning or a note as VOICE.md and CHECK.md write them (see
+// report's named and prose).
+const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
 const synth = require("./synth");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
@@ -920,7 +923,7 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   assert.equal(kept.status, 0, kept.stderr);
   run(["check", path.join(dir, "clean-over-music-15-kept", "voice.wav"), "--out", path.join(dir, "check-over-music-15-kept")]);
   assert.equal(read(path.join(dir, "check-over-music-15-kept", "check.json")).checks.find((c) => c.key === "room").status, "fail");
-  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15-kept", "CHECK.md"), "utf8"), /and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean over-music-15\.wav --out clean-over-music-15-kept` cleans over-music-15\.wav again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
+  assert.ok(fs.readFileSync(path.join(dir, "check-over-music-15-kept", "CHECK.md"), "utf8").includes(`and \`voiceoverfit clean\` left its noise reduction out (\`--skip denoise\`): the clean ${params({ command: "clean", voice: file, out: path.join(dir, "clean-over-music-15-kept") })} cleans \`over-music-15.wav\` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps.`));
   // A quieter room, as a voice in an ordinary room has it, is said no such thing.
   const room = take("over-room-15.wav", { seconds: 15, spans, noise: 0.004 });
   assert.equal(run(["clean", room, "--out", path.join(dir, "clean-over-room-15")]).status, 0);
@@ -1264,12 +1267,12 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   assert.ok(mp4.video, "clean.mp4 has the picture");
   assert.ok(Math.abs(Number(mp4.audio.duration) - voice) < 0.05 && Math.abs(mp4.duration - voice) < 0.05, `clean.mp4 is ${mp4.duration} s, voice.wav ${voice} s`);
   assert.match(r.stdout, /Video   clean\.mp4, the still picture of podcast\.mp4 over the clean sound, copied as it was/);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /`clean\.mp4` is the still picture of podcast\.mp4 with this sound under it, as long as voice\.wav/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /`clean\.mp4` is the still picture of `podcast\.mp4` with this sound under it, as long as voice\.wav/);
   // Its chapters marked times the cut pauses moved: they are left out, and
   // that is said.
   assert.equal(chapters(path.join(out, "clean.mp4")), 0);
   assert.match(r.stdout, /Note    clean\.mp4 leaves out podcast\.mp4's 2 chapters, since the cuts moved what they mark\./);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\.mp4 leaves out podcast\.mp4's 2 chapters/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\\\.mp4 leaves out podcast\\\.mp4's 2 chapters/);
   // A length to fit is a recording's, so it is taken too.
   assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
   // The same cover in Matroska and WebM, which state no frame count, and
@@ -1308,7 +1311,7 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   // rechecks).
   const shortMd = fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8");
   assert.match(shortMd, /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s; its picture was copied as it was\./);
-  assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
+  assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\\\.mp4 ends with the picture, and voice\\\.wav has all of the sound\./);
 });
 
 test("a still picture over a recording whose sound starts 3 s after it, in an MP4, an MPEG-TS or an FLV, or with it in an FLV, has every stretch read again, the room's quiet stretches and the noise sample, on its sound's own clock, as its whole sound is read, so check and a clean read its room as they read that sound alone, where those stretches were read 3 s early, in a word or before the sound, or in an MPEG-TS up to 3 s late, or in an FLV, past 5 s, as no sound (item 8 of the v13 second rechecks, D36 of the v13 decisions; fix step 2 of the lead's last step of v13, items 0 and 3 of its review)", () => {
@@ -1461,7 +1464,7 @@ test("a video whose picture starts later after its sound than ffprobe and ffmpeg
     const fitted = path.join(dir, `fit-late-${ext}`);
     const f = run([line, "--cues", "10", "--video", video, "--out", fitted]);
     assert.equal(f.status, 0, f.stderr);
-    assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), new RegExp(`It starts where late-picture\\.${ext}'s own sound does, ${offset}(\\.0\\d)? s before its first frame`));
+    assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), new RegExp(`It starts where \`late-picture\\.${ext}\`'s own sound does, ${offset}(\\.0\\d)? s before its first frame`));
     assert.ok(Math.abs(Number(probe(path.join(fitted, "mix.mp4")).video.duration) - 13) < 0.1);
   }
 });
@@ -1560,7 +1563,7 @@ test("a video whose picture starts 6 s after six channels of float sound, which 
   const fitted = path.join(dir, "fit-six-before");
   const f = run([line, "--cues", "8", "--video", video, "--out", fitted]);
   assert.equal(f.status, 0, f.stderr);
-  assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), /It starts where six-before\.mkv's own sound does, 6(\.0\d)? s before its first frame/);
+  assert.match(fs.readFileSync(path.join(fitted, "VOICE.md"), "utf8"), /It starts where `six-before\.mkv`'s own sound does, 6(\.0\d)? s before its first frame/);
 });
 
 test("every ffprobe and ffmpeg call of a check, a clean and a fit that opens a file reads 100 s or 100 MB of it to learn its streams and time its packets, ffprobe's to list a sound's packets and to find a stream's end, and ffmpeg's to find where the sound starts, read it, a stretch of it with a seek too, and put a picture under it, where only ffprobe's look at the file and the picture's copy did and three of ffprobe's calls read a late sound full of gaps (D31 of the v13 decisions, items 0, 5 and 10 of the v12 eighth rechecks), and then every call but a read that seeks (items 3, 5, 11 and 12 of the v13 first rechecks)", () => {
@@ -1755,7 +1758,7 @@ test("a video with two sound streams is cleaned by its first, and the summary an
   const r = run(["clean", film, "--out", path.join(dir, "clean-two-streams")]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, said);
-  assert.match(fs.readFileSync(path.join(dir, "clean-two-streams", "VOICE.md"), "utf8"), said);
+  assert.ok(fs.readFileSync(path.join(dir, "clean-two-streams", "VOICE.md"), "utf8").includes(`- ${prose("two-streams.mp4 has 2 sound streams, and only the first was read: clean.mp4 holds the picture and one track of sound.")}`));
   const fit = run([file, "--cues", "0,3,6,9", "--video", film, "--out", path.join(dir, "fit-two-streams")]);
   assert.equal(fit.status, 0, fit.stderr);
   assert.match(fit.stdout, /two-streams\.mp4 has 2 sound streams, and only the first was read: mix\.mp4 holds the picture and one track of sound\./);
@@ -1773,11 +1776,11 @@ test("a video with two sound streams is cleaned by its first, and the summary an
   const sh = run([...shared, "--cues", "0,12", "--length", "24", "--out", path.join(dir, "fit-streams-shared")]);
   assert.equal(sh.status, 0, sh.stderr);
   assert.match(sh.stdout, /line\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
-  assert.match(fs.readFileSync(path.join(dir, "fit-streams-shared", "VOICE.md"), "utf8"), /- line\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
+  assert.match(fs.readFileSync(path.join(dir, "fit-streams-shared", "VOICE.md"), "utf8"), /- line\\\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
   assert.doesNotMatch(sh.stdout, /line\.mka has 2 sound streams/);
 });
 
-test("what an input names goes into VOICE.md and CHECK.md as prose, on one line with every backslash and backtick escaped, warnings and notes too, while the summary and the JSON keep it as it is; and a words file's language that is not one is no language", () => {
+test("what an input names goes into VOICE.md and CHECK.md as data, on one line, a name as a code span it cannot close and a warning or a note as text with its punctuation escaped, while the summary and the JSON keep it as it is; and a words file's language that is not one is no language (V27 of the injection audit)", () => {
   // A words file whose language holds a heading and a command: no
   // language, so the words tell English apart, and VOICE.md holds no new
   // section or code.
@@ -1790,7 +1793,7 @@ test("what an input names goes into VOICE.md and CHECK.md as prose, on one line 
   assert.equal(read(path.join(out, "clean.json")).fillers.language, null);
   assert.match(r.stdout, /Note {4}w`ords\.json does not read as English, so no filler was cut/);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.ok(md.includes("- w\\`ords.json does not read as English, so no filler was cut"), md);
+  assert.ok(md.includes(`- ${prose("w`ords.json does not read as English, so no filler was cut")}`), md);
   assert.doesNotMatch(md, /curl|## What to fix/);
   // A language that reads as one is taken.
   fs.writeFileSync(words, JSON.stringify({ language: "pt_BR", words: [{ word: "um", start: 0.6, end: 0.8 }] }));
@@ -1805,11 +1808,11 @@ test("what an input names goes into VOICE.md and CHECK.md as prose, on one line 
   assert.equal(fr.status, 0, fr.stderr);
   assert.equal(read(path.join(cut, "clean.json")).fillers.cut[0].text, filler);
   const fmd = fs.readFileSync(path.join(cut, "VOICE.md"), "utf8");
-  assert.match(fmd, /\d\. Cut 1 filler out \(um\) at its edges, from the word times in w\\`ords\.json\./);
+  assert.match(fmd, /\d\. Cut 1 filler out \(um\) at its edges, from the word times in ``w`ords\.json``\./);
   assert.doesNotMatch(fmd, /```|<!--/);
   assert.match(fmd, /\n## Cuts\n/);
   // A fit: a warning that names a steps.json's video with a backtick in it,
-  // a note that names the words file, escaped in VOICE.md alone.
+  // a note that names the words file, as text in VOICE.md alone.
   const steps = path.join(dir, "prose-steps.json");
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "de`mo.mp4" }, steps: [{ n: 1, start: 0, note: "Hola amigos." }, { n: 2, start: 3, note: "Hola otra vez." }] }));
   fs.writeFileSync(words, JSON.stringify({ words: [{ word: "Hola", start: 0.6, end: 1.0 }, { word: "amigos.", start: 1.1, end: 2.4 }, { word: "Hola", start: 3.3, end: 3.9 }, { word: "otra", start: 4.0, end: 4.5 }, { word: "vez.", start: 4.6, end: 5.3 }] }));
@@ -1821,15 +1824,15 @@ test("what an input names goes into VOICE.md and CHECK.md as prose, on one line 
   assert.ok(c.notes.some((n) => n.startsWith("Split by the word times in w`ords.json")), JSON.stringify(c.notes));
   assert.match(f.stdout, /Warning {2}prose-steps\.json names de`mo\.mp4 as its video/);
   const vmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
-  assert.ok(vmd.includes("- prose-steps.json names de\\`mo.mp4 as its video, and it is not next to prose-steps.json"), vmd);
-  assert.ok(vmd.includes("- Split by the word times in w\\`ords.json"), vmd);
+  assert.ok(vmd.includes(`- ${prose("prose-steps.json names de`mo.mp4 as its video, and it is not next to prose-steps.json")}`), vmd);
+  assert.ok(vmd.includes(`- ${prose("Split by the word times in w`ords.json")}`), vmd);
   // A name with a backslash before its backtick, as macOS and Linux allow:
-  // both escaped, so the backtick starts no code.
+  // a code span whose fence it cannot close.
   const odd = take("take\\`id\\`.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.4]] });
   run(["check", odd, "--lufs", "-14", "--out", path.join(dir, "check-backslash")]);
   const cmd = fs.readFileSync(path.join(dir, "check-backslash", "CHECK.md"), "utf8");
-  assert.ok(cmd.startsWith("# take\\\\\\`id\\\\\\`.wav: FAIL"), cmd.slice(0, 80));
-  assert.ok(cmd.includes(`<file> stands for ${odd.replace(/[\\`]/g, "\\$&")}: its name holds a backtick`), cmd);
+  assert.ok(cmd.startsWith(`# ${named("take\\`id\\`.wav")}: FAIL`), cmd.slice(0, 80));
+  assert.ok(cmd.includes(params({ command: "clean", voice: odd, lufs: -14 })), cmd);
 });
 
 test("a count of one is said with the singular: a take clipped in one place, a script of one line for two cues (the sixth fix round)", () => {

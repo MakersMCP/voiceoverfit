@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -59,11 +59,12 @@ function silentStretches(c, { toEnd = false } = {}) {
 }
 
 // A table cell, from the script's words: as VOICE.md quotes them (see
-// report's words), its bars escaped. Cut to its first 67 characters where
-// it has more than 70, never between the two halves of an emoji or another
-// character past the first 65,536, which would come out as a replacement
-// character.
-const cell = (text) => words(String(text || "").replace(/\s+/g, " ")).replace(/\|/g, "\\|");
+// report's words), as text, its bars escaped with every other ASCII
+// punctuation character that means something there. Cut to its first 67
+// characters where it has more than 70, never between the two halves of an
+// emoji or another character past the first 65,536, which would come out
+// as a replacement character.
+const cell = (text) => words(String(text || "").replace(/\s+/g, " "));
 const cut = (text) => (text.length > 70 ? `${text.slice(0, /[\ud800-\udbff]/.test(text[66]) ? 66 : 67)}...` : text);
 
 // What a fit whose lines have no words says of its captions.
@@ -131,14 +132,19 @@ const scriptName = (c) => (c.source.script === "--script" ? "the script given as
 // `hum.after`): shown rounded once, as check's rows show them, where the
 // tenth rounded again read a dB apart from check (v11 round, item 2 of its
 // first rechecks). `unread`: the ffmpeg in use would not open that
-// voice.wav (see report's checkedAfter).
-function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false } = {}) {
-  // The names in it as its prose writes them.
+// voice.wav (see report's checkedAfter). `again`: for a voice that is a
+// video given with no video, the parameters of this fit with that video as
+// its video too (see report's fitParams), which Using it gives.
+function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false, again = null } = {}) {
+  // The names in it as its sentences write them (see report's named), but
+  // the words that stand for cues or a script given as text, step notes or
+  // a cues file's own words, which the sentences below look for.
   const s = fit.source;
+  const nameOf = (v) => (["--cues", "--script", "the step notes", "the cues' text"].includes(v) ? v : named(v));
   const c = {
     ...fit,
-    source: { ...s, videoFile: s.videoFile ? prose(s.videoFile) : s.videoFile, voice: Array.isArray(s.voice) ? s.voice.map(prose) : prose(s.voice), cues: prose(s.cues), script: s.script ? prose(s.script) : s.script },
-    music: fit.music ? { ...fit.music, track: prose(fit.music.track) } : fit.music,
+    source: { ...s, videoFile: s.videoFile ? named(s.videoFile) : s.videoFile, voice: Array.isArray(s.voice) ? s.voice.map(named) : named(s.voice), cues: nameOf(s.cues), script: s.script ? nameOf(s.script) : s.script },
+    music: fit.music ? { ...fit.music, track: named(fit.music.track) } : fit.music,
   };
   const lines = [];
   const unit = c.source.cueKind === "steps" ? "step" : c.source.cueKind === "timeline" ? "clip" : "cue";
@@ -163,7 +169,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     // here is that fit's own, its voice.wav, the take it was made from or a
     // clean of its voice.wav (`ownVoice`, see planFit), which is why.
     if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) {
-      const of = c.videoSound.fitMix.video ? ` of ${prose(c.videoSound.fitMix.video)}` : "";
+      const of = c.videoSound.fitMix.video ? ` of ${named(c.videoSound.fitMix.video)}` : "";
       const own = { voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[c.source.ownVoice] || `that voice is the one given here${c.source.fromVideoBy === "sound" ? " (the same recording is found in both)" : ""}`;
       const why = { music: ", and the music takes its place", voice: `, since ${own}` }[c.videoSound.why] || " (--video-sound drop)";
       intro.push(`${c.source.videoFile} is an earlier fit's mix${of}, so only its picture is used: its own sound, which holds that fit's voice, was left out${why}.`);
@@ -255,21 +261,23 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     const denoised = Boolean(c.clean && ranDenoise(c.clean.steps));
     // Line files whose room is not measured are named, as one take's room
     // not measured is said.
-    const named = (of, one, many) => (of.length === 1 ? `Line file ${prose(of[0])} ${one}` : `Line files ${list(of.map(prose))} ${many}`);
+    const filesSaid = (of, one, many) => (of.length === 1 ? `Line file ${of[0]} ${one}` : `Line files ${list(of)} ${many}`);
     // Where two line files share a name, as two fits' voice.wav do, each
     // such name with its line beside it, as cues.json keeps the lines (see
     // the fit's fileLabels), where "Line files line.wav and line.wav"
     // named neither.
-    const voices = Array.isArray(c.source.voice) ? c.source.voice : [];
-    const labelled = (names, ns) => names.map((n, i) => (voices.indexOf(n) !== voices.lastIndexOf(n) && Array.isArray(ns) && ns.length === names.length && Number.isInteger(ns[i]) && ns[i] > 0 ? `${n} (line ${ns[i]})` : n));
-    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${named(labelled(b.unmeasured, b.unmeasuredLines), "has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.", "have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured.")}` : "";
+    // Each name as the sentences write it (see report's named), told apart
+    // by the names as the fit was given them.
+    const voices = Array.isArray(fit.source.voice) ? fit.source.voice : [];
+    const labelled = (names, ns) => names.map((n, i) => (voices.indexOf(n) !== voices.lastIndexOf(n) && Array.isArray(ns) && ns.length === names.length && Number.isInteger(ns[i]) && ns[i] > 0 ? `${named(n)} (line ${ns[i]})` : named(n)));
+    const unmeasured = Array.isArray(b.unmeasured) && b.unmeasured.length ? ` ${filesSaid(labelled(b.unmeasured, b.unmeasuredLines), "has no pause between its words long enough to hear the room in, and the stretches before its first word and after its last were not read as its room, so its room tone is not measured.", "have no pause between their words long enough to hear the room in, and the stretches before their first word and after their last were not read as their room, so their room tone is not measured.")}` : "";
     // Line files whose room was read at their edges, by name, with the way
     // out off those files, as the note on them says (see the fit's
     // edgeFilesNote).
     const edgeList = Array.isArray(b.edgeFiles) ? b.edgeFiles : [];
-    const edgeNames = edgeList.every((e) => e && typeof e.file === "string") ? labelled(edgeList.map((e) => e.file), b.edgeLines) : edgeList.filter((e) => e && typeof e.file === "string").map((e) => e.file);
-    const atEdges = edgeNames.length ? ` ${named(edgeNames, "has its room tone read in the quiet stretch before the first word or after the last.", "have their room tone read in the quiet stretch before the first word or after the last.")} ${edgeWay({ again: "fit", files: edgeNames.length })}` : "";
-    const faint = Array.isArray(b.faint) && b.faint.length ? ` ${named(labelled(b.faint, b.faintLines), "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
+    const edgeNames = edgeList.every((e) => e && typeof e.file === "string") ? labelled(edgeList.map((e) => e.file), b.edgeLines) : edgeList.filter((e) => e && typeof e.file === "string").map((e) => named(e.file));
+    const atEdges = edgeNames.length ? ` ${filesSaid(edgeNames, "has its room tone read in the quiet stretch before the first word or after the last.", "have their room tone read in the quiet stretch before the first word or after the last.")} ${edgeWay({ again: "fit", files: edgeNames.length })}` : "";
+    const faint = Array.isArray(b.faint) && b.faint.length ? ` ${filesSaid(labelled(b.faint, b.faintLines), "has no voice that rises 10 dB over the steady sound under it, so its room tone is not measured.", "have no voice that rises 10 dB over the steady sound under them, so their room tone is not measured.")}` : "";
     // Line files that are earlier fits' tracks, by name (D11): their digital
     // silence is that fit's, not text to speech's. Where two of the fit's
     // line files share a name, as two fits' voice.wav do, by their lines,
@@ -316,7 +324,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   const then = kept ? (faster ? `it keeps its pauses (--skip pauses) and is ${faster}` : "it keeps its pauses (--skip pauses) and its speed (--max-speed 1)") : faster ? `its pauses are tightened (to 0.15 s at the least), then it is ${faster}` : "its pauses are tightened (to 0.15 s at the least), and it keeps its speed (--max-speed 1)";
   steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to ${c.settings.lead < 0.05 ? `${sec(0.15 - c.settings.lead)} before the next, so the next can start on its cue` : "0.1 s before the next"}; then ${then}.`);
   steps.push(`${reached(c.loudness.integrated, c.loudness.target)}${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
-  if (c.music) steps.push(`Ran musicfit${c.music.musicfit && c.music.musicfit.version ? ` ${c.music.musicfit.version}` : ""}${c.music.musicfit ? ` (${c.music.musicfit.from})` : ""} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
+  if (c.music) steps.push(`Ran musicfit${c.music.musicfit && c.music.musicfit.version ? ` ${prose(c.music.musicfit.version)}` : ""}${c.music.musicfit ? ` (${c.music.musicfit.from})` : ""} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
   lines.push("");
 
@@ -335,7 +343,9 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     lines.push("");
   }
   lines.push("## Using it", "");
-  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: fit again with ${voiceName} as \`--video\` before laying it under that video.`);
+  // The fit again with that video as its video too, as its parameters
+  // (see report's params), where it named the video in words to type.
+  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: ${again ? `fit again with it as the video too, the fit ${params(again)},` : `fit again with ${voiceName} as the video too`} before laying it under that video.${again ? ` ${RUNS}` : ""}`);
   else lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
   // A take split by a words file has its phrases timed by its word times.

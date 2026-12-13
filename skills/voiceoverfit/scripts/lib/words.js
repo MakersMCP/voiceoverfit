@@ -10,6 +10,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
+const { whereItBreaks } = require("./json");
 
 const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
@@ -208,10 +209,12 @@ function readWords(file, { fillers = false } = {}) {
     source = /^\s*WEBVTT/.test(text) ? "vtt" : "srt";
   } else {
     let json;
+    // Where it breaks as JSON, and none of what it holds (see json's
+    // whereItBreaks), where JSON.parse's words quoted its first bytes.
     try {
       json = JSON.parse(text);
-    } catch (err) {
-      throw new ArgumentError(`${name} is not JSON, SRT or VTT: ${err.message}`);
+    } catch {
+      throw new ArgumentError(`${name} is not JSON, SRT or VTT (read as JSON, ${whereItBreaks(text)})`);
     }
     language = languageOf(json);
     const found = collect(json);

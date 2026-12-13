@@ -10,6 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, fakePackage, FAKE_PACKAGE } = require("./helpers");
+// A warning or a note as VOICE.md writes it, as text (see report's prose).
+const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -170,7 +172,7 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   // is named after.
   const missing = /film\.timeline\.json is the timeline of film\.mp4, which is not next to it: without it there is no mix\.wav or mix\.mp4\. Give the video with --video to have them\./;
   assert.match(r.stdout, missing);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), missing);
+  assert.ok(fs.readFileSync(path.join(out, "VOICE.md"), "utf8").includes(prose("film.timeline.json is the timeline of film.mp4, which is not next to it: without it there is no mix.wav or mix.mp4. Give the video with --video to have them.")));
   const dry = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, missing);
@@ -182,7 +184,7 @@ test("launch-film's timeline places lines on its clips, and [n] skips a clip; wi
   const withFilm = run([voice, "--cues", timeline, "--script", "[1] Open the board, then pick a card.\n[3] Drag it to done.\nThat is the whole loop.", "--out", path.join(dir, "fit-film-mp4")]);
   assert.equal(withFilm.status, 0, withFilm.stderr);
   const filmMd = fs.readFileSync(path.join(dir, "fit-film-mp4", "VOICE.md"), "utf8");
-  assert.match(filmMd, /`mix\.mp4` is film\.mp4 with that mix as its sound \(next to film\.timeline\.json, its timeline\), its picture copied as it was\./);
+  assert.match(filmMd, /`mix\.mp4` is `film\.mp4` with that mix as its sound \(next to `film\.timeline\.json`, its timeline\), its picture copied as it was\./);
   assert.doesNotMatch(filmMd, /the video film\.timeline\.json names/);
   const bad = run([voice, "--cues", timeline, "--script", "[1] One.\n[7] Two.\nThree.", "--out", path.join(dir, "fit-film-bad")]);
   // A script that does not suit the cues is a wrong argument.
@@ -247,7 +249,7 @@ test("an earlier fit's cues.json places a new take on the same cues, with its wo
   assert.deepEqual(now.source.voice, ["refit-again.wav"]);
   assert.equal(now.video, "mix.mp4");
   // Its lines came with their cues: VOICE.md says each was taken from there.
-  assert.match(fs.readFileSync(path.join(earlier, "VOICE.md"), "utf8"), /\d\. Took each line's words and cue from cues\.json\./);
+  assert.match(fs.readFileSync(path.join(earlier, "VOICE.md"), "utf8"), /\d\. Took each line's words and cue from `cues\.json`\./);
   assert.deepEqual(now.lines.map((l) => [l.cue, l.cueTime, l.text]), was.lines.map((l) => [l.cue, l.cueTime, l.text]));
 });
 
@@ -595,7 +597,7 @@ test("a slide show slower than a frame a second counts its frames at 30, which m
   // VOICE.md and cues.json name the musicfit that ran by where it came from,
   // with no path of this machine's (the seventh fix round).
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.match(md, /\d\. Ran musicfit( \S+)? \(given with VOICEOVERFIT_MUSICFIT\) on bounds-track\.wav with --voice voice\.wav: it fitted the track to/);
+  assert.match(md, /\d\. Ran musicfit( \S+)? \(given with VOICEOVERFIT_MUSICFIT\) on `bounds-track\.wav` with --voice voice\.wav: it fitted the track to/);
   assert.ok(!md.includes(FAKE_PACKAGE) && !JSON.stringify(c.music).includes(FAKE_PACKAGE), JSON.stringify(c.music));
   assert.equal(c.music.musicfit.from, "given with VOICEOVERFIT_MUSICFIT");
   // A new take on that fit's cues.json, with --fps, with the video, into
@@ -840,7 +842,7 @@ test("a video whose sound starts before the picture keeps the picture after the 
     const c = read(path.join(out, "cues.json"));
     // Half a second, and in MPEG-TS the 21 ms of the AAC encoder's priming.
     assert.ok(Math.abs(c.source.pictureStarts - 0.5) < 0.03, `${name}: ${c.source.pictureStarts}`);
-    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`It starts where ${name.replace(".", "\\.")}'s own sound does, 0\\.5\\d s before its first frame, so it goes under the video as that sound does\\.`));
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`It starts where \`${name.replace(".", "\\.")}\`'s own sound does, 0\\.5\\d s before its first frame, so it goes under the video as that sound does\\.`));
   }
 });
 
@@ -853,7 +855,7 @@ test("a take that is the video's own sound is not mixed under itself", () => {
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
   assert.deepEqual(c.videoSound, { left: true, why: "voice" });
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is screen\.mp4's own sound/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is `screen\.mp4`'s own sound/);
   const kept = run([film, "--cues", "0,4,6", "--script", SCRIPT, "--video", film, "--video-sound", "duck", "--out", path.join(dir, "fit-own-duck")]);
   assert.equal(kept.status, 0, kept.stderr);
   assert.equal(read(path.join(dir, "fit-own-duck", "cues.json")).videoSound.duck, 10);
@@ -1426,7 +1428,7 @@ test("the video's own sound taken out of it, or cleaned from it, is known as the
     assert.deepEqual(c.videoSound, { left: true, why: "voice" }, name);
     assert.equal(c.source.fromVideoBy, "sound", name);
     assert.match(r.stdout, /Mix      without narrated\.mp4's own sound, since the voice comes from it/);
-    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is narrated\.mp4's own sound \(the same recording is found in both\)/);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /since the voice is `narrated\.mp4`'s own sound \(the same recording is found in both\)/);
   }
   // Another take on the same video keeps the video's sound under it, unwarned.
   const other = take("narration-other.wav", { seconds: 20, spans: [[0.4, 2.9], [3.6, 7.5], [8.4, 10.1], [11, 13.2], [14.5, 17.8], [18.2, 19.6]], seed: 22, noise: 0.003 });
@@ -2218,7 +2220,7 @@ test("a steps.json whose video is not next to it says so, in the run and the dry
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /in voiceoverfit-moved /);
   assert.match(r.stdout, /Warning  steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
-  assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-moved", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\.json names demo\.mp4 as its video, and it is not next to steps\.json/);
+  assert.match(fs.readFileSync(path.join(dir, "voiceoverfit-moved", "VOICE.md"), "utf8"), /## Warnings\n\n- steps\\\.json names demo\\\.mp4 as its video, and it is not next to steps\\\.json/);
   assert.ok(!fs.existsSync(path.join(dir, "voiceoverfit-moved", "mix.mp4")));
 });
 
@@ -2233,7 +2235,7 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   const c = read(path.join(out, "cues.json"));
   assert.notEqual(c.picture, "copied");
   if (c.picture === "libx264") assert.equal(probe(path.join(out, "mix.mp4")).video.codec_name, "h264");
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is prores\\.mov with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry prores\\.mov's as it was`));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is \`prores\\.mov\` with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry \`prores\\.mov\`'s as it was`));
   assert.match(r.stdout, /Video    mix\.mp4's picture encoded again with/);
   // A loud mix over a hiss, where AAC lifts the peaks (by about 1 dB in
   // ffmpeg 8, half that in 4.4).
@@ -2317,7 +2319,7 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // fit again is no fix for it.
   run(["check", path.join(out, "mix.wav"), "--lufs", "-16"]);
   const md = fs.readFileSync(path.join(out, "check-mix", "CHECK.md"), "utf8");
-  assert.match(md, /The fit left this mix under the loudness it was asked for, since quiet-bed\.mp4's own sound under the voice is quieter than the voice/);
+  assert.match(md, /The fit left this mix under the loudness it was asked for, since quiet-bed\\\.mp4's own sound under the voice is quieter than the voice/);
   assert.doesNotMatch(md, /Run the fit again/);
 });
 
@@ -2375,7 +2377,7 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   // past the 100 MB ffprobe reads, where it said the video had no sound of
   // its own (items 0 and 7 of the v13 second rechecks, D36 of the v13
   // decisions).
-  assert.match(md, /`mix\.wav` is the voice alone, as ffprobe finds no sound in words-film\.mp4, at -16\.0 LUFS\./);
+  assert.match(md, /`mix\.wav` is the voice alone, as ffprobe finds no sound in `words-film\.mp4`, at -16\.0 LUFS\./);
   assert.doesNotMatch(md, /no sound of its own/);
   // The command, as typed in this folder, takes no flag of voiceoverfit's:
   // launch-film's own --allow, for a mix of the voice alone, as ffprobe
@@ -2473,7 +2475,7 @@ test("an earlier fit's mix.mp4 given as the video is refused before any work, in
   assert.equal(k.status, 0, k.stdout + k.stderr);
   const c = read(path.join(drop, "cues.json"));
   assert.deepEqual(c.videoSound, { left: true, why: "asked", fitMix: { video: "mix-video-cut.mp4" } });
-  assert.match(fs.readFileSync(path.join(drop, "VOICE.md"), "utf8"), /`mix\.wav` is the voice alone, at -16\.0 LUFS\. .*mix\.mp4 is an earlier fit's mix of mix-video-cut\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out \(--video-sound drop\)\./);
+  assert.match(fs.readFileSync(path.join(drop, "VOICE.md"), "utf8"), /`mix\.wav` is the voice alone, at -16\.0 LUFS\. .*`mix\.mp4` is an earlier fit's mix of `mix-video-cut\.mp4`, so only its picture is used: its own sound, which holds that fit's voice, was left out \(--video-sound drop\)\./);
   assert.match(k.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of mix-video-cut\.mp4: its picture alone is used/);
   // Nothing of the earlier voice is in the new mix: where the new lines
   // are silent and the earlier fit's voice spoke, the mix is silent too.
@@ -2572,7 +2574,7 @@ test("an earlier fit's mix.mp4 that the cues file names as its video, as the cue
   assert.equal(co.videoSound.left, true);
   assert.equal(co.videoSound.why, "voice");
   assert.deepEqual(co.videoSound.fitMix, { video: "chain-cut.mp4" });
-  assert.match(fs.readFileSync(path.join(own, "VOICE.md"), "utf8"), /mix\.mp4 is an earlier fit's mix of chain-cut\.mp4, so only its picture is used: its own sound, which holds that fit's voice, was left out, since that voice is the one given here\./);
+  assert.match(fs.readFileSync(path.join(own, "VOICE.md"), "utf8"), /`mix\.mp4` is an earlier fit's mix of `chain-cut\.mp4`, so only its picture is used: its own sound, which holds that fit's voice, was left out, since that voice is the one given here\./);
   assert.match(ko.stdout, /Mix +without mix\.mp4's own sound, an earlier fit's mix of chain-cut\.mp4 that holds this voice: its picture alone is used/);
   assert.equal((ko.stdout.match(/^ +Mix +without /gm) || []).length, 1, ko.stdout);
   const duck = run([path.join(a, "voice.wav"), "--cues", path.join(a, "cues.json"), "--video", path.join(a, "mix.mp4"), "--video-sound", "duck", "--out", path.join(chain, "own-duck"), "--dry-run"]);
@@ -2669,7 +2671,7 @@ test("a fit's own voice on that fit's mix.mp4, its voice.wav, a copy of it known
     assert.ok(r.stdout.includes(of ? `Warning  ${name}'s own sound is an earlier fit's mix of this voice over ${of}'s own sound: it is left out of the mix, so the voice is not heard twice, and ${of}'s own sound under that fit's lines goes with it. Give ${of} itself as --video to keep its own sound under these lines.` : `Warning  ${name}'s own sound is an earlier fit's mix of this voice over the video's own sound: it is left out of the mix, so the voice is not heard twice, and the video's own sound under that fit's lines goes with it. Give the video that fit laid its lines on as --video to keep that video's own sound under these lines.`), r.stdout);
     assert.doesNotMatch(r.stdout, /video-sound duck keeps/);
     const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-    assert.ok(md.includes(`${name} is an earlier fit's mix${mixOf}, so only its picture is used: its own sound, which holds that fit's voice, was left out, since ${{ voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[kind]}.`), md);
+    assert.ok(md.includes(`\`${name}\` is an earlier fit's mix${of ? ` of \`${of}\`` : ""}, so only its picture is used: its own sound, which holds that fit's voice, was left out, since ${{ voice: "that voice is the one given here", take: "that voice was made from the take given here", clean: "the voice given here is a clean of it" }[kind]}.`), md);
     silentWhereEarlier(out);
     // With --video-sound duck, which keeps that sound, it is refused.
     const duck = run([given, "--cues", "0,1.5,6.5", "--video", video, "--video-sound", "duck", "--out", path.join(own, "duck"), "--dry-run"]);
@@ -3093,7 +3095,10 @@ test("VOICE.md quotes a script line's words as the script has them, a zero width
   // The words of any text, as they are quoted, leave U+FEFF out too.
   assert.equal(require(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report")).words(hidden), "ab ?rtl? cd ef");
   assert.ok(srow(4).includes("| safe ?gnirts? and a tag ?? |"), srow(4));
-  // The captions keep each line as the script has it.
+  // The captions keep each line's words as VOICE.md quotes them: the
+  // flags whole, and the word joiners left out, as the zero width space,
+  // the invisible operators and U+FEFF are (V25 of the injection audit).
   const ssrt = fs.readFileSync(path.join(dir, "fit-words-turned", "captions.srt"), "utf8");
-  assert.ok([thai, ...flags].every((w) => ssrt.includes(w)), ssrt);
+  assert.ok([thai.replace(/\u2060/g, ""), ...flags].every((w) => ssrt.includes(w)), ssrt);
+  assert.doesNotMatch(ssrt, /[\u200b\u2061-\u2064\ufeff\u202a-\u202e\u2066-\u2069]|\u2060(?<!\\\u2060)/u, ssrt);
 });
