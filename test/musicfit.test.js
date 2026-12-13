@@ -173,6 +173,28 @@ test("a folder of the person's own renamed onto the run's hidden folder's name w
   }
 });
 
+test("musicfit's files are taken back into the run's folder only as regular files of their own within their size: a link a musicfit leaves in place of its cues.json, a folder in place of its fitted.wav and a seams.png of 65 MiB are each refused in words that say so, and so is a link put where a copy goes, with nothing written and the private file the links lead to as it was (R4N2 of the fourth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("taken-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "taken-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const secret = path.join(dir, "taken-private.txt");
+  fs.writeFileSync(secret, "a private file\n");
+  for (const [name, env, preload, said] of [
+    ["link", { FAKE_MUSICFIT_LINK: `cues.json:${secret}` }, null, "Could not take musicfit's cues.json into the run's folder (it is a link)"],
+    ["folder", { FAKE_MUSICFIT_FOLDER: "fitted.wav" }, null, "Could not take musicfit's fitted.wav into the run's folder (it is no file)"],
+    ["big", { FAKE_MUSICFIT_BIG: "seams.png" }, null, "Could not take musicfit's seams.png into the run's folder (it is over 64 MiB)"],
+    ["there", { MUSIC_LINK_TO: secret }, path.join(__dirname, "fixtures", "musiclink.js"), "Could not take musicfit's cues.json into the run's folder (a file was there already)"],
+  ]) {
+    const out = path.join(dir, `taken-${name}`);
+    const r = spawnSync(process.execPath, [...(preload ? ["--require", preload] : []), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...env } });
+    assert.equal(r.status, 1, `${name}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(`voiceoverfit: ${said}`), `${name}: ${r.stderr}`);
+    assert.ok(!fs.existsSync(out), name);
+    assert.equal(fs.readFileSync(secret, "utf8"), "a private file\n", name);
+  }
+});
+
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
