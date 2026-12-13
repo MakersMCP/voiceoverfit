@@ -306,6 +306,33 @@ function watcher(canary) {
   };
 }
 
+// Loaded in each node process of a run through NODE_OPTIONS, as the test
+// writes it to a file: each program started, through any of child_process's
+// ways, as a line in the file CANARY_SPAWNS names, with its name and whether
+// its arguments, but for an absolute path given to ffmpeg or ffprobe, or its
+// environment hold the canary in the file CANARY_WORDS names. It sees every
+// program the kit and musicfit start, where /proc read every 50 ms can miss
+// one that ends sooner.
+function canarySpawns() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const cp = require("node:child_process");
+  const canary = fs.readFileSync(process.env.CANARY_WORDS, "utf8");
+  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+    const original = cp[name];
+    cp[name] = function (file, ...rest) {
+      const args = Array.isArray(rest[0]) ? rest[0] : [];
+      const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) || {};
+      const program = path.basename(String(file));
+      const held = [file, ...args].map(String).filter((a) => a.includes(canary));
+      const argv = held.length > 0 && !(/^ff(mpeg|probe)$/.test(program) && held.every((a) => path.isAbsolute(a)));
+      const env = Object.entries(options.env || process.env).some(([k, v]) => `${k}=${v}`.includes(canary));
+      fs.appendFileSync(process.env.CANARY_SPAWNS, `${JSON.stringify({ name, program, argv, env })}\n`);
+      return original.call(this, file, ...rest);
+    };
+  }
+}
+
 // The kit started as makersmcp starts it, its parameters on stdin; `cli`
 // is the CLI of an install tree of the test's own where it is given.
 function runAsync(params, env, cli = CLI) {
@@ -339,6 +366,11 @@ test("a music file named with line breaks and musicfit's words, a forged failure
   const cli = installTree("forged-tree");
   const env = { ...process.env };
   delete env.VOICEOVERFIT_MUSICFIT;
+  const spawns = path.join(dir, "forged-spawns.log");
+  fs.writeFileSync(spawns, "");
+  fs.writeFileSync(path.join(dir, "forged-canary.txt"), canary);
+  fs.writeFileSync(path.join(dir, "forged-spawns.js"), `"use strict";\n(${canarySpawns})();\n`);
+  Object.assign(env, { CANARY_WORDS: path.join(dir, "forged-canary.txt"), CANARY_SPAWNS: spawns, NODE_OPTIONS: `${env.NODE_OPTIONS || ""} --require ${JSON.stringify(path.join(dir, "forged-spawns.js"))}`.trim() });
   const stop = watcher(canary);
   let text;
   let json;
@@ -351,6 +383,11 @@ test("a music file named with line breaks and musicfit's words, a forged failure
   assert.equal(text.status, 0, text.stderr);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(seen, []);
+  // No program the kit or musicfit started held it, of the ffmpeg and
+  // ffprobe runs both start and musicfit itself.
+  const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  for (const program of ["ffmpeg", "ffprobe", path.basename(process.execPath)]) assert.ok(started.some((p) => p.program === program), `${program}: ${started.length} programs started`);
+  assert.deepEqual(started.filter((p) => p.argv || p.env), []);
   assert.match(text.stderr, /Fitting the music with node \S*forged-tree\/node_modules\/musicfit\/skills\/musicfit\/scripts\/musicfit\.js\n/);
   assert.doesNotMatch(text.stderr, / {2}musicfit: /);
   for (const out of ["forged-text", "forged-json"]) {
