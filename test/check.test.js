@@ -381,6 +381,14 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
       assert.ok(md.includes(`Run the fit ${params(want)} again`), md);
     }
   }
+  // A video given as its own voice too, its sound kept under the voice on
+  // request where it is left out by default.
+  const talk = path.join(at, "talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=8", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  const own = path.join(at, "own");
+  assert.equal(run([talk, "--cues", "0,3.4,5.6", "--video", talk, "--video-sound", "duck", "--out", own]).status, 0);
+  const ownRun = { command: "fit", voice: talk, cues: "0,3.4,5.6", video: talk, "video-sound": "duck", fps: 25, lufs: -14, out: own };
+  assert.deepEqual(fitOf(checked(path.join(own, "mix.wav"), "k-own-mix.wav")), [ownRun]);
   // In words, with no flag: a fit two folders down from its take, with
   // another take of its name beside its folder, and
   // copies of a fit's folder whose cues.json was edited and left with its

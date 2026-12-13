@@ -841,6 +841,9 @@ function fitAgainAt(dir) {
   if (f.clean !== null && (!f.clean || typeof f.clean !== "object")) return null;
   const kept = set.pauses === "kept" ? ["pauses"] : [];
   const skip = f.clean === null ? kept : STEPS.filter((k) => stepsOf(f.clean.skipped).includes(k) || kept.includes(k));
+  // The video's own sound left out on request, or kept under a voice that
+  // is that sound, which leaves it out unless asked to keep it.
+  const sound = !f.videoSound || typeof f.videoSound !== "object" ? null : f.videoSound.left === true ? (f.videoSound.why === "asked" ? "drop" : null) : s.fromVideo === true ? "duck" : null;
   return {
     inputs,
     cues,
@@ -852,7 +855,7 @@ function fitAgainAt(dir) {
     gap: set.gap,
     maxSpeed: set.maxSpeed,
     duck: set.duck,
-    ...(f.videoSound && f.videoSound.left === true && f.videoSound.why === "asked" ? { videoSound: "drop" } : {}),
+    ...(sound ? { videoSound: sound } : {}),
     ...(num(f.fps, 1, 240) ? { fps: f.fps } : {}),
     skip,
     ...(f.clean === null ? { noClean: true } : {}),
