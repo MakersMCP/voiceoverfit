@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { spawn, spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, paramsOf, take } = require("./helpers");
+const { dir, CLI, run, runParams, paramsOf, take, musicfitEnv } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 
 const first = (text) => String(text).split("\n")[0];
@@ -292,7 +292,10 @@ test("each option's bounds and refusals, the very cases of the flags' tests, giv
     const flags = run(args);
     const params = runParams(paramsOf(args));
     assert.equal(params.status, flags.status, `${args.join(" ")}: ${flags.stderr}\n${params.stderr}`);
-    assert.equal(first(params.stderr), first(flags.stderr), args.join(" "));
+    // The same words, but for an example run, which each gives the way the
+    // run came (see the test of the example runs below).
+    const words = (text) => first(text).replace(/, for example: .*$/, "");
+    assert.equal(words(params.stderr), words(flags.stderr), args.join(" "));
     return flags;
   };
   for (const [args, said] of REFUSALS) {
@@ -326,6 +329,23 @@ test("each option's bounds and refusals, the very cases of the flags' tests, giv
     const p = runParams(params);
     assert.equal(p.status, 0, p.stderr);
     assert.deepEqual(JSON.parse(p.stdout), JSON.parse(run(flags).stdout));
+  }
+});
+
+test("a refusal's example run comes as the parameters' object after a run with the parameters, and as a command line after one with flags (D4)", () => {
+  for (const [params, argv, said] of [
+    [{ cues: "0,4" }, ["--cues", "0,4"], ["Give the voice: one take, one file per line, or a folder of line files, for example: ", '{"voice": "take.wav", "cues": "steps.json"}', "voiceoverfit take.wav --cues steps.json"]],
+    [{ command: "check" }, ["check"], ["Give one voice track to check, for example: ", '{"command": "check", "voice": "take.wav"}', "voiceoverfit check take.wav"]],
+    [{ command: "clean", voice: ["a.wav", "b.wav"] }, ["clean", "a.wav", "b.wav"], ["Give one recording to clean, for example: ", '{"command": "clean", "voice": "take.wav"}', "voiceoverfit clean take.wav"]],
+  ]) {
+    const p = runParams(params);
+    assert.equal(p.status, 2, p.stderr);
+    assert.equal(first(p.stderr), `voiceoverfit: ${said[0]}${said[1]}`);
+    // The object it gives is JSON of members the parameters take.
+    for (const member of Object.keys(JSON.parse(said[1]))) assert.ok(["command", "voice", "cues"].includes(member), member);
+    const f = kit(argv);
+    assert.equal(f.status, 2, f.stderr);
+    assert.equal(first(f.stderr), `voiceoverfit: ${said[0]}${said[2]}`);
   }
 });
 
@@ -496,14 +516,17 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
     for (const value of values) {
       for (const json of [false, true]) {
         const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };
-        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params) }) }));
+        // The tests' musicfit named, so a run with music meets its values,
+        // as this repository is no install of voiceoverfit's.
+        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params), env: musicfitEnv() }) }));
       }
     }
   }
   const done = await pool(jobs);
   for (const { member, value, json, r } of done) {
     const label = `${member} ${JSON.stringify(value).slice(0, 80)} ${json ? "json" : "text"}`;
-    assert.ok([0, 1, 2].includes(r.status), `${label}: ${r.status} ${r.signal}`);
+    // A dry run is taken (0) or refused (2); 1 is a run that failed at its work.
+    assert.ok([0, 2].includes(r.status), `${label}: ${r.status} ${r.signal}`);
     assert.doesNotMatch(r.stderr, /\n\s+at \S+ \(?[^\n]*:\d+:\d+\)?\n/, label);
     for (const out of [r.stdout, r.stderr]) {
       assert.doesNotMatch(out, RAW, label);

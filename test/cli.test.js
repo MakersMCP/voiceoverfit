@@ -986,8 +986,9 @@ test("on Windows the musicfit installed with voiceoverfit runs with this node, n
   const env = { ...process.env, PATH: [bin, tools].join(path.delimiter), PATHEXT: ".cmd", comspec: path.join(bin, "cmd.exe") };
   delete env.VOICEOVERFIT_MUSICFIT;
   const win32 = path.join(__dirname, "fixtures", "win32.js");
-  // A copy of the kit as npm installs it, with musicfit in its node_modules.
-  const kit = path.join(home, "cmd-kit");
+  // A copy of the kit as npm installs it, in a node_modules of its own, with
+  // musicfit in its own node_modules, as a global install puts it.
+  const kit = path.join(home, "cmd-tree", "node_modules", "voiceoverfit");
   fs.cpSync(path.join(__dirname, "..", "skills"), path.join(kit, "skills"), { recursive: true });
   fs.writeFileSync(path.join(kit, "package.json"), JSON.stringify({ name: "voiceoverfit", version: "0.0.0" }));
   const cli = path.join(kit, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");

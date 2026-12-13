@@ -2041,7 +2041,7 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   for (const extra of [["--dry-run"], []]) assert.equal(run([...args, ...extra], { env: musicfitEnv() }).status, 0, extra.join(" "));
   // A check given music/ itself, as a client that names the folder writes it.
   run(["check", path.join(fit, "music", "mix.wav"), "--out", path.join(fit, "music", "check-mix")]);
-  const again = run(args);
+  const again = run(args, { env: musicfitEnv() });
   assert.equal(again.status, 0, again.stderr);
   assert.ok(fs.existsSync(path.join(fit, "music", "check-mix", "CHECK.md")), "the check stays where it was written");
 });

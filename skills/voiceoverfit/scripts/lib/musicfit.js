@@ -88,16 +88,36 @@ function scriptPackage(file) {
   }
 }
 
-// The musicfit installed with voiceoverfit, found from voiceoverfit's own
-// package folder, the one whose package.json names voiceoverfit: in its
-// node_modules, or beside it in the node_modules that holds it, as npm puts
-// a dependency, never in the current folder or one above. { script } where
-// it is one, { folder, why } where it is no musicfit, {} where there is none.
+// The node_modules folder a package's folder lies in, through a scope's
+// folder (@scope/name), or null where it lies in none.
+function holderOf(pkg) {
+  const up = path.dirname(pkg);
+  if (path.basename(up) === "node_modules") return up;
+  return path.basename(up).startsWith("@") && path.basename(path.dirname(up)) === "node_modules" ? path.dirname(up) : null;
+}
+
+// The musicfit installed with voiceoverfit, looked for only where
+// voiceoverfit is itself an installed package, its own package folder, the
+// one whose package.json names voiceoverfit, in a node_modules folder as npm
+// and npx put it: in its own node_modules, then in the node_modules that
+// holds it, and on up the install tree, as Node finds a dependency, through
+// the node_modules that holds each package on the way while that package
+// lies in one. A checkout of voiceoverfit or a copy of the skill in a
+// project is no installed package, so a musicfit in its node_modules, a
+// project's or the current folder's is never run, where a project's
+// .claude/package.json and .claude/node_modules/musicfit beside a copied
+// skill ran (S4). { script } where it is one, { folder, why } where it is no
+// musicfit, {} where there is none.
 function installed() {
+  let holder = holderOf(OWN);
+  if (!holder) return {};
   const own = packageOf(OWN);
   if (!own || own.name !== "voiceoverfit") return {};
   const places = [path.join(OWN, "node_modules", "musicfit")];
-  if (path.basename(path.dirname(OWN)) === "node_modules") places.push(path.join(path.dirname(OWN), "musicfit"));
+  while (holder) {
+    places.push(path.join(holder, "musicfit"));
+    holder = holderOf(path.dirname(holder));
+  }
   for (const folder of places) {
     if (!fs.existsSync(folder)) continue;
     const p = packageScript(folder);
@@ -257,29 +277,56 @@ function handedName(track, format) {
   return (GOES_BY.get(format) || [row.copy]).includes(ext.toLowerCase()) ? `music.${ext}` : `music.${row.copy}`;
 }
 
-// The track as musicfit is given it: under the kit's own name in its work
-// folder, so the person's name for it reaches neither musicfit's command
-// line nor the lines it prints nor its FIT.md, where a line break in it
-// added lines of its own (V09, V10, V28 and V34 of the injection audit). A
-// hard link where the system makes one; else a link, as musicfit 0.2.3
-// opens the file a link leads to and names only the link; else a copy, as
-// on Windows without the right to make links.
-function handOver(track, file) {
-  const from = fs.realpathSync(path.resolve(track));
+// The track as musicfit is given it: a copy of the kit's own in its work
+// folder, under the kit's own name, so the person's name for it reaches
+// neither musicfit's command line nor the lines it prints nor its FIT.md,
+// where a line break in it added lines of its own (V09, V10, V28 and V34 of
+// the injection audit), and so musicfit reads only what the run told. The
+// track is opened once, the person's own link followed, without waiting,
+// and known as a regular file by what was opened; its bytes are read from
+// that descriptor, up to the size it had then, so a track that grows while
+// it is read fills no disk, into a new file only the kit may write (O_EXCL,
+// mode 0600), byte for byte, which is told again before musicfit runs (see
+// fitMusic). Handed over through a link to the person's file, a track
+// written over or another file put in its place once musicfit ran gave
+// musicfit's ffmpeg, which reads with no -f, a DASH manifest (S1).
+async function handOver(track, file) {
+  const name = path.basename(String(track));
+  const changed = () => new Error(`The music ${name} changed while the run worked, so it was not given to musicfit`);
+  const failed = (err) => new Error(`Could not copy the music ${name} for musicfit (${err.code || err.message})`);
+  const { O_RDONLY, O_NONBLOCK = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  let from;
   try {
-    fs.linkSync(from, file);
-    return file;
-  } catch {
-    // Another disk, a file system with no hard links, or a file of another
-    // user's where the system keeps hard links to those.
+    from = await fs.promises.open(path.resolve(String(track)), O_RDONLY | O_NONBLOCK);
+  } catch (err) {
+    // Gone, or no longer to be read, since it was told.
+    throw ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"].includes(err.code) ? changed() : failed(err);
   }
   try {
-    fs.symlinkSync(from, file);
-    return file;
-  } catch {
-    // Windows, where making a link needs a right the user may not have.
+    const st = await from.stat();
+    if (!st.isFile()) throw changed();
+    let to;
+    try {
+      to = await fs.promises.open(file, O_WRONLY | O_CREAT | O_EXCL, 0o600);
+    } catch (err) {
+      throw failed(err);
+    }
+    try {
+      const buf = Buffer.allocUnsafe(1 << 20);
+      for (let at = 0; at < st.size; ) {
+        const { bytesRead } = await from.read(buf, 0, Math.min(buf.length, st.size - at), at);
+        if (!bytesRead) break;
+        for (let put = 0; put < bytesRead; ) put += (await to.write(buf, put, bytesRead - put, at + put)).bytesWritten;
+        at += bytesRead;
+      }
+    } catch (err) {
+      throw failed(err);
+    } finally {
+      await to.close();
+    }
+  } finally {
+    await from.close();
   }
-  fs.copyFileSync(from, file);
   return file;
 }
 
@@ -304,7 +351,7 @@ function failureOf(stdout, stderr) {
 async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, temp, log = () => {} }) {
   const cmd = command();
   const format = formatOf(track);
-  const handed = handOver(track, temp(handedName(track, format)));
+  const handed = await handOver(track, temp(handedName(track, format)));
   // The file handed over is the one told, or the run stops: a track put in
   // the place of the one told before the hand over is not given to musicfit.
   let now = null;
