@@ -266,6 +266,18 @@ test("the copy for musicfit is made from a regular file opened without waiting, 
   assert.equal(fs.readFileSync(kept, "utf8"), "the user's own file\n");
 });
 
+test("a copy of voice.wav for musicfit that cannot be made, as where a file came where it goes, stops the run in words that say so, with nothing written (R5N1 of the fifth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("voicethere-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "voicethere-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const out = path.join(dir, "voicethere-out");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "voicethere.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes("voiceoverfit: Could not copy voice.wav for musicfit (a file was there already)"), r.stderr);
+  assert.ok(!fs.existsSync(out));
+});
+
 test("a track put in the place of the one told before it is handed over is not given to musicfit, and the run stops with the folder as it was", () => {
   const voice = take("swapped-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "swapped-track.wav");
