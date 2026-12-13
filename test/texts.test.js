@@ -378,3 +378,113 @@ test("CHECK.md writes the checked file's name, a mark's names and a clean.json's
   assert.ok(cmd.includes(`made of \`${input}\``), cmd);
   assert.doesNotMatch(live(cmd), MARKUP, live(cmd));
 });
+
+// The runs a report suggests, each the JSON object in a code span that
+// starts {"command":, read back as JSON.
+const runsOf = (md) => [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) => JSON.parse(m[1]));
+// A command line with a name in it, as the reports wrote them before.
+const COMMAND_LINE = /`voiceoverfit (?:clean|check|fit) |`npx launch-film@latest check (?!mix\.mp4`)/;
+
+test("CHECK.md gives each run it suggests as its parameters with the paths the check found, so a folder named --cues=zz or --out=zz is a name and no option (V31)", () => {
+  const at = path.join(dir, "v31");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3101, noise: 0.002 });
+  const film = path.join(at, "film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  for (const name of ["--cues=zz", "--out=zz", "-h"]) {
+    const fit = path.join(at, name);
+    const f = run([voice, "--cues", "0,3.5,7,10.5", "--video", film, "--out", fit]);
+    assert.equal(f.status, 0, f.stderr);
+    for (const mix of ["mix.wav", "mix.mp4"]) {
+      const out = path.join(at, `check-${name}-${mix}`);
+      const k = run(["check", `./${name}/${mix}`, "--lufs", "-30", "--out", out], { cwd: at });
+      assert.ok(k.status === 0 || k.status === 1, k.stderr);
+      const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+      assert.doesNotMatch(md, COMMAND_LINE, md);
+      const runs = runsOf(md);
+      const check = runs.find((x) => x.command === "check");
+      assert.deepEqual(check, { command: "check", voice: path.join(fit, "voice.wav") });
+      assert.ok(md.includes("`npx launch-film@latest check mix.mp4`, run in "), md);
+      assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
+      for (const x of runs) for (const v of [x.voice, x.words, x.out].filter(Boolean)) assert.ok(path.isAbsolute(v) && v.startsWith(at), JSON.stringify(x));
+    }
+  }
+});
+
+test("a clean.json's words file and folder go into the clean CHECK.md suggests only as plain names beside the take, from a clean.json that holds its own sum, so a planted one reads and writes nothing elsewhere (V32)", () => {
+  const { sealOf } = require("../skills/voiceoverfit/scripts/lib/out");
+  const at = path.join(dir, "v32");
+  const proj = path.join(at, "proj");
+  fs.mkdirSync(proj, { recursive: true });
+  const voice = take("take.wav", { at: proj, seconds: 12, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]], seed: 3201, noise: 0.004 });
+  fs.writeFileSync(path.join(proj, "words.json"), JSON.stringify({ words: [{ word: "Hello", start: 0.6, end: 1.2 }, { word: "um", start: 1.3, end: 1.5 }, { word: "there", start: 1.6, end: 2.5 }] }));
+  const cleaned = path.join(proj, "cleaned");
+  const c = run(["clean", voice, "--words", path.join(proj, "words.json"), "--out", cleaned]);
+  assert.equal(c.status, 0, c.stderr);
+  // The honest clean: a pause fix cleans the take again with its words
+  // file and into its folder, each by its path.
+  const honest = run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, "k-honest")]);
+  assert.ok(honest.status === 0 || honest.status === 1, honest.stderr);
+  const hmd = fs.readFileSync(path.join(at, "k-honest", "CHECK.md"), "utf8");
+  assert.doesNotMatch(hmd, COMMAND_LINE, hmd);
+  const again = runsOf(hmd).find((x) => x.voice === voice);
+  assert.ok(again, hmd);
+  assert.equal(again.words, path.join(proj, "words.json"));
+  assert.equal(again.out, cleaned);
+  assert.equal(again["max-pause"], 0.3);
+  // Copies of the clean's folder whose clean.json names a words file and a
+  // folder up the tree: left with its old sum, and sealed again.
+  for (const [name, seal] of [["forged-a", false], ["forged-b", true]]) {
+    const forged = path.join(proj, name);
+    fs.mkdirSync(forged, { recursive: true });
+    for (const f of ["voice.wav", "wave.png", "VOICE.md"]) fs.copyFileSync(path.join(cleaned, f), path.join(forged, f));
+    const r = read(path.join(cleaned, "clean.json"));
+    r.settings.words = "../../../../../../../../../etc/passwd";
+    r.settings.out = "../victim-out";
+    if (seal) r.sums["clean.json"] = sealOf(r, "clean.json");
+    fs.writeFileSync(path.join(forged, "clean.json"), JSON.stringify(r, null, 2) + "\n");
+    const k = run(["check", path.join(forged, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, `k-${name}`)]);
+    assert.ok(k.status === 0 || k.status === 1, k.stderr);
+    const md = fs.readFileSync(path.join(at, `k-${name}`, "CHECK.md"), "utf8");
+    assert.doesNotMatch(md, /passwd|victim/, md);
+    assert.doesNotMatch(md, COMMAND_LINE, md);
+    for (const x of runsOf(md)) {
+      assert.equal(x.words, undefined, JSON.stringify(x));
+      assert.equal(x.out, undefined, JSON.stringify(x));
+      assert.equal(x.voice, path.join(forged, "voice.wav"), JSON.stringify(x));
+    }
+  }
+});
+
+test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", () => {
+  const at = path.join(dir, "v32-names");
+  fs.mkdirSync(at, { recursive: true });
+  const name = "t`k $(id) \u202e\nx.wav";
+  const file = take(name, { at, seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.2, 7.6]], seed: 3202, noise: 0.002 });
+  const k = run(["check", file, "--lufs", "-30", "--out", path.join(at, "k")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const md = fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8");
+  const spans = [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) => m[1]);
+  assert.ok(spans.length, md);
+  for (const s of spans) {
+    assert.doesNotMatch(s, /[`\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/u, s);
+    assert.equal(JSON.parse(s).voice, file);
+  }
+  assert.doesNotMatch(md, /stands for/);
+});
+
+test("VOICE.md gives the fit again with a video given as the voice as the fit's parameters, the video and the folder by their paths (V32)", () => {
+  const at = path.join(dir, "v32-video");
+  fs.mkdirSync(at, { recursive: true });
+  const sound = take("talk.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3203, noise: 0.002 });
+  const talk = path.join(at, "talk $(id) <img src=x onerror=alert(1)>.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", sound, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  const out = path.join(at, "fit");
+  const r = run([talk, "--cues", "0,3.5,7,10.5", "--lufs", "-18", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  const runs = runsOf(md);
+  assert.deepEqual(runs, [{ command: "fit", voice: talk, cues: "0,3.5,7,10.5", lufs: -18, video: talk, out }], md);
+  assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
+  assert.doesNotMatch(live(md), /<img/, md);
+});

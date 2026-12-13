@@ -10,6 +10,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { dir, run, read, decode, rms, ffmpeg, pngPixels } = require("./helpers");
+// A run VOICE.md gives, as its parameters (see report's params).
+const { params } = require("../skills/voiceoverfit/scripts/lib/report");
 const synth = require("./synth");
 
 const write = (name, x) => {
@@ -1332,7 +1334,8 @@ test("a take that is a video with moving pictures, given with no video, is laid 
   // VOICE.md no longer says it goes under the video as it is (the tenth
   // fix round).
   assert.match(f.md, /It is on the cues' timeline alone, not on that of `narr\.mp4`, the video the voice comes from, as a note below says\./);
-  assert.match(f.md, /- `voice\.wav` follows the cues' timeline, not `narr\.mp4`'s: fit again with `narr\.mp4` as `--video` before laying it under that video\./);
+  // The fit again with it as its video too is given as its parameters.
+  assert.ok(f.md.includes(`- \`voice.wav\` follows the cues' timeline, not \`narr.mp4\`'s: fit again with it as the video too, the fit ${params({ command: "fit", voice: narr, cues: "0,3,6", video: narr, out: path.join(dir, "fit-narr-novideo") })}, before laying it under that video.`), f.md);
   assert.doesNotMatch(f.md, /goes under it as it is|exactly as long as the timeline/);
   const g = fit([narr], "fit-narr-video", "--cues", "0,3,6", "--video", narr);
   assert.ok(!g.notes.some((n) => /has moving pictures, and no video was given/.test(n)), g.notes.join("\n"));

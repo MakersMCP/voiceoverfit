@@ -129,15 +129,6 @@ function pngText(file) {
   return out;
 }
 
-// A name as CHECK.md writes it in a command (see voice-check's shellArg):
-// quoted as the platform's shells need, or a tag where no quoting holds.
-function typed(name, { platform = process.platform, tag = "<file>" } = {}) {
-  const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
-  if (/[`\p{Cc}\u2028\u2029]/u.test(name)) return tag;
-  const quoted = shellArg(name, { platform });
-  return quoted === null ? tag : quoted;
-}
-
 // Text as a regular expression that matches it as it is.
 const literal = (text) => new RegExp(String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 
@@ -253,4 +244,4 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, typed, literal, words, plainDir, vouched };
+module.exports = { dir, CLI, run, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };

@@ -3,7 +3,9 @@
 // VOICE.md and CHECK.md: what was done and what was found, in words, for
 // people and coding agents.
 
+const path = require("node:path");
 const { fillerOf } = require("./words");
+const { typed: typedCues } = require("./cues");
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
@@ -134,6 +136,53 @@ const words = (text) =>
       .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
       .replace(/^\s+/, ""),
   );
+// A run a report suggests, as its parameters: the JSON object that
+// `voiceoverfit --params-once <file>` reads, the command and the voice
+// first and each option by its flag's name, with the paths the kit found
+// the files at, written on one line in a code span. Every character JSON
+// leaves as it is that would end the span or act on what shows it, a
+// backtick, a control character, a line or paragraph separator and one
+// that turns text around or hides in it, is written as its \u escape,
+// which JSON reads as that character, so a path keeps whatever its name
+// holds and no name an input gave stands in a command line, where the
+// commands CHECK.md suggested named a file as it was given, and a folder
+// named --cues=zz turned the check one suggested into a fit that read a
+// file outside the folder, and a clean.json from anyone chose what the
+// clean one suggested read and where it wrote (V31 and V32 of the
+// injection audit).
+const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
+// How a reader makes such a run, said once in a report that gives one.
+const RUNS = "A run given here is its parameters, a JSON object with the paths the run found its files at: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads the file and removes it before the run starts.";
+
+// The parameters of a fit like the one `options` describe (as voiceoverfit's
+// command line or its --params give them), with `more` in place of what
+// they give: the voice, a cues file, a script file, the video, the music
+// and the words file made absolute, the cues and the script given as text
+// kept as text, and each other option only where it is not its default.
+function fitParams(options, more = {}) {
+  const abs = (p) => path.resolve(String(p));
+  const voice = (options.inputs || []).map(abs);
+  const out = { voice: voice.length === 1 ? voice[0] : voice };
+  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : abs(options.cues);
+  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? String(options.script) : abs(options.script);
+  if (options.video !== undefined) out.video = abs(options.video);
+  if (options.music !== undefined) out.music = abs(options.music);
+  if (options.hit !== undefined) out.hit = options.hit;
+  if (options.length !== undefined) out.length = options.length;
+  if (options.lead !== undefined && options.lead !== 0.2) out.lead = options.lead;
+  if (options.gap !== undefined && options.gap !== 0.3) out.gap = options.gap;
+  if (options.maxSpeed !== undefined && options.maxSpeed !== 1.1) out["max-speed"] = options.maxSpeed;
+  if (options.duck !== undefined && options.duck !== 10) out.duck = options.duck;
+  if (options.videoSound !== undefined) out["video-sound"] = options.videoSound;
+  if (options.words !== undefined) out.words = abs(options.words);
+  if (options.fps !== undefined && options.fps !== null) out.fps = options.fps;
+  if (options.lufs !== undefined && options.lufs !== -16) out.lufs = options.lufs;
+  if (Array.isArray(options.skip) && options.skip.length) out.skip = options.skip.join(",");
+  if (options.noClean) out["no-clean"] = true;
+  return { command: "fit", ...out, ...more };
+}
+
 // Text for a terminal: a control character in it, as a name an earlier
 // run's report holds can carry one, would set the terminal's title, write
 // to its clipboard or erase a line there, so each stands as ? instead, and
@@ -685,4 +734,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, params, RUNS, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

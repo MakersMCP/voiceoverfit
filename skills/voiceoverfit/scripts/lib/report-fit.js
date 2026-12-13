@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -132,8 +132,10 @@ const scriptName = (c) => (c.source.script === "--script" ? "the script given as
 // `hum.after`): shown rounded once, as check's rows show them, where the
 // tenth rounded again read a dB apart from check (v11 round, item 2 of its
 // first rechecks). `unread`: the ffmpeg in use would not open that
-// voice.wav (see report's checkedAfter).
-function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false } = {}) {
+// voice.wav (see report's checkedAfter). `again`: for a voice that is a
+// video given with no video, the parameters of this fit with that video as
+// its video too (see report's fitParams), which Using it gives.
+function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false, again = null } = {}) {
   // The names in it as its sentences write them (see report's named), but
   // the words that stand for cues or a script given as text, step notes or
   // a cues file's own words, which the sentences below look for.
@@ -341,7 +343,9 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     lines.push("");
   }
   lines.push("## Using it", "");
-  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: fit again with ${voiceName} as \`--video\` before laying it under that video.`);
+  // The fit again with that video as its video too, as its parameters
+  // (see report's params), where it named the video in words to type.
+  if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: ${again ? `fit again with it as the video too, the fit ${params(again)},` : `fit again with ${voiceName} as the video too`} before laying it under that video.${again ? ` ${RUNS}` : ""}`);
   else lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);
   // A take split by a words file has its phrases timed by its word times.

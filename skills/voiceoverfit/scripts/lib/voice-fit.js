@@ -29,7 +29,7 @@ const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_
 const { ArgumentError } = require("./errors");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
-const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -2155,7 +2155,10 @@ async function fitVoice(inputs, options) {
     // them, cues.json keeping them to the tenth: rounded from that tenth, a
     // room check read at -58.53 dBFS read -58 here beside check's -59 (v11
     // round, item 2 of its first rechecks).
-    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null }));
+    // A voice that is a video given with no video: the fit again with it as
+    // its video too, into this folder (see report's fitParams).
+    const again = moving ? fitParams({ ...options, inputs: files }, { video: files[0], out: folderPlan.target }) : null;
+    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null, again }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
     const voicePeaks = peaksOf(voiceOut);

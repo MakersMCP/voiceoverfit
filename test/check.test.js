@@ -7,11 +7,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, read, typed, literal, words, vouched } = require("./helpers");
-const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
+const { dir, run, take, ffmpeg, read, literal, vouched } = require("./helpers");
 // A name as CHECK.md and VOICE.md write it in their sentences (see report's
 // named).
-const { named, prose } = require("../skills/voiceoverfit/scripts/lib/report");
+const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
+// The runs a report gives, as their parameters (see report's params), and a
+// run as the command line that makes it: its command, its voice, then each
+// option as its flag.
+const runsOf = (md) => [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) => JSON.parse(m[1]));
+const argvOf = (p) => [...(p.command !== "fit" ? [p.command] : []), ...[].concat(p.voice), ...Object.entries(p).filter(([k]) => k !== "command" && k !== "voice").flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, String(v)]))];
 
 test("a clean voice at the asked loudness passes, and a check that fails exits with 1 and still writes its report", () => {
   const file = take("check-clean.wav");
@@ -28,8 +32,8 @@ test("a clean voice at the asked loudness passes, and a check that fails exits w
   assert.match(fail.stdout, /^FAIL check-clean\.wav/);
   const md = fs.readFileSync(path.join(dir, "check-fail", "CHECK.md"), "utf8");
   assert.match(md, /^# `check-clean\.wav`: FAIL \(loudness\)/);
-  // The fix names the file as the check was given it.
-  assert.match(md, literal(`voiceoverfit clean ${typed(file)} --lufs -14`));
+  // The fix's run names the file by its path.
+  assert.ok(md.includes(`Set the loudness with the clean ${params({ command: "clean", voice: file, lufs: -14 })}.`), md);
   assert.ok(fs.existsSync(path.join(dir, "check-fail", "wave.png")));
 });
 
@@ -108,12 +112,12 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   const md = fs.readFileSync(path.join(fit, "check-voice", "CHECK.md"), "utf8");
   // A fit without a video: on the timeline of its cues.
   assert.match(md, /It is on the timeline of its cues \(the fit's cues\.json is next to it\)/);
-  assert.match(md, literal(`Run the fit again with \`--lufs -14\`, or \`voiceoverfit clean ${typed(path.join(fit, "voice.wav"))} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14\`, which changes only its level and keeps its timing`));
+  assert.ok(md.includes(`Run the fit again with \`--lufs -14\`, or the clean ${params({ command: "clean", voice: path.join(fit, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level and keeps its timing`), md);
   assert.doesNotMatch(md, /--max-pause 2/);
   // A plain track's pause advice names the file.
   const plain = take("check-pausing.wav", { seconds: 14, spans: [[0.5, 3], [6, 9], [9.6, 12]] });
   run(["check", plain, "--out", path.join(dir, "check-pausing")]);
-  assert.match(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8"), literal(`\`voiceoverfit clean ${typed(plain)} --max-pause 2\` shortens every pause`));
+  assert.ok(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8").includes(`the clean ${params({ command: "clean", voice: plain, "max-pause": 2 })} shortens every pause`));
 });
 
 test("the longest pause of a fit's voice.wav is called a gap between lines where the fit placed them only where no line, as the fit's cues.json and its mark give the lines, reaches more than a tenth of a second into it, and no pause in it, inside a line or between lines, is held to --max-pause, CHECK.md's opening saying so, where a pause of 3 s the take kept inside a line was called a gap the fit placed (the twentieth fix round) and CHECK.md opened saying its pauses were the gaps between lines (the twenty-first)", () => {
@@ -179,10 +183,10 @@ test("check says what clean would do with one live channel, and what it does wit
   run(["check", left, "--out", path.join(dir, "check-left")]);
   const l = fs.readFileSync(path.join(dir, "check-left", "CHECK.md"), "utf8");
   assert.match(l, /Only the left channel carries the voice \(the right one is \d+ dB quieter\)\. \|/);
-  assert.match(l, literal(`\`voiceoverfit clean ${typed(left)}\` would use the left channel alone.`));
+  assert.ok(l.includes(`The clean ${params({ command: "clean", voice: left })} would use the left channel alone.`), l);
   const inverted = take("check-inverted.wav", { stereo: "inverted" });
   run(["check", inverted, "--out", path.join(dir, "check-inverted")]);
-  assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), literal(`\`voiceoverfit clean ${typed(inverted)}\` mixes the two with one turned over.`));
+  assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), literal(`The clean ${params({ command: "clean", voice: inverted })} mixes the two with one turned over.`));
 });
 
 test("a video's own sound keeps its pauses, and every fix keeps the loudness the check was given", () => {
@@ -195,16 +199,19 @@ test("a video's own sound keeps its pauses, and every fix keeps the loudness the
   const md = fs.readFileSync(path.join(dir, "check-screen", "CHECK.md"), "utf8");
   assert.match(md, /It is a video's own sound, so its pauses keep the video's timing/);
   assert.doesNotMatch(md, /--max-pause/);
-  // Every clean command in the fixes keeps --lufs -20, and none cuts.
-  const commands = md.match(/`voiceoverfit clean [^`]*`/g) || [];
+  // Every clean the fixes give keeps the loudness of -20, and none cuts.
+  const commands = runsOf(md).filter((x) => x.command === "clean");
   assert.ok(commands.length >= 1, md);
-  for (const command of commands) assert.match(command, /--lufs -20`$/, command);
+  for (const command of commands) {
+    assert.equal(command.lufs, -20, JSON.stringify(command));
+    assert.equal(command["max-pause"], undefined, JSON.stringify(command));
+  }
   // A plain take checked at -20: the same.
   const plain = take("check-lufs-take.wav", { noise: 0.004, hum: 0.01 });
   run(["check", plain, "--lufs", "-20", "--out", path.join(dir, "check-lufs")]);
-  const fixes = (fs.readFileSync(path.join(dir, "check-lufs", "CHECK.md"), "utf8").match(/`voiceoverfit clean [^`]*`/g) || []);
-  assert.ok(fixes.length >= 2, fixes.join(" "));
-  for (const command of fixes) assert.match(command, /--lufs -20/, command);
+  const fixes = runsOf(fs.readFileSync(path.join(dir, "check-lufs", "CHECK.md"), "utf8")).filter((x) => x.command === "clean");
+  assert.ok(fixes.length >= 2, JSON.stringify(fixes));
+  for (const command of fixes) assert.equal(command.lufs, -20, JSON.stringify(command));
 });
 
 test("a fit's mix with music or the video's own sound under the voice is checked as a mix, and mix.mp4 as on the timeline", () => {
@@ -229,22 +236,22 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     assert.match(md, /It is a fit's mix \(the fit's cues\.json is next to it\)/);
     assert.match(md, /Run the fit again with `--lufs -14`/);
     assert.doesNotMatch(md, /voiceoverfit clean/, "no cleaning of a mix: the music is not noise");
-    // The fit's other files are named through the folder the mix was given
-    // in, quoted as a shell needs them (the folder may have a space in it).
-    assert.ok(md.includes(`\`voiceoverfit check ${shellArg(path.join(folder, "voice.wav"))}\` checks the voice alone`), md);
+    // The fit's voice.wav is named by its path, in the check's parameters.
+    assert.ok(md.includes(`The check ${params({ command: "check", voice: path.join(folder, "voice.wav") })} checks the voice alone`), md);
     // Over the video's own sound, which can be silent between the lines,
     // with the stretches VOICE.md gives (v12 third round, item 9 of the v12
     // second rechecks).
-    if (folder === withSound) assert.ok(md.includes(`\`npx launch-film@latest check ${shellArg(path.join(folder, "mix.mp4"))}\` the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), md);
+    if (folder === withSound) assert.ok(md.includes(`, and \`npx launch-film@latest check mix.mp4\`, run in \`${folder}\`, measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), md);
     else assert.doesNotMatch(md, /npx launch-film@latest check/);
   }
-  // Given from where the check runs, the commands run there as typed.
+  // Given from where the check runs, the run it gives names the fit's
+  // voice.wav by its path, and runs.
   const rel = run(["check", path.join(path.basename(withSound), "mix.wav"), "--lufs", "-14", "--out", path.join(dir, "checked-rel")]);
   assert.ok(rel.status === 0 || rel.status === 1, rel.stderr);
   const relMd = fs.readFileSync(path.join(dir, "checked-rel", "CHECK.md"), "utf8");
-  const typed = /`voiceoverfit check ([^`]+)` checks the voice alone/.exec(relMd)[1];
-  assert.equal(typed, path.join(path.basename(withSound), "voice.wav"));
-  const voiceCheck = run(["check", typed, "--out", path.join(dir, "checked-rel-voice")]);
+  const voiceRun = runsOf(relMd).find((x) => x.command === "check");
+  assert.deepEqual(voiceRun, { command: "check", voice: path.join(withSound, "voice.wav") });
+  const voiceCheck = run([...argvOf(voiceRun), "--out", path.join(dir, "checked-rel-voice")]);
   assert.ok(voiceCheck.status === 0 || voiceCheck.status === 1, voiceCheck.stderr);
   // A copy of mix.mp4, known only by its mark: the video it is is named,
   // and the fit's voice.wav, which is not beside it, is given no command.
@@ -260,7 +267,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   // sent to them as surely as one beside its cues.json (v12 fifth round,
   // items 9 and 17 of the v12 fourth rechecks).
   const canForm = "Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since.";
-  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; \`npx launch-film@latest check ${shellArg(path.join(away, "final.mp4"))}\` measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence. ${canForm}`), awayMd);
+  assert.ok(awayMd.includes(`Check the fit's voice.wav for the voice alone; launch-film's check of this file measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence. ${canForm}`), awayMd);
   // Trimmed at its head away from its cues.json, the mark is all it has,
   // and the stretches are given in that form all the same.
   const awayCut = path.join(away, "cut.mp4");
@@ -301,7 +308,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   run(["check", path.join(overNamed, "mix.mp4"), "--lufs", "-14", "--out", trimmedOut]);
   const trimmedMd = fs.readFileSync(path.join(trimmedOut, "CHECK.md"), "utf8");
   assert.match(trimmedMd, /it has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell/);
-  assert.match(trimmedMd, /npx launch-film@latest check [^`]+` the finished video's sound and picture\./);
+  assert.match(trimmedMd, /`npx launch-film@latest check mix\.mp4`, run in `[^`]+`, measures the finished video's sound and picture\./);
   assert.doesNotMatch(trimmedMd, /--allow/);
   assert.equal(read(path.join(trimmedOut, "check.json")).mix.ownSound, true);
   // Over the music and the video's own sound, the music plays between the
@@ -321,7 +328,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     const md = fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8");
     assert.match(md, known, out);
     assert.match(md, /the voice over the music and (?:the video's|check-mix-film\\\.mp4's) own sound/, out);
-    assert.match(md, /npx launch-film@latest check [^`]+` (?:measures )?the finished video's sound and picture\./, out);
+    assert.match(md, /(?:`npx launch-film@latest check mix\.mp4`, run in `[^`]+`,|launch-film's check of this file) measures the finished video's sound and picture\./, out);
     assert.doesNotMatch(md, /--allow/, out);
     assert.equal(read(path.join(dir, out, "check.json")).timeline.ownSound, undefined, out);
   }
@@ -356,28 +363,26 @@ test("clipped places close together are each named once", () => {
   assert.match(md, /clipped in 3 places \(first at 0\.15 s and 0\.25 s\)/);
 });
 
-test("CHECK.md's commands work as typed: a name with a space is quoted, the file is named as the check was given it, a track with no voice gets no clean, and a voice.wav clean made is cleaned again from its take", () => {
+test("CHECK.md's runs work as given: each names the file by its path, a name with a space or a shell's characters whole, a track with no voice gets no clean, and a voice.wav clean made is cleaned again from its take where that clean wrote beside it (V31, V32)", () => {
   const sub = path.join(dir, "typed dir");
   fs.mkdirSync(sub, { recursive: true });
   const spaced = take(path.join("typed dir", "es take.wav"), { noise: 0.004 });
   const r = run(["check", path.join("typed dir", "es take.wav"), "--lufs", "-20", "--max-pause", "0.5", "--out", path.join(dir, "check-typed")]);
   const md = fs.readFileSync(path.join(dir, "check-typed", "CHECK.md"), "utf8");
-  const commands = md.match(/`voiceoverfit clean [^`]*`/g) || [];
+  const commands = runsOf(md).filter((x) => x.command === "clean");
   assert.ok(commands.length >= 2, r.stdout + md);
-  for (const c of commands) assert.match(c, /^`voiceoverfit clean "typed dir\/es take\.wav" /, c);
-  assert.match(md, /Run these where the check was run: they name the file as it was given, `typed dir\/es take\.wav`\./);
-  // Typed as written, where the check was run, the first one works.
-  const args = words(commands[0].slice(1, -1)).slice(1);
-  const again = run([...args, "--out", path.join(dir, "check-typed-clean")]);
+  for (const c of commands) assert.equal(c.voice, spaced, JSON.stringify(c));
+  assert.doesNotMatch(md, /Run these where the check was run/);
+  // Made as given, the first one works.
+  const again = run([...argvOf(commands[0]), "--out", path.join(dir, "check-typed-clean")]);
   assert.equal(again.status, 0, again.stderr);
   assert.ok(fs.existsSync(spaced));
-  // A shell character is kept out of the shell's reach.
+  // A shell's characters stay characters of the name.
   const odd = take("my take $(touch NOPE).wav");
   run(["check", odd, "--lufs", "-14", "--out", path.join(dir, "check-odd")]);
   const oddMd = fs.readFileSync(path.join(dir, "check-odd", "CHECK.md"), "utf8");
-  assert.match(oddMd, literal(`\`voiceoverfit clean ${typed(odd)} --lufs -14\``));
-  assert.match(typed(odd), /^'.*'$/);
-  assert.deepEqual(words(/`(voiceoverfit clean [^`]*)`/.exec(oddMd)[1]), ["voiceoverfit", "clean", odd, "--lufs", "-14"]);
+  assert.ok(oddMd.includes(params({ command: "clean", voice: odd, lufs: -14 })), oddMd);
+  assert.deepEqual(runsOf(oddMd)[0], { command: "clean", voice: odd, lufs: -14 });
   // No voice: nothing for clean to do.
   const room = path.join(dir, "roomtone.wav");
   ffmpeg(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.003:sample_rate=48000:duration=6", room]);
@@ -385,51 +390,29 @@ test("CHECK.md's commands work as typed: a name with a space is quoted, the file
   assert.equal(none.status, 1);
   const nm = fs.readFileSync(path.join(dir, "check-roomtone", "CHECK.md"), "utf8");
   assert.match(nm, /No voice was found/);
-  assert.doesNotMatch(nm, /voiceoverfit clean/);
+  assert.deepEqual(runsOf(nm), []);
   // clean's voice.wav: its level is set with the filters left out, which
   // keeps what clean cut, and its pauses are cut again from its take, with
-  // the settings that clean had.
-  const cleaned = path.join(dir, "typed-cleaned");
+  // the settings that clean had, into the folder it wrote beside the take.
+  const cleaned = path.join(sub, "typed-cleaned");
   assert.equal(run(["clean", spaced, "--max-pause", "1.5", "--skip", "deess", "--out", cleaned]).status, 0);
   run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-20", "--max-pause", "0.5", "--out", path.join(dir, "check-typed-cleaned")]);
   const cm = fs.readFileSync(path.join(dir, "check-typed-cleaned", "CHECK.md"), "utf8");
-  assert.match(cm, /`voice\.wav` is what `voiceoverfit clean` made of `es take\.wav` \(the clean\.json next to it says so\)\. A command that cleans `es take\.wav` again runs where it is, with the settings that clean had, and puts what it makes in place of what that clean made\./);
-  assert.ok(cm.includes(`Set the loudness with \`voiceoverfit clean ${shellArg(path.join(cleaned, "voice.wav"))} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -20\`, which changes only its level`), cm);
-  assert.match(cm, /`voiceoverfit clean "es take\.wav" --max-pause 0\.5 --skip deess --lufs -20 --out \.\.\/typed-cleaned` shortens every pause to that/);
+  assert.ok(cm.includes("`voice.wav` is what `voiceoverfit clean` made of `es take.wav` (the clean.json next to it says so). A clean of `es take.wav` here has the settings that clean had, and puts what it makes in place of what that clean made."), cm);
+  assert.ok(cm.includes(`Set the loudness with the clean ${params({ command: "clean", voice: path.join(cleaned, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -20 })}, which changes only its level`), cm);
+  assert.ok(cm.includes(`the clean ${params({ command: "clean", voice: spaced, "max-pause": 0.5, skip: "deess", lufs: -20, out: cleaned })} shortens every pause to that`), cm);
+  // One that wrote into a folder elsewhere names no plain folder beside the
+  // take: its take is not cleaned again, and the checked file's own clean
+  // is given.
+  const elsewhere = path.join(dir, "typed-cleaned-elsewhere");
+  assert.equal(run(["clean", spaced, "--max-pause", "1.5", "--out", elsewhere]).status, 0);
+  run(["check", path.join(elsewhere, "voice.wav"), "--lufs", "-20", "--max-pause", "0.5", "--out", path.join(dir, "check-typed-elsewhere")]);
+  const em = fs.readFileSync(path.join(dir, "check-typed-elsewhere", "CHECK.md"), "utf8");
+  assert.doesNotMatch(em, /is what `voiceoverfit clean` made of/);
+  for (const x of runsOf(em)) assert.equal(x.voice, path.join(elsewhere, "voice.wav"), JSON.stringify(x));
 });
 
-test("CHECK.md quotes a name for the shell it is typed in: in double quotes on Windows, where cmd.exe passes single quotes on, and elsewhere as a POSIX shell reads it back", () => {
-  const { shellArg } = require("../skills/voiceoverfit/scripts/lib/voice-check");
-  // Windows: double quotes, which cmd.exe and PowerShell both take.
-  assert.equal(shellArg("audio\\take.wav", { platform: "win32" }), '"audio\\take.wav"');
-  assert.equal(shellArg("C:\\Users\\me\\take.wav", { platform: "win32" }), '"C:\\Users\\me\\take.wav"');
-  assert.equal(shellArg("my take.wav", { platform: "win32" }), '"my take.wav"');
-  assert.equal(shellArg("take.wav", { platform: "win32" }), "take.wav");
-  // Elsewhere each comes back from the shell as it was.
-  const { spawnSync } = require("node:child_process");
-  for (const name of ["audio\\take.wav", "a\\\\b.wav", "end\\", "my take $(touch NOPE).wav", "it's.wav", "say \"hi\".wav", "wow!.wav", "plain.wav"]) {
-    const quoted = shellArg(name, { platform: "linux" });
-    const r = spawnSync("sh", ["-c", `printf %s ${quoted}`], { encoding: "utf8", cwd: dir });
-    assert.equal(r.stdout, name, `${name} as ${quoted}`);
-  }
-  assert.equal(shellArg("audio\\take.wav", { platform: "linux" }), '"audio\\take.wav"');
-  assert.ok(!fs.existsSync(path.join(dir, "NOPE")));
-  // On Windows a name PowerShell, bash or cmd.exe reads anything in, even in
-  // double quotes, is not quoted at all: $, `, % and ! are read there.
-  for (const name of ["take$(whoami).wav", "voice `$env:USERNAME.wav", "50%PATH%.wav", "wow!.wav", "\\\\server\\share\\take.wav", "end\\"]) assert.equal(shellArg(name, { platform: "win32" }), null, name);
-  assert.equal(shellArg("Emin's take (2).wav", { platform: "win32" }), '"Emin\'s take (2).wav"');
-  assert.equal(shellArg("Q&A #3.wav", { platform: "win32" }), '"Q&A #3.wav"');
-  // PowerShell splats a bare word that starts with @ and makes a list at a
-  // bare comma: those are quoted.
-  assert.equal(shellArg("@take.wav", { platform: "win32" }), '"@take.wav"');
-  assert.equal(shellArg("take,final.wav", { platform: "win32" }), '"take,final.wav"');
-  // In double quotes the three shells keep all else as it is.
-  for (const name of ["Emin\u2019s take.wav", "Interview \u2013 final.wav", "take;2.wav", "take^2.wav", "take {final}.wav", "take \u{1f3a4}.wav", "caf\u00e9 take.wav"]) assert.equal(shellArg(name, { platform: "win32" }), `"${name}"`, name);
-  // PowerShell's curly double quotes end a quoted name, as " does.
-  for (const name of ["say \u201chi\u201d.wav", "a\"b.wav", "line\nbreak.wav"]) assert.equal(shellArg(name, { platform: "win32" }), null, name);
-});
-
-test("a line break in the checked file's name or in its folder's never starts a line of CHECK.md's own: the commands name it by a tag, on every platform", () => {
+test("a line break in the checked file's name or in its folder's never starts a line of CHECK.md's own: its runs name the file in their JSON, which escapes it (V31)", () => {
   const voice = take("broken-name.wav", { seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]] });
   const at = path.join(dir, "broken names");
   fs.mkdirSync(at, { recursive: true });
@@ -447,12 +430,13 @@ test("a line break in the checked file's name or in its folder's never starts a 
     assert.deepEqual(headings.slice(1), ["## What to fix", "## How it was measured"], md);
     assert.ok(!/\r|\u2028|\u2029/.test(md), "no other line break in it");
     assert.doesNotMatch(md, /^- First run/m);
-    assert.match(md, /- Set the loudness with `voiceoverfit clean <file> --lufs -14`\./);
-    assert.match(md, /In the commands here, `<file>` stands for .*: its name holds a line break or another control character, which would start a line of its own here, so type it in the way your shell keeps it as it is\./);
+    assert.ok(md.includes(`- Set the loudness with the clean ${params({ command: "clean", voice: path.join(at, given), lufs: -14 })}.`), md);
+    assert.equal(runsOf(md)[0].voice, path.join(at, given));
+    assert.doesNotMatch(md, /stands for/);
   }
 });
 
-test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag in its commands and names it in words, and takes from clean.json only a plain name for the take", () => {
+test("on Windows CHECK.md's runs name a file whatever its name holds, as anywhere, and take from clean.json only a plain name for the take (V31, V32)", () => {
   const win32 = ["--require", path.join(__dirname, "fixtures", "win32.js")];
   const { CLI } = require("./helpers");
   const { spawnSync } = require("node:child_process");
@@ -460,9 +444,8 @@ test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag 
   const r = spawnSync(process.execPath, [...win32, CLI, "check", odd, "--lufs", "-14", "--out", path.join(dir, "check-win-odd")], { cwd: dir, encoding: "utf8" });
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
   const md = fs.readFileSync(path.join(dir, "check-win-odd", "CHECK.md"), "utf8");
-  assert.match(md, /`voiceoverfit clean <file> --lufs -14`/);
-  assert.ok(md.includes(`In the commands here, \`<file>\` stands for ${named(odd)}: its name holds a character that cmd.exe, PowerShell or bash reads even in double quotes, so type it in the way your shell keeps it as it is.`), md);
-  for (const command of md.match(/`voiceoverfit [^`]*`/g)) assert.doesNotMatch(command, /\$\(|whoami/, command);
+  assert.ok(md.includes(params({ command: "clean", voice: odd, lufs: -14 })), md);
+  assert.doesNotMatch(md, /stands for|`voiceoverfit (?:clean|check) /);
   // A clean.json from elsewhere whose take has a quote in its name: the
   // fixes name the file checked, and nothing of that name gets into one.
   const inj = path.join(dir, "inj");
@@ -480,8 +463,7 @@ test("on Windows CHECK.md gives a name no quoting holds in every shell as a tag 
     assert.doesNotMatch(kmd, /calc\.exe/);
     assert.equal(read(path.join(out, "check.json")).cleanedFrom, undefined);
     // Cleaned already, it has its level set with the filters left out.
-    // The path as CHECK.md quotes it, which a TMPDIR with a space in it needs.
-    assert.ok(kmd.includes(`Set the loudness with \`voiceoverfit clean ${typed(path.join(inj, "voice.wav"), { platform: platform.length ? "win32" : process.platform })} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14\`, which changes only its level`), kmd);
+    assert.ok(kmd.includes(`Set the loudness with the clean ${params({ command: "clean", voice: path.join(inj, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level`), kmd);
   }
 });
 
@@ -504,12 +486,11 @@ test("a fit's voice.wav cleaned as CHECK.md says keeps its mark, so the next che
   // compressed it already, and a clean with its filters would again.
   run(["check", path.join(fit, "voice.wav"), "--lufs", "-12", "--out", path.join(dir, "check-marked-loud")]);
   const loudMd = fs.readFileSync(path.join(dir, "check-marked-loud", "CHECK.md"), "utf8");
-  const fix = /or `(voiceoverfit clean [^`]+)`, which changes only its level and keeps its timing/.exec(loudMd);
+  const fix = /or the clean `(\{"command":[^`]+\})`, which changes only its level and keeps its timing/.exec(loudMd);
   assert.ok(fix, loudMd);
-  assert.equal(fix[1], `voiceoverfit clean ${shellArg(path.join(fit, "voice.wav"))} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -12`);
-  // Typed as written: a name in double quotes is one word.
-  const typed = words(fix[1]).slice(1);
-  const leveled = run([...typed, "--out", path.join(dir, "marked-leveled")]);
+  assert.deepEqual(JSON.parse(fix[1]), { command: "clean", voice: path.join(fit, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -12 });
+  // Made as given, it changes only the level.
+  const leveled = run([...argvOf(JSON.parse(fix[1])), "--out", path.join(dir, "marked-leveled")]);
   assert.equal(leveled.status, 0, leveled.stderr);
   const lc = read(path.join(dir, "marked-leveled", "clean.json"));
   assert.deepEqual(lc.steps.filter((x) => !/^Set the loudness/.test(x)), []);
@@ -580,9 +561,9 @@ test("what clean made of a still picture over a recording is checked and cleaned
     const md = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
     assert.doesNotMatch(md, /It is the cleaned sound of a video|a pause in the video's own sound|is a video's sound/, name);
     assert.match(md, new RegExp(`\`${name.replace(".", "\\.")}\` is what \`voiceoverfit clean\` made of \`still-podcast\\.mp4\` \\(the clean\\.json next to it says so\\)`), name);
-    assert.match(md, /`voiceoverfit clean still-podcast\.mp4 --max-pause 0\.5 --lufs -14 --out still-clean` shortens every pause/, name);
+    assert.ok(md.includes(`the clean ${params({ command: "clean", voice: podcast, "max-pause": 0.5, lufs: -14, out })} shortens every pause`), `${name}: ${md}`);
     // Its level alone, which keeps its pauses: a still is cut as a recording.
-    assert.ok(md.includes(`Set the loudness with \`voiceoverfit clean ${shellArg(path.join(out, name))} --max-pause 0 --skip highpass,hum,denoise,deess,compress --lufs -14\`, which changes only its level`), `${name}: ${md}`);
+    assert.ok(md.includes(`Set the loudness with the clean ${params({ command: "clean", voice: path.join(out, name), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level`), `${name}: ${md}`);
   }
   // Cleaned again, it is a recording: cutting it moves nothing off a
   // timeline, and keeping its pauses writes no timeline's mark on it.
@@ -606,7 +587,8 @@ test("what clean made of a still picture over a recording is checked and cleaned
   assert.equal(tc.changedSince, "clean.json");
   assert.equal(tc.cleanedFrom, undefined, "no longer what the clean made of the still");
   assert.match(tmd, /It has changed since voiceoverfit wrote it, as the size and hash its clean\.json keeps tell, so it is read as a take\./);
-  assert.doesNotMatch(tmd, /is what `voiceoverfit clean` made of|--out still-clean|voiceoverfit clean still-podcast\.mp4/);
+  assert.doesNotMatch(tmd, /is what `voiceoverfit clean` made of/);
+  assert.ok(!runsOf(tmd).some((r) => r.voice === podcast || r.out === out), tmd);
 });
 
 test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that changes only its level, as its voice.wav does, and not a clean that compresses the voice again", () => {
@@ -617,12 +599,11 @@ test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that ch
   assert.equal(run([voice, "--cues", "0,3,6", "--video", film, "--out", fit]).status, 0);
   run(["check", path.join(fit, "mix.mp4"), "--lufs", "-12", "--out", path.join(dir, "check-bare-mix")]);
   const md = fs.readFileSync(path.join(dir, "check-bare-mix", "CHECK.md"), "utf8");
-  const fix = /or `(voiceoverfit clean [^`]+)`, which changes only its level and keeps its timing/.exec(md);
+  const fix = /or the clean `(\{"command":[^`]+\})`, which changes only its level and keeps its timing/.exec(md);
   assert.ok(fix, md);
-  // clean cuts nothing from a video's sound, so no --max-pause is needed.
-  assert.equal(fix[1], `voiceoverfit clean ${shellArg(path.join(fit, "mix.mp4"))} --skip highpass,hum,denoise,deess,compress --lufs -12`);
-  const typed = words(fix[1]).slice(1);
-  const leveled = run([...typed, "--out", path.join(dir, "bare-mix-leveled")]);
+  // clean cuts nothing from a video's sound, so no max-pause is needed.
+  assert.deepEqual(JSON.parse(fix[1]), { command: "clean", voice: path.join(fit, "mix.mp4"), skip: "highpass,hum,denoise,deess,compress", lufs: -12 });
+  const leveled = run([...argvOf(JSON.parse(fix[1])), "--out", path.join(dir, "bare-mix-leveled")]);
   assert.equal(leveled.status, 0, leveled.stderr);
   assert.doesNotMatch(leveled.stderr, /compression|high-pass/);
   assert.deepEqual(read(path.join(dir, "bare-mix-leveled", "clean.json")).steps.filter((x) => !/^Set the loudness/.test(x)), []);
@@ -644,7 +625,7 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   assert.equal(run(["clean", noisy, "--skip", "denoise", "--out", skipped]).status, 0);
   run(["check", path.join(skipped, "voice.wav"), "--out", path.join(dir, "check-made-skip")]);
   // A room as loud as one that fails may be music, which --skip denoise kept.
-  assert.match(fs.readFileSync(path.join(dir, "check-made-skip", "CHECK.md"), "utf8"), /, and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean made-noisy\.wav --out made-skip` cleans `made-noisy\.wav` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
+  assert.ok(fs.readFileSync(path.join(dir, "check-made-skip", "CHECK.md"), "utf8").includes(`, and \`voiceoverfit clean\` left its noise reduction out (\`--skip denoise\`): the clean ${params({ command: "clean", voice: noisy, out: skipped })} cleans \`made-noisy.wav\` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps.`));
   // A video's cleaned sound: its loudness fix cleans the video again, and no
   // command cleans voice.wav or clean.mp4 again with the filters on.
   const film = path.join(dir, "made-film.mp4");
@@ -683,13 +664,21 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     const where = path.join(dir, `check-made-${name}`);
     run(["check", path.join(fromFilm, name), "--lufs", "-14", "--out", where]);
     const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
-    assert.match(vmd, /Run `voiceoverfit clean made-film\.mp4 --lufs -14 --out made-film-clean` again where `made-film\.mp4` is, which puts what it makes in place of what that clean made, or `voiceoverfit clean [^`]+ --skip highpass,hum,denoise,deess,compress --lufs -14`, which changes only its level and keeps its timing\./, name);
-    for (const command of vmd.match(/`voiceoverfit clean [^`]*`/g)) assert.ok(command.includes("made-film.mp4") || command.includes("--skip highpass,hum,denoise,deess,compress"), `${name}: ${command}`);
+    const level = params({ command: "clean", voice: path.join(fromFilm, name), ...(name === "voice.wav" ? { "max-pause": 0 } : {}), skip: "highpass,hum,denoise,deess,compress", lufs: -14 });
+    assert.ok(vmd.includes(`Run the clean ${params({ command: "clean", voice: film, lufs: -14, out: fromFilm })} of \`made-film.mp4\` again, which puts what it makes in place of what that clean made, or the clean ${level}, which changes only its level and keeps its timing.`), `${name}: ${vmd}`);
+    for (const r of runsOf(vmd)) assert.ok(r.voice === film || r.skip === "highpass,hum,denoise,deess,compress", `${name}: ${JSON.stringify(r)}`);
     assert.match(vmd, /after `voiceoverfit clean` took it down/, name);
   }
+  // Made as given, the clean of the video runs again into its folder.
+  const redo = runsOf(fs.readFileSync(path.join(dir, "check-made-voice.wav", "CHECK.md"), "utf8")).find((r) => r.voice === film);
+  const redone = run(argvOf(redo));
+  assert.equal(redone.status, 0, redone.stderr);
+  assert.equal(read(path.join(fromFilm, "clean.json")).settings.lufs, -14);
   // The video in a folder of its own, cleaned with its noise reduction left
-  // out into another, and the check run from a third: CHECK.md says that a
-  // command naming the video runs where it is, and each runs as it says.
+  // out into another that is no plain name beside it, and the check run
+  // from a third: clean.json names no folder the kit takes from it, so no
+  // run cleans the video again, and the fixes say so in words, their runs
+  // naming the file checked alone (V32 of the injection audit).
   const proj = path.join(dir, "made-proj");
   fs.mkdirSync(path.join(proj, "vids"), { recursive: true });
   fs.copyFileSync(film, path.join(proj, "vids", "my room.mp4"));
@@ -698,15 +687,11 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     const where = path.join(proj, "out", "cl", `check-${name.replace(".", "-")}`);
     run(["check", path.join("out", "cl", name), "--lufs", "-14", "--out", where], { cwd: proj });
     const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
-    assert.ok(vmd.includes(`\`${name}\` is the ${name === "clean.mp4" ? "video" : "sound"} \`voiceoverfit clean\` made of \`my room.mp4\` (the clean.json next to it says so). A command that cleans \`my room.mp4\` again runs where it is, with the settings that clean had, and puts what it makes in place of what that clean made; one that names \`out/cl/${name}\` runs where the check was run.`), vmd);
-    assert.doesNotMatch(vmd, /Run these where the check was run/);
-    assert.ok(vmd.includes('`voiceoverfit clean "my room.mp4" --lufs -14 --out ../out/cl` cleans `my room.mp4` again with it'), vmd);
+    assert.doesNotMatch(vmd, /`voiceoverfit clean` made of|Run these where the check was run/);
+    assert.ok(vmd.includes("Run `voiceoverfit clean` on the video again with `--lufs -14`"), vmd);
+    assert.ok(vmd.includes("left its noise reduction out (`--skip denoise`): clean what it was made from again without it"), vmd);
+    for (const r of runsOf(vmd)) assert.equal(r.voice, path.join(proj, "out", "cl", name), JSON.stringify(r));
   }
-  // Run where the video is, the room's command cleans it again into the
-  // same folder, with its noise reduction.
-  const again = run(["clean", "my room.mp4", "--lufs", "-14", "--out", "../out/cl"], { cwd: path.join(proj, "vids") });
-  assert.equal(again.status, 0, again.stderr);
-  assert.ok(read(path.join(proj, "out", "cl", "clean.json")).denoise, "cleaned again with its noise reduction");
 });
 
 test("a fit's voice.wav of line files laid 1.3 s apart has its room measured: the silence the fit lays between lines, and the tail and head of a line around it, are no music", () => {
@@ -1034,14 +1019,13 @@ test("a track under 0.4 s is measured by its power, as clean levels it, so clean
   assert.equal(j.audio.estimated, true);
   assert.ok(Math.abs(j.audio.integrated + 16) <= 1, String(j.audio.integrated));
   assert.match(j.checks.find((x) => x.key === "loudness").found, /^about -1\d\.\d LUFS by its power, too short for an integrated loudness$/);
-  // Asked for another loudness it fails, and the fix CHECK.md gives, run
-  // where the check was run, makes one that passes.
+  // Asked for another loudness it fails, and the run CHECK.md gives for it
+  // makes one that passes.
   const fail = run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-20")]);
   assert.equal(fail.status, 1);
   assert.match(fail.stdout, /fail {2}loudness: about -1\d\.\d LUFS by its power, too short for an integrated loudness \(asked for -20 LUFS, give or take 1\)/);
   const md = fs.readFileSync(path.join(dir, "check-short-20", "CHECK.md"), "utf8");
-  const typed = words(md.match(/`voiceoverfit clean [^`]*`/)[0].slice(1, -1)).slice(1);
-  const fixed = run(typed);
+  const fixed = run(argvOf(runsOf(md).find((x) => x.command === "clean")));
   assert.equal(fixed.status, 0, fixed.stderr);
   const into = /^Cleaned .+ into (.+)$/m.exec(fixed.stdout)[1];
   const again = run(["check", path.join(path.resolve(dir, into), "voice.wav"), "--lufs", "-20", "--out", path.join(dir, "check-short-again")]);
@@ -1069,8 +1053,8 @@ test("check takes the clean.json beside a voice.wav as what made it only while t
   assert.equal(b.madeBy, undefined);
   const md = fs.readFileSync(path.join(dir, "check-trimmed-b", "CHECK.md"), "utf8");
   assert.doesNotMatch(md, /is what `voiceoverfit clean` made|the clean\.json next to it says so|trimmed-take\.wav/, md);
-  assert.match(md, literal(`voiceoverfit clean ${typed(voice)} --max-pause 1`));
-  assert.doesNotMatch(md, literal(`--out`), "no fix writes into the clean's folder");
+  assert.ok(md.includes(params({ command: "clean", voice, "max-pause": 1 })), md);
+  assert.ok(!runsOf(md).some((x) => x.out), "no fix writes into the clean's folder");
 });
 
 test("a voice.wav changed since the fit or the clean that wrote it, as the size and hash its cues.json or clean.json keeps tell, is read as a take, whatever mark it carries: a fit's voice.wav trimmed in place, a clean --max-pause 0 of one trimmed so, and a video's cleaned sound edited in place, where check read each as on its timeline by that report or by the mark it carries, the fit's room in lines whose times the trim had moved and its fix running the fit again over the trimmed file; a copy away from its report is known by its mark alone, which cannot tell (the twenty-first fix round)", () => {
@@ -1099,7 +1083,7 @@ test("a voice.wav changed since the fit or the clean that wrote it, as the size 
   const fitRoom = /inside a line|the fit laid|as the fit read it|"byFit"/;
   assert.doesNotMatch(JSON.stringify(b.c.checks.find((x) => x.key === "room")), fitRoom);
   assert.doesNotMatch(b.md, /It is on the timeline|Run the fit again|is on the timeline of its cues/, b.md);
-  assert.match(b.md, literal(`voiceoverfit clean ${typed(fitted)} --max-pause 1`));
+  assert.ok(b.md.includes(params({ command: "clean", voice: fitted, "max-pause": 1, lufs: -14 })), b.md);
   // A copy of it away from that cues.json is known by its mark alone.
   const away = path.join(dir, "changed-away");
   fs.mkdirSync(away, { recursive: true });
@@ -1906,10 +1890,9 @@ test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, c
   for (const fit of ["fitA", "fitB"]) {
     run(["check", path.join(fit, "voice.wav"), "--lufs", "-14"], { cwd });
     const md = fs.readFileSync(path.join(cwd, fit, "check-voice", "CHECK.md"), "utf8");
-    const command = md.match(/`voiceoverfit clean [^`]*--skip highpass,hum,denoise,deess,compress --lufs -14`/);
+    const command = runsOf(md).find((x) => x.skip === "highpass,hum,denoise,deess,compress" && x.lufs === -14);
     assert.ok(command, md);
-    const typed = words(command[0].slice(1, -1)).slice(1);
-    const r = run(typed, { cwd });
+    const r = run(argvOf(command), { cwd });
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /Replaced/);
     into.push(/^Cleaned voice\.wav into (.+)$/m.exec(r.stdout)[1]);
@@ -1929,43 +1912,56 @@ test("the level fixes CHECK.md gives two fits' voice.wav, run from one folder, c
   assert.equal(cleanName("voiceoverfit-demo-acme.com/mix.mp4"), "demo-acme.com-mix");
 });
 
-test("the commands CHECK.md gives for what clean made keep what that clean was given: the level fix keeps its length, and the clean of its take again keeps its --length, --max-pause, --words from another folder and --out, run where the take is", () => {
+test("the runs CHECK.md gives for what clean made keep what that clean was given: the level fix keeps its length, and the clean of its take again keeps its --length, --max-pause, --words and --out where clean.json names its words file and folder as plain names beside the take, and is given no other way (V32)", () => {
   // 20 s in a noisy room, cleaned to 16 s with its pauses at most 0.8 s and
   // its noise reduction left out, its words from speech-to-text in a folder
   // of their own, into a folder of the project's.
   const project = path.join(dir, "episode");
   for (const sub of ["takes", "stt", "audio"]) fs.mkdirSync(path.join(project, sub), { recursive: true });
   const episode = take(path.join("episode", "takes", "episode-noisy.wav"), { seconds: 20, spans: [[0.5, 3.2], [4.8, 7.1], [9, 11.5], [13.4, 15.9], [17.2, 19.5]], noise: 0.02 });
-  fs.writeFileSync(path.join(project, "stt", "words.json"), JSON.stringify({ language: "en", words: [{ word: "the", start: 0.5, end: 0.9 }, { word: "board", start: 1, end: 1.6 }] }));
+  const said = JSON.stringify({ language: "en", words: [{ word: "the", start: 0.5, end: 0.9 }, { word: "board", start: 1, end: 1.6 }] });
+  fs.writeFileSync(path.join(project, "stt", "words.json"), said);
   const cleaned = path.join(project, "audio", "clean");
   assert.equal(run(["clean", path.join("takes", "episode-noisy.wav"), "--length", "16", "--max-pause", "0.8", "--skip", "denoise", "--words", path.join("stt", "words.json"), "--out", path.join("audio", "clean")], { cwd: project }).status, 0);
   assert.deepEqual(read(path.join(cleaned, "clean.json")).settings, { lufs: -16, maxPause: 0.8, length: 16, maxSpeed: 1.1, words: "../stt/words.json", out: "../audio/clean", skip: ["denoise"] });
   assert.equal(read(path.join(cleaned, "clean.json")).length.after, 16);
   run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-14", "--out", path.join(dir, "check-episode")]);
   const md = fs.readFileSync(path.join(dir, "check-episode", "CHECK.md"), "utf8");
-  const typed = (command) => words(command.slice(1, -1)).slice(1);
   // The loudness: its level alone, which keeps its 16 s.
-  const level = md.match(/Set the loudness with (`voiceoverfit clean [^`]+`)/);
+  const level = md.match(/Set the loudness with the clean `(\{"command":[^`]+\})`/);
   assert.ok(level, md);
-  const leveled = run([...typed(level[1]), "--out", path.join(dir, "episode-leveled")]);
+  const leveled = run([...argvOf(JSON.parse(level[1])), "--out", path.join(dir, "episode-leveled")]);
   assert.equal(leveled.status, 0, leveled.stderr);
   assert.equal(read(path.join(dir, "episode-leveled", "clean.json")).length.after, 16);
-  // The noise reduction put back: the take cleaned again as it was, which
-  // keeps its 16 s too.
-  const redo = md.match(/left its noise reduction out \(`--skip denoise`\): (`voiceoverfit clean [^`]+`) cleans `episode-noisy\.wav` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
-  assert.ok(redo, md);
-  assert.equal(redo[1], "`voiceoverfit clean episode-noisy.wav --max-pause 0.8 --length 16 --words ../stt/words.json --lufs -14 --out ../audio/clean`");
-  assert.match(md, /A command that cleans `episode-noisy\.wav` again runs where it is, with the settings that clean had, and puts what it makes in place of what that clean made\./);
-  // Run where the take is, as CHECK.md says: it finds its words, and makes
-  // the checked folder again, and nothing next to the take.
-  const again = run(typed(redo[1]), { cwd: path.join(project, "takes") });
+  // Its words file and folder up and down the tree are no plain names
+  // beside the take: the take is not cleaned again, and no run names them.
+  assert.ok(md.includes("left its noise reduction out (`--skip denoise`): clean what it was made from again without it"), md);
+  for (const x of runsOf(md)) {
+    assert.equal(x.voice, path.join(cleaned, "voice.wav"), JSON.stringify(x));
+    assert.equal(x.words, undefined, JSON.stringify(x));
+  }
+  // The same take cleaned with its words file beside it, into a folder
+  // beside it, as clean names them: the noise reduction put back, the take
+  // cleaned again as it was, which keeps its 16 s too.
+  const takes = path.join(project, "takes");
+  fs.writeFileSync(path.join(takes, "words.json"), said);
+  const beside = path.join(takes, "clean");
+  assert.equal(run(["clean", "episode-noisy.wav", "--length", "16", "--max-pause", "0.8", "--skip", "denoise", "--words", "words.json", "--out", "clean"], { cwd: takes }).status, 0);
+  run(["check", path.join(beside, "voice.wav"), "--lufs", "-14", "--out", path.join(dir, "check-episode-beside")]);
+  const bmd = fs.readFileSync(path.join(dir, "check-episode-beside", "CHECK.md"), "utf8");
+  const redo = params({ command: "clean", voice: episode, "max-pause": 0.8, length: 16, words: path.join(takes, "words.json"), lufs: -14, out: beside });
+  assert.ok(bmd.includes(`left its noise reduction out (\`--skip denoise\`): the clean ${redo} cleans \`episode-noisy.wav\` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps.`), bmd);
+  assert.ok(bmd.includes("A clean of `episode-noisy.wav` here has the settings that clean had, and puts what it makes in place of what that clean made."), bmd);
+  // Made as given, from anywhere: it finds its words, and makes the checked
+  // folder again, and nothing else next to the take.
+  const again = run(argvOf(JSON.parse(redo.slice(1, -1))), { cwd: dir });
   assert.equal(again.status, 0, again.stderr);
-  const a = read(path.join(cleaned, "clean.json"));
+  const a = read(path.join(beside, "clean.json"));
   assert.equal(a.length.after, 16);
   assert.equal(a.pauses.max, 0.8);
   assert.equal(a.loudness.target, -14);
   assert.ok(a.denoise, "the noise reduction ran");
-  assert.deepEqual(fs.readdirSync(path.join(project, "takes")), ["episode-noisy.wav"]);
+  assert.deepEqual(fs.readdirSync(takes).sort(), ["clean", "episode-noisy.wav", "words.json"]);
 });
 
 test("what a file's mark or a cues.json next to it says is under the voice goes into CHECK.md only as a fit writes it, and a name with a backtick never starts code there", () => {
@@ -1993,13 +1989,14 @@ test("what a file's mark or a cues.json next to it says is under the voice goes 
   assert.match(c.stdout, /voice: a fit's mix: the voice over the video's own sound\n/);
   assert.doesNotMatch(fs.readFileSync(path.join(fit, "check-mix", "CHECK.md"), "utf8"), /rm -rf/);
   // A track whose own name has a backtick: in the prose it is a code span
-  // whose fence it cannot close, and in a command it stands as a tag.
+  // whose fence it cannot close, and in a run's JSON it is \u0060.
   const odd = take("take `x`.wav", { noise: 0.004 });
   run(["check", odd, "--lufs", "-14", "--out", path.join(dir, "check-backtick")]);
   const omd = fs.readFileSync(path.join(dir, "check-backtick", "CHECK.md"), "utf8");
   assert.ok(omd.startsWith("# ``take `x`.wav``: FAIL"), omd);
-  assert.match(omd, /`voiceoverfit clean <file> --lufs -14`/);
-  assert.ok(omd.includes(`\`<file>\` stands for ${named(odd)}: its name holds a backtick, which would end the code it stands in here`), omd);
+  assert.ok(omd.includes(params({ command: "clean", voice: odd, lufs: -14 })), omd);
+  assert.ok(omd.includes("take \\u0060x\\u0060.wav"), omd);
+  assert.deepEqual(runsOf(omd)[0], { command: "clean", voice: odd, lufs: -14 });
 });
 
 test("a check of a fit's music/mix.wav goes next to music/, and a check written in music/ does not stop the next fit with the music", () => {
@@ -2025,7 +2022,7 @@ test("a check of a fit's music/mix.wav goes next to music/, and a check written 
   assert.equal(json.timeline.above, true);
   assert.deepEqual(json.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
   assert.match(md, /It is a fit's mix \(the fit's cues\.json in the folder above it says so\): the voice over the music, on the timeline of its cues\./);
-  assert.ok(md.includes(`\`voiceoverfit check ${shellArg(path.join(fit, "voice.wav"))}\` checks the voice alone.`), md);
+  assert.ok(md.includes(`The check ${params({ command: "check", voice: path.join(fit, "voice.wav") })} checks the voice alone.`), md);
   assert.match(md, /- Run the fit again with `--lufs -30`; it sets the mix's loudness with the voice's\./);
   assert.doesNotMatch(md.slice(md.indexOf("## What to fix"), md.indexOf("## How it was measured")), /voiceoverfit clean|room|hum/i);
   // musicfit's fit of the music alone holds no voice to check.
@@ -2351,7 +2348,7 @@ test("check of a fit's voice.wav whose room between the words sits 3 dB or more 
   fs.writeFileSync(path.join(at, "cues.json"), cues(room - 5));
   run(["check", voice, "--out", path.join(dir, "check-fit-room-over")]);
   const md = fs.readFileSync(path.join(dir, "check-fit-room-over", "CHECK.md"), "utf8");
-  assert.match(md, /after the fit took it down, and between the words it sits 5 dB over the -\d+ dBFS the fit left in the take's pauses, where it learned the room: `voiceoverfit clean \S*voice\.wav --max-pause 0 --lufs -14` learns it in the lines' own pauses and takes it down there, keeping the timing\./);
+  assert.match(md, /after the fit took it down, and between the words it sits 5 dB over the -\d+ dBFS the fit left in the take's pauses, where it learned the room: the clean `\{"command":"clean","voice":"[^"`]*voice\.wav","max-pause":0,"lufs":-14\}` learns it in the lines' own pauses and takes it down there, keeping the timing\./);
   // Where the room between the words is what the fit left: no such clean.
   fs.writeFileSync(path.join(at, "cues.json"), cues(room - 1));
   run(["check", voice, "--out", path.join(dir, "check-fit-room-same")]);
@@ -2376,7 +2373,7 @@ test("a copy of a fit's voice.wav known by its mark alone, a hum in it, gets the
   const k = read(path.join(dir, "check-faint-copy", "check.json"));
   assert.ok(k.audio.integrated < -40, String(k.audio.integrated));
   const md = fs.readFileSync(path.join(dir, "check-faint-copy", "CHECK.md"), "utf8");
-  assert.match(md, /`voiceoverfit clean \S*vo-marked\.wav --max-pause 0 --skip highpass,denoise,deess,compress` notches it out/);
+  assert.match(md, /the clean `\{"command":"clean","voice":"[^"`]*vo-marked\.wav","max-pause":0,"skip":"highpass,denoise,deess,compress"\}` notches it out/);
   assert.doesNotMatch(md, /--skip highpass,denoise,deess,compress --lufs/);
 });
 

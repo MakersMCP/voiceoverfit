@@ -46,7 +46,7 @@ test("a room 53 dB under the voice passes and one 40 dB under warns, read in the
   assert.equal(audible.row("room").status, "warn", audible.row("room").found);
   assert.match(audible.row("room").found, /^-\d+ dBFS, (39|40|41) dB under the voice$/);
   assert.equal(audible.row("hum").found, "none");
-  assert.match(audible.md, /The room tone is audible under the voice\. `voiceoverfit clean [^`]*room-40\.wav` takes steady noise down; a quieter room does more\./);
+  assert.match(audible.md, /The room tone is audible under the voice\. The clean `\{"command":"clean","voice":"[^"`]*room-40\.wav"\}` takes steady noise down; a quieter room does more\./);
 });
 
 test("a recorded line with its room under the words and no pause, given with digital silence at both ends, has its room not measured, as without it, and clean says why and takes nothing out (A13, A14)", () => {

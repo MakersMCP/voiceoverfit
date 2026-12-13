@@ -9,6 +9,8 @@ const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
 const { dir, run, take, ffmpeg, read, plainDir, vouched } = require("./helpers");
+// A run CHECK.md gives, as its parameters (see report's params).
+const { params } = require("../skills/voiceoverfit/scripts/lib/report");
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
@@ -335,8 +337,8 @@ test("a name a user gave reaches the terminal on one line, its line breaks and t
   const j = run([turned, "--cues", "0,5,10", "--length", "15", "--dry-run", "--json"]);
   assert.equal(j.status, 2, j.stderr);
   assert.match(JSON.parse(j.stdout).error, /2 voice files \(01\.wav and 02\?vaw\.txt\.wav\), and --cues has 3 cues/);
-  // VOICE.md and CHECK.md write it as ? too, and CHECK.md's commands give
-  // such a name as a tag named in words, where both wrote the U+202E as it
+  // VOICE.md and CHECK.md write it as ? too, and CHECK.md's runs give it
+  // in their JSON as its escape, where both wrote the U+202E as it
   // was, in the title, the steps and the fix's command (v12 round, item 15
   // of the v11 second rechecks).
   const hidden = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
@@ -357,8 +359,8 @@ test("a name a user gave reaches the terminal on one line, its line breaks and t
   const cmd = fs.readFileSync(path.join(dir, "turned-check", "CHECK.md"), "utf8");
   assert.match(cmd, /^# `02\?vaw\.txt\.wav`: /);
   assert.doesNotMatch(cmd, hidden);
-  assert.match(cmd, /In the commands here, `<file>` stands for [^\n]*02\?vaw\.txt\.wav`: its name holds a character that turns text around or hides in it, which would turn the rest of a line around here/);
-  assert.match(cmd, /`voiceoverfit [a-z]+ <file>/);
+  assert.ok(cmd.includes(params({ command: "clean", voice: lone, lufs: -40 })), cmd);
+  assert.doesNotMatch(cmd, /stands for/);
 });
 
 test("a name an earlier run's report holds goes to the terminal only as a plain name, and no control character reaches it: an escape in a shared folder's cues.json sets no title and erases no line", () => {

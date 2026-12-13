@@ -11,7 +11,7 @@ const test = require("node:test");
 const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir } = require("./helpers");
 // A name, a warning or a note as VOICE.md and CHECK.md write them (see
 // report's named and prose).
-const { named, prose } = require("../skills/voiceoverfit/scripts/lib/report");
+const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
 const synth = require("./synth");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {
@@ -923,7 +923,7 @@ test("a 15 s piece of a narration over music, too short to show the music's rest
   assert.equal(kept.status, 0, kept.stderr);
   run(["check", path.join(dir, "clean-over-music-15-kept", "voice.wav"), "--out", path.join(dir, "check-over-music-15-kept")]);
   assert.equal(read(path.join(dir, "check-over-music-15-kept", "check.json")).checks.find((c) => c.key === "room").status, "fail");
-  assert.match(fs.readFileSync(path.join(dir, "check-over-music-15-kept", "CHECK.md"), "utf8"), /and `voiceoverfit clean` left its noise reduction out \(`--skip denoise`\): `voiceoverfit clean over-music-15\.wav --out clean-over-music-15-kept` cleans `over-music-15\.wav` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps\./);
+  assert.ok(fs.readFileSync(path.join(dir, "check-over-music-15-kept", "CHECK.md"), "utf8").includes(`and \`voiceoverfit clean\` left its noise reduction out (\`--skip denoise\`): the clean ${params({ command: "clean", voice: file, out: path.join(dir, "clean-over-music-15-kept") })} cleans \`over-music-15.wav\` again with it, unless that sound is music or another sound under the voice, which --skip denoise keeps.`));
   // A quieter room, as a voice in an ordinary room has it, is said no such thing.
   const room = take("over-room-15.wav", { seconds: 15, spans, noise: 0.004 });
   assert.equal(run(["clean", room, "--out", path.join(dir, "clean-over-room-15")]).status, 0);
@@ -1832,7 +1832,7 @@ test("what an input names goes into VOICE.md and CHECK.md as data, on one line, 
   run(["check", odd, "--lufs", "-14", "--out", path.join(dir, "check-backslash")]);
   const cmd = fs.readFileSync(path.join(dir, "check-backslash", "CHECK.md"), "utf8");
   assert.ok(cmd.startsWith(`# ${named("take\\`id\\`.wav")}: FAIL`), cmd.slice(0, 80));
-  assert.ok(cmd.includes(`\`<file>\` stands for ${named(odd)}: its name holds a backtick`), cmd);
+  assert.ok(cmd.includes(params({ command: "clean", voice: odd, lufs: -14 })), cmd);
 });
 
 test("a count of one is said with the singular: a take clipped in one place, a script of one line for two cues (the sixth fix round)", () => {
