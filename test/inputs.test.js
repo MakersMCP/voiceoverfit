@@ -584,7 +584,7 @@ test("a video a document names, or that an earlier fit's cues.json vouches for, 
   const was = path.join(at, "was-demo.mp4");
   fs.copyFileSync(own, was);
   const swapped = (from, to, args, out) => {
-    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swap.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: from, SWAP_TO: to, SWAP_WHEN: "0:v:0" } });
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: from, SWAP_TO: to, SWAP_WHEN: "0:v:0" } });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(fs.lstatSync(to).isSymbolicLink(), "the swap was made");
     return r;

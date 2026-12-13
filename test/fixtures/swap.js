@@ -1,24 +1,29 @@
 "use strict";
 
-// Loaded with node --require before the command line in the tests: at the
-// first ffprobe or ffmpeg the run starts whose arguments hold SWAP_WHEN (any
-// work but asking its version or its help, where none is set), renames
-// SWAP_FROM over SWAP_TO, as another user who can write a shared folder
-// might while the run works, so a test sees whether the run still reads the
-// file it told and hashed. SWAP_WHEN 0:v:0 swaps it right before the call
-// that puts the video's picture into mix.mp4, after every look by its name.
+// Loaded with --require before the kit: renames SWAP_FROM over SWAP_TO, a
+// --params-once file, as another program could swap it while the run reads
+// it. With SWAP_AT=open just before the run opens it, with SWAP_AT=close
+// once the run has read it and closed it.
 
 const fs = require("node:fs");
-const path = require("node:path");
-const cp = require("node:child_process");
 
-const spawn = cp.spawn;
-let swapped = false;
-cp.spawn = function (program, args) {
-  const when = process.env.SWAP_WHEN;
-  if (!swapped && /^ff(mpeg|probe)$/.test(path.basename(String(program))) && Array.isArray(args) && !args.includes("-version") && !args.includes("-h") && (!when || args.includes(when))) {
-    swapped = true;
-    fs.renameSync(process.env.SWAP_FROM, process.env.SWAP_TO);
-  }
-  return spawn.apply(this, arguments);
+const { SWAP_AT: at, SWAP_FROM: from, SWAP_TO: to } = process.env;
+const open = fs.openSync;
+const close = fs.closeSync;
+let done = false;
+let fd = null;
+const swap = () => {
+  done = true;
+  fs.renameSync(from, to);
+};
+fs.openSync = function (file, ...rest) {
+  if (!done && at === "open" && String(file) === to) swap();
+  const opened = open.call(this, file, ...rest);
+  if (fd === null && String(file) === to) fd = opened;
+  return opened;
+};
+fs.closeSync = function (closing) {
+  const r = close.call(this, closing);
+  if (!done && at === "close" && closing === fd) swap();
+  return r;
 };
