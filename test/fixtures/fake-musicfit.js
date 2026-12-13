@@ -52,9 +52,11 @@ if (process.env.FAKE_MUSICFIT_FAIL === "usage") {
   process.stderr.write("musicfit: --hit has to fall inside --length (0 to 11.9 s)\n\nUsage: musicfit <track> --length <time> [options]\n\n  --length <time>     how long the cut is\n  --hit <time>        where the drop lands\n");
   process.exit(2);
 }
+// With "full", as musicfit 0.2.3 says a full disk where it writes.
 if (process.env.FAKE_MUSICFIT_FAIL) {
-  if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: "the track is too quiet to fit" })}\n`);
-  process.stderr.write("musicfit: the track is too quiet to fit\n");
+  const said = process.env.FAKE_MUSICFIT_FAIL === "full" ? `Cannot write to ${flag("--out")}: the disk is full` : "the track is too quiet to fit";
+  if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: said })}\n`);
+  process.stderr.write(`musicfit: ${said}\n`);
   process.exit(1);
 }
 if (!json) process.stderr.write("Reading the track\n");
