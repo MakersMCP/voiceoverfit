@@ -262,6 +262,45 @@ test("a file of no format of the table is refused before any work, naming the fo
   assert.ok(back.status === 0 || back.status === 1, back.stderr);
 });
 
+test("an MP3 or an ADTS AAC is told only by frames from the first byte after its ID3 tags, zero bytes before them passed by, so frames that come after other bytes, and an MPEG-PS with no pack header first, are refused as of no format of the table", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "frames");
+  fs.mkdirSync(at, { recursive: true });
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg([...tone(), "-c:a", "libmp3lame", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const aac = path.join(at, "bare.aac");
+  ffmpeg([...tone(), "-c:a", "aac", "-f", "adts", aac]);
+  const ps = path.join(at, "full.mpg");
+  ffmpeg([...moving(), ...tone(), "-c:v", "mpeg1video", "-c:a", "mp2", "-shortest", "-f", "mpeg", ps]);
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts));
+    return file;
+  };
+  // Zero bytes before the first frame, as a tagger can leave after a tag,
+  // are passed by, as ffmpeg's demuxers pass them, and read as before.
+  const zeros = write("zeros.mp3", Buffer.alloc(2000), fs.readFileSync(mp3));
+  assert.equal(tell(zeros).format, "mp3");
+  assert.equal(tell(write("tag-zeros.mp3", id3(), Buffer.alloc(300), fs.readFileSync(mp3))).format, "mp3");
+  assert.equal(tell(write("zeros.aac", Buffer.alloc(2000), fs.readFileSync(aac))).format, "aac");
+  const read = run(["check", zeros, "--out", path.join(at, "check-zeros")]);
+  assert.ok(read.status === 0 || read.status === 1, read.stderr);
+  // Frames after other bytes, and an MPEG-PS whose first pack header is cut
+  // off so it starts with its system header, hold no row of the table: as
+  // MP3 frames they were read as noise, or called damaged.
+  const cut = fs.readFileSync(ps).subarray(12);
+  assert.deepEqual([...cut.subarray(0, 4)], [0, 0, 1, 0xbb]);
+  for (const file of [write("junk.mp3", Buffer.alloc(100, 0x41), fs.readFileSync(mp3)), write("junk.aac", Buffer.alloc(100, 0x41), fs.readFileSync(aac)), write("nopack.mpg", cut)]) {
+    const said = `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`;
+    assert.throws(() => tell(file), (err) => err.message === said);
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run(["check", file, ...dry, "--out", path.join(at, "check-none")]);
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(r.stderr.includes(said), r.stderr);
+    }
+  }
+});
+
 test("a file whose sound ffmpeg 9 does not read behind an ID3 tag, as a WAV, an M4A or a Matroska file, is refused before any work with the copy without the tag as the way out, which reads, while an MP3, an AAC, a FLAC and an Ogg behind one read as before", () => {
   const at = path.join(dir, "tagged");
   fs.mkdirSync(at, { recursive: true });

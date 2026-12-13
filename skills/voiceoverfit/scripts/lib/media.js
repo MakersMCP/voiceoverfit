@@ -29,8 +29,9 @@ const HEAD = 128 * 1024;
 // (kit-lessons 2.10), and ffmpeg reads up to 1 MiB of a file to tell its
 // format. Read up to the first NUL byte, as ffmpeg's probes stop there.
 const LIST_MOST = 5 * 1000 * 1000;
-// How far an MPEG audio or ADTS stream may start after the tags, as ffmpeg's
-// mp3 demuxer skips up to 64 KiB of other bytes before its first frame.
+// How many zero bytes may lie between the tags and an MPEG audio or ADTS
+// stream's first frame, as a tagger can leave them, and ffmpeg's demuxers
+// pass them by.
 const SCAN = 64 * 1024;
 // How many ID3v2 tags in a row are looked past.
 const TAGS_MOST = 1000;
@@ -95,11 +96,16 @@ function chained(b, at, frame, rest) {
   return true;
 }
 
-// The first place within SCAN where such frames start, or -1.
+// Where such frames start: at the first byte after the tags, or after
+// zero bytes up to SCAN; -1 where they do not. Frames found further in,
+// after other bytes, are no file of this row: three chained headers turned
+// up in a raw DV, in an MPEG-PS with no pack header first and in a 24-bit
+// AU, which were then read as MP3 noise or called damaged.
 function framesAt(b, frame, rest) {
   const end = Math.min(SCAN, b.length - 4);
-  for (let p = 0; p <= end; p++) if (b[p] === 0xff && chained(b, p, frame, rest)) return p;
-  return -1;
+  let p = 0;
+  while (p <= end && b[p] === 0) p++;
+  return p <= end && b[p] === 0xff && chained(b, p, frame, rest) ? p : -1;
 }
 
 // MPEG-TS: five packets in a row, each starting with its sync byte, in
