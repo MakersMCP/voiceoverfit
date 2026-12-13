@@ -69,6 +69,12 @@ test("a clean keeps only its own step names in the mark it writes, whatever the 
   assert.doesNotMatch(mark, /zqcanaryk|\brm\b/, mark);
   assert.ok(leftOut(mark).every((w) => STEPS.includes(w)), mark);
   assert.ok(!JSON.stringify(read(path.join(out, "clean.json"))).includes("zqcanaryk"), "no canary in clean.json");
+  // What a check of the forged take reads of that mark: its own step names
+  // alone (T5 of the round 1 review).
+  const k = run(["check", forged, "--json", "--out", path.join(at, "k")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  assert.deepEqual(JSON.parse(k.stdout).madeBy.skipped, ["hum"], k.stdout.slice(0, 400));
+  assert.ok(!k.stdout.includes("zqcanaryk"), "no canary in check.json");
 });
 
 // The folders a run of check made in `at`, as the disk has their names.
@@ -434,28 +440,58 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.equal(again.words, path.join(proj, "words.json"));
   assert.equal(again.out, cleaned);
   assert.equal(again["max-pause"], 0.3);
-  // Copies of the clean's folder whose clean.json names a words file and a
-  // folder up the tree: left with its old sum, and sealed again.
-  for (const [name, seal] of [["forged-a", false], ["forged-b", true]]) {
+  // Copies of the clean's folder whose clean.json was changed, each sealed
+  // again or left with its old sum, and the check of each one's voice.wav:
+  // no run of that clean, only cleans of that voice.wav itself.
+  const forge = (name, change, seal) => {
     const forged = path.join(proj, name);
     fs.mkdirSync(forged, { recursive: true });
     for (const f of ["voice.wav", "wave.png", "VOICE.md"]) fs.copyFileSync(path.join(cleaned, f), path.join(forged, f));
     const r = read(path.join(cleaned, "clean.json"));
-    r.settings.words = "../../../../../../../../../etc/passwd";
-    r.settings.out = "../victim-out";
+    change(r);
     if (seal) r.sums["clean.json"] = sealOf(r, "clean.json");
     fs.writeFileSync(path.join(forged, "clean.json"), JSON.stringify(r, null, 2) + "\n");
-    const k = run(["check", path.join(forged, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, `k-${name}`)]);
+    const k = run(["check", path.join(forged, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--json", "--out", path.join(at, `k-${name}`)]);
     assert.ok(k.status === 0 || k.status === 1, k.stderr);
     const md = fs.readFileSync(path.join(at, `k-${name}`, "CHECK.md"), "utf8");
-    assert.doesNotMatch(md, /passwd|victim/, md);
     assert.doesNotMatch(md, COMMAND_LINE, md);
+    assert.ok(runsOf(md).length, md);
     for (const x of runsOf(md)) {
       assert.equal(x.words, undefined, JSON.stringify(x));
       assert.equal(x.out, undefined, JSON.stringify(x));
       assert.equal(x.voice, path.join(forged, "voice.wav"), JSON.stringify(x));
     }
+    return { md, made: JSON.parse(k.stdout).madeBy };
+  };
+  // A words file and a folder up the tree.
+  for (const [name, seal] of [["forged-a", false], ["forged-b", true]]) {
+    const { md } = forge(name, (r) => Object.assign(r.settings, { words: "../../../../../../../../../etc/passwd", out: "../victim-out" }), seal);
+    assert.doesNotMatch(md, /passwd|victim/, md);
   }
+  // Its own folder's name, as clean writes it, with a words file up the
+  // tree, there to be read (T1 of the round 1 review).
+  fs.writeFileSync(path.join(at, "zqup-words.json"), fs.readFileSync(path.join(proj, "words.json")));
+  const up = forge("forged-c", (r) => Object.assign(r.settings, { words: "../zqup-words.json", out: "forged-c" }), true);
+  assert.doesNotMatch(up.md, /zqup/, up.md);
+  // Plain names edited by hand, the sum left as it was: that clean.json
+  // vouches for nothing, and its settings are none (T3).
+  const edited = forge("edited", (r) => Object.assign(r.settings, { out: "edited", maxPause: 0.2, skip: ["denoise", "hum"] }), false);
+  assert.equal(edited.made.settings, null, JSON.stringify(edited.made));
+  // A take that is a link beside the folder to a file elsewhere: the take
+  // is taken only as a regular file (T4).
+  fs.mkdirSync(path.join(at, "private"), { recursive: true });
+  fs.copyFileSync(voice, path.join(at, "private", "zqsecret.wav"));
+  fs.symlinkSync(path.join("..", "private", "zqsecret.wav"), path.join(proj, "linked.wav"));
+  const linked = forge(
+    "forged-d",
+    (r) => {
+      r.input = "linked.wav";
+      r.settings.out = "forged-d";
+    },
+    true,
+  );
+  assert.doesNotMatch(linked.md, /zqsecret/, linked.md);
+  assert.ok(linked.made.settings && linked.made.settings.again === false, JSON.stringify(linked.made));
 });
 
 test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", () => {
