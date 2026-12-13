@@ -179,7 +179,7 @@ test("an animated PNG is read as the moving picture it is, and an animated WebP 
   assert.match(stills.stderr, /still\.png is a still picture, not a video/);
 });
 
-test("a name image2 reads as a numbered sequence, a glob or planes is read as the one file it names, as a take, a line of a fit, a video and music, the dry runs too, and named pipes where image2 would look hold no run", () => {
+test("a name image2 reads as a numbered sequence, a glob or planes is read as the one file it names, as a take, a line of a fit, a video with or without sound in MP4, FLV and Matroska, and music, the dry runs too, and named pipes where image2 would look hold no run", () => {
   const at = path.join(dir, "patterns");
   const pipes = [];
   const pipe = (file) => {
@@ -213,6 +213,17 @@ test("a name image2 reads as a numbered sequence, a glob or planes is read as th
   pipe(path.join(at, "E", "v1.png"));
   const music = as(path.join(at, "F", "m%d.png"), voice);
   pipe(path.join(at, "F", "m1.png"));
+  // Videos with sound in FLV and Matroska, whose reads list their packets
+  // and find where their sound starts and where it has gaps (packetEnd,
+  // packetsUpTo, firstSound, soundGaps), each naming the format with -f.
+  const flvFilm = path.join(dir, "patterns-film.flv");
+  ffmpeg([...moving(7, "160x90"), "-i", voice, "-c:v", "flv", "-c:a", "aac", "-shortest", flvFilm]);
+  const mkvFilm = path.join(dir, "patterns-film.mkv");
+  ffmpeg([...moving(7, "160x90"), "-i", voice, "-c:v", "mpeg4", "-c:a", "flac", "-shortest", mkvFilm]);
+  const flv = as(path.join(at, "G", "f%d.png"), flvFilm);
+  pipe(path.join(at, "G", "f1.png"));
+  const mkv = as(path.join(at, "H", "k%d.png"), mkvFilm);
+  pipe(path.join(at, "H", "k1.png"));
   try {
     let n = 0;
     const runs = (args, ok = [0, 1]) => {
@@ -234,6 +245,12 @@ test("a name image2 reads as a numbered sequence, a glob or planes is read as th
     }
     // The music is read as the run reads it, before any work.
     runs([voice, "--cues", "0,3", "--music", music, "--length", "8", "--dry-run"], [0]);
+    for (const film of [flv, mkv]) {
+      runs(["check", film]);
+      runs(["clean", film], [0]);
+      const r = runs([voice, "--cues", "0,3", "--video", film], [0]);
+      assert.equal(read(path.join(dir, `patterns-out-${n - 1}`, "cues.json")).video, "mix.mp4", r.stdout);
+    }
   } finally {
     // A reader held by one of the pipes is let go.
     for (const p of pipes) {
