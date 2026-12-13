@@ -1836,8 +1836,9 @@ function checkMarkdown(r) {
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
   // A track on a video's timeline keeps its pauses and its length: clean
   // with --max-pause 0 cuts nothing in time, and clean never cuts a video's
-  // sound. Every fix keeps the loudness the check asked for, and names the
-  // file as the check was given it, quoted when a shell needs it to be; a
+  // sound. Every fix keeps the loudness the check asked for, and gives the
+  // file by its path inside the run's JSON object (see report's params),
+  // where it named the file quoted for a shell (W5 of the whole review); a
   // voice.wav that clean made is cleaned again from its own take.
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
   const lufs = asked !== null ? { lufs: Number(asked) } : {};
