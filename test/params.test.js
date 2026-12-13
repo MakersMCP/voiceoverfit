@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { spawn, spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, paramsOf, take } = require("./helpers");
+const { dir, CLI, run, runParams, paramsOf, take, musicfitEnv } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 
 const first = (text) => String(text).split("\n")[0];
@@ -516,7 +516,9 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
     for (const value of values) {
       for (const json of [false, true]) {
         const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };
-        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params) }) }));
+        // The tests' musicfit named, so a run with music meets its values,
+        // as this repository is no install of voiceoverfit's.
+        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params), env: musicfitEnv() }) }));
       }
     }
   }
