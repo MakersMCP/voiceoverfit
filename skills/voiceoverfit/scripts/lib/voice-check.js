@@ -17,7 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readScript } = require("./cues");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1740,7 +1740,9 @@ function checkMarkdown(r) {
       : `check the fit's voice.wav for the voice alone${video ? `; ${video} measures the finished video's sound and picture${allowed}` : ""}`;
     // Changed since, it is off the fit's timeline, and still that mix.
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
-    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${prose(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.`, "");
+    // launch-film takes its file on its command line: who runs it, and
+    // where (see report's LAUNCH).
+    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${prose(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
   }
   // No pause of a fit's track is held against it, between its lines or
   // inside one: a pause a line keeps is the take's own, where this sentence

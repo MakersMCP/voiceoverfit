@@ -445,6 +445,39 @@ test("CHECK.md gives each run it suggests as its parameters with the paths the c
   }
 });
 
+test("launch-film's check, which takes its file on its command line, is given in VOICE.md and CHECK.md as mix.mp4 alone, run in the fit's folder only by one who named that folder, never by going into a folder named by someone else (D6, S5 and D12 of the round 1 review)", () => {
+  const { LAUNCH, named } = require("../skills/voiceoverfit/scripts/lib/report");
+  assert.match(String(LAUNCH), /only in a fit's folder you named yourself/);
+  const at = path.join(dir, "d6");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3104, noise: 0.002 });
+  const film = path.join(at, "film.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+  const silent = path.join(at, "silent.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
+  // A fit's folder named as a shell would act on, over the video's own
+  // sound and over a video with no sound, whose mix holds the voice alone.
+  for (const [name, video] of [["proj$(echo INJECTED)", film], ["voice alone", silent]]) {
+    const fit = path.join(at, name, "vo");
+    assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--video", video, "--out", fit]).status, 0);
+    const vmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
+    const launch = vmd.split("\n").filter((l) => l.includes("npx launch-film"));
+    assert.equal(launch.length, 1, vmd);
+    assert.match(launch[0], /^- `npx launch-film@latest check mix\.mp4( --allow [\d.,-]+)?`, run in this folder, /, launch[0]);
+    assert.ok(launch[0].endsWith(` ${LAUNCH}`), launch[0]);
+    const k = run(["check", path.join(fit, "mix.mp4"), "--out", path.join(at, `k-${video === film ? "film" : "silent"}`)]);
+    assert.ok(k.status === 0 || k.status === 1, k.stderr);
+    const md = fs.readFileSync(path.join(at, `k-${video === film ? "film" : "silent"}`, "CHECK.md"), "utf8");
+    // Over the video's own sound, CHECK.md gives it beside the voice's
+    // check; the voice alone is checked as voice.wav would be.
+    if (video === film) {
+      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(fit)},`), md);
+      assert.ok(md.includes(LAUNCH), md);
+    }
+    assert.equal((md.match(/npx launch-film@latest check [^`]*`/g) || []).filter((c) => c !== "npx launch-film@latest check mix.mp4`").length, 0, md);
+  }
+});
+
 test("a clean.json's words file and folder go into the clean CHECK.md suggests only as plain names beside the take, from a clean.json that holds its own sum, so a planted one reads and writes nothing elsewhere (V32)", () => {
   const { sealOf } = require("../skills/voiceoverfit/scripts/lib/out");
   const at = path.join(dir, "v32");
