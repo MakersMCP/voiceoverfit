@@ -577,11 +577,12 @@ function earlierRun(dir, { kind, job, names }) {
 }
 
 // A plain name of a file, as a run writes one in its report, else null: no
-// folder, no control character, and a length a disk takes. A report may
+// folder, no control character, neither . nor .., which name a folder
+// (S10 of the round 2 review), and a length a disk takes. A report may
 // come from anyone, with a shared or downloaded project, and its names go
 // to the terminal.
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
 }
 
 // What a run found in its folder (see finish), with the earlier run of
@@ -645,11 +646,20 @@ function moveError(err, plan, kept) {
 // A work folder that holds what could not be put back is kept: renamed to
 // voiceoverfit-kept-<pid>-<hex>, which shows and which no sweep takes for a
 // work folder a killed run left, with a note in it that says so even when
-// the rename fails (a file held open on Windows stops it).
+// the rename fails (a file held open on Windows stops it). It is given back
+// the mode mkdir gave it (`mode`), so whoever may open the folder it is in
+// may open it.
 const KEPT = "voiceoverfit-kept.txt";
 const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
-function keepAside(work, stuck) {
+function keepAside(work, stuck, mode = null) {
   const to = path.join(path.dirname(work), path.basename(work).replace(/^\.voiceoverfit-/, "voiceoverfit-kept-"));
+  if (mode !== null) {
+    try {
+      fs.chmodSync(work, mode);
+    } catch {
+      // It is kept all the same.
+    }
+  }
   try {
     const listed = stuck.map((f) => `  ${path.relative(work, f)}`).join("\n");
     fs.writeFileSync(path.join(work, KEPT), `A voiceoverfit run could not put back what it had moved aside, and kept it here:\n${listed}\nMove these where they belong, then remove this folder. voiceoverfit leaves it alone.\n`);
@@ -817,9 +827,26 @@ function stage(plan) {
   const also = kept.length ? { kept } : {};
   const home = fs.existsSync(target) ? target : parent;
   const work = path.join(home, `.voiceoverfit-${process.pid}-${crypto.randomBytes(3).toString("hex")}`);
+  // Made as mkdir makes a folder there, under its umask and its default ACL
+  // (kit-lessons 3.11), that mode kept for the folder it becomes (see
+  // finish); then the run's own while it works, as its .work is from the
+  // start: mode 0700, whatever the umask and the folder give, where in a
+  // setgid folder of a shared group with umask 0002 both came out group
+  // writable, and a member of that group renamed a DASH manifest over
+  // musicfit's copy of the track, which musicfit then read, a private
+  // recording with it (S11 of the round 2 review). Another user's folder
+  // put in its place meanwhile is no folder of the run's to close, and a
+  // name put in it before it closed is no name of the run's: either stops
+  // the run.
   fs.mkdirSync(work);
+  const asMade = fs.statSync(work).mode & 0o7777;
+  fs.chmodSync(work, 0o700);
+  if (fs.readdirSync(work).length) {
+    remove(work);
+    throw new Error(`Files were put in ${work} as it was made, so the run did not use it`);
+  }
   const temp = path.join(work, ".work");
-  fs.mkdirSync(temp);
+  fs.mkdirSync(temp, { mode: 0o700 });
   // The files are in: a stop from here on leaves them.
   const filledIn = () => {
     live.delete(state);
@@ -846,6 +873,7 @@ function stage(plan) {
       let madeHere = false;
       if (!fs.existsSync(target)) {
         if (!fs.existsSync(temp)) {
+          fs.chmodSync(work, asMade);
           rename(work, target);
           filledIn();
           return { removed: [], ...also };
@@ -966,7 +994,7 @@ function stage(plan) {
         let keptAt = null;
         if (stuck.length) {
           state.keep = true;
-          keptAt = keepAside(work, stuck);
+          keptAt = keepAside(work, stuck, asMade);
         }
         if (madeHere) {
           try {

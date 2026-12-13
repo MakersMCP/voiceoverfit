@@ -520,10 +520,13 @@ const edgeFilesSaid = (e, say = String) => (e.files ? (e.files.length === 1 ? `l
 // A file's name as clean writes it in clean.json, a plain name in the
 // clean.json's own folder, else null: clean.json may come from someone else,
 // and CHECK.md puts the name in a command. No folder, no control character,
-// none of the characters a Windows name cannot hold, and no leading dash,
-// which voiceoverfit would read as an option.
+// none of the characters a Windows name cannot hold, no leading dash,
+// which voiceoverfit would read as an option, and neither . nor .., which
+// name a folder, where a forged cues.json naming .. as its folder of line
+// files had CHECK.md suggest a fit of the folder above, into the fit's
+// own (S10 of the round 2 review).
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
 }
 
 // The size and hash a run's report keeps of a file it wrote, by the file's
@@ -1863,15 +1866,19 @@ function checkMarkdown(r) {
     // it changed, and moving it did not let a run through where that
     // report keeps none at all: another folder does.
     if (m !== t && fixes.some((f) => f.includes("Run the fit again"))) {
-      if (r.keptNoSum) fixes.push(`${m.above ? "The fit's cues.json in the folder above" : "Its cues.json"} keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its \`out\`.`);
-      else fixes.push("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names.");
+      if (r.keptNoSum) fixes.push(`${m.above ? "The fit's cues.json in the folder above" : "Its cues.json"} keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with \`--out\`.`);
+      else fixes.push("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names.");
     }
   } else if (voiced) {
     if (by.loudness && by.loudness.status === "fail") {
       if (t && t.by === "fit") fixes.push(`${named(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. ${fitAgain}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") {
+        // Where its clean.json does not vouch for that clean, its settings
+        // are none the check can give: the loudness alone is said, where it
+        // sent the reader to the settings the check refused (D14 of the
+        // round 2 review).
         const redo = againOf(video, { isVideo: true });
-        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS, with the other settings that clean had`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
+        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
       } else if (made) fixes.push(`Set the loudness with the clean ${levelOnly}, which changes only its level: ${named(r.file)} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with the clean ${clean}${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }

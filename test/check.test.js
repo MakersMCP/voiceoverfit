@@ -350,7 +350,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
 });
 
 test("CHECK.md gives the fit again as the fit's parameters where its cues.json vouches for what that fit was given, and it makes that fit again at the loudness asked for; elsewhere it says the fit again in words, with no flag (D4 of the round 1 review)", () => {
-  const { sealOf, jobOf } = require("../skills/voiceoverfit/scripts/lib/out");
+  const { sealOf, jobOf, plainName } = require("../skills/voiceoverfit/scripts/lib/out");
   const at = path.join(dir, "fit-again");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("take.wav", { at, seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
@@ -390,8 +390,10 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   const ownRun = { command: "fit", voice: talk, cues: "0,3.4,5.6", video: talk, "video-sound": "duck", fps: 25, lufs: -14, out: own };
   assert.deepEqual(fitOf(checked(path.join(own, "mix.wav"), "k-own-mix.wav")), [ownRun]);
   // In words, with no flag: a fit two folders down from its take, with
-  // another take of its name beside its folder, and
-  // copies of a fit's folder whose cues.json was edited and left with its
+  // another take of its name beside its folder, a fit whose video beside
+  // its folder became a link, one on a cues file whose name another file
+  // beside its folder has, and copies of a fit's folder whose cues.json
+  // was edited and left with its
   // old sum, or sealed again naming a take up the tree, with the hash of
   // where it is, a video elsewhere or a script that is not the words its
   // lines give.
@@ -416,8 +418,36 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   fs.mkdirSync(path.join(dir, "zqelsewhere"), { recursive: true });
   fs.copyFileSync(film, path.join(dir, "zqelsewhere", "film.mp4"));
   fs.writeFileSync(path.join(at, "other.txt"), "Open the page.\nClick it.\nThat is all.\n");
+  // A fit whose video beside its folder is now a link to a file elsewhere,
+  // in that video's place (TN1 of the round 2 review).
+  const linked = path.join(at, "lk");
+  fs.mkdirSync(linked, { recursive: true });
+  fs.copyFileSync(voice, path.join(linked, "take.wav"));
+  fs.copyFileSync(film, path.join(linked, "film.mp4"));
+  assert.equal(run([path.join(linked, "take.wav"), "--cues", "0,6,10", "--video", path.join(linked, "film.mp4"), "--out", path.join(linked, "fit")]).status, 0);
+  fs.copyFileSync(film, path.join(dir, "zqprivate.mp4"));
+  fs.unlinkSync(path.join(linked, "film.mp4"));
+  fs.symlinkSync(path.join("..", "..", "zqprivate.mp4"), path.join(linked, "film.mp4"));
+  // A fit on a cues file two folders up from its folder, and another cues
+  // file of that name beside its folder, with its take and its video
+  // (TN2).
+  const cuesAt = path.join(at, "cf");
+  fs.mkdirSync(path.join(cuesAt, "audio"), { recursive: true });
+  fs.writeFileSync(path.join(cuesAt, "cues.list.json"), JSON.stringify(["0", "6", "10"]));
+  fs.copyFileSync(voice, path.join(cuesAt, "audio", "take.wav"));
+  fs.copyFileSync(film, path.join(cuesAt, "audio", "film.mp4"));
+  assert.equal(run([path.join(cuesAt, "audio", "take.wav"), "--cues", path.join(cuesAt, "cues.list.json"), "--video", path.join(cuesAt, "audio", "film.mp4"), "--out", path.join(cuesAt, "audio", "vo")]).status, 0);
+  fs.writeFileSync(path.join(cuesAt, "audio", "cues.list.json"), JSON.stringify(["0", "6", "10"]));
   const folders = [
     deep,
+    path.join(linked, "fit"),
+    path.join(cuesAt, "audio", "vo"),
+    // A typed cue moved and the copy sealed again (TN3).
+    forge("moved", (r) => Object.assign(r.lines[1], { cueTime: 3 }), true),
+    // Its voice a folder of line files named . or .., sealed again with the
+    // hash of where that leads (S10 of the round 2 review).
+    forge("dots", (r, copy) => Object.assign(r.source, { voice: "..", job: { ...r.source.job, voice: jobOf([path.join(at, "..")], copy) } }), true),
+    forge("dot", (r, copy) => Object.assign(r.source, { voice: ".", job: { ...r.source.job, voice: jobOf([path.join(at, ".")], copy) } }), true),
     forge("edited", (r) => Object.assign(r.settings, { lead: 0.5 }), false),
     forge("up", (r, copy) => Object.assign(r.source, { voice: ["../zqup.wav"], job: { ...r.source.job, voice: jobOf([path.join(dir, "zqup.wav")], copy) } }), true),
     forge("away", (r) => Object.assign(r.source, { videoAt: "../../zqelsewhere/film.mp4" }), true),
@@ -440,6 +470,9 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   assert.equal(after.loudness.target, -14);
   assert.deepEqual(after.lines.map((l) => [l.start, l.end, l.text]), before.lines.map((l) => [l.start, l.end, l.text]));
   assert.deepEqual([after.settings, after.clean.skipped, after.source.videoFile, after.source.script], [before.settings, before.clean.skipped, "film.mp4", "script.txt"]);
+  // No name a report gives is taken as . or .., which lead to a folder, by
+  // the names a run says either (S10 of the round 2 review).
+  assert.deepEqual([".", ".."].map(plainName), [null, null]);
 });
 
 test("a fit's voice.wav copied away from its cues.json is still known by the mark on it", () => {
@@ -754,7 +787,10 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   assert.ok(amd.includes("It is the cleaned sound of a video (the mark voiceoverfit wrote on the file says so), so its pauses are the video's and are not held against it."), amd);
   // Known by its mark alone, the video's clean again is said in words, with
   // no flag (D4 of the round 1 review).
-  assert.ok(amd.includes("Clean the video it was made from again at -14 LUFS, with the other settings that clean had, or the clean"), amd);
+  // No settings the check could not vouch for are pointed at (D14 of the
+  // round 2 review).
+  assert.ok(amd.includes("Clean the video it was made from again at -14 LUFS, or the clean"), amd);
+  assert.doesNotMatch(amd, /other settings/);
   assert.doesNotMatch(amd, /`--lufs|on the video again/);
   assert.equal(read(path.join(dir, "check-made-away", "check.json")).madeBy.source, null);
   // A clean that keeps a track's timing writes its mark again naming no
@@ -798,7 +834,8 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     run(["check", path.join("out", "cl", name), "--lufs", "-14", "--out", where], { cwd: proj });
     const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
     assert.doesNotMatch(vmd, /`voiceoverfit clean` made of|Run these where the check was run/);
-    assert.ok(vmd.includes("Clean `my room.mp4` again at -14 LUFS, with the other settings that clean had, or the clean"), vmd);
+    assert.ok(vmd.includes("Clean `my room.mp4` again at -14 LUFS, or the clean"), vmd);
+    assert.doesNotMatch(vmd, /other settings/);
     assert.doesNotMatch(vmd, /`--lufs|on the video again/);
     assert.ok(vmd.includes("left its noise reduction out (`--skip denoise`): clean what it was made from again without it"), vmd);
     for (const r of runsOf(vmd)) assert.equal(r.voice, path.join(proj, "out", "cl", name), JSON.stringify(r));
@@ -1362,8 +1399,11 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.ok(md.includes("Run the fit again at -30 LUFS; it sets the mix's loudness with the voice's"), md);
     // The refusal names every file of the fit's that changed, which moving
     // this mix alone left in the way (v8 round).
-    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names."), md);
-    assert.doesNotMatch(md, /`--lufs|`--out`/);
+    assert.ok(md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), md);
+    // The folder by the kit's own flag, which makersmcp writes as the
+    // parameter it stands for (D15 of the round 2 review), and no loudness
+    // flag for a run the report does not give.
+    assert.doesNotMatch(md, /`--lufs/);
   }
   // musicfit's music/mix.wav in that fit's folder, whose size and hash the
   // fit's cues.json in the folder above keeps, as claim holds it: as
@@ -1398,7 +1438,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.deepEqual(t.c.checks.map((x) => x.key), ["speech", "loudness", "truePeak", "clipping", "channels"]);
     assert.ok(t.md.includes("It is a fit's mix (the fit's cues.json in the folder above it says so): the voice over the music; it has changed since voiceoverfit wrote it, as the size and hash that cues.json keeps tell. Only its loudness, true peak and clipping are checked here"), t.md);
     assert.doesNotMatch(t.md, /on the timeline of its cues/);
-    assert.ok(t.md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder as its `out`, or move this mix elsewhere first, with whatever else that refusal names."), t.md);
+    assert.ok(t.md.includes("This mix is not as the fit wrote it, so a fit run again into the fit's folder is refused while it is there: give that run another folder with `--out`, or move this mix elsewhere first, with whatever else that refusal names."), t.md);
     const again = run([voice, "--cues", "0,6", "--length", "12", "--music", track, "--lufs", "-30", "--out", m, "--dry-run"], { env: musicfitEnv() });
     assert.equal(again.status, 2, again.stderr);
     // With the fit's own mix.wav trimmed above too: the refusal names both.
@@ -1415,7 +1455,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(n.c.changedSince, "cues.json");
     assert.equal(n.c.keptNoSum, true);
     assert.ok(n.md.includes("the voice over the music; that cues.json keeps no size and hash of it."), n.md);
-    assert.ok(n.md.includes("The fit's cues.json in the folder above keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its `out`."), n.md);
+    assert.ok(n.md.includes("The fit's cues.json in the folder above keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), n.md);
     fs.writeFileSync(report, was);
     fs.writeFileSync(music, kept);
   }
@@ -1443,7 +1483,7 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
     assert.equal(run(["check", path.join(s2, "mix.wav"), "--lufs", "-30", "--out", out]).status, 1);
     const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
     assert.ok(md.includes("the voice over mixed-sound\\.mp4's own sound; its cues.json keeps no size and hash of it."), md);
-    assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder as its `out`."), md);
+    assert.ok(md.includes("Its cues.json keeps no size and hash of this mix, so a fit run again into the fit's folder is refused: give that run another folder with `--out`."), md);
     assert.doesNotMatch(md, /This mix is not as the fit wrote it/);
   }
 });
