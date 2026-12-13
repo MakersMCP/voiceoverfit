@@ -238,17 +238,23 @@ const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, 
 // it the same everywhere, with a copy without the tag as the way out.
 const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"]);
 
-// Lists of other files or streams, by the marks ffmpeg's probes look for in
-// a text: at its start for an HLS playlist, an ffconcat list and an SDP
-// description, anywhere in an XML document for a DASH manifest and an IMF
-// composition. Decoded as latin1, so a UTF-8 BOM is "\xEF\xBB\xBF".
-const XML = /^(?:\xEF\xBB\xBF)?\s*</;
+// Lists of other files or streams, each by the marks its demuxer's probe in
+// ffmpeg looks for in the text before a file's first NUL byte, after its
+// ID3v2 tags (hls_probe, concat_probe, dash_probe, imf_probe, sdp_probe),
+// so a file a probe without -f would take for one is refused whatever else
+// it holds: #EXTM3U at its start, ffconcat version at its start, <MPD or
+// <CompositionPlaylist anywhere in any case, as av_stristr stops only at a
+// NUL, and a line that starts c=IN IP, as the SDP probe reads lines, a CR
+// after a line feed passed by. A text that only started v=0 was taken for
+// an SDP description, and one that started otherwise and held such a line
+// before MP3 frames was told as an MP3 and handed to musicfit, whose
+// ffmpeg read it as SDP. Decoded as latin1.
 const LISTS = [
-  { name: "an HLS playlist", test: (t) => /^(?:\xEF\xBB\xBF)?\s*#EXTM3U/.test(t) },
-  { name: "an ffconcat list", test: (t) => /^(?:\xEF\xBB\xBF)?\s*ffconcat\s+version/i.test(t) },
-  { name: "a DASH manifest", test: (t) => XML.test(t) && /<MPD/i.test(t) },
-  { name: "an IMF composition", test: (t) => XML.test(t) && /<CompositionPlaylist/i.test(t) },
-  { name: "an SDP description", test: (t) => /^(?:\xEF\xBB\xBF)?\s*v=0\s*$/.test(t.split("\n")[0]) },
+  { name: "an HLS playlist", test: (t) => t.startsWith("#EXTM3U") },
+  { name: "an ffconcat list", test: (t) => t.startsWith("ffconcat version") },
+  { name: "a DASH manifest", test: (t) => /<MPD/i.test(t) },
+  { name: "an IMF composition", test: (t) => /<CompositionPlaylist/i.test(t) },
+  { name: "an SDP description", test: (t) => /(?:^|\n\r?)c=IN IP/.test(t) },
 ];
 
 // The reads that tell a file (see telling) are handed out as [at, length]
@@ -287,15 +293,15 @@ async function readsAsync(handle, telling) {
 }
 
 // The text a list is looked for in: what follows the tags, as latin1, up
-// to its first NUL byte, and for an XML document read on past `head` up to
-// LIST_MOST while no NUL comes, as a DASH manifest or an IMF composition can
+// to its first NUL byte, read on past `head` up to LIST_MOST while no NUL
+// comes, as a DASH manifest, an IMF composition or an SDP description can
 // hold its mark far in.
 function* textOf(at, head) {
   const nul = head.indexOf(0);
   if (nul >= 0) return head.toString("latin1", 0, nul);
   const parts = [head];
   let read = head.length;
-  let more = read === HEAD && XML.test(head.toString("latin1", 0, 1024));
+  let more = read === HEAD;
   while (more && read < LIST_MOST) {
     const want = Math.min(1 << 20, LIST_MOST - read);
     const piece = yield [at + read, want];

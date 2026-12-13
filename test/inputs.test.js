@@ -308,6 +308,42 @@ test("a list of other files saved under a media file's name, an ffconcat list, a
   assert.ok(missing.stderr.includes("Cannot read dash.wav: it is a DASH manifest"), missing.stderr);
 });
 
+test("each list rule mirrors its demuxer's probe in ffmpeg on the text before the file's first NUL byte after its ID3 tags: #EXTM3U and ffconcat version at its start, <MPD and <CompositionPlaylist anywhere in any case, and a line that starts c=IN IP", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "list-rules");
+  fs.mkdirSync(at, { recursive: true });
+  const mp3 = path.join(at, "bare.mp3");
+  ffmpeg([...tone(), "-c:a", "libmp3lame", "-id3v2_version", "0", "-write_xing", "0", mp3]);
+  const wav = path.join(at, "bare.wav");
+  ffmpeg([...tone(), "-c:a", "pcm_s16le", wav]);
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p, "latin1")))));
+    return file;
+  };
+  const list = (file, kind) => assert.throws(() => tell(file), (err) => err.message.startsWith(`Cannot read ${path.basename(file)}: it is ${kind}, a list of other files or streams`), path.basename(file));
+  const none = (file) => assert.throws(() => tell(file), (err) => err.message === `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`, path.basename(file));
+  // ffmpeg's SDP probe takes a line that starts c=IN IP anywhere before the
+  // first NUL, however the text starts and whatever follows it.
+  list(write("sdp-mp3.mp3", "v=1\r\nc=IN IP4 127.0.0.1\r\nm=audio 5004 RTP/AVP 14\r\n", fs.readFileSync(mp3)), "an SDP description");
+  list(write("sdp-far.wav", "a line\n".repeat(30000), "c=IN IP6 ::1\n"), "an SDP description");
+  list(write("sdp-crlf.wav", "o=x\n\rc=IN IP4 10.0.0.1\n"), "an SDP description");
+  // Its DASH and IMF probes look for their marks anywhere, in any case.
+  list(write("dash-plain.wav", "Notes on a stream\n<mpd profiles=\"urn:mpeg:dash:profile:isoff-live:2011\">\n"), "a DASH manifest");
+  list(write("imf-plain.mp4", "x <compositionplaylist>\n"), "an IMF composition");
+  list(write("hls.wav", "#EXTM3U\n#EXTINF:1,\nx.ts\n"), "an HLS playlist");
+  list(write("concat.wav", "ffconcat version 1.0\nfile x.wav\n"), "an ffconcat list");
+  list(write("id3-sdp.wav", id3(), "c=IN IP4 127.0.0.1\n"), "an SDP description");
+  // What none of those probes takes is no list: a BOM before #EXTM3U, a
+  // space before ffconcat, an SDP text with no c=IN IP line, a mark after
+  // a NUL byte, and a media file whose bytes after its header hold one.
+  none(write("bom-hls.wav", "\xEF\xBB\xBF#EXTM3U\nx.ts\n"));
+  none(write("space-concat.wav", " ffconcat version 1.0\nfile x.wav\n"));
+  none(write("v0.wav", "v=0\no=- 0 0 IN IP4 x\ns=x\n"));
+  none(write("after-nul.wav", "text\u0000<MPD>c=IN IP4 1.2.3.4\n"));
+  assert.equal(tell(write("wav-mark.wav", fs.readFileSync(wav), "\nc=IN IP4 1.2.3.4\n<MPD>")).format, "wav");
+});
+
 test("a file of no format of the table is refused before any work, naming the formats voiceoverfit reads, and so is an empty one", () => {
   const at = path.join(dir, "noformat");
   fs.mkdirSync(at, { recursive: true });
