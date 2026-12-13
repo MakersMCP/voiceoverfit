@@ -66,6 +66,26 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
   }
 });
 
+test("a track behind an ID3 tag, which voiceoverfit reads past with -skip_initial_bytes, goes to musicfit as a copy from its first byte after the tag, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("tagged-take.wav", { seconds: 8, spans: SPANS });
+  const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
+  const bare = path.join(dir, "tagged-bare.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", bare]);
+  // An ID3v2.3 tag of 512 bytes, a title frame and then padding, in front.
+  const text = Buffer.from("\x00A title", "latin1");
+  const frame = Buffer.concat([Buffer.from("TIT2", "latin1"), Buffer.from([0, 0, 0, text.length, 0, 0]), text]);
+  const body = Buffer.concat([frame, Buffer.alloc(512 - 10 - frame.length)]);
+  const n = body.length;
+  const tag = Buffer.concat([Buffer.from("ID3\x03\x00\x00", "latin1"), Buffer.from([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127]), body]);
+  const track = path.join(dir, "tagged-track.wav");
+  fs.writeFileSync(track, Buffer.concat([tag, fs.readFileSync(bare)]));
+  const out = path.join(dir, "handover-tagged");
+  const r = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fitMd(out)[2]).sha, sha(fs.readFileSync(bare)));
+});
+
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
