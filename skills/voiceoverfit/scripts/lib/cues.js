@@ -50,6 +50,23 @@ function parseTime(name, value, fps, examples = "12, 12.5s, 375f, 1:05 or 1:30:0
   return t;
 }
 
+// A time a cues file gives, read as parseTime reads it, and refused by the
+// cue's place in that file and the file's name (`where`), quoting none of
+// it: a cues file can come from anyone, and the refusal quoted up to 40
+// characters of a cue that was no time, so a short secret a cues file was
+// steered to reached the terminal and the JSON whole (S7 of the round 1
+// review). `of` names the part of the cue, as its start. A time typed in,
+// on the command line or in the parameters, is quoted as parseTime quotes
+// it.
+function timeIn(where, n, value, fps, of = "") {
+  try {
+    return parseTime("--cues", value, fps);
+  } catch (err) {
+    if (!(err instanceof ArgumentError)) throw err;
+    throw new ArgumentError(`${where}: ${of}cue ${n} is not a time such as 12, 12.5s, 375f, 1:05 or 1:30:00`);
+  }
+}
+
 const isTimes = (value) => TIMES.test(String(value));
 
 function readJson(file, what) {
@@ -573,11 +590,11 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     // A cue is a time, as a number of seconds or text as --cues takes it, or
     // an object with its own start (or time, or at), and a label or text.
     const cues = list.map((item, i) => {
-      if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };
+      if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: timeIn(where, i + 1, item, fps || 30), label: String(item) };
       if (!item || typeof item !== "object" || Array.isArray(item)) throw new ArgumentError(`${where}: cue ${i + 1} is not a cue`);
       const own = (key) => (Object.hasOwn(item, key) ? item[key] : undefined);
       const at = [own("start"), own("time"), own("at")].find((v) => v !== undefined);
-      const time = typeof at === "number" || typeof at === "string" ? parseTime("--cues", at, fps || 30) : NaN;
+      const time = typeof at === "number" || typeof at === "string" ? timeIn(where, i + 1, at, fps || 30, "the start of ") : NaN;
       return { n: i + 1, time, end: typeof own("end") === "number" ? own("end") : undefined, label: textOf(own("label"), own("text")) || (Number.isFinite(time) ? String(at) : `cue ${i + 1}`), text: textOf(own("text")) };
     });
     return check({ kind: "seconds", file, cues });

@@ -3,7 +3,7 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, LAUNCH, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -376,9 +376,9 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // holds whatever that sound is (v12 second round, items 3, 13 and 21 of
   // the v12 first rechecks).
   const overSound = c.video && gaps && !c.music && c.videoSound && !c.videoSound.left ? ` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${gaps}\`, where the table above has no line, ${passes}.` : "";
-  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound}`);
-  else if (c.video && voiceAlone(c) && gaps) lines.push(`- \`npx launch-film@latest check mix.mp4 --allow ${gaps}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` ${passes}. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
-  else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound}`);
+  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound} ${LAUNCH}`);
+  else if (c.video && voiceAlone(c) && gaps) lines.push(`- \`npx launch-film@latest check mix.mp4 --allow ${gaps}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` ${passes}. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here. ${LAUNCH}`);
+  else if (c.video) lines.push(`- \`npx launch-film@latest check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound} ${LAUNCH}`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
   return lines.join("\n") + "\n";

@@ -2160,10 +2160,21 @@ test("check's fixes say what cleaned the track and how: a hum a clean found none
   assert.match(md({ by: "fit", skipped: ["hum"], denoised: false, notched: false }, humRow({ byFit: true })), /the fit left its notches out \(`--skip hum`\): run the fit again without it\./);
   const under = [{ key: "room", name: "room tone", status: "pass", expected: "", found: "-79 dBFS", underWords: -40 }];
   // Whether noise reduction runs on that room: a room 40 dB under the voice, or 60.
-  assert.ok(md(null, under, { room: -60, voice: -20 }).includes(`give the clean ${cleanOf()} \`--skip denoise\`, or it takes that sound down where it is soft.`));
+  // That clean with its noise reduction left out is a run of its own (D4 of
+  // the round 1 review).
+  assert.ok(md(null, under, { room: -60, voice: -20 }).includes(`the clean ${cleanOf({ skip: "denoise" })} leaves the noise reduction out and keeps it: the noise reduction takes such a sound down where it is soft.`));
   assert.match(md(null, under, { room: -79, voice: -20 }), /no noise reduction runs on a room that quiet, so that sound stays\./);
   assert.match(md(null, under, { room: -70, voice: -10 }), /no noise reduction runs on a room that quiet, so that sound stays\./);
-  assert.match(md({ by: "clean", skipped: [], denoised: true }, under), /the clean that made it keeps that sound with `--skip denoise`\./);
+  assert.match(md({ by: "clean", skipped: [], denoised: true }, under), /the clean that made it, made again with the noise reduction left out, keeps it\./);
+  // Where its clean.json vouches for that clean, it is given again as its
+  // parameters with its noise reduction left out too; and where it left
+  // that out and no voice stands out, with it put back.
+  const vouchedClean = { by: "clean", skipped: [], denoised: true, settings: { lufs: -16, maxPause: 1, length: null, maxSpeed: 1.1, words: null, out: path.resolve("cleaned"), skip: ["hum"], take: path.resolve("take.wav"), again: true } };
+  const again = (madeBy, checks, audio = {}) => checkMarkdown({ file: "voice.wav", path: "voice.wav", pass: false, warnings: [], failed: [], audio: { seconds: 10, channels: 1, sampleRate: 48000, clipping: { places: 0, first: [] }, room: -60, voice: -20, ...audio }, timeline: null, cleanedFrom: "take.wav", madeBy, checks });
+  const kept = again(vouchedClean, [{ key: "speech", name: "voice", status: "info", expected: "", found: "70 % of the track is speech, in 5 stretches" }, ...under]);
+  assert.ok(kept.includes(`the clean ${params({ command: "clean", voice: path.resolve("take.wav"), skip: "hum,denoise", out: path.resolve("cleaned") })} cleans \`take.wav\` again with the noise reduction left out and keeps it.`), kept);
+  const none = again({ ...vouchedClean, skipped: ["denoise"], denoised: false, settings: { ...vouchedClean.settings, skip: ["denoise"] } }, [{ key: "speech", name: "voice", status: "fail", expected: "", found: "no voice" }], { room: -30, voice: -25, integrated: -28 });
+  assert.ok(none.includes(`\`voiceoverfit clean\` left one in on request (\`--skip denoise\`): the clean ${params({ command: "clean", voice: path.resolve("take.wav"), out: path.resolve("cleaned") })} cleans \`take.wav\` again with it, unless that sound is music to keep.`), none);
   assert.match(md({ by: "clean", skipped: [], denoised: false }, under), /no noise reduction ran, so that sound stays\./);
   // No advice to keep a second of the room when the room was read in such a
   // stretch, which has the way out of a stretch that is a recorder's near
