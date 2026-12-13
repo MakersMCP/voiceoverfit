@@ -31,6 +31,7 @@ const { ArgumentError, readRegular } = require("./errors");
 const children = require("./children");
 const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
+const { toJson } = require("./json");
 
 const MUSIC = "music";
 // What musicfit writes in its folder; its cues.json says "musicfit".
@@ -833,7 +834,7 @@ function hook({ json = false } = {}) {
     for (const s of [...live]) s.abort();
     const said = dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : filled.size ? [...filled].map((d) => `stopped, with the run's files in ${d}`) : ["stopped"];
     for (const message of said) {
-      if (json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
+      if (json) say(1, toJson({ ok: false, error: message }) + "\n");
       say(2, `voiceoverfit: ${require("./report").oneLine(message)}\n`);
     }
     process.exit(code);

@@ -806,12 +806,8 @@ function checkSummary({ dir, result: r, folder }) {
   return lines.map(oneLine).join("\n");
 }
 
-// JSON as stdout gets it: every character that acts on a terminal or hides
-// in text, which JSON.stringify writes as it is past C0, written as a \u
-// escape, as JSON's own rules allow, so the value reads back the same and a
-// name in it turns no text around and sets no title (kit lessons 3.18).
-const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
-const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+// JSON as stdout gets it (see lib/json.js toJson).
+const { toJson } = require("./lib/json");
 
 // The report as JSON, with what was found in a folder that was there.
 const asJson = (r) => toJson(r.folder && (r.folder.removed.length || r.folder.replacedCheckOf || r.folder.replacedFitOf || r.folder.replacedCleanOf || (r.folder.kept && r.folder.kept.length)) ? { ...r.result, folder: r.folder } : r.result, 2) + "\n";

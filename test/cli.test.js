@@ -1627,6 +1627,31 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   }
 });
 
+test("a stopped run's JSON line on stdout writes the characters that act on a terminal or hide in text as \\u escapes, as every other line on stdout does (W2 of the whole review)", async () => {
+  const { spawn, spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("stop-json-take.wav", { seconds: 8, spans: [[0.5, 3.4], [4.4, 7.6]] });
+  const track = path.join(dir, "stop-json-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
+  const out = path.join(dir, "stop-json-t\u202eabc\u0085x");
+  const child = spawn(process.execPath, [CLI, "--params", "-"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000" } });
+  child.stdin.end(JSON.stringify({ voice, cues: "0,4", length: 8, music: track, out, json: true }));
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+  // Stopped while musicfit works, its folder of its own named by the run's
+  // process in its arguments.
+  const musicfits = () => spawnSync("ps", ["-ww", "-eo", "args="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(`voiceoverfit-music-${child.pid}-`) && l.includes("--length"));
+  for (let i = 0; i < 1200 && !musicfits().length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(musicfits().length >= 1, "musicfit runs");
+  child.kill("SIGTERM");
+  assert.equal(await exited, 143);
+  const line = said.trim().split("\n").pop();
+  assert.ok(line.includes("\\u202e") && line.includes("\\u0085"), line);
+  assert.doesNotMatch(line, /[\u202e\u0085]/);
+  assert.deepEqual(JSON.parse(line), { ok: false, error: `stopped, so ${out} is as it was` });
+});
+
 test("a run stopped by a signal leaves no work folder and no ffmpeg behind", async () => {
   const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
