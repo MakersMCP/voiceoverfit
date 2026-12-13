@@ -111,6 +111,60 @@ test("a check's own folder takes no character of the file's extension but letter
   assert.equal(read(path.join(at, "check-a-mp3", "check.json")).file, "a.mp3");
 });
 
+test("a folder name cut from a file's name holds no half of a character (T16 of the round 1 review)", () => {
+  const { slug } = require("../skills/voiceoverfit/scripts/lib/out");
+  const half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  for (const name of [`a${"\u{20000}".repeat(100)}.wav`, `${"\u{20000}".repeat(40)}.wav`, `ab${"\u{1f600}x".repeat(40)}.wav`]) {
+    const cut = slug(name);
+    assert.doesNotMatch(cut, half, JSON.stringify(cut));
+    assert.ok(cut.length <= 60 && cut.length >= 58, `${cut.length}`);
+    assert.equal(Buffer.from(cut, "utf8").toString("utf8"), cut);
+  }
+  // A real file of such a name, and its check's own folder.
+  const at = path.join(dir, "t16");
+  fs.mkdirSync(at, { recursive: true });
+  const file = path.join(at, `a${"\u{20000}".repeat(60)}.wav`);
+  take(path.basename(file), { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 1601, noise: 0.002 });
+  assert.equal(run(["check", file]).status, 0);
+  const made = checkFolders(at);
+  assert.equal(made.length, 1, JSON.stringify(made));
+  assert.doesNotMatch(made[0], /\ufffd/, made[0]);
+  assert.doesNotMatch(made[0], half, made[0]);
+});
+
+test("a check's own folder of a name cut short ends in a short hash of the whole name, so two names that part only past the cut keep folders of their own, with -2 after it where that is taken (kit-lessons 3.15)", () => {
+  const at = path.join(dir, "v36-hash");
+  fs.mkdirSync(at, { recursive: true });
+  const long = "narration take for the onboarding video of the new dashboard and its settings page";
+  const one = take(`${long} one.wav`, { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3605, noise: 0.002 });
+  const two = path.join(at, `${long} two.wav`);
+  fs.copyFileSync(one, two);
+  const cut = "narration-take-for-the-onboarding-video-of-the-new-da";
+  const folders = [];
+  for (const file of [one, two]) {
+    const before = new Set(checkFolders(at));
+    assert.equal(run(["check", file]).status, 0);
+    const made = checkFolders(at).filter((n) => !before.has(n));
+    assert.equal(made.length, 1, JSON.stringify(made));
+    assert.match(made[0], new RegExp(`^check-${cut}-[0-9a-f]{6}$`), made[0]);
+    assert.ok(Array.from(made[0].slice("check-".length)).length <= 60, made[0]);
+    folders.push(made[0]);
+  }
+  assert.notEqual(folders[0], folders[1]);
+  // Taken by what is no folder, at that name and with the extension, the
+  // next is -2 after the hash.
+  fs.renameSync(path.join(at, folders[0]), path.join(at, "moved"));
+  fs.writeFileSync(path.join(at, folders[0]), "");
+  fs.writeFileSync(path.join(at, `${folders[0]}-wav`), "");
+  assert.equal(run(["check", one]).status, 0);
+  assert.equal(read(path.join(at, `${folders[0]}-2`, "check.json")).file, path.basename(one));
+  // A name not cut short keeps no hash.
+  const short = path.join(at, "short take.wav");
+  fs.copyFileSync(one, short);
+  assert.equal(run(["check", short]).status, 0);
+  assert.ok(fs.existsSync(path.join(at, "check-short-take", "check.json")));
+});
+
 test("a check's own folder is never the check of another file whose name slugs the same, nor a link planted in its place (V36)", () => {
   const at = path.join(dir, "v36-taken");
   fs.mkdirSync(at, { recursive: true });
@@ -135,6 +189,54 @@ test("a check's own folder is never the check of another file whose name slugs t
   assert.equal(k.status, 0, k.stderr);
   assert.deepEqual(fs.readdirSync(elsewhere), ["keep.txt"]);
   assert.equal(read(path.join(at, "check-c-wav", "check.json")).file, "c.wav");
+});
+
+test("prose escapes a period or a bracket right after the digits that start a text, which would start a numbered list, and drops the white space before it, which would make code (T15 of the round 1 review)", () => {
+  const { prose, words } = require("../skills/voiceoverfit/scripts/lib/report");
+  for (const write of [prose, words]) {
+    assert.equal(write("1. Open the page"), "1\\. Open the page");
+    assert.equal(write("12) Then the button"), "12\\) Then the button");
+    // Elsewhere a period before a space and a bracket are left as they are.
+    assert.equal(write("Step 1. Open (it)"), "Step 1. Open (it)");
+    assert.equal(write("    four spaces"), "four spaces");
+    assert.equal(write("  \u00a0 # heading"), "\\# heading");
+  }
+});
+
+test("the kit's own file names stand in VOICE.md's and CHECK.md's text with no backslash, and a fit's mix names its video as every name is named, while a name from outside keeps its escapes (D7 of the round 1 review)", () => {
+  const { prose, words } = require("../skills/voiceoverfit/scripts/lib/report");
+  for (const write of [prose, words]) {
+    assert.equal(write("listen there in wave.png."), "listen there in wave.png.");
+    assert.equal(write("as cues.json, clean.json and check.json keep, in voice.wav, mix.wav, mix.mp4 and clean.mp4"), "as cues.json, clean.json and check.json keep, in voice.wav, mix.wav, mix.mp4 and clean.mp4");
+    // Not as part of another name, an address or a path.
+    assert.equal(write("www.wave.png"), "www\\.wave\\.png");
+    assert.equal(write("evil.png and my-wave.png and wave.png2"), "evil\\.png and my-wave\\.png and wave\\.png2");
+    assert.equal(write("http://x/wave.png"), "http\\:\\/\\/x\\/wave.png");
+    // A name a linkify reads as an address keeps its escape.
+    assert.equal(write("VOICE.md"), "VOICE\\.md");
+  }
+  // A fit's note that names wave.png, and the check of its mix over the
+  // video's own sound, which names that video.
+  const synth = require("./synth");
+  const at = path.join(dir, "d7");
+  fs.mkdirSync(at, { recursive: true });
+  const x = synth.voice(12, [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], { seed: 707, peak: 0.5, rate: 48000 });
+  synth.addPink(x, { level: 0.01, seed: 708 });
+  const voice = path.join(at, "take.wav");
+  synth.wav(voice, [x]);
+  const demo = path.join(at, "demo.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", demo]);
+  const fit = path.join(at, "fit");
+  assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--video", demo, "--out", fit]).status, 0);
+  const vmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
+  assert.match(vmd, / in wave\.png/, vmd);
+  assert.doesNotMatch(vmd, /wave\\\.png/, vmd);
+  const k = run(["check", path.join(fit, "mix.wav"), "--lufs", "-14", "--out", path.join(at, "k")]);
+  assert.ok(k.status === 0 || k.status === 1, k.stderr);
+  const md = fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8");
+  assert.ok(md.includes("It is a fit's mix (the fit's cues.json is next to it): the voice over `demo.mp4`'s own sound, on the video's timeline."), md);
+  assert.ok(md.includes("| voice | info |  | a fit's mix: the voice over `demo.mp4`'s own sound |"), md);
+  assert.doesNotMatch(md, /demo\\\.mp4/, md);
 });
 
 test("a cues file or a words file that is not JSON is refused saying where it breaks, quoting nothing of what it holds (the round of 2026-11-25)", () => {
@@ -499,6 +601,15 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.equal(again.words, path.join(proj, "words.json"));
   assert.equal(again.out, cleaned);
   assert.equal(again["max-pause"], 0.3);
+  // A clean's own folder whose name a Windows name could not hold, or that
+  // starts with a dash, is its folder all the same, and the clean again
+  // writes there by its path (T8 of the round 1 review).
+  const odd = path.join(proj, "-we?ird");
+  assert.equal(run(["clean", voice, "--words", path.join(proj, "words.json"), "--out", odd]).status, 0);
+  const omd = run(["check", path.join(odd, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, "k-odd")]);
+  assert.ok(omd.status === 0 || omd.status === 1, omd.stderr);
+  const oddAgain = runsOf(fs.readFileSync(path.join(at, "k-odd", "CHECK.md"), "utf8")).find((x) => x.voice === voice);
+  assert.ok(oddAgain && oddAgain.out === odd, JSON.stringify(oddAgain));
   // Copies of the clean's folder whose clean.json was changed, each sealed
   // again or left with its old sum, and the check of each one's voice.wav:
   // no run of that clean, only cleans of that voice.wav itself.
@@ -532,6 +643,12 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   fs.writeFileSync(path.join(at, "zqup-words.json"), fs.readFileSync(path.join(proj, "words.json")));
   const up = forge("forged-c", (r) => Object.assign(r.settings, { words: "../zqup-words.json", out: "forged-c" }), true);
   assert.doesNotMatch(up.md, /zqup/, up.md);
+  // A plain name of another folder beside it, sealed again: the folder is
+  // only the checked file's own (T15 of the round 1 review).
+  fs.mkdirSync(path.join(proj, "zqother"), { recursive: true });
+  const other = forge("forged-o", (r) => Object.assign(r.settings, { out: "zqother" }), true);
+  assert.doesNotMatch(other.md, /zqother/, other.md);
+  assert.ok(other.made.settings && other.made.settings.again === false, JSON.stringify(other.made));
   // Plain names edited by hand, the sum left as it was: that clean.json
   // vouches for nothing, and its settings are none (T3).
   const edited = forge("edited", (r) => Object.assign(r.settings, { out: "edited", maxPause: 0.2, skip: ["denoise", "hum"] }), false);

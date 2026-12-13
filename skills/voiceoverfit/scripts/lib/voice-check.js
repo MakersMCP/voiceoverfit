@@ -15,7 +15,7 @@ const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
-const { wholeSumOf, holdsSum, heldSum, readScript } = require("./cues");
+const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues } = require("./cues");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
@@ -719,12 +719,14 @@ function sealed(r, name) {
 // The settings a clean.json says its clean was given, each held to what
 // clean takes, else null: clean.json may come from someone else, and
 // CHECK.md goes by them and puts them in a run it suggests. The words file
-// and the folder are kept only as plain names beside the take (see
-// plainName), as clean writes them by default and of a words file in the
-// take's folder; a path that goes up or down a folder is kept as none
-// (`plain` false), and that clean is not given again (see againAt), where
-// `..` led the run CHECK.md suggested to /etc/passwd and to a folder
-// elsewhere on the disk (V32 of the injection audit, kit-lessons 3.14).
+// is kept only as a plain name beside the take (see plainName), as clean
+// writes one in the take's folder; a path that goes up or down a folder is
+// kept as none (`plain` false), and that clean is not given again (see
+// againAt), where `..` led the run CHECK.md suggested to /etc/passwd
+// (V32 of the injection audit, kit-lessons 3.14). The folder is held to
+// the name of the checked file's own (see againAt), which no other name
+// passes, `..` that led that run to a folder elsewhere on the disk among
+// them, so no other look at it is kept (T8 of the round 1 review).
 function cleanSettings(s) {
   if (!s || typeof s !== "object") return null;
   const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
@@ -732,15 +734,15 @@ function cleanSettings(s) {
   if (s.length !== null && !num(s.length, 1, 4 * 3600)) return null;
   if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
   const words = s.words === null ? null : plainName(s.words);
-  const out = plainName(s.out);
+  const out = typeof s.out === "string" && s.out ? s.out : null;
   return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
 }
 
 // The clean that made `file` as a run can be made again (`again`): its
 // settings with the take (or video) it was given, its words file and its
 // folder where the kit finds them itself, by the clean.json beside the
-// file: its folder is the one the file is in, of the plain name its
-// settings give, and the take of the name it gives and its words file sit
+// file: its folder is the one the file is in, of the name its settings
+// give, and the take of the name it gives and its words file sit
 // in the folder that one is in, each a regular file there. Else its
 // settings name no file and `again` is false: no run of that clean is
 // suggested. A clean.json that does not hold its own sum as that clean
@@ -864,6 +866,21 @@ function fitAgainAt(dir) {
     ...(f.clean === null ? { noClean: true } : {}),
     out: dir,
   };
+}
+
+// A video's frame rate as a fit counts at it with no --fps (see voice-fit's
+// planFit): its nominal rate where its rate varies, to a thousandth, within
+// 1 to 240, else null, and null where ffprobe cannot read it now.
+async function videoRate(file) {
+  try {
+    const v = (await probe(file)).video;
+    if (!v) return null;
+    const varies = v.baseFps && v.fps && Math.abs(v.baseFps - v.fps) / v.baseFps > 0.01;
+    const rate = Math.round((varies ? v.baseFps : v.fps) * 1000) / 1000;
+    return rate >= 1 && rate <= 240 ? rate : null;
+  } catch {
+    return null;
+  }
 }
 
 // The steps a report says its run left out on request, the kit's own step
@@ -1000,15 +1017,18 @@ function fitAbove(file) {
 // check-<name>-2/, -3/ and on that holds no check of another file. A file
 // in a fit's music/ is checked next to that folder, as check-music-<name>/
 // in the fit's folder, so music/ keeps to musicfit's own files. The name
-// takes nothing from the file's name but letters and digits (see slug), so
-// no line break, escape or shell character of an extension goes into it,
+// takes nothing from the file's name but letters and digits (see slug),
+// and a name cut short ends in a short hash of the whole name, so two files
+// whose names part only past the cut take folders of their own
+// (kit-lessons 3.15), and no line break, escape or shell character of an
+// extension goes into it,
 // where they went in as they were and a long extension failed the run at
 // its end with ENAMETOOLONG (V36 of the injection audit), and it stays
 // within 255 bytes. A link or a file where a folder of these names would
 // go is passed by, so a check writes through no link it did not make.
 function checkDir(file) {
   const dir = path.dirname(file);
-  const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file)}`) : path.join(dir, `check-${slug(file)}`);
+  const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file, { hash: true })}`) : path.join(dir, `check-${slug(file, { hash: true })}`);
   const name = path.basename(file);
   const free = (at) => {
     const s = fs.lstatSync(at, { throwIfNoEntry: false });
@@ -1023,7 +1043,9 @@ function checkDir(file) {
     return !(earlier && earlier.voiceoverfit && earlier.kind === "check" && typeof earlier.file === "string" && earlier.file !== name);
   };
   const ext = path.extname(name).replace(/^\./, "").toLowerCase();
-  const named = /^[a-z0-9]{1,8}$/.test(ext) && Buffer.byteLength(path.basename(base)) + 1 + ext.length <= 255 ? [`${base}-${ext}`] : [];
+  // Within 255 bytes as it is: check-music- and a slug of 60 UTF-16 units,
+  // three bytes each at most, -, eight letters (T8 of the round 1 review).
+  const named = /^[a-z0-9]{1,8}$/.test(ext) ? [`${base}-${ext}`] : [];
   const tries = [base, ...named, ...Array.from({ length: 98 }, (_, k) => `${base}-${k + 2}`)];
   return tries.find(free) || base;
 }
@@ -1218,6 +1240,12 @@ async function checkVoice(input, options = {}) {
   // on its timeline, as it wrote it, beside that cues.json, or musicfit's
   // mix in its music/ folder.
   const fitAgain = timeline && timeline.by === "fit" && timeline.report ? fitAgainAt(timeline.above ? path.dirname(path.dirname(path.resolve(file))) : path.dirname(path.resolve(file))) : null;
+  // Its frame rate goes in only where a run with no --fps would count at
+  // another: the video's own, as the fit reads it, or 30 for cues typed in
+  // with no video, where the fit again always gave it and a run of it on a
+  // video whose rate varies lost VOICE.md's warning of that (C's note of
+  // fix round 1).
+  if (fitAgain && fitAgain.fps !== undefined && (fitAgain.video ? (await videoRate(fitAgain.video)) === fitAgain.fps : typedCues(fitAgain.cues) && fitAgain.fps === 30)) delete fitAgain.fps;
   // A fit's mix holds the music or the video's own sound under the voice:
   // only what a mix is held to is checked, and the voice alone is
   // voice.wav's to check. So does one changed since that fit wrote it, as
@@ -1714,6 +1742,14 @@ function checkMarkdown(r) {
   // musicfit's mix in a fit's music/, that is the fit's cues.json in the
   // folder above, which the mix sentence names first (D15).
   const sinceBy = m && m.above ? "that cues.json" : `its ${r.changedSince}`;
+  // What a fit's mix holds under the voice, as its cues.json or its mark
+  // says, the video's name in it written as every name is (see report's
+  // named), where it went in as text with its period escaped (D7 of the
+  // round 1 review).
+  const bedSaid = (bed) => {
+    const of = /^(the music and )?(.+)'s own sound$/.exec(bed);
+    return of && of[2] !== "the video" ? `${of[1] || ""}${named(of[2])}'s own sound` : prose(bed);
+  };
   const sinceSaid = r.changedSince ? (r.keptNoSum ? `${sinceBy} keeps no size and hash of it` : `it has changed since voiceoverfit wrote it, as the size and hash ${sinceBy} keeps tell`) : "";
   if (m) {
     // The fit's folder, where its cues.json is, the folder above it for
@@ -1748,7 +1784,7 @@ function checkMarkdown(r) {
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
     // launch-film takes its file on its command line: who runs it, and
     // where (see report's LAUNCH).
-    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${prose(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
+    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
   }
   // No pause of a fit's track is held against it, between its lines or
   // inside one: a pause a line keeps is the take's own, where this sentence
@@ -1768,7 +1804,12 @@ function checkMarkdown(r) {
   lines.push("| Check | Result | Asked for | Found |", "| --- | --- | --- | --- |");
   // What a check found can name a file or quote a mark: as text, its bars
   // escaped with the rest (see report's prose).
-  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${prose(c.found)} |`);
+  // A fit's mix's voice row names the video under the voice so too.
+  const found = (c) => {
+    const mixed = c.key === "speech" ? /^a fit's mix: the voice over (.+)$/.exec(c.found || "") : null;
+    return mixed ? `a fit's mix: the voice over ${bedSaid(mixed[1])}` : prose(c.found);
+  };
+  for (const c of r.checks) lines.push(`| ${c.name} | ${c.status} | ${c.expected || ""} | ${found(c)} |`);
   lines.push("");
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
@@ -1856,7 +1897,7 @@ function checkMarkdown(r) {
     const failed = by.loudness && by.loudness.status === "fail";
     const quiet = failed && m.quiet && Number.isFinite(r.audio.integrated) && Number(asked) > r.audio.integrated;
     if (failed && !(quiet && Number(asked) === m.target)) fixes.push(`${fitAgain}; it sets the mix's loudness with the voice's${quiet ? ", as far as the next point lets it" : ""}.`);
-    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${prose(m.bed)} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
+    if (quiet) fixes.push(`The fit left this mix under the loudness it was asked for, since ${bedSaid(m.bed)} under the voice is quieter than the voice and fills the time between the lines: it does not lift a mix to make up for that, which would lift the voice past its loudness, and voice.wav has the voice at its loudness. A louder mix needs that sound louder, in the video before the fit or in the edit after it.`);
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion${r.audio.video ? "; the fit holds mix.wav under it, and encoding the sound for the video can lift a peak a little" : ""}. Run the fit again at a lower loudness.`);
     // Changed since, it stops a fit run again into the fit's folder, as a
     // file of that fit's the user changed (see out's claim), the folder

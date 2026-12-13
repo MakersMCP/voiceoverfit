@@ -1272,7 +1272,7 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   // that is said.
   assert.equal(chapters(path.join(out, "clean.mp4")), 0);
   assert.match(r.stdout, /Note    clean\.mp4 leaves out podcast\.mp4's 2 chapters, since the cuts moved what they mark\./);
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\\\.mp4 leaves out podcast\\\.mp4's 2 chapters/);
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), /clean\.mp4 leaves out podcast\\\.mp4's 2 chapters/);
   // A length to fit is a recording's, so it is taken too.
   assert.equal(run(["clean", podcast, "--length", "10", "--dry-run"]).status, 0);
   // The same cover in Matroska and WebM, which state no frame count, and
@@ -1311,7 +1311,7 @@ test("a video whose picture is one still frame is cleaned as a recording, with t
   // rechecks).
   const shortMd = fs.readFileSync(path.join(dir, "clean-short-picture", "VOICE.md"), "utf8");
   assert.match(shortMd, /`clean\.mp4` is the video with this sound under it, and ends with its picture at 6\.00 s; its picture was copied as it was\./);
-  assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\\\.mp4 ends with the picture, and voice\\\.wav has all of the sound\./);
+  assert.match(shortMd, /- The picture ends at 6\.00 s and the sound runs on to 12\.\d\d s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./);
 });
 
 test("a still picture over a recording whose sound starts 3 s after it, in an MP4, an MPEG-TS or an FLV, or with it in an FLV, has every stretch read again, the room's quiet stretches and the noise sample, on its sound's own clock, as its whole sound is read, so check and a clean read its room as they read that sound alone, where those stretches were read 3 s early, in a word or before the sound, or in an MPEG-TS up to 3 s late, or in an FLV, past 5 s, as no sound (item 8 of the v13 second rechecks, D36 of the v13 decisions; fix step 2 of the lead's last step of v13, items 0 and 3 of its review)", () => {

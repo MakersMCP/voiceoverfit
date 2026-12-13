@@ -2341,7 +2341,7 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // fit again is no fix for it.
   run(["check", path.join(out, "mix.wav"), "--lufs", "-16"]);
   const md = fs.readFileSync(path.join(out, "check-mix", "CHECK.md"), "utf8");
-  assert.match(md, /The fit left this mix under the loudness it was asked for, since quiet-bed\\\.mp4's own sound under the voice is quieter than the voice/);
+  assert.match(md, /The fit left this mix under the loudness it was asked for, since `quiet-bed\.mp4`'s own sound under the voice is quieter than the voice/);
   assert.doesNotMatch(md, /Run the fit again/);
 });
 

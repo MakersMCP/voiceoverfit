@@ -5069,6 +5069,6 @@ test("VOICE.md's opening says where clean.mp4 ends with its picture and no more,
     assert.ok(md.split("\n")[2].endsWith("`clean.mp4` is the video with this sound under it, and ends with its picture at 17.56 s; its picture was copied as it was."), md.split("\n")[2]);
     assert.doesNotMatch(md.split("\n")[2], /all of the sound/);
     // The notes say it where it holds.
-    assert.equal(/- The picture ends at 17\.56 s and the sound runs on to 60\.07 s: clean\\\.mp4 ends with the picture, and voice\\\.wav has all of the sound\./.test(md), all, md);
+    assert.equal(/- The picture ends at 17\.56 s and the sound runs on to 60\.07 s: clean\.mp4 ends with the picture, and voice\.wav has all of the sound\./.test(md), all, md);
   }
 });
