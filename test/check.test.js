@@ -444,6 +444,9 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
     path.join(cuesAt, "audio", "vo"),
     // A typed cue moved and the copy sealed again (TN3).
     forge("moved", (r) => Object.assign(r.lines[1], { cueTime: 3 }), true),
+    // A setting past what a fit takes, sealed again (TN8 of the round 2
+    // review).
+    forge("bounds", (r) => Object.assign(r.settings, { lead: 5 }), true),
     // Its voice a folder of line files named . or .., sealed again with the
     // hash of where that leads (S10 of the round 2 review).
     forge("dots", (r, copy) => Object.assign(r.source, { voice: "..", job: { ...r.source.job, voice: jobOf([path.join(at, "..")], copy) } }), true),
