@@ -240,7 +240,9 @@ test("captions keep a tag the wrap splits, braces and backslashes from acting in
     const events = assEvents(path.join(out, file));
     assert.ok(events.length >= 4, `${file}: ${events.length} events`);
     for (const e of events) {
-      assert.doesNotMatch(e, /\{\\/, `${file}: ${e}`);
+      // An override starts at a brace of its own: 4.4.2's WebVTT reader
+      // writes a brace of the text as \{, which libass shows as a brace.
+      assert.doesNotMatch(e, /(?<!\\)\{\\/, `${file}: ${e}`);
       assert.ok((e.match(/\\[Nnh]/g) || []).length <= 1, `${file}: ${e}`);
       assert.doesNotMatch(e, UNSHOWN.source.length && /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u, `${file}: ${e}`);
     }
