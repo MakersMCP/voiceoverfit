@@ -553,6 +553,51 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
+test("a video a document names, or that an earlier fit's cues.json vouches for, is read through the descriptor it was told and hashed from, so a link put in its place while the run works brings no other file into mix.mp4 nor its hash into cues.json", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
+  const { CLI } = require("./helpers");
+  const { wholeSumOf } = lib("cues");
+  const at = path.join(dir, "held");
+  const own = privateVideo(path.join(at, "proj", "demo.mp4"));
+  const secret = path.join(at, "private", "secret.mp4");
+  fs.mkdirSync(path.dirname(secret), { recursive: true });
+  ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", secret]);
+  const voice = take("held-take.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002 });
+  const picture = (file) => spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"], { encoding: "utf8" }).stdout.trim();
+  // A copy of each video as it was, as the swap unlinks the one in place.
+  const was = path.join(at, "was-demo.mp4");
+  fs.copyFileSync(own, was);
+  const swapped = (from, to, args, out) => {
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swap.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: from, SWAP_TO: to, SWAP_WHEN: "0:v:0" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(fs.lstatSync(to).isSymbolicLink(), "the swap was made");
+    return r;
+  };
+  // A steps.json's video next to it, swapped for a link to the secret one
+  // right before the call that puts its picture into mix.mp4.
+  const steps = path.join(at, "proj", "steps.json");
+  fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
+  fs.symlinkSync(secret, path.join(at, "proj", "swap.mp4"));
+  const out = path.join(at, "fit-steps");
+  swapped(path.join(at, "proj", "swap.mp4"), own, [voice, "--cues", steps], out);
+  assert.equal(picture(path.join(out, "mix.mp4")), picture(was));
+  assert.notEqual(picture(path.join(out, "mix.mp4")), picture(secret));
+  assert.equal(read(path.join(out, "cues.json")).source.videoSum, wholeSumOf(was));
+  // An earlier fit's video where that fit had it, vouched for by its hash,
+  // swapped the same way after the hash.
+  const src = path.join(at, "src");
+  fs.mkdirSync(src, { recursive: true });
+  const clip = path.join(src, "clip.mp4");
+  fs.copyFileSync(was, clip);
+  const earlier = path.join(at, "earlier");
+  assert.equal(run([voice, "--cues", "0,4.5", "--video", clip, "--out", earlier]).status, 0);
+  fs.symlinkSync(secret, path.join(src, "swap.mp4"));
+  const again = path.join(at, "fit-again");
+  swapped(path.join(src, "swap.mp4"), clip, [voice, "--cues", path.join(earlier, "cues.json")], again);
+  assert.equal(read(path.join(again, "cues.json")).video, "mix.mp4");
+  assert.equal(picture(path.join(again, "mix.mp4")), picture(was));
+  assert.equal(read(path.join(again, "cues.json")).source.videoSum, wholeSumOf(was));
+});
+
 test("each layer that keeps a link from leading a run to another file holds on its own: the look at a file a document names, and the open of a file without following a link, with one name where asked", () => {
   // A fit refuses such a file twice, as the cues file is read and again as
   // the file is opened, and the mutation pass found each covering the
@@ -568,12 +613,12 @@ test("each layer that keeps a link from leading a run to another file holds on i
   fs.symlinkSync("demo.mp4", path.join(at, "link.mp4"));
   fs.symlinkSync("nowhere.mp4", path.join(at, "dangling.mp4"));
   fs.linkSync(other, path.join(at, "hard.mp4"));
-  assert.equal(beside(at, own), "ok");
-  assert.equal(beside(at, path.join(at, "link.mp4")), "link");
-  assert.equal(beside(at, path.join(at, "dangling.mp4")), "link");
-  assert.equal(beside(at, path.join(at, "hard.mp4")), "names");
-  assert.equal(beside(at, path.join(at, "none.mp4")), null);
-  assert.equal(beside(path.dirname(at), at), null);
+  assert.equal(beside(own), "ok");
+  assert.equal(beside(path.join(at, "link.mp4")), "link");
+  assert.equal(beside(path.join(at, "dangling.mp4")), "link");
+  assert.equal(beside(path.join(at, "hard.mp4")), "names");
+  assert.equal(beside(path.join(at, "none.mp4")), null);
+  assert.equal(beside(at), null);
   const words = (why) => `refused for ${why}`;
   assert.throws(() => tell(path.join(at, "link.mp4"), { follow: false, refuse: words }), /^ArgumentError: refused for link$/);
   assert.throws(() => tell(path.join(at, "hard.mp4"), { follow: false, oneName: true, refuse: words }), /^ArgumentError: refused for names$/);

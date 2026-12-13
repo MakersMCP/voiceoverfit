@@ -427,6 +427,9 @@ function tell(file, how = {}) {
 }
 
 async function tellFile(file, how = {}) {
+  // A held file is told once, from its descriptor, whatever its name
+  // leads to now.
+  if (HELD.has(path.resolve(file))) return TOLD.get(path.resolve(file));
   const follow = how.follow !== false;
   let st;
   try {
@@ -450,10 +453,63 @@ async function tellFile(file, how = {}) {
     } catch (err) {
       throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
     }
-    return verdict(file, what, now, how);
+    const told = verdict(file, what, now, how);
+    if (how.hold) {
+      HELD.set(path.resolve(file), { handle, child: nextChild++, file: path.resolve(file) });
+      handle = null;
+    }
+    return told;
   } finally {
-    await handle.close();
+    if (handle) await handle.close();
   }
+}
+
+// The files the run holds open from the look that told them to its end (see
+// tellFile's `hold`), by full path: { handle, child, file }, `child` the
+// descriptor a child process that reads it is given it as, from 3 up. A
+// video a document names, or that an earlier fit's cues.json vouches for,
+// was told and hashed by its name and opened by it again by every call, so
+// a link put in its place between two of them brought another file's
+// picture into mix.mp4 and its hash into cues.json (S2 and S3 of the first
+// review round). Held, it is hashed from its descriptor, and on Linux every
+// ffprobe and ffmpeg reads it through that descriptor, inherited, at
+// /proc/self/fd/<child>, whose open starts at an offset of its own (see
+// inputName). macOS's /dev/fd shares one offset between two readers, and
+// Windows has neither, so there they open its name, and README's Limits
+// says that a file another user puts in its place between the look and
+// ffmpeg's open is not caught there.
+const HELD = new Map();
+let nextChild = 3;
+const THROUGH = process.platform === "linux";
+const isHeld = (file) => HELD.has(path.resolve(file));
+const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null;
+// The name ffprobe and ffmpeg open a file by: its descriptor's, for a file
+// held on Linux, else the name as given.
+function inputName(file) {
+  const held = HELD.get(path.resolve(file));
+  return held && THROUGH ? `/proc/self/fd/${held.child}` : file;
+}
+// The descriptors a child process that reads `args` is to be given, as
+// [child, parent's descriptor], for each held file they name.
+function passed(args) {
+  const out = [];
+  for (const held of HELD.values()) if (args.includes(`/proc/self/fd/${held.child}`)) out.push([held.child, held.handle.fd]);
+  return out;
+}
+// A name as a message gives it: a held file's own for its descriptor's.
+function shownAs(name) {
+  const m = /^\/proc\/self\/fd\/(\d+)$/.exec(String(name));
+  if (!m) return name;
+  for (const held of HELD.values()) if (held.child === Number(m[1])) return held.file;
+  return name;
+}
+// Lets a held file go, as when it turned out not to be the one vouched for.
+async function release(file) {
+  const held = HELD.get(path.resolve(file));
+  if (!held) return;
+  HELD.delete(path.resolve(file));
+  TOLD.delete(path.resolve(file));
+  await held.handle.close();
 }
 
 // A file the run wrote, in the format it wrote it in (wav, mov), kept as
@@ -475,6 +531,8 @@ function wrote(file, format) {
 function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
+  // A held file is the one told, whatever its name leads to now.
+  if (kept && HELD.has(full)) return kept;
   if (kept) {
     try {
       if (key(fs.statSync(full)) === kept.key) return kept;
@@ -488,4 +546,4 @@ function toldOf(file) {
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, isHeld, heldHandle, inputName, passed, shownAs, release, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

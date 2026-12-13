@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
-const { readCues, vouchVideo, besideWords, readScript, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, vouchVideo, handleSum, besideWords, readScript, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -27,7 +27,7 @@ const { runMusicfit, musicfitRuns, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
-const { tell } = require("./media");
+const { tell, heldHandle, release } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
@@ -793,10 +793,12 @@ async function planFit(inputs, options) {
   // A video steps.json names that is not next to it: said, and the folder
   // is still named after it, as it will be once the video is there.
   const missingVideo = !options.video && !first.video && first.named ? first.named : null;
-  // Opened as a file of its own when the cues file names it next to it, so a
-  // link that came in its place since is refused too.
+  // Opened once as a file of its own when the cues file names it next to
+  // it, so a link that came in its place since is refused too, and held for
+  // the run: every read after is through that descriptor (see media's
+  // tellFile `hold`), as is a video an earlier fit's cues.json vouched for.
   const besideVideo = !options.video && first.besideVideo;
-  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : {}) : null;
+  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, hold: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : {}) : null;
   // How the cues file goes with the video it names, in words: a launch-film
   // timeline sits next to the film it is named after (see missingVideoNote).
   const namedAs = (name) => (first.kind === "timeline" ? `${path.basename(first.file)} is the timeline of ${name}` : `${path.basename(first.file)} names ${name} as its video`);
@@ -2054,7 +2056,8 @@ async function fitVoice(inputs, options) {
     // video there and no other file (see cues' vouchVideo). A video over
     // 8 GiB keeps no hash, so a take on this cues.json is given it again.
     const videoAt = videoFile && !path.isAbsolute(path.relative(out.dir, videoFile)) ? path.relative(out.dir, videoFile).split(path.sep).join("/") : null;
-    const videoSum = videoAt ? await writtenSumOf(videoFile) : null;
+    const held = videoFile ? heldHandle(videoFile) : null;
+    const videoSum = videoAt ? await (held ? handleSum(held) : writtenSumOf(videoFile)) : null;
     const written = ["voice.wav", ...(mix ? ["mix.wav"] : []), ...(mix && mix.video ? ["mix.mp4"] : []), "cues.json", ...(caps ? ["phrases.json", "captions.srt", "captions.vtt"] : []), "wave.png", "VOICE.md", ...(music ? ["music"] : [])];
     const result = {
       voiceoverfit: version,
@@ -2243,6 +2246,8 @@ async function fitVoice(inputs, options) {
     const which = result.hum && Number.isFinite(result.hum.afterBase) ? `the ${result.hum.afterBase} Hz hum at ` : "";
     const humAfter = !result.hum ? "" : Number.isFinite(result.hum.after) ? `, ${which}${dbfs(read.hum.level)} after` : result.hum.afterNotMeasured ? ", not measured after" : "";
     const humLine = !heardHum ? null : !notchedTakes.length ? `${hz}, left in on request` : someNotched ? `${hz}, ${humTogether ? `found over ${named} together, notched out of them` : `notched out of ${named}`}${humAfter}` : `${hz}, ${humTogether ? "found over the line files together, " : ""}${humAfter ? `notched${humAfter}` : "notched out"}`;
+    // The video held for the run is let go once no read is left.
+    if (videoFile) await release(videoFile);
     return { dir: out.dir, result, folder: folderChanges, hum: humLine };
   } catch (err) {
     out.abort();

@@ -233,8 +233,21 @@ function ownLines(text, names = []) {
 }
 // Those lines with every name taken out, as their words are read.
 const ownWords = (lines) => lines.map((l) => l.replace(NAMED, "")).join("\n");
-// A line with its names given back, for a message.
-const shown = (line, names) => line.replace(NAMED, (m, k) => names[Number(k)]);
+// A line with its names given back, for a message, a held file's own name
+// for its descriptor's (see media's shownAs).
+const shown = (line, names) => line.replace(NAMED, (m, k) => media.shownAs(names[Number(k)]));
+
+// The stdio of a child that reads `args`: the three of `std`, then each
+// held file the arguments name, at the descriptor they name it by (see
+// media's passed).
+function stdioFor(std, args) {
+  const stdio = [...std];
+  for (const [child, fd] of media.passed(args)) {
+    while (stdio.length < child) stdio.push("ignore");
+    stdio[child] = fd;
+  }
+  return stdio;
+}
 
 // The last line ffmpeg wrote that says something, for an error message: of
 // its own lines (see ownLines), without the closing lines, and without the
@@ -350,7 +363,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = track(spawn(program, args, { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
+      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args) }));
     } catch (err) {
       reject(startError(program, err, missing));
       return;
@@ -440,7 +453,7 @@ function ffprobeCall(args, options = {}) {
 // `done` then fails with `stopped` set. `input`, a stream, is piped into it.
 function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
-  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] }));
+  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args) }));
   // With no file descriptor left Node makes no pipes, and says why a moment
   // later: the stream ends at once, and `done` fails with that.
   if (!child.stdout || !child.stderr) {
@@ -1062,7 +1075,7 @@ const OPENED = (file) => {
 // A file as one input of ffmpeg's, after the input options a call gives
 // (`before`, as -t or -itsoffset): as it is opened (see OPENED), then the
 // window (see ANALYZE).
-const INPUT = (file, before = []) => [...before, ...OPENED(file), ...ANALYZE, "-i", file];
+const INPUT = (file, before = []) => [...before, ...OPENED(file), ...ANALYZE, "-i", media.inputName(file)];
 // The same before ffprobe's one input, which it takes as a bare argument.
 const PROBED = (file) => [...OPENED(file), ...ANALYZE];
 
@@ -1093,7 +1106,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", at], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1261,7 +1274,7 @@ async function firstSound(file, fallback, zero = 0) {
 // first to some packets of its picture alone, so its last ones, with none,
 // were left out and its picture ended a quarter of a second early.
 async function packetEnd(file, index, zero) {
-  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", file]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", media.inputName(file)]);
   let end = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
@@ -1290,7 +1303,7 @@ async function packetsUpTo(file, index, most) {
   let carry = "";
   const enough = new Error("enough packets");
   try {
-    await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], {
+    await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time", "-of", "csv=p=0", media.inputName(file)], {
       onData: (chunk) => {
         const lines = (carry + chunk.toString("utf8")).split("\n");
         carry = lines.pop();
@@ -1314,7 +1327,7 @@ async function soundGaps(file, info) {
   const gaps = [];
   if (!info.audio || !info.video) return gaps;
   if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path.resolve(file)]);
+  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", media.inputName(path.resolve(file))]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);
