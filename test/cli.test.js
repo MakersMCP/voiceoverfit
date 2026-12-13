@@ -1011,6 +1011,21 @@ test("a link put in the place of the run's hidden folder right after its mkdir i
   assert.ok(!fs.existsSync(out));
 });
 
+test("a run whose hidden folder stands on a file system that keeps no modes, as FAT or exFAT, which refuses a change of mode with EPERM, works there, the folder as private as that file system makes it, as README's Limits says (D's suspicion of the fifth review round)", () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "no-modes");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("no-modes-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  for (const args of [["check", voice], [voice, "--cues", "0,3", "--length", "8"]]) {
+    const out = path.join(at, args[0] === "check" ? "chk" : "vo");
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "nomodes.js"), CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    assert.ok(fs.existsSync(path.join(out, args[0] === "check" ? "check.json" : "cues.json")), r.stderr);
+  }
+  assert.deepEqual(fs.readdirSync(at).filter((n) => n.startsWith(".voiceoverfit-")), []);
+});
+
 test("a hidden folder that is no folder of the user the run runs as, as the run opens it right after its mkdir, is not used: the run stops before any work in it, with no output folder (R4N4 of the fourth review round)", { skip: typeof process.getuid !== "function" && "no user numbers here" }, () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");

@@ -1048,7 +1048,20 @@ function stage(plan) {
   }
   if (THROUGH && held.fd !== null) media.holdFolder(held.fd, work);
   const asMade = held.mode & 0o7777;
-  const setMode = (mode) => (held.fd !== null ? fs.fchmodSync(held.fd, mode) : fs.chmodSync(work, mode));
+  // A file system that keeps no modes, as FAT or exFAT mounted without
+  // "quiet", refuses the change with EPERM, where the run stopped with it:
+  // there the folder is as private as that file system makes it, and a
+  // killed run's folder is not swept, not being of mode 0700, as README's
+  // Limits says (D's suspicion of the fifth review round). The folder is
+  // the user's own by then (see above), so EPERM says nothing else.
+  const setMode = (mode) => {
+    try {
+      if (held.fd !== null) fs.fchmodSync(held.fd, mode);
+      else fs.chmodSync(work, mode);
+    } catch (err) {
+      if (!["EPERM", "EOPNOTSUPP", "ENOTSUP"].includes(err.code)) throw err;
+    }
+  };
   setMode(0o700);
   // A name put in it before it was the run's own stops the run, and the
   // folder is left as it is: a folder that came in its place may be the
