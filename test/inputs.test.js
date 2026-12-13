@@ -407,43 +407,71 @@ test("an MP3 or an ADTS AAC is told only by frames from the first byte after its
   }
 });
 
-test("a file whose sound ffmpeg 9 does not read behind an ID3 tag, as a WAV, an M4A or a Matroska file, is refused before any work with the copy without the tag as the way out, which reads, while an MP3, an AAC, a FLAC and an Ogg behind one read as before", () => {
+test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in every call, its samples those of its copy with no tag, as a WAV, an AIFF, a CAF, a Matroska file, a WMA, an AVI, an FLV, an AMR and a picture; an MP4 or a MOV behind one is refused before any work with the copy without the tag as the way out, which reads; an MP3, an AAC, a FLAC and an Ogg behind one read as before", async () => {
+  const { probe, decodeAll } = lib("ffmpeg");
+  const { tell } = lib("media");
   const at = path.join(dir, "tagged");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("tagged-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
-  const made = { wav: voice, m4a: path.join(at, "take.m4a"), mkv: path.join(at, "take.mkv"), mp3: path.join(at, "take.mp3"), aac: path.join(at, "take.aac"), flac: path.join(at, "take.flac"), ogg: path.join(at, "take.ogg") };
-  ffmpeg(["-i", voice, "-c:a", "aac", made.m4a]);
-  ffmpeg(["-i", voice, "-c:a", "flac", made.mkv]);
-  ffmpeg(["-i", voice, "-c:a", "libmp3lame", "-id3v2_version", "0", made.mp3]);
-  ffmpeg(["-i", voice, "-c:a", "aac", "-f", "adts", made.aac]);
-  ffmpeg(["-i", voice, made.flac]);
-  ffmpeg(["-i", voice, "-c:a", "libvorbis", made.ogg]);
+  const made = { wav: voice };
+  for (const [ext, args] of [["aiff", ["-c:a", "pcm_s16be"]], ["caf", ["-c:a", "pcm_s16le"]], ["mkv", ["-c:a", "flac"]], ["wma", ["-c:a", "wmav2"]], ["avi", ["-c:a", "pcm_s16le"]], ["flv", ["-c:a", "aac", "-f", "flv"]], ["m4a", ["-c:a", "aac"]], ["mp3", ["-c:a", "libmp3lame", "-id3v2_version", "0"]], ["aac", ["-c:a", "aac", "-f", "adts"]], ["flac", []], ["ogg", ["-c:a", "libvorbis"]]]) {
+    made[ext] = path.join(at, `take.${ext}`);
+    ffmpeg(["-i", voice, ...args, made[ext]]);
+  }
+  // AMR by hand, which few ffmpegs write: its mark, then frames of mode 7.
+  made.amr = path.join(at, "take.amr");
+  fs.writeFileSync(made.amr, Buffer.concat([Buffer.from("#!AMR\n", "latin1"), ...Array.from({ length: 150 }, (_, i) => Buffer.concat([Buffer.from([0x3c]), Buffer.alloc(31, (i * 37) & 0xff)]))]));
+  made.png = path.join(at, "still.png");
+  ffmpeg([...moving(1), "-frames:v", "1", made.png]);
   const tagged = (ext) => {
     const file = path.join(at, `id3-take.${ext}`);
     fs.writeFileSync(file, Buffer.concat([id3(512), fs.readFileSync(made[ext])]));
     return file;
   };
-  for (const [ext, said, copy] of [["wav", "a WAV", "wav"], ["m4a", "an MP4 or a MOV", "mp4"], ["mkv", "a Matroska or WebM file", "mkv"]]) {
+  const samples = async (file) => {
+    await probe(file);
+    const x = await decodeAll(file, { channels: 1 });
+    return Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+  };
+  for (const [ext, format] of [["wav", "wav"], ["aiff", "aiff"], ["caf", "caf"], ["mkv", "matroska"], ["wma", "asf"], ["avi", "avi"], ["flv", "flv"], ["amr", "amr"]]) {
     const file = tagged(ext);
-    const words = `Cannot read id3-take.${ext}: it starts with an ID3 tag of 512 bytes before ${said}, which ffmpeg 9 does not read behind such a tag, so voiceoverfit takes it on no ffmpeg. A copy without the tag reads, and this command writes one: ffmpeg -skip_initial_bytes 512 -f data -i <this file> -map 0 -c copy -f data <the copy>.${copy}`;
-    for (const args of [["check", file], ["clean", file], [file, "--cues", "0,3"]]) {
-      for (const dry of [[], ["--dry-run"]]) {
-        const r = run([...args, ...dry, "--out", path.join(at, "out")]);
-        assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
-        assert.ok(r.stderr.includes(words), r.stderr);
-      }
-    }
-    // The command the refusal gives, with the file and a copy in its tags,
-    // writes a file a run reads, the very bytes before the tag.
-    const command = /this command writes one: (ffmpeg .*)$/m.exec(run(["check", file]).stderr)[1];
-    const out = path.join(at, `copy-${ext}.${copy}`);
-    const args = command.replace("<this file>", "\u0000in").replace(`<the copy>.${copy}`, "\u0000out").split(" ").slice(1).map((w) => (w === "\u0000in" ? file : w === "\u0000out" ? out : w));
-    const wrote = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" });
-    assert.equal(wrote.status, 0, wrote.stderr);
-    assert.deepEqual(fs.readFileSync(out), fs.readFileSync(made[ext]));
-    const back = run(["check", out, "--out", path.join(at, `check-copy-${ext}`)]);
-    assert.ok(back.status === 0 || back.status === 1, back.stderr);
+    assert.equal(tell(file).format, format, ext);
+    assert.ok((await samples(file)).equals(await samples(made[ext])), `${ext}: the samples behind the tag differ from the copy's`);
   }
+  // A picture behind a tag is read too, as the still it is.
+  const picture = tagged("png");
+  assert.equal(tell(picture).format, "png_pipe");
+  const stillInfo = await probe(picture);
+  assert.ok(stillInfo.video && stillInfo.video.still && !stillInfo.audio);
+  // A check of a tagged WAV gives the numbers of its copy with no tag.
+  const numbers = (file, out) => {
+    const r = run(["check", file, "--out", path.join(at, out), "--json"]);
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.ok(j.audio && Number.isFinite(j.audio.integrated), r.stdout);
+    return JSON.stringify([j.audio, j.checks, j.pass]);
+  };
+  assert.equal(numbers(tagged("wav"), "check-tagged-wav"), numbers(made.wav, "check-plain-wav"));
+  // An MP4 or a MOV keeps where its samples lie from the file's first byte.
+  const m4a = tagged("m4a");
+  const words = "Cannot read id3-take.m4a: it starts with an ID3 tag of 512 bytes before an MP4 or a MOV, which counts where its samples lie from the file's first byte, so the tag sends every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without the tag reads, and this command writes one: ffmpeg -skip_initial_bytes 512 -f data -i <this file> -map 0 -c copy -f data <the copy>.mp4";
+  for (const args of [["check", m4a], ["clean", m4a], [m4a, "--cues", "0,3"]]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = run([...args, ...dry, "--out", path.join(at, "out")]);
+      assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(words), r.stderr);
+    }
+  }
+  // The command the refusal gives, with the file and a copy in place of its
+  // tags, writes a file a run reads, the very bytes after the tag.
+  const command = /this command writes one: (ffmpeg .*)$/m.exec(run(["check", m4a]).stderr)[1];
+  const out = path.join(at, "copy-m4a.mp4");
+  const args = command.replace("<this file>", "\u0000in").replace("<the copy>.mp4", "\u0000out").split(" ").slice(1).map((w) => (w === "\u0000in" ? m4a : w === "\u0000out" ? out : w));
+  const wrote = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8" });
+  assert.equal(wrote.status, 0, wrote.stderr);
+  assert.deepEqual(fs.readFileSync(out), fs.readFileSync(made.m4a));
+  const back = run(["check", out, "--out", path.join(at, "check-copy-m4a")]);
+  assert.ok(back.status === 0 || back.status === 1, back.stderr);
   for (const ext of ["mp3", "aac", "flac", "ogg"]) {
     const r = run(["check", tagged(ext), "--out", path.join(at, `check-${ext}`)]);
     assert.ok(r.status === 0 || r.status === 1, `${ext}: ${r.stderr}`);

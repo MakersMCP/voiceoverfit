@@ -12,7 +12,6 @@ const { track } = require("./children");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
 const media = require("./media");
-const { formatOf } = media;
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -1052,13 +1051,20 @@ function readError(file, from, { given = false } = {}) {
 // whole (Matroska or WAV), and raw floats, whose rate and channels the call
 // gives, have none to learn.
 const ANALYZE = ["-analyzeduration", "100000000", "-probesize", "100000000"];
+// How a file is opened: the bytes of ID3v2 tags passed by where its format
+// is not read behind them as it is, then its format as its first bytes told
+// it (see media's toldOf), so ffmpeg reads it with that demuxer alone and no
+// name or list in it opens another file.
+const OPENED = (file) => {
+  const { format, skip } = media.toldOf(file);
+  return [...(skip ? ["-skip_initial_bytes", String(skip)] : []), "-f", format];
+};
 // A file as one input of ffmpeg's, after the input options a call gives
-// (`before`, as -t or -itsoffset): its format as its first bytes told it
-// (see media's formatOf), so ffmpeg reads it with that demuxer alone and no
-// name or list in it opens another file, then the window (see ANALYZE).
-const INPUT = (file, before = []) => [...before, "-f", formatOf(file), ...ANALYZE, "-i", file];
+// (`before`, as -t or -itsoffset): as it is opened (see OPENED), then the
+// window (see ANALYZE).
+const INPUT = (file, before = []) => [...before, ...OPENED(file), ...ANALYZE, "-i", file];
 // The same before ffprobe's one input, which it takes as a bare argument.
-const PROBED = (file) => ["-f", formatOf(file), ...ANALYZE];
+const PROBED = (file) => [...OPENED(file), ...ANALYZE];
 
 // What a file holds: its length, its first sound stream and its first
 // picture stream (with the frame rate and any rotation). The times are on

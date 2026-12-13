@@ -230,12 +230,16 @@ const TABLE = [
 ];
 // The sound and video formats, in words, as a refusal names them.
 const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
-// The formats ffmpeg 9 reads behind an ID3v2 tag. 4.4.2 and 8.0.1 hand every
-// demuxer the file past its tags, and 9.0.2 only these; it reads no WAV,
-// AIFF, CAF, MP4, MOV, Matroska, WebM, ASF, AVI, FLV or AMR behind one, -f
-// named or not, and 8.0.1 reads an MP4 or a MOV there from the wrong place
-// (kit-lessons 2.30). Such a file is refused on every ffmpeg, so a run reads
-// it the same everywhere, with a copy without the tag as the way out.
+// The formats ffmpeg 9 reads behind an ID3v2 tag as they are. 4.4.2 and
+// 8.0.1 hand every demuxer the file past its tags, and 9.0.2 only these; it
+// reads no WAV, AIFF, CAF, Matroska, WebM, ASF, AVI, FLV or AMR behind one,
+// -f named or not (kit-lessons 2.30). So every other format behind a tag
+// is read with -skip_initial_bytes and the tags' length before -f, in every
+// call that opens it, which gives its samples as the copy with no tag has
+// them on every build. Not an MP4 or a MOV: it counts where its samples lie
+// from the file's first byte, so a tag in front sends every read to the
+// wrong place, which 8.0.1 reads as its sound and 9.0.2 not at all; it is
+// refused, with a copy without the tag as the way out.
 const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"]);
 
 // Lists of other files or streams, each by the marks its demuxer's probe in
@@ -368,12 +372,13 @@ function verdict(file, what, now, how) {
   if (what && what.list) throw new ArgumentError(`Cannot read ${name}: it is ${what.list}, a list of other files or streams for ffmpeg to open, and voiceoverfit reads media files: give the recording or the video itself`);
   if (what && what.empty) throw new ArgumentError(`Cannot read ${name}: it is empty`);
   if (!what) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`);
-  if (what.tag && !BEHIND_TAG.has(what.format)) {
+  if (what.tag && what.format === "mov") {
     const tags = what.tags === 1 ? "an ID3 tag" : `${what.tags} ID3 tags`;
     const them = what.tags === 1 ? "the tag" : "the tags";
-    throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which ffmpeg 9 does not read behind such a tag, so voiceoverfit takes it on no ffmpeg. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
+    throw new ArgumentError(`Cannot read ${name}: it starts with ${tags} of ${what.tag} bytes before ${what.said}, which counts where its samples lie from the file's first byte, so ${them === "the tag" ? "the tag sends" : "the tags send"} every read to the wrong place: ffmpeg 9 reads none of it, and ffmpeg 8 and 4.4 read other bytes as its sound. A copy without ${them} reads, and this command writes one: ffmpeg -skip_initial_bytes ${what.tag} -f data -i <this file> -map 0 -c copy -f data <the copy>.${what.copy}`);
   }
-  TOLD.set(path.resolve(file), { format: what.format, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  const skip = what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
+  TOLD.set(path.resolve(file), { format: what.format, skip, key: key(now), follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -456,27 +461,31 @@ async function tellFile(file, how = {}) {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
 }
 
-// The format a call names with -f before the file it opens: the one told of
-// it (see tell), while the file is the one told, else told again now in the
+// How a call opens a file of the run's: { format, skip }, the format it
+// names with -f and the bytes of ID3v2 tags it passes by before it, as told
+// (see tell), while the file is the one told, else told again now in the
 // same way, so no call opens a file of the run's without -f, a file it
 // wrote and reads back included (its voice.wav, a video's MP4).
-function formatOf(file) {
+function toldOf(file) {
   const full = path.resolve(file);
   const kept = TOLD.get(full);
   if (kept) {
     try {
-      if (key(fs.statSync(full)) === kept.key) return kept.format;
+      if (key(fs.statSync(full)) === kept.key) return kept;
     } catch {
       // Told again below, which says what is wrong.
     }
   }
-  return tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {}).format;
+  tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
+  return TOLD.get(full);
 }
+const formatOf = (file) => toldOf(file).format;
+const skipOf = (file) => toldOf(file).skip;
 
-module.exports = { tell, tellFile, wrote, formatOf, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
