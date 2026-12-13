@@ -114,6 +114,20 @@ test("one small file of each format the table holds, made with ffmpeg, is told b
   }
 });
 
+test("a raw DV given as the video, whose frames ffprobe gives an average rate of 60000 a second beside its header's 25, is taken at its header's rate with no note of a rate that varies, as a DV's does not (O7 of the final verify)", () => {
+  const at = path.join(dir, "dv-video");
+  fs.mkdirSync(at, { recursive: true });
+  const video = path.join(at, "x-dv.dv");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=720x576:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=8", "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ac", "2", "-shortest", "-f", "dv", video]);
+  const voice = take("dv-video-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const out = path.join(at, "vo");
+  const r = run([voice, "--cues", "0,3", "--video", video, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(path.join(out, "cues.json")).fps, 25);
+  const said = r.stdout + fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
+  assert.doesNotMatch(said, /changes its frame rate as it plays/);
+});
+
 test("an MXF, a raw DV and an AU, which voiceoverfit 0.1.1 read, are told by their first bytes and read as before: checked as a take, and fitted over as a video", () => {
   const { READS } = lib("media");
   for (const name of ["MXF", "DV", "AU"]) assert.ok(READS.includes(name), READS);

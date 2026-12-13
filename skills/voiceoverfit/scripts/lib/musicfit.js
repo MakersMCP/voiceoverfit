@@ -443,7 +443,16 @@ function dropScratch(at) {
   quietly(() => fs.rmdirSync(into));
   let names = [];
   quietly(() => (names = fs.readdirSync(at)));
-  for (const name of names) if (name === "voice.wav" || name === MARK || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
+  for (const name of names) if (name === "voice.wav" || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
+  // The run's mark goes last, and only where nothing else is left: a folder
+  // the run cannot empty, as where musicfit left a folder in a file's place
+  // or, killed outright, its own work folder, keeps it, so a later run
+  // sweeps it as a killed run's (see out's sweepScratch), where without
+  // the mark it stayed for good (the lead's of the final verify).
+  let left = [MARK];
+  quietly(() => (left = fs.readdirSync(at)));
+  if (left.some((name) => name !== MARK)) return;
+  quietly(() => fs.unlinkSync(path.join(at, MARK)));
   quietly(() => fs.rmdirSync(at));
 }
 
