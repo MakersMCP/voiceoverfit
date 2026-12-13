@@ -203,7 +203,9 @@ test("one reading of a time for the command line and the cues files, in seconds,
   fs.writeFileSync(cuesFile, JSON.stringify(["0", "1:99"]));
   const typo = run(["no.wav", "--cues", cuesFile, "--dry-run"]);
   assert.equal(typo.status, 2);
-  assert.match(typo.stderr, /--cues takes a time such as 12, 12\.5s, 375f, 1:05 or 1:30:00, not 1:99/);
+  // A cues file's cue that is no time is named by its place, quoting none
+  // of it (S7 of the round 1 review).
+  assert.equal(typo.stderr, "voiceoverfit: mistyped-minutes.json: cue 2 is not a time such as 12, 12.5s, 375f, 1:05 or 1:30:00\n");
 });
 
 test("times in seconds, frames and minutes, and options in both spellings", () => {
