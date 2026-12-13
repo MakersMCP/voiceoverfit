@@ -386,6 +386,18 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
       assert.ok(md.includes(`Run the fit ${params(want)} again`), md);
     }
   }
+  // With no video, on a cues file of cuts at 25 frames a second and given
+  // --fps 30: 30 is no rate a run with no --fps would take there, so it
+  // goes in, and the fit made as given counts at it again (FT2 of the final
+  // verify).
+  const cuts = path.join(at, "cuts.json");
+  fs.writeFileSync(cuts, JSON.stringify({ fps: 25, cuts: [0, 112, 237] }));
+  const cuts30 = path.join(at, "cuts30");
+  assert.equal(run([voice, "--cues", cuts, "--fps", "30", "--length", "12", "--out", cuts30]).status, 0);
+  const cutsRun = { command: "fit", voice, cues: cuts, length: 12, fps: 30, lufs: -14, out: cuts30 };
+  assert.deepEqual(fitOf(checked(path.join(cuts30, "voice.wav"), "k-cuts30-voice.wav")), [cutsRun]);
+  assert.equal(runGiven(cutsRun).status, 0);
+  assert.deepEqual([read(path.join(cuts30, "cues.json")).fps, read(path.join(cuts30, "cues.json")).frames], [30, 360]);
   // A video whose frame rate varies: the fit again counts at its nominal
   // rate with no --fps, and so keeps the warning that says so.
   const vfr = path.join(at, "vfr.mp4");
