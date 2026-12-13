@@ -955,6 +955,25 @@ test("a link among a folder's line files is refused before any work, the dry run
   assert.equal(named.status, 0, named.stderr);
 });
 
+test("a video an earlier fit's cues.json vouches for is hashed whole once in a run, the sum the vouch found serving as the one the new cues.json keeps, and once in a dry run (W3 of the whole review)", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "vouched-once");
+  fs.mkdirSync(at, { recursive: true });
+  const film = path.join(at, "vid.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  const voice = take("vouched-once-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const earlier = path.join(at, "earlier");
+  assert.equal(run([voice, "--cues", "0,3", "--video", film, "--out", earlier]).status, 0);
+  for (const dry of [[], ["--dry-run"]]) {
+    const counted = path.join(at, `hashes${dry.length}.txt`);
+    const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "hashcount.js"), CLI, voice, "--cues", path.join(earlier, "cues.json"), ...dry, "--out", path.join(at, `again${dry.length}`)], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HASH_SIZE: String(fs.statSync(film).size), HASH_TO: counted } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(counted, "utf8"), "1", dry.length ? "the dry run" : "the run");
+  }
+  assert.equal(read(path.join(at, "again0", "cues.json")).video, "mix.mp4");
+  assert.equal(read(path.join(at, "again0", "cues.json")).source.videoSum, read(path.join(earlier, "cues.json")).source.videoSum);
+});
+
 test("a new take on an earlier fit's cues.json takes the video where that fit had it only while the whole file is the one that fit was on: a video changed in its middle at the same size is not, and a cues.json of voiceoverfit 0.1, which kept a hash of its ends alone, vouches for none", () => {
   const at = path.join(dir, "vouched");
   const proj = path.join(at, "proj");
