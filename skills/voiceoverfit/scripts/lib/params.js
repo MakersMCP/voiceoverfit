@@ -85,20 +85,23 @@ const HOW = 'give the parameters as one JSON object, like {"voice": "take.wav", 
 
 // Where the command line holds one of the three spellings, before any "--"
 // and not as the value of an option before it (`valued` holds the options
-// that take the next word as their value): { flag, value }, else null. With
-// one of them nothing else may stand on the command line.
-function paramsForm(argv, valued) {
-  let at = -1;
+// that take the next word as their value): its index, else -1.
+function spellingAt(argv, valued) {
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i];
     if (word === "--") break;
     const eq = word.indexOf("=");
-    if (SPELLINGS.has(word.startsWith("--") && eq > 0 ? word.slice(0, eq) : word)) {
-      at = i;
-      break;
-    }
+    if (SPELLINGS.has(word.startsWith("--") && eq > 0 ? word.slice(0, eq) : word)) return i;
     if (valued.has(word)) i++;
   }
+  return -1;
+}
+
+// The spelling the command line holds, as spellingAt finds it: { flag,
+// value }, else null. With one of them nothing else may stand on the
+// command line.
+function paramsForm(argv, valued) {
+  const at = spellingAt(argv, valued);
   if (at < 0) return null;
   const word = argv[at];
   const eq = word.indexOf("=");
@@ -230,12 +233,19 @@ function parsed(text, source) {
   return value;
 }
 
-// The parameters one of the three spellings gives, as an object.
+// The parameters one of the three spellings gives, as an object. stdin that
+// held nothing, or nothing but white space, is said to, as a program that
+// wrote no parameters needs to hear (a closed stdin reads as an empty one,
+// as Node gives it /dev/null).
 async function readParams({ flag, value }, limits = LIMITS) {
-  if (flag === "--params" && value === "-") return parsed(await readInput(limits), "What --params - read on stdin");
+  if (flag === "--params" && value === "-") {
+    const text = await readInput(limits);
+    if (!text.trim()) throw new ArgumentError(`--params - read ${text ? "nothing but white space" : "nothing"} on stdin: ${HOW}`);
+    return parsed(text, "What --params - read on stdin");
+  }
   const { text, stat } = readFile(flag, value, limits);
   if (flag === "--params-once") removeFile(flag, value, stat);
   return parsed(text, `${flag} ${cut(value)}`);
 }
 
-module.exports = { paramsForm, readParams, readInput, readFile, removeFile, parsed, cut, cutJson, LIMITS };
+module.exports = { spellingAt, paramsForm, readParams, readInput, readFile, removeFile, parsed, cut, cutJson, LIMITS };
