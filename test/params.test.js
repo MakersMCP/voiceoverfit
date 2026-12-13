@@ -503,7 +503,8 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
   const done = await pool(jobs);
   for (const { member, value, json, r } of done) {
     const label = `${member} ${JSON.stringify(value).slice(0, 80)} ${json ? "json" : "text"}`;
-    assert.ok([0, 1, 2].includes(r.status), `${label}: ${r.status} ${r.signal}`);
+    // A dry run is taken (0) or refused (2); 1 is a run that failed at its work.
+    assert.ok([0, 2].includes(r.status), `${label}: ${r.status} ${r.signal}`);
     assert.doesNotMatch(r.stderr, /\n\s+at \S+ \(?[^\n]*:\d+:\d+\)?\n/, label);
     for (const out of [r.stdout, r.stderr]) {
       assert.doesNotMatch(out, RAW, label);
