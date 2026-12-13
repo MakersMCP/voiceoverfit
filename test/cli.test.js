@@ -2189,3 +2189,63 @@ test("a named pipe as the clean.json beside a checked track, as the check.json o
   const a = ends(["check", path.join(above, "music", "mix.wav"), "--dry-run"]);
   assert.equal(a.status, 0, a.stderr);
 });
+
+test("a run's work folder and its .work are its own while it works, mode 0700 whatever the umask and a setgid group folder give, and the folder the run makes has the mode mkdir gives there (S11 of the round 2 review)", async () => {
+  const { spawn } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "work-modes");
+  fs.mkdirSync(at, { recursive: true });
+  // A shared group's folder: setgid and group writable, under umask 0002.
+  fs.chmodSync(at, 0o2775);
+  assert.equal(fs.statSync(at).mode & 0o7777, 0o2775);
+  const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 1101 });
+  const track = path.join(at, "track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
+  const out = path.join(at, "vo");
+  const was = process.umask(0o002);
+  let seen = null;
+  let probe = null;
+  let code = null;
+  try {
+    // musicfit waits three seconds before its work, its track in .work.
+    const child = spawn(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "8", "--music", track, "--out", out], { cwd: dir, env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "3000" }, stdio: "ignore" });
+    const ended = new Promise((resolve) => child.on("exit", (c) => resolve(c)));
+    const work = () => fs.readdirSync(at).find((n) => n.startsWith(`.voiceoverfit-${child.pid}-`));
+    for (let i = 0; i < 2000 && !seen; i++) {
+      const w = work();
+      if (w && fs.existsSync(path.join(at, w, ".work"))) seen = { work: fs.statSync(path.join(at, w)).mode, temp: fs.statSync(path.join(at, w, ".work")).mode };
+      else await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    code = await ended;
+    // A folder made there as mkdir makes it, for the mode the run's own
+    // should have once it is the output folder.
+    probe = path.join(at, "made-here");
+    fs.mkdirSync(probe);
+  } finally {
+    process.umask(was);
+  }
+  assert.equal(code, 0);
+  assert.ok(seen, "the work folder was seen with its .work");
+  assert.equal(seen.work & 0o077, 0, (seen.work & 0o7777).toString(8));
+  assert.equal(seen.temp & 0o077, 0, (seen.temp & 0o7777).toString(8));
+  assert.equal(fs.statSync(out).mode & 0o7777, fs.statSync(probe).mode & 0o7777);
+  assert.equal(fs.statSync(out).mode & 0o7777, 0o2775);
+  assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
+  // Under a folder's default ACL and umask 077, as on the hosted worker, the
+  // folder the run makes has the ACL mkdir gives there, which lets the
+  // users the ACL names in (kit-lessons 3.11): where setfacl works.
+  const { spawnSync } = require("node:child_process");
+  const acl = path.join(at, "acl");
+  fs.mkdirSync(acl);
+  if (spawnSync("setfacl", ["-d", "-m", "u:nobody:rx,m:rwx", acl]).status !== 0 || spawnSync("setfacl", ["-m", "u:nobody:rx", acl]).status !== 0) return;
+  const facl = (f) => spawnSync("getfacl", ["-p", "-c", f], { encoding: "utf8" }).stdout;
+  const before = process.umask(0o077);
+  try {
+    assert.equal(run([voice, "--cues", "0,3", "--length", "8", "--out", path.join(acl, "vo")]).status, 0);
+    fs.mkdirSync(path.join(acl, "made-here"));
+  } finally {
+    process.umask(before);
+  }
+  assert.match(facl(path.join(acl, "vo")), /^user:nobody:r-x$/m);
+  assert.equal(facl(path.join(acl, "vo")), facl(path.join(acl, "made-here")));
+});
