@@ -538,6 +538,9 @@ test("an MP3 or an ADTS AAC whose first frames after other bytes break off befor
     ["few20.mp3", Buffer.concat([junk(700), frames.subarray(384, 384 * 21), junk(500), frames.subarray(384 * 21)]), 700],
     ["few20.aac", Buffer.concat([junk(700), adts.subarray(bounds[1], bounds[21]), junk(500), adts.subarray(bounds[21])]), 700],
     ["few3tag.mp3", Buffer.concat([id3(), junk(100), frames.subarray(0, 384 * 3), junk(700), frames.subarray(384 * 3)]), 512 + 100],
+    // A lone frame in the bytes before is no run of three: the read starts
+    // at the long run (R4N6 of the fourth review round).
+    ["lone.mp3", Buffer.concat([junk(700), frames.subarray(0, 384), junk(500), frames.subarray(384)]), 700 + 384 + 500],
   ]) {
     const file = path.join(at, name);
     fs.writeFileSync(file, bytes);
@@ -545,6 +548,16 @@ test("an MP3 or an ADTS AAC whose first frames after other bytes break off befor
     assert.equal(skipOf(file), lead, name);
     assert.equal(md5(INPUT(file)), md5(["-i", file]), name);
   }
+  // Five frames of another kind, in stereo, before the long run are no
+  // frames of its kind: the read starts at the long run (R4N6).
+  const stereo = path.join(at, "bare-stereo.mp3");
+  ffmpeg(["-i", voice, "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", stereo]);
+  const other = fs.readFileSync(stereo);
+  assert.equal(other.length % 384, 0);
+  const kinds = path.join(at, "kinds.mp3");
+  fs.writeFileSync(kinds, Buffer.concat([junk(700), other.subarray(0, 384 * 5), junk(500), frames]));
+  assert.equal(tell(kinds).format, "mp3");
+  assert.equal(skipOf(kinds), 700 + 384 * 5 + 500);
 });
 
 test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in every call, its samples those of its copy with no tag, as a WAV, an AIFF, a CAF, a Matroska file, a WMA, an AVI, an FLV, an AMR and a picture; an MP4 or a MOV behind one is refused before any work with the copy without the tag as the way out, which reads; an MP3, an AAC, a FLAC and an Ogg behind one read as before", async () => {
@@ -847,6 +860,13 @@ test("on macOS and Windows, where ffmpeg opens a held video by its name, that na
   fs.symlinkSync(secret, path.join(at, "proj", "swap.mp4"));
   const r = swapped(path.join(at, "proj", "swap.mp4"), own, [voice, "--cues", steps], path.join(at, "fit-steps"));
   assert.ok(r.stderr.includes("steps.json names demo.mp4 as its video, and demo.mp4 there is a link"), r.stderr);
+  // The same video put back, and another file of its own put in its place:
+  // said of another file, not of a link (R4N5 of the fourth review round).
+  fs.unlinkSync(own);
+  privateVideo(own);
+  fs.copyFileSync(secret, path.join(at, "proj", "other.mp4"));
+  const plain = swapped(path.join(at, "proj", "other.mp4"), own, [voice, "--cues", steps], path.join(at, "fit-steps-other"));
+  assert.ok(plain.stderr.includes(`Cannot read ${own}: another file came in its place while the run worked`), plain.stderr);
   // An earlier fit's video, vouched for by its hash where that fit had it,
   // a link put in its place, and then another file of its own.
   const src = path.join(at, "src");

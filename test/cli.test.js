@@ -1011,6 +1011,20 @@ test("a link put in the place of the run's hidden folder right after its mkdir i
   assert.ok(!fs.existsSync(out));
 });
 
+test("a hidden folder that is no folder of the user the run runs as, as the run opens it right after its mkdir, is not used: the run stops before any work in it, with no output folder (R4N4 of the fourth review round)", { skip: typeof process.getuid !== "function" && "no user numbers here" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "other-owner");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("other-owner-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const out = path.join(at, "chk");
+  // The run takes itself for user 4242, whose the folder it makes is not.
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "getuid.js"), CLI, "check", voice, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /voiceoverfit: Another folder came in the place of \S*\.voiceoverfit-\d+-[0-9a-f]{6} as it was made, so the run did not use it/);
+  assert.ok(!fs.existsSync(out));
+});
+
 test("off Linux, where the run reaches its hidden folder by its name, a folder swapped in for it right as the mux starts, after the run's look, has the mux's failure said of the run's own mix, not of the video (D21 of the fourth review round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
