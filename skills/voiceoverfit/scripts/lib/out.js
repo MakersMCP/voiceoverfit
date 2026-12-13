@@ -577,11 +577,12 @@ function earlierRun(dir, { kind, job, names }) {
 }
 
 // A plain name of a file, as a run writes one in its report, else null: no
-// folder, no control character, and a length a disk takes. A report may
+// folder, no control character, neither . nor .., which name a folder
+// (S10 of the round 2 review), and a length a disk takes. A report may
 // come from anyone, with a shared or downloaded project, and its names go
 // to the terminal.
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
 }
 
 // What a run found in its folder (see finish), with the earlier run of

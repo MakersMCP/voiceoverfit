@@ -350,7 +350,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
 });
 
 test("CHECK.md gives the fit again as the fit's parameters where its cues.json vouches for what that fit was given, and it makes that fit again at the loudness asked for; elsewhere it says the fit again in words, with no flag (D4 of the round 1 review)", () => {
-  const { sealOf, jobOf } = require("../skills/voiceoverfit/scripts/lib/out");
+  const { sealOf, jobOf, plainName } = require("../skills/voiceoverfit/scripts/lib/out");
   const at = path.join(dir, "fit-again");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("take.wav", { at, seconds: 8, spans: [[0.5, 1.9], [3.6, 5.0], [5.8, 7.2]] });
@@ -444,6 +444,10 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
     path.join(cuesAt, "audio", "vo"),
     // A typed cue moved and the copy sealed again (TN3).
     forge("moved", (r) => Object.assign(r.lines[1], { cueTime: 3 }), true),
+    // Its voice a folder of line files named . or .., sealed again with the
+    // hash of where that leads (S10 of the round 2 review).
+    forge("dots", (r, copy) => Object.assign(r.source, { voice: "..", job: { ...r.source.job, voice: jobOf([path.join(at, "..")], copy) } }), true),
+    forge("dot", (r, copy) => Object.assign(r.source, { voice: ".", job: { ...r.source.job, voice: jobOf([path.join(at, ".")], copy) } }), true),
     forge("edited", (r) => Object.assign(r.settings, { lead: 0.5 }), false),
     forge("up", (r, copy) => Object.assign(r.source, { voice: ["../zqup.wav"], job: { ...r.source.job, voice: jobOf([path.join(dir, "zqup.wav")], copy) } }), true),
     forge("away", (r) => Object.assign(r.source, { videoAt: "../../zqelsewhere/film.mp4" }), true),
@@ -466,6 +470,9 @@ test("CHECK.md gives the fit again as the fit's parameters where its cues.json v
   assert.equal(after.loudness.target, -14);
   assert.deepEqual(after.lines.map((l) => [l.start, l.end, l.text]), before.lines.map((l) => [l.start, l.end, l.text]));
   assert.deepEqual([after.settings, after.clean.skipped, after.source.videoFile, after.source.script], [before.settings, before.clean.skipped, "film.mp4", "script.txt"]);
+  // No name a report gives is taken as . or .., which lead to a folder, by
+  // the names a run says either (S10 of the round 2 review).
+  assert.deepEqual([".", ".."].map(plainName), [null, null]);
 });
 
 test("a fit's voice.wav copied away from its cues.json is still known by the mark on it", () => {

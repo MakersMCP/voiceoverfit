@@ -520,10 +520,13 @@ const edgeFilesSaid = (e, say = String) => (e.files ? (e.files.length === 1 ? `l
 // A file's name as clean writes it in clean.json, a plain name in the
 // clean.json's own folder, else null: clean.json may come from someone else,
 // and CHECK.md puts the name in a command. No folder, no control character,
-// none of the characters a Windows name cannot hold, and no leading dash,
-// which voiceoverfit would read as an option.
+// none of the characters a Windows name cannot hold, no leading dash,
+// which voiceoverfit would read as an option, and neither . nor .., which
+// name a folder, where a forged cues.json naming .. as its folder of line
+// files had CHECK.md suggest a fit of the folder above, into the fit's
+// own (S10 of the round 2 review).
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
 }
 
 // The size and hash a run's report keeps of a file it wrote, by the file's
