@@ -787,7 +787,10 @@ test("the fixes for a track clean made say what its cleaning did, give a command
   assert.ok(amd.includes("It is the cleaned sound of a video (the mark voiceoverfit wrote on the file says so), so its pauses are the video's and are not held against it."), amd);
   // Known by its mark alone, the video's clean again is said in words, with
   // no flag (D4 of the round 1 review).
-  assert.ok(amd.includes("Clean the video it was made from again at -14 LUFS, with the other settings that clean had, or the clean"), amd);
+  // No settings the check could not vouch for are pointed at (D14 of the
+  // round 2 review).
+  assert.ok(amd.includes("Clean the video it was made from again at -14 LUFS, or the clean"), amd);
+  assert.doesNotMatch(amd, /other settings/);
   assert.doesNotMatch(amd, /`--lufs|on the video again/);
   assert.equal(read(path.join(dir, "check-made-away", "check.json")).madeBy.source, null);
   // A clean that keeps a track's timing writes its mark again naming no
@@ -831,7 +834,8 @@ test("the fixes for a track clean made say what its cleaning did, give a command
     run(["check", path.join("out", "cl", name), "--lufs", "-14", "--out", where], { cwd: proj });
     const vmd = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
     assert.doesNotMatch(vmd, /`voiceoverfit clean` made of|Run these where the check was run/);
-    assert.ok(vmd.includes("Clean `my room.mp4` again at -14 LUFS, with the other settings that clean had, or the clean"), vmd);
+    assert.ok(vmd.includes("Clean `my room.mp4` again at -14 LUFS, or the clean"), vmd);
+    assert.doesNotMatch(vmd, /other settings/);
     assert.doesNotMatch(vmd, /`--lufs|on the video again/);
     assert.ok(vmd.includes("left its noise reduction out (`--skip denoise`): clean what it was made from again without it"), vmd);
     for (const r of runsOf(vmd)) assert.equal(r.voice, path.join(proj, "out", "cl", name), JSON.stringify(r));

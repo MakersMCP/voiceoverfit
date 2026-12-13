@@ -1873,8 +1873,12 @@ function checkMarkdown(r) {
     if (by.loudness && by.loudness.status === "fail") {
       if (t && t.by === "fit") fixes.push(`${named(r.file)} is on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}, so its pauses and its length have to stay. ${fitAgain}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
       else if (t && t.by === "clean") {
+        // Where its clean.json does not vouch for that clean, its settings
+        // are none the check can give: the loudness alone is said, where it
+        // sent the reader to the settings the check refused (D14 of the
+        // round 2 review).
         const redo = againOf(video, { isVideo: true });
-        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS, with the other settings that clean had`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
+        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
       } else if (made) fixes.push(`Set the loudness with the clean ${levelOnly}, which changes only its level: ${named(r.file)} is what voiceoverfit cleaned already.`);
       else fixes.push(`Set the loudness with the clean ${clean}${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
