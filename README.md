@@ -18,6 +18,10 @@ A voiceover rarely fits the cut it was written for. Text-to-speech reads a line 
 
 The voice can be your own recording or come from any text-to-speech model, and [Wiro](https://wiro.ai/explore/text-to-speech) has several.
 
+## Use it with nothing to install
+
+voiceoverfit is one of the kits of [MakersMCP](https://github.com/MakersMCP/makersmcp), one MCP server that brings them all to your agent. MakersMCP is also hosted at `https://mcp.makersmcp.com/v1`, where voiceoverfit's tools, `fit_voice`, `clean_voice` and `check_voice`, run on makersmcp.com with nothing to install. Add that address to your AI app as a remote MCP server, which some apps call a custom connector. The first time, the app opens the MakersMCP sign-in in your browser: sign in with Google, GitHub or a code by email and allow the app, and if you are new, the same steps make your free account. There the tools take no paths on your computer: give a take, a video, a cues file or word times as a link, or as a file an earlier job made, and a script or cue times as the text itself, and they hand back links to the files they make, which anyone with the link can download for a limited time after the job ends, so save what you need right away. There `fit_voice` takes one take and no music: join line files into one take with a pause between lines, and `fit_music` lays the music under the fit's `voice.wav` as a second job. `clean_voice` cleans a take of up to an hour there. On makersmcp.com it runs on Ubuntu 24.04 with FFmpeg 9.0.2. The hosted MakersMCP has a Free plan and Pro, a paid plan with higher limits, and [makersmcp.com/setup](https://makersmcp.com/setup/) says which apps can sign in and what a free account gives. On your own machine voiceoverfit stays free and open source, with no account and no key, as below.
+
 ## Requirements
 
 - Node.js 22 or newer.
@@ -263,7 +267,7 @@ Installed globally (`npm install -g voiceoverfit`), the command is `voiceoverfit
 - [easyscreenshotkit](https://github.com/MakersMCP/easyscreenshotkit) records a demo video of a site and writes the steps.json voiceoverfit places lines on.
 - [launch-film](https://github.com/MakersMCP/launch-film) turns a site into a short launch film, and checks a finished video.
 - [musicfit](https://github.com/MakersMCP/musicfit) fits a music track to a video cut and ducks it under the voice.
-- [MakersMCP](https://github.com/MakersMCP/makersmcp) brings those kits and others to your agent through one MCP server, also hosted at `https://mcp.makersmcp.com/v1`, where they run on makersmcp.com with nothing to install, and [makersmcp.com/setup](https://makersmcp.com/setup/) says how to add it. voiceoverfit is not one of its kits yet, so it runs only on your own machine, free, as above.
+- [MakersMCP](https://github.com/MakersMCP/makersmcp) brings those kits and others to your agent through one MCP server, also hosted at `https://mcp.makersmcp.com/v1`, where they run on makersmcp.com with nothing to install, voiceoverfit among them since makersmcp 0.2.6, and [makersmcp.com/setup](https://makersmcp.com/setup/) says how to add it.
 
 ## License
 
