@@ -8,10 +8,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir } = require("./helpers");
+const { dir, run, take, ffmpeg, probe, loud, decode, rms, read, pngText, plainDir, asGiven } = require("./helpers");
 // A name, a warning or a note as VOICE.md and CHECK.md write them (see
 // report's named and prose).
-const { named, prose, params } = require("../skills/voiceoverfit/scripts/lib/report");
+const { named, prose, params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
+// A run as a report gives it (see report's params), the test's whole paths
+// in it given from the folder the run was started in, the tests' own (see
+// helpers' asGiven).
+const params = (object) => reportParams(asGiven(object));
 const synth = require("./synth");
 
 test("hum and room noise come out, the loudness is set and the peaks stay under -1 dBTP", () => {

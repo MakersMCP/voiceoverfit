@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, run, runParams, take, ffmpeg, read, vouched, musicfitEnv } = require("./helpers");
+const { dir, CLI, run, runParams, take, ffmpeg, read, vouched, musicfitEnv, fromStart, asGiven } = require("./helpers");
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const markOf = (file) => spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "json", file], { encoding: "utf8" });
@@ -540,7 +540,7 @@ const runsOf = (md) => [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) =>
 // A command line with a name in it, as the reports wrote them before.
 const COMMAND_LINE = /`voiceoverfit (?:clean|check|fit) |`npx launch-film@latest check (?!mix\.mp4`)/;
 
-test("CHECK.md gives each run it suggests as its parameters with the paths the check found, so a folder named --cues=zz or --out=zz is a name and no option (V31)", () => {
+test("CHECK.md gives each run it suggests as its parameters with the paths of the files the check found given from the folder it was started in, after ./, so a folder named --cues=zz, --out=zz or -h is a name and no option (V31)", () => {
   const at = path.join(dir, "v31");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("take.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3101, noise: 0.002 });
@@ -558,10 +558,10 @@ test("CHECK.md gives each run it suggests as its parameters with the paths the c
       assert.doesNotMatch(md, COMMAND_LINE, md);
       const runs = runsOf(md);
       const check = runs.find((x) => x.command === "check");
-      assert.deepEqual(check, { command: "check", voice: path.join(fit, "voice.wav") });
-      assert.ok(md.includes("`npx launch-film@latest check mix.mp4`, run in "), md);
+      assert.deepEqual(check, { command: "check", voice: `.${path.sep}${path.join(name, "voice.wav")}` });
+      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in \`.${path.sep}${name}\`,`), md);
       assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
-      for (const x of runs) for (const v of [x.voice, x.words, x.out].filter(Boolean)) assert.ok(path.isAbsolute(v) && v.startsWith(at), JSON.stringify(x));
+      for (const x of runs) for (const v of [x.voice, x.words, x.out].filter(Boolean)) assert.ok(v.startsWith(`.${path.sep}`) && path.resolve(at, v).startsWith(at + path.sep), JSON.stringify(x));
     }
   }
 });
@@ -592,7 +592,7 @@ test("launch-film's check, which takes its file on its command line, is given in
     // Over the video's own sound, CHECK.md gives it beside the voice's
     // check; the voice alone is checked as voice.wav would be.
     if (video === film) {
-      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(fit)},`), md);
+      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(fromStart(fit))},`), md);
       assert.ok(md.includes(LAUNCH), md);
     }
     assert.equal((md.match(/npx launch-film@latest check [^`]*`/g) || []).filter((c) => c !== "npx launch-film@latest check mix.mp4`").length, 0, md);
@@ -615,10 +615,10 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.ok(honest.status === 0 || honest.status === 1, honest.stderr);
   const hmd = fs.readFileSync(path.join(at, "k-honest", "CHECK.md"), "utf8");
   assert.doesNotMatch(hmd, COMMAND_LINE, hmd);
-  const again = runsOf(hmd).find((x) => x.voice === voice);
+  const again = runsOf(hmd).find((x) => x.voice === fromStart(voice));
   assert.ok(again, hmd);
-  assert.equal(again.words, path.join(proj, "words.json"));
-  assert.equal(again.out, cleaned);
+  assert.equal(again.words, fromStart(path.join(proj, "words.json")));
+  assert.equal(again.out, fromStart(cleaned));
   assert.equal(again["max-pause"], 0.3);
   // A clean's own folder whose name a Windows name could not hold, or that
   // starts with a dash, is its folder all the same, and the clean again
@@ -627,8 +627,8 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.equal(run(["clean", voice, "--words", path.join(proj, "words.json"), "--out", odd]).status, 0);
   const omd = run(["check", path.join(odd, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", path.join(at, "k-odd")]);
   assert.ok(omd.status === 0 || omd.status === 1, omd.stderr);
-  const oddAgain = runsOf(fs.readFileSync(path.join(at, "k-odd", "CHECK.md"), "utf8")).find((x) => x.voice === voice);
-  assert.ok(oddAgain && oddAgain.out === odd, JSON.stringify(oddAgain));
+  const oddAgain = runsOf(fs.readFileSync(path.join(at, "k-odd", "CHECK.md"), "utf8")).find((x) => x.voice === fromStart(voice));
+  assert.ok(oddAgain && oddAgain.out === fromStart(odd), JSON.stringify(oddAgain));
   // Copies of the clean's folder whose clean.json was changed, each sealed
   // again or left with its old sum, and the check of each one's voice.wav:
   // no run of that clean, only cleans of that voice.wav itself.
@@ -648,7 +648,7 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
     for (const x of runsOf(md)) {
       assert.equal(x.words, undefined, JSON.stringify(x));
       assert.equal(x.out, undefined, JSON.stringify(x));
-      assert.equal(x.voice, path.join(forged, "voice.wav"), JSON.stringify(x));
+      assert.equal(x.voice, fromStart(path.join(forged, "voice.wav")), JSON.stringify(x));
     }
     return { md, made: JSON.parse(k.stdout).madeBy };
   };
@@ -701,12 +701,12 @@ test("a run a report suggests keeps a name with a backtick, a line break, a dire
   assert.ok(spans.length, md);
   for (const s of spans) {
     assert.doesNotMatch(s, /[`\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/u, s);
-    assert.equal(JSON.parse(s).voice, file);
+    assert.equal(JSON.parse(s).voice, fromStart(file));
   }
   assert.doesNotMatch(md, /stands for/);
 });
 
-test("VOICE.md gives the fit again with a video given as the voice as the fit's parameters, the video and the folder by their paths (V32)", () => {
+test("VOICE.md gives the fit again with a video given as the voice as the fit's parameters, the video and the folder by their paths from the folder the fit was started in (V32)", () => {
   const at = path.join(dir, "v32-video");
   fs.mkdirSync(at, { recursive: true });
   const sound = take("talk.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3203, noise: 0.002 });
@@ -717,7 +717,7 @@ test("VOICE.md gives the fit again with a video given as the voice as the fit's 
   assert.equal(r.status, 0, r.stderr);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   const runs = runsOf(md);
-  assert.deepEqual(runs, [{ command: "fit", voice: talk, cues: "0,3.5,7,10.5", lufs: -18, video: talk, out }], md);
+  assert.deepEqual(runs, [asGiven({ command: "fit", voice: talk, cues: "0,3.5,7,10.5", lufs: -18, video: talk, out })], md);
   assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
   assert.doesNotMatch(live(md), /<img/, md);
 });
@@ -743,7 +743,7 @@ test("a run VOICE.md or CHECK.md gives carries a script given as text only up to
     assert.equal(r.status, 0, r.stderr);
     const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
     const runs = runsOf(md);
-    if (name === "short") assert.deepEqual(runs, [{ command: "fit", voice: talk, cues: "0,3.5,7,10.5", script, video: talk, out }], md);
+    if (name === "short") assert.deepEqual(runs, [asGiven({ command: "fit", voice: talk, cues: "0,3.5,7,10.5", script, video: talk, out })], md);
     else {
       assert.deepEqual(runs, [], md);
       assert.ok(md.includes("follows the cues' timeline, not `talk.mp4`'s: fit again with `talk.mp4` as the video too, with the script and the cues this fit was given, before laying it under that video."), md);
@@ -760,7 +760,7 @@ test("a run VOICE.md or CHECK.md gives carries a script given as text only up to
     assert.equal(k.status, 1, k.stderr);
     const md = fs.readFileSync(path.join(at, `k-${name}`, "CHECK.md"), "utf8");
     const fits = runsOf(md).filter((x) => x.command === "fit");
-    if (name === "short") assert.deepEqual(fits, [{ command: "fit", voice, cues: "0,3.5,7,10.5", script, length: 12, lufs: -14, out }], md);
+    if (name === "short") assert.deepEqual(fits, [asGiven({ command: "fit", voice, cues: "0,3.5,7,10.5", script, length: 12, lufs: -14, out })], md);
     else {
       assert.deepEqual(fits, [], md);
       assert.ok(md.includes("Run the fit again at -14 LUFS"), md);
@@ -771,4 +771,158 @@ test("a run VOICE.md or CHECK.md gives carries a script given as text only up to
   // The bound both reports hold a script given as text to.
   const { SCRIPT_MOST } = require("../skills/voiceoverfit/scripts/lib/report");
   assert.ok(Number.isInteger(SCRIPT_MOST) && SCRIPT_MOST >= short.length && SCRIPT_MOST < long.length, String(SCRIPT_MOST));
+});
+
+// The paths a run a report suggests holds, in the members that name a file
+// or a folder (see report's fitParams), each of a list of voices among them.
+const PATH_MEMBERS = ["voice", "cues", "script", "video", "music", "words", "out"];
+const pathsIn = (x) => PATH_MEMBERS.flatMap((k) => (x[k] === undefined ? [] : Array.isArray(x[k]) ? x[k] : [x[k]]));
+
+// A run a report suggests, made as the report says from the folder `start`:
+// its parameters written to a file of their own and run there with
+// --params-once, as a dry run that gives its plan as JSON.
+let madeRuns = 0;
+function dryFrom(start, x) {
+  const file = path.join(dir, `from-start-run-${++madeRuns}.json`);
+  fs.writeFileSync(file, JSON.stringify({ ...x, "dry-run": true, json: true }));
+  const r = spawnSync(process.execPath, [CLI, "--params-once", file], { cwd: start, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 0, `${JSON.stringify(x)}: ${r.stderr}`);
+  assert.ok(!fs.existsSync(file), file);
+  return JSON.parse(r.stdout);
+}
+
+test("every run a report suggests, CHECK.md's fixes and next steps, the clean again of a take a clean made, the fit again and VOICE.md's fit again of a video given as the voice, gives its paths from the folder the run was started in, after ./ or ../, for files given by their whole paths under that folder and outside it; check.json keeps them so, no report or record names the folders above that one, and made from there each run reads the files that run read (note 1 of the hosted API's verify)", () => {
+  const { named } = require("../skills/voiceoverfit/scripts/lib/report");
+  const at = path.join(dir, "from-start");
+  const start = path.join(at, "start");
+  for (const [label, where, lead] of [["under", path.join(start, "proj"), `.${path.sep}`], ["outside", path.join(at, "elsewhere", "proj"), `..${path.sep}`]]) {
+    fs.mkdirSync(where, { recursive: true });
+    const given = (name) => fromStart(path.join(where, name), start);
+    const voice = take("take.wav", { at: where, seconds: 12, spans: [[0.5, 2.6], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3301, noise: 0.004 });
+    const words = path.join(where, "words.json");
+    fs.writeFileSync(words, JSON.stringify({ words: [{ word: "Hello", start: 0.6, end: 1.2 }, { word: "um", start: 1.3, end: 1.5 }, { word: "there", start: 1.6, end: 2.5 }] }));
+    const cues = path.join(where, "cues.list.json");
+    fs.writeFileSync(cues, JSON.stringify([0, 3.5, 7, 10.5]));
+    const script = path.join(where, "script.md");
+    fs.writeFileSync(script, "One.\nTwo.\nThree.\nFour.\n");
+    const film = path.join(where, "film.mp4");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", film]);
+    const talk = path.join(where, "talk.mp4");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+    // Every run started from `start`, every file given by its whole path.
+    const kit = (args) => run(args, { cwd: start });
+    // A clean of the take with its words, and a check of what it made held
+    // to shorter pauses and another loudness.
+    const cleaned = path.join(where, "cleaned");
+    assert.equal(kit(["clean", voice, "--words", words, "--max-pause", "1.5", "--out", cleaned]).status, 0);
+    const kc = path.join(start, `k-clean-${label}`);
+    assert.equal(kit(["check", path.join(cleaned, "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", kc]).status, 1);
+    // A fit on a cues file, with a script and a video, and the checks of its
+    // voice.wav and its mix.
+    const fit = path.join(where, "fit");
+    assert.equal(kit([voice, "--cues", cues, "--script", script, "--video", film, "--out", fit]).status, 0);
+    const kv = path.join(start, `k-voice-${label}`);
+    assert.equal(kit(["check", path.join(fit, "voice.wav"), "--lufs", "-14", "--out", kv]).status, 1);
+    const km = path.join(start, `k-mix-${label}`);
+    assert.equal(kit(["check", path.join(fit, "mix.wav"), "--lufs", "-14", "--out", km]).status, 1);
+    // A fit of a video given as the voice with no video, whose VOICE.md
+    // gives the fit again with it as the video too.
+    const talkFit = path.join(where, "talk-fit");
+    assert.equal(kit([talk, "--cues", cues, "--lufs", "-18", "--out", talkFit]).status, 0);
+    const reports = { clean: path.join(kc, "CHECK.md"), voice: path.join(kv, "CHECK.md"), mix: path.join(km, "CHECK.md"), talk: path.join(talkFit, "VOICE.md") };
+    const md = Object.fromEntries(Object.entries(reports).map(([k, file]) => [k, fs.readFileSync(file, "utf8")]));
+    const runs = Object.fromEntries(Object.entries(md).map(([k, text]) => [k, runsOf(text)]));
+    // The runs as each report gives them.
+    const fitAgain = { command: "fit", voice: given("take.wav"), cues: given("cues.list.json"), script: given("script.md"), video: given("film.mp4"), lufs: -14, out: given("fit") };
+    assert.deepEqual(runs.clean.find((x) => x.out !== undefined), { command: "clean", voice: given("take.wav"), "max-pause": 0.3, words: given("words.json"), lufs: -30, out: given("cleaned") }, md.clean);
+    assert.ok(runs.clean.some((x) => x.voice === given(path.join("cleaned", "voice.wav")) && x.out === undefined), md.clean);
+    assert.deepEqual(runs.voice.filter((x) => x.command === "fit"), [fitAgain], md.voice);
+    for (const x of runs.voice.filter((y) => y.command === "clean")) assert.equal(x.voice, given(path.join("fit", "voice.wav")), md.voice);
+    assert.deepEqual(runs.mix, [{ command: "check", voice: given(path.join("fit", "voice.wav")) }, fitAgain], md.mix);
+    assert.ok(md.mix.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(given("fit"))},`), md.mix);
+    assert.deepEqual(runs.talk, [{ command: "fit", voice: given("talk.mp4"), cues: given("cues.list.json"), lufs: -18, video: given("talk.mp4"), out: given("talk-fit") }], md.talk);
+    // Every path of every run so, and each report says once where they are
+    // given from.
+    for (const [k, list] of Object.entries(runs)) {
+      for (const x of list) for (const p of pathsIn(x)) assert.ok(p.startsWith(lead) && path.resolve(start, p).startsWith(where + path.sep), `${k}: ${JSON.stringify(x)}`);
+      assert.equal(md[k].split("The paths in it are given from the folder this run was started in, so start it from that folder.").length, 2, md[k]);
+    }
+    // check.json keeps them as CHECK.md gives them, and no report or record
+    // the runs wrote names the folders above the one they started in.
+    const k = read(path.join(kc, "check.json"));
+    assert.equal(k.path, given(path.join("cleaned", "voice.wav")));
+    assert.deepEqual([k.madeBy.settings.take, k.madeBy.settings.words, k.madeBy.settings.out], [given("take.wav"), given("words.json"), given("cleaned")]);
+    const f = read(path.join(kv, "check.json")).fitAgain;
+    assert.deepEqual([f.inputs, f.cues, f.script, f.video, f.out], [[given("take.wav")], given("cues.list.json"), given("script.md"), given("film.mp4"), given("fit")]);
+    assert.equal(read(path.join(km, "check.json")).path, given(path.join("fit", "mix.wav")));
+    const written = [...Object.values(reports), ...[kc, kv, km].map((x) => path.join(x, "check.json")), path.join(cleaned, "clean.json"), path.join(cleaned, "VOICE.md"), path.join(fit, "cues.json"), path.join(fit, "VOICE.md"), path.join(talkFit, "cues.json")];
+    for (const file of written) assert.ok(!fs.readFileSync(file, "utf8").includes(at), file);
+    // Made from that folder, each run reads the files the run that gave it
+    // read, and writes where it says.
+    for (const x of Object.values(runs).flat()) {
+      const d = dryFrom(start, x);
+      assert.ok(d.inputs.length, JSON.stringify(x));
+      for (const i of d.inputs) assert.ok(i.exists && pathsIn(x).includes(i.path), JSON.stringify([x, i]));
+      if (x.out !== undefined) assert.equal(d.out, path.resolve(start, x.out), JSON.stringify(x));
+    }
+  }
+});
+
+test("the runs a report suggests give a file in a folder named from the hostile set of I8 by its path from the folder the run was started in, after ./, the name whole in their JSON, and so do a fit again's take named ~ and cues file named as cues typed in: none is taken for an option, a home folder or cues typed in, and none stands on a command line", () => {
+  const at = path.join(dir, "from-start-i8");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("i8-take.wav", { at, seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]], seed: 3302, noise: 0.002 });
+  // Each name of I8 a folder can have, but those with % in them, which the
+  // hosted guards refuse in an input's path (kit-lessons 2.6), and those
+  // with a slash or a NUL; and names that read as cues typed in.
+  const names = ["-h", "--help", "--out=x", "-o", "-", "--", " -x", "−h", "－h", "~", "$(id)", "`id`", ";id", "|id", "&&id", "$HOME", "${HOME}", "$$", "'", '"', "\\", "a\nb", "a\rb", "a\tb", "{\\fs99}", "[Events]", "Dialogue:", "*", "?", "javascript:", "data:", "about:", "<img src=x onerror=alert(1)>", "‮", "0,4.5", "[0, 3]"];
+  names.forEach((name, n) => {
+    const file = path.join(at, name, "take.wav");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(voice, file);
+    const out = path.join(at, `k-${n}`);
+    const k = run(["check", file, "--lufs", "-30", "--out", out], { cwd: at });
+    assert.equal(k.status, 1, `${JSON.stringify(name)}: ${k.stderr}`);
+    const md = fs.readFileSync(path.join(out, "CHECK.md"), "utf8");
+    assert.doesNotMatch(md, COMMAND_LINE, md);
+    assert.ok(!md.includes(at), JSON.stringify(name));
+    const given = `.${path.sep}${name}${path.sep}take.wav`;
+    assert.equal(read(path.join(out, "check.json")).path, given);
+    const runs = runsOf(md);
+    assert.ok(runs.length, md);
+    for (const x of runs) {
+      assert.equal(x.voice, given, JSON.stringify(name));
+      const d = dryFrom(at, x);
+      assert.deepEqual(d.inputs.map((i) => [i.role, path.resolve(at, i.path), i.exists]), [["recording", file, true]], JSON.stringify(name));
+    }
+  });
+  // A fit whose take is named ~ and whose cues file is named as cues typed
+  // in, both beside its folder: the fit again gives them after ./, so the
+  // take is no home folder and the cues file is read as a file.
+  const fitAt = path.join(dir, "from-start-i8-fit");
+  fs.mkdirSync(fitAt, { recursive: true });
+  const home = path.join(fitAt, "~");
+  fs.copyFileSync(voice, home);
+  const timed = path.join(fitAt, "0,3");
+  fs.writeFileSync(timed, JSON.stringify([0, 2.5]));
+  const fit = path.join(fitAt, "fit");
+  assert.equal(run([home, "--cues", timed, "--out", fit], { cwd: fitAt }).status, 0);
+  const k = run(["check", path.join(fit, "voice.wav"), "--lufs", "-14", "--out", path.join(fitAt, "k")], { cwd: fitAt });
+  assert.equal(k.status, 1, k.stderr);
+  const again = runsOf(fs.readFileSync(path.join(fitAt, "k", "CHECK.md"), "utf8")).filter((x) => x.command === "fit");
+  assert.equal(again.length, 1, JSON.stringify(again));
+  assert.deepEqual([again[0].voice, again[0].cues, again[0].out], [`.${path.sep}~`, `.${path.sep}0,3`, `.${path.sep}fit`]);
+  const d = dryFrom(fitAt, again[0]);
+  assert.deepEqual(d.inputs.map((i) => [i.role, path.resolve(fitAt, i.path)]), [["voice", home], ["cues", timed]]);
+  assert.equal(d.settings.cues, undefined, "no cues typed in");
+});
+
+test("README and SKILL.md say that the runs a report suggests give their paths from the folder the run was started in, to be made from there, as each report that gives one says once", () => {
+  const { RUNS } = require("../skills/voiceoverfit/scripts/lib/report");
+  assert.match(RUNS, /\. The paths in it are given from the folder this run was started in, so start it from that folder\.$/);
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  assert.match(readme, /Each run CHECK\.md suggests is written as its parameters, a JSON object with the paths of the files given from the folder the check was started in, each after `\.\/`, or `\.\.\/` where it leads out of that folder, as `check\.json` keeps them too, and so is the fit again VOICE\.md gives of a video given as the voice, from the folder that fit was started in; `voiceoverfit --params-once <that file>` reads such a run from a file of its own, made from that same folder,/);
+  assert.match(skill, /Each run CHECK\.md suggests, and the fit again VOICE\.md gives of a video given as the voice, is written as its parameters, a JSON object whose paths are given from the folder that check or fit was started in, each after `\.\/`, or `\.\.\/` where it leads out of that folder: write it with your own file tool to a new file and run `node <skill>\/scripts\/voiceoverfit\.js --params-once <that file>` from that same folder,/);
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) assert.doesNotMatch(text, /as the check found them|as this run found them/, name);
 });

@@ -146,10 +146,31 @@ const words = (text) =>
       .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
       .replace(/^\s+/, ""),
   );
+// A path as a run a report suggests gives it, and as check.json keeps the
+// paths of such a run: from the folder the run was started in, as the
+// summaries name the folder a run wrote, never by its whole path, which
+// names every folder above that one. A hosted job runs in a folder of its
+// own, and the runs its kept CHECK.md gave named that folder as the
+// worker's disk has it, where that CHECK.md cannot be written again to hide
+// it, as check.json keeps its size and hash (note 1 of the hosted API's
+// verify).
+// It starts with ./, or with ../ where it leads out of that folder, so no
+// name reads as an option, a home folder, cues typed in or an address to a
+// reader that takes the value as it is; the folder itself is ., and a path
+// on another drive, which no relative path leads to, stays whole.
+function fromStart(file) {
+  const full = path.resolve(String(file));
+  const rel = path.relative(process.cwd(), full);
+  if (!rel) return ".";
+  if (path.isAbsolute(rel)) return full;
+  return rel === ".." || rel.startsWith(`..${path.sep}`) ? rel : `.${path.sep}${rel}`;
+}
+
 // A run a report suggests, as its parameters: the JSON object that
 // `voiceoverfit --params-once <file>` reads, the command and the voice
-// first and each option by its flag's name, with the paths the kit found
-// the files at, written on one line in a code span. Every character JSON
+// first and each option by its flag's name, with the paths of the files
+// the kit found given from the folder the run was started in (see
+// fromStart), written on one line in a code span. Every character JSON
 // leaves as it is that would end the span or act on what shows it, a
 // backtick, a control character, a line or paragraph separator and one
 // that turns text around or hides in it, is written as its \u escape,
@@ -162,8 +183,9 @@ const words = (text) =>
 // injection audit).
 const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
-// How a reader makes such a run, said once in a report that gives one.
-const RUNS = "Each run given here is written as its parameters, a JSON object with the paths of its files as this run found them: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it before it starts.";
+// How a reader makes such a run, said once in a report that gives one, with
+// the folder its paths are given from.
+const RUNS = "Each run given here is written as its parameters, a JSON object: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it before it starts. The paths in it are given from the folder this run was started in, so start it from that folder.";
 // launch-film 0.3.3 takes its file and its options on its command line,
 // with no file of parameters, so the check VOICE.md and CHECK.md give of
 // it names mix.mp4 alone, run in the fit's folder, and this says who runs
@@ -185,17 +207,18 @@ const scriptTooLong = (run) => Boolean(run) && typeof run.script === "string" &&
 
 // The parameters of a fit like the one `options` describe (as voiceoverfit's
 // command line or its --params give them), with `more` in place of what
-// they give: the voice, a cues file, a script file, the video, the music
-// and the words file made absolute, the cues and the script given as text
-// kept as text, and each other option only where it is not its default.
+// they give: the voice, a cues file, a script file, the video, the music,
+// the words file and the folder (`more`'s video and out among them) given
+// from the folder the run was started in (see fromStart), the cues and the
+// script given as text kept as text, and each other option only where it
+// is not its default.
 function fitParams(options, more = {}) {
-  const abs = (p) => path.resolve(String(p));
-  const voice = (options.inputs || []).map(abs);
+  const voice = (options.inputs || []).map(fromStart);
   const out = { voice: voice.length === 1 ? voice[0] : voice };
-  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : abs(options.cues);
-  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? String(options.script) : abs(options.script);
-  if (options.video !== undefined) out.video = abs(options.video);
-  if (options.music !== undefined) out.music = abs(options.music);
+  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : fromStart(options.cues);
+  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? String(options.script) : fromStart(options.script);
+  if (options.video !== undefined) out.video = fromStart(options.video);
+  if (options.music !== undefined) out.music = fromStart(options.music);
   if (options.hit !== undefined) out.hit = options.hit;
   if (options.length !== undefined) out.length = options.length;
   if (options.lead !== undefined && options.lead !== 0.2) out.lead = options.lead;
@@ -203,12 +226,14 @@ function fitParams(options, more = {}) {
   if (options.maxSpeed !== undefined && options.maxSpeed !== 1.1) out["max-speed"] = options.maxSpeed;
   if (options.duck !== undefined && options.duck !== 10) out.duck = options.duck;
   if (options.videoSound !== undefined) out["video-sound"] = options.videoSound;
-  if (options.words !== undefined) out.words = abs(options.words);
+  if (options.words !== undefined) out.words = fromStart(options.words);
   if (options.fps !== undefined && options.fps !== null) out.fps = options.fps;
   if (options.lufs !== undefined && options.lufs !== -16) out.lufs = options.lufs;
   if (Array.isArray(options.skip) && options.skip.length) out.skip = options.skip.join(",");
   if (options.noClean) out["no-clean"] = true;
-  return { command: "fit", ...out, ...more };
+  const run = { command: "fit", ...out, ...more };
+  for (const k of ["video", "out"]) if (typeof more[k] === "string") run[k] = fromStart(more[k]);
+  return run;
 }
 
 // Text for a terminal: a control character in it, as a name an earlier
@@ -762,4 +787,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, params, RUNS, LAUNCH, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

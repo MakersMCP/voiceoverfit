@@ -7,12 +7,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, vouched } = require("./helpers");
+const { dir, vouched, asGiven } = require("./helpers");
 const lib = path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib");
 const { readWords, isFiller } = require(path.join(lib, "words"));
 // A run CHECK.md gives, as its parameters (see report's params), here of a
-// voice.wav checked where the test runs.
-const { params } = require(path.join(lib, "report"));
+// voice.wav checked where the test runs, its whole paths given from there
+// (see helpers' asGiven).
+const { params: reportParams } = require(path.join(lib, "report"));
+const params = (object) => reportParams(asGiven(object, process.cwd()));
 const cleanOf = (members = {}) => params({ command: "clean", voice: path.resolve("voice.wav"), ...members });
 const NOTCH = { "max-pause": 0, skip: "highpass,denoise,deess,compress" };
 const { readCues, readScript, assign } = require(path.join(lib, "cues"));

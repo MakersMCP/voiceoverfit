@@ -18,7 +18,7 @@ const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES 
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
 const { formatOf } = require("./media");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, params, RUNS, LAUNCH, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, LAUNCH, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -872,6 +872,30 @@ function fitAgainAt(dir) {
   };
 }
 
+// What check.json keeps of the runs CHECK.md gives: the clean that made the
+// track (`made`, see againAt) and the fit that made it (`fit`, see
+// fitAgainAt) with their paths given from the folder the check was started
+// in, as CHECK.md gives them (see report's fromStart), where it kept them
+// whole, the worker's job folder of a hosted job among them. Nothing opens
+// a file by them: CHECK.md is written from this same record, and a later
+// run reads of a check.json only its kind, the name of the file it checked
+// and the files it lists with their sums (see checkDir and out's claim).
+function madeKept(made) {
+  const s = made && made.settings;
+  if (!s || !s.again) return made;
+  return { ...made, settings: { ...s, take: fromStart(s.take), words: s.words === null ? null : fromStart(s.words), out: fromStart(s.out) } };
+}
+function fitKept(fit) {
+  return {
+    ...fit,
+    inputs: fit.inputs.map(fromStart),
+    cues: typedCues(fit.cues) ? fit.cues : fromStart(fit.cues),
+    ...(typeof fit.script === "string" && !/\n/.test(fit.script) ? { script: fromStart(fit.script) } : {}),
+    ...(fit.video ? { video: fromStart(fit.video) } : {}),
+    out: fromStart(fit.out),
+  };
+}
+
 // The rate a fit counts a video's frames at with no --fps, and whether that
 // rate varies (`varies`): one rule for the fit (see voice-fit's planFit) and
 // for the check's fit again, where the check kept a copy of the rule that
@@ -1655,17 +1679,19 @@ async function checkVoice(input, options = {}) {
     voiceoverfit: version,
     kind: "check",
     file: name,
-    // The file as the check was given it, which the fixes in CHECK.md name.
-    path: input,
+    // The file given from the folder the check was started in, as the
+    // fixes in CHECK.md name it (see report's fromStart).
+    path: fromStart(input),
     // The report beside it that says it changed since its run wrote it, or
     // that keeps no size and hash of it.
     ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}),
     ...(cleanedFrom(file) ? { cleanedFrom: cleanedFrom(file) } : {}),
-    // What made it and what that did, for the fixes.
-    ...(made ? { madeBy: made } : {}),
+    // What made it and what that did, for the fixes, its paths as they give
+    // them (see madeKept).
+    ...(made ? { madeBy: madeKept(made) } : {}),
     // The fit that made it, as a run that can be made again (see
-    // fitAgainAt).
-    ...(fitAgain ? { fitAgain } : {}),
+    // fitAgainAt), its paths as the fixes give them (see fitKept).
+    ...(fitAgain ? { fitAgain: fitKept(fitAgain) } : {}),
     pass,
     failed: failed.map((c) => c.name),
     warnings: warned.map((c) => c.name),
@@ -1746,10 +1772,12 @@ function checkMarkdown(r) {
   lines.push(`${sec(r.audio.seconds)} of sound${heard}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
   const t = r.timeline;
   // The runs this report suggests are their parameters (see report's
-  // params), with the paths the check found the files at: the file it read,
+  // params), with the paths of the files the check found, the file it read
   // and the files of the run that made it where that run's report puts
-  // them, so no name an input gave stands in a command line (V31 and V32 of
-  // the injection audit).
+  // them, given from the folder the check was started in (see report's
+  // fromStart), so no name an input gave stands in a command line (V31 and
+  // V32 of the injection audit) and no run names the folders above that
+  // one, as a hosted job's kept CHECK.md named the worker's job folder.
   const file = path.resolve(r.path || r.file);
   // A fit's mix, as on its timeline or changed since that fit wrote it,
   // which is checked as a mix all the same (see checkVoice's mixOf).
@@ -1780,7 +1808,7 @@ function checkMarkdown(r) {
     // which file in words.
     const folder = m.report ? path.join(path.dirname(file), ...(m.above ? [".."] : [])) : null;
     const ownMix = Boolean(folder) && (!r.audio.video || path.basename(file) === "mix.mp4");
-    const video = cuesOnly ? null : ownMix ? `\`npx launch-film@latest check mix.mp4\`, run in ${named(folder)},` : r.audio.video ? "launch-film's check of this file" : null;
+    const video = cuesOnly ? null : ownMix ? `\`npx launch-film@latest check mix.mp4\`, run in ${named(fromStart(folder))},` : r.audio.video ? "launch-film's check of this file" : null;
     // Over the video's own sound alone, which can be silent where the fit
     // laid no line, as a screen recording's muted track is, launch-film's
     // check fails the mix for that silence unless it is given the stretches
@@ -1799,7 +1827,7 @@ function checkMarkdown(r) {
     // (v12 fifth round, items 9 and 17 of the v12 fourth rechecks).
     const allowed = m === t && m.ownSound ? `, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence${m.report ? "" : ". Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since"}` : "";
     const also = m.report
-      ? `the check ${params({ command: "check", voice: path.join(folder, "voice.wav") })} checks the voice alone${video ? `, and ${video} measures the finished video's sound and picture${allowed}` : ""}`
+      ? `the check ${params({ command: "check", voice: fromStart(path.join(folder, "voice.wav")) })} checks the voice alone${video ? `, and ${video} measures the finished video's sound and picture${allowed}` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; ${video} measures the finished video's sound and picture${allowed}` : ""}`;
     // Changed since, it is off the fit's timeline, and still that mix.
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
@@ -1855,7 +1883,7 @@ function checkMarkdown(r) {
   // clean cuts nothing from a video's sound, and --max-pause 0 nothing from
   // a recording's, a still picture's included.
   const keep = !(r.audio.video && !r.audio.still);
-  const cleanOf = (members) => params({ command: "clean", voice: file, ...members });
+  const cleanOf = (members) => params({ command: "clean", voice: fromStart(file), ...members });
   const clean = cleanOf({ ...(t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? { "max-pause": 0 } : {}), ...lufs });
   // That clean with its noise reduction left out, which keeps music or
   // another sound under the voice, as its own run, where the fixes gave
@@ -1885,13 +1913,13 @@ function checkMarkdown(r) {
     againGiven = true;
     return params({
       command: "clean",
-      voice: s.take,
+      voice: fromStart(s.take),
       ...(!isVideo && maxPause !== 1 ? { "max-pause": maxPause } : {}),
       ...(!isVideo && s.length !== null ? { length: s.length, ...(s.maxSpeed !== 1.1 ? { "max-speed": s.maxSpeed } : {}) } : {}),
-      ...(!isVideo && s.words !== null ? { words: s.words } : {}),
+      ...(!isVideo && s.words !== null ? { words: fromStart(s.words) } : {}),
       ...(skip.length ? { skip: skip.join(",") } : {}),
       ...(level !== null ? { lufs: level } : {}),
-      out: s.out,
+      out: fromStart(s.out),
     });
   };
   const into = "puts what it makes in place of what that clean made";

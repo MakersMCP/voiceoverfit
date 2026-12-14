@@ -8,10 +8,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE, asGiven } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
-// A run CHECK.md gives, as its parameters (see report's params).
-const { params } = require("../skills/voiceoverfit/scripts/lib/report");
+// A run CHECK.md gives, as its parameters (see report's params), with the
+// test's whole paths in it given from the folder the run was started in,
+// the tests' own (see helpers' asGiven).
+const { params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
+const params = (object) => reportParams(asGiven(object));
 
 test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");

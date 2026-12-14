@@ -9,9 +9,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dir, run, read, decode, rms, ffmpeg, pngPixels, musicfitEnv } = require("./helpers");
-// A run VOICE.md gives, as its parameters (see report's params).
-const { params } = require("../skills/voiceoverfit/scripts/lib/report");
+const { dir, run, read, decode, rms, ffmpeg, pngPixels, musicfitEnv, asGiven } = require("./helpers");
+// A run VOICE.md gives, as its parameters (see report's params), with the
+// test's whole paths in it given from the folder the run was started in,
+// the tests' own (see helpers' asGiven).
+const { params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
+const params = (object) => reportParams(asGiven(object));
 const synth = require("./synth");
 
 const write = (name, x) => {

@@ -11,9 +11,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, run, read, decode, ffmpeg, vouched } = require("./helpers");
-// A run CHECK.md gives, as its parameters (see report's params).
-const { params } = require("../skills/voiceoverfit/scripts/lib/report");
+const { dir, run, read, decode, ffmpeg, vouched, asGiven } = require("./helpers");
+// A run CHECK.md gives, as its parameters (see report's params), with the
+// test's whole paths in it given from the folder the run was started in,
+// the tests' own (see helpers' asGiven).
+const { params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
+const params = (object) => reportParams(asGiven(object));
 const synth = require("./synth");
 
 function check(file, name) {
@@ -708,7 +711,7 @@ test("what a clean's notches left of a loud hum gets the clean of the track with
   assert.equal(k.row("hum").status, "warn", k.row("hum").found);
   const fix = /the clean `(\{"command":[^`]*\})` notches that out with nothing else done again/.exec(k.md);
   assert.ok(fix, k.md);
-  assert.deepEqual(JSON.parse(fix[1]), { command: "clean", voice: c.voice, "max-pause": 0, skip: "highpass,denoise,deess,compress", lufs: -14 });
+  assert.deepEqual(JSON.parse(fix[1]), asGiven({ command: "clean", voice: c.voice, "max-pause": 0, skip: "highpass,denoise,deess,compress", lufs: -14 }));
   assert.doesNotMatch(k.md, /cleaned it: what is left needs the recording made again/);
   // That clean takes it out; a hum over what it made gets the recording.
   // The hum is added to what that clean wrote and its clean.json given the

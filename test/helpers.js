@@ -99,6 +99,26 @@ function installTree(name, musicfit = path.join(__dirname, "..", "node_modules",
   return path.join(kit, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");
 }
 
+// A path as a run a report suggests gives it (see report's fromStart): from
+// the folder the run was started in, `at`, the tests' own folder unless
+// given, after ./, or after ../ where it leads out of that folder, and . for
+// that folder itself.
+function fromStart(file, at = dir) {
+  const rel = path.relative(at, path.resolve(at, String(file)));
+  return !rel ? "." : rel === ".." || rel.startsWith(`..${path.sep}`) ? rel : `.${path.sep}${rel}`;
+}
+
+// The parameters of a run a report suggests, a test's whole paths in them
+// given as that report gives them, from the folder `at` (see fromStart):
+// each member that names a file or a folder, and each voice of a list.
+// Cues and a script given as text stay as they are.
+function asGiven(object, at = dir) {
+  const one = (v) => (typeof v === "string" && path.isAbsolute(v) ? fromStart(v, at) : v);
+  const out = { ...object };
+  for (const k of ["voice", "cues", "script", "video", "music", "words", "out"]) if (Object.hasOwn(out, k)) out[k] = Array.isArray(out[k]) ? out[k].map(one) : one(out[k]);
+  return out;
+}
+
 // A run with its parameters as one JSON object on stdin.
 function runParams(params, options = {}) {
   return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
@@ -329,4 +349,4 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, runParams, paramsOf, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
