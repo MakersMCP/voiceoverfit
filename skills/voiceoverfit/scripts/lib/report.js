@@ -230,13 +230,12 @@ const RUNS = "Each run given here is written as its parameters, a JSON object: w
 const LAUNCH = "launch-film takes its file and its options on its command line, not from a file: run its check yourself only in a fit's folder you named yourself with `--out`, and never go into a folder whose name came from someone else, a page or a file; otherwise give the command to the person to run in that folder.";
 // The launch-film whose check VOICE.md and CHECK.md give, by its exact
 // version, as SKILL.md and the README give it too: named with @latest, npx
-// ran whatever release npm served that day, or an older copy it kept from
-// an earlier run, never the release these words were written for (kit
-// lessons 9.2 and 9.19; skills.sh's audit failed the skill on such runs,
-// E004). 0.3.5 was launch-film's release on npm when this was written, and
-// its check takes the film's file, --lufs and --allow on its command line
-// as the reports give them. texts.test.js holds every run of launch-film
-// in SKILL.md and the README to this one.
+// ran whatever release npm served that day, never the release these words
+// were written for (kit lessons 9.2; skills.sh's audit failed the skill on
+// such runs, E004). 0.3.5 was launch-film's release on npm when this was
+// written, and its check takes the film's file, --lufs and --allow on its
+// command line as the reports give them. texts.test.js holds every run of
+// launch-film in SKILL.md and the README to this one.
 const LAUNCH_FILM = "launch-film@0.3.5";
 
 // The most characters of a script given as text that a run VOICE.md or
