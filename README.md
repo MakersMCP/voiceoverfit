@@ -121,11 +121,31 @@ That covers Claude Code, Codex, Cursor and the other agents the [`skills`](https
 /plugin install voiceoverfit@voiceoverfit
 ```
 
-In GitHub Copilot CLI it takes the same two steps:
+or from your shell:
+
+```bash
+claude plugin marketplace add MakersMCP/voiceoverfit
+claude plugin install voiceoverfit@voiceoverfit
+```
+
+In Codex CLI it takes the same two steps:
+
+```bash
+codex plugin marketplace add MakersMCP/voiceoverfit
+codex plugin add voiceoverfit@voiceoverfit
+```
+
+and in GitHub Copilot CLI too:
 
 ```bash
 copilot plugin marketplace add MakersMCP/voiceoverfit
 copilot plugin install voiceoverfit@voiceoverfit
+```
+
+In Gemini CLI it installs as an extension, which brings the skill:
+
+```bash
+gemini extensions install https://github.com/MakersMCP/voiceoverfit
 ```
 
 Then ask as usual:

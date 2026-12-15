@@ -93,6 +93,25 @@ test("the Gemini CLI extension names voiceoverfit as the package and the other m
   assert.ok(!fs.existsSync(path.join(root, "GEMINI.md")));
 });
 
+test("the README's install lines name the repository, the marketplace and the plugin as the manifests do, for Claude Code, Codex CLI, GitHub Copilot CLI and Gemini CLI", () => {
+  const root = path.join(__dirname, "..");
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  const marketplace = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "marketplace.json"), "utf8"));
+  const repository = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8")).repository;
+  assert.equal(`git+${repository}.git`, require("../package.json").repository.url);
+  const repo = new URL(repository).pathname.slice(1);
+  const plugin = `${marketplace.plugins[0].name}@${marketplace.name}`;
+  const lines = [
+    `/plugin marketplace add ${repo}`, `/plugin install ${plugin}`,
+    `claude plugin marketplace add ${repo}`, `claude plugin install ${plugin}`,
+    `codex plugin marketplace add ${repo}`, `codex plugin add ${plugin}`,
+    `copilot plugin marketplace add ${repo}`, `copilot plugin install ${plugin}`,
+    `gemini extensions install ${repository}`,
+  ];
+  for (const line of lines) assert.ok(readme.includes(`\n${line}\n`), line);
+  assert.deepEqual([repo, plugin], ["MakersMCP/voiceoverfit", "voiceoverfit@voiceoverfit"]);
+});
+
 test("the help explains all three commands and wrong arguments exit with 2", () => {
   const help = run(["--help"]);
   assert.equal(help.status, 0);
