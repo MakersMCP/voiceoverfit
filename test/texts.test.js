@@ -926,3 +926,72 @@ test("README and SKILL.md say that the runs a report suggests give their paths f
   assert.match(skill, /Each run CHECK\.md suggests, and the fit again VOICE\.md gives of a video given as the voice, is written as its parameters, a JSON object whose paths are given from the folder that check or fit was started in, each after `\.\/`, or `\.\.\/` where it leads out of that folder: write it with your own file tool to a new file and run `node <skill>\/scripts\/voiceoverfit\.js --params-once <that file>` from that same folder,/);
   for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) assert.doesNotMatch(text, /as the check found them|as this run found them/, name);
 });
+
+test("a run started in a folder reached through a link, its files given by whole paths through that link as makersmcp gives them, gets runs whose paths lead to those files from that folder as the link names it and as the system has it, never up and back down through the link: the reports' runs, check.json's paths, the folder itself as ., and a file under a link that leads out of the folder (should 1 of the scoped verify of 0.2.1)", () => {
+  const { named } = require("../skills/voiceoverfit/scripts/lib/report");
+  const top = path.join(dir, "from-link");
+  // The base folder as makersmcp names it, a link to the folder the system
+  // gives the run, and inside that one a folder that is a link out of it.
+  const real = path.join(top, "real");
+  const base = path.join(top, "a", "b", "c", "link");
+  const outer = path.join(top, "outer");
+  for (const folder of [real, outer, path.dirname(base)]) fs.mkdirSync(folder, { recursive: true });
+  fs.symlinkSync(real, base);
+  fs.symlinkSync(outer, path.join(real, "media"));
+  const voice = take("take.wav", { at: real, seconds: 12, spans: [[0.5, 2.6], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3401, noise: 0.004 });
+  fs.copyFileSync(voice, path.join(outer, "take2.wav"));
+  fs.writeFileSync(path.join(real, "words.json"), JSON.stringify({ words: [{ word: "Hello", start: 0.6, end: 1.2 }, { word: "um", start: 1.3, end: 1.5 }, { word: "there", start: 1.6, end: 2.5 }] }));
+  fs.writeFileSync(path.join(real, "cues.list.json"), JSON.stringify([0, 3.5, 7, 10.5]));
+  fs.writeFileSync(path.join(real, "script.md"), "One.\nTwo.\nThree.\nFour.\n");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.03:sample_rate=48000:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path.join(real, "film.mp4")]);
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path.join(real, "talk.mp4")]);
+  // Every run started in the base folder, every file given by its whole
+  // path through the link, as makersmcp gives them.
+  const at = (...names) => path.join(base, ...names);
+  const kit = (args) => run(args, { cwd: base });
+  assert.equal(kit(["clean", at("take.wav"), "--words", at("words.json"), "--max-pause", "1.5", "--out", at("cleaned")]).status, 0);
+  assert.equal(kit(["check", at("cleaned", "voice.wav"), "--lufs", "-30", "--max-pause", "0.3", "--out", at("k-clean")]).status, 1);
+  assert.equal(kit([at("take.wav"), "--cues", at("cues.list.json"), "--script", at("script.md"), "--video", at("film.mp4"), "--out", at("fit")]).status, 0);
+  assert.equal(kit(["check", at("fit", "voice.wav"), "--lufs", "-14", "--out", at("k-voice")]).status, 1);
+  assert.equal(kit(["check", at("fit", "mix.wav"), "--lufs", "-14", "--out", at("k-mix")]).status, 1);
+  assert.equal(kit([at("talk.mp4"), "--cues", at("cues.list.json"), "--lufs", "-18", "--out", at("talk-fit")]).status, 0);
+  // A fit into the base folder itself, and a check of a take in the folder
+  // that is a link out of it.
+  assert.equal(kit([at("take.wav"), "--cues", at("cues.list.json"), "--video", at("film.mp4"), "--out", base]).status, 0);
+  assert.equal(kit(["check", at("mix.wav"), "--lufs", "-14", "--out", at("k-here")]).status, 1);
+  assert.equal(kit(["check", at("media", "take2.wav"), "--lufs", "-30", "--out", at("k-media")]).status, 1);
+  const md = Object.fromEntries(["k-clean", "k-voice", "k-mix", "k-here", "k-media"].map((k) => [k, fs.readFileSync(at(k, "CHECK.md"), "utf8")]));
+  md.talk = fs.readFileSync(at("talk-fit", "VOICE.md"), "utf8");
+  const runs = Object.fromEntries(Object.entries(md).map(([k, text]) => [k, runsOf(text)]));
+  const fitAgain = { command: "fit", voice: "./take.wav", cues: "./cues.list.json", script: "./script.md", video: "./film.mp4", lufs: -14, out: "./fit" };
+  assert.deepEqual(runs["k-clean"].find((x) => x.out !== undefined), { command: "clean", voice: "./take.wav", "max-pause": 0.3, words: "./words.json", lufs: -30, out: "./cleaned" }, md["k-clean"]);
+  assert.deepEqual(runs["k-voice"].filter((x) => x.command === "fit"), [fitAgain], md["k-voice"]);
+  assert.deepEqual(runs["k-mix"], [{ command: "check", voice: "./fit/voice.wav" }, fitAgain], md["k-mix"]);
+  assert.ok(md["k-mix"].includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named("./fit")},`), md["k-mix"]);
+  assert.deepEqual(runs["k-here"].filter((x) => x.command === "check"), [{ command: "check", voice: "./voice.wav" }], md["k-here"]);
+  assert.ok(md["k-here"].includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(".")},`), md["k-here"]);
+  assert.ok(runs["k-media"].length && runs["k-media"].every((x) => x.voice === "./media/take2.wav"), md["k-media"]);
+  assert.deepEqual(runs.talk, [{ command: "fit", voice: "./talk.mp4", cues: "./cues.list.json", lufs: -18, video: "./talk.mp4", out: "./talk-fit" }], md.talk);
+  // Each path of each run, and each check.json keeps, leads to its file
+  // from the base folder as makersmcp names it and reads a path, by its
+  // words, and from the folder the system gives, and never goes up.
+  const same = (a, b) => {
+    const x = fs.statSync(a);
+    const y = fs.statSync(b);
+    return x.dev === y.dev && x.ino === y.ino;
+  };
+  const leads = (p, file, label) => {
+    assert.ok(p === "." || p.startsWith(`.${path.sep}`), `${label}: ${p}`);
+    assert.ok(same(path.resolve(base, p), file) && same(path.resolve(real, p), file), `${label}: ${p}`);
+  };
+  for (const [k, list] of Object.entries(runs)) for (const x of list) for (const p of pathsIn(x)) leads(p, path.resolve(base, p), `${k} ${JSON.stringify(x)}`);
+  const kept = Object.fromEntries(["k-clean", "k-voice", "k-mix", "k-here", "k-media"].map((k) => [k, read(at(k, "check.json"))]));
+  for (const [k, file] of [["k-clean", at("cleaned", "voice.wav")], ["k-voice", at("fit", "voice.wav")], ["k-mix", at("fit", "mix.wav")], ["k-here", at("mix.wav")], ["k-media", at("media", "take2.wav")]]) leads(kept[k].path, file, `${k} path`);
+  assert.deepEqual([kept["k-media"].path, kept["k-here"].path], ["./media/take2.wav", "./mix.wav"]);
+  for (const [p, file] of [[kept["k-clean"].madeBy.settings.take, at("take.wav")], [kept["k-clean"].madeBy.settings.words, at("words.json")], [kept["k-clean"].madeBy.settings.out, at("cleaned")], [kept["k-voice"].fitAgain.inputs[0], at("take.wav")], [kept["k-voice"].fitAgain.cues, at("cues.list.json")], [kept["k-voice"].fitAgain.script, at("script.md")], [kept["k-voice"].fitAgain.video, at("film.mp4")], [kept["k-voice"].fitAgain.out, at("fit")]]) leads(p, file, "check.json");
+  // Made from the base folder, each run reads the files that run read.
+  for (const x of Object.values(runs).flat()) {
+    const d = dryFrom(base, x);
+    for (const i of d.inputs) assert.ok(i.exists && pathsIn(x).includes(i.path), JSON.stringify([x, i]));
+  }
+});

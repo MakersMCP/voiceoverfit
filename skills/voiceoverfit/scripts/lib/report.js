@@ -153,17 +153,48 @@ const words = (text) =>
 // own, and the runs its kept CHECK.md gave named that folder as the
 // worker's disk has it, where that CHECK.md cannot be written again to hide
 // it, as check.json keeps its size and hash (note 1 of the hosted API's
-// verify).
-// It starts with ./, or with ../ where it leads out of that folder, so no
-// name reads as an option, a home folder, cues typed in or an address to a
-// reader that takes the value as it is; the folder itself is ., and a path
-// on another drive, which no relative path leads to, stays whole.
+// verify). It starts with ./, or with ../ where it leads out of that
+// folder, so no name reads as an option, a home folder, cues typed in or an
+// address to a reader that takes the value as it is; the folder itself is
+// ., and a path on another drive, which no relative path leads to, stays
+// whole.
+// The folder the run started in is the real one the system gives
+// (process.cwd()), and a file's whole path can reach it through a link, as
+// makersmcp starts a kit in its base folder and gives it its files by whole
+// paths through that folder as it names it, a link where its out folder is
+// one. A route from the real folder by the path's own names goes up and
+// back down through that link, as ../a/b/c/link/take.wav: it leads to the
+// file from the real folder, but makersmcp reads a relative path from its
+// base folder as it names it, up from the link, and finds no file there
+// (should 1 of the scoped verify of 0.2.1). So a path that lies under the
+// start folder by its own names is given by them, and any other by the
+// highest folder on its way, its own folder or one above it, whose real
+// place is the start folder or lies under it: the route to that place, then
+// the path's own names below it, the file's name and any link below that
+// place kept. Such a route never goes up, so it leads to the file from the
+// start folder by any name of it; a path to the start folder itself,
+// through a link too, is the dot that stands for that folder. A path with
+// no such folder on its way lies outside the start folder, and is given by
+// the route from there to the real folder of its own folder, its name kept,
+// as the system walks it.
 function fromStart(file) {
   const full = path.resolve(String(file));
-  const rel = path.relative(process.cwd(), full);
-  if (!rel) return ".";
-  if (path.isAbsolute(rel)) return full;
-  return rel === ".." || rel.startsWith(`..${path.sep}`) ? rel : `.${path.sep}${rel}`;
+  const start = process.cwd();
+  const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
+  const shown = (rel) => (!rel ? "." : up(rel) ? rel : `.${path.sep}${rel}`);
+  const named = path.relative(start, full);
+  if (!up(named)) return shown(named);
+  const { realOf } = require("./out");
+  if (realOf(full) === start) return ".";
+  let under = null;
+  for (let at = path.dirname(full); ; at = path.dirname(at)) {
+    const rel = path.relative(start, realOf(at));
+    if (!up(rel)) under = path.join(rel, path.relative(at, full));
+    if (path.dirname(at) === at) break;
+  }
+  if (under !== null) return shown(under);
+  const rel = path.relative(start, path.join(realOf(path.dirname(full)), path.basename(full)));
+  return path.isAbsolute(rel) ? full : shown(rel);
 }
 
 // A run a report suggests, as its parameters: the JSON object that
