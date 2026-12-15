@@ -61,7 +61,7 @@ jobs:
 
       # Every field the versions test reads: the lockfile's two, every
       # version a manifest carries, the skill's version.js and the release
-      # SKILL.md runs through npx.
+      # SKILL.md and the README run through npx.
       - name: Check the tag matches the version
         run: |
           version="$(node -p "require('./package.json').version")"
@@ -74,8 +74,10 @@ jobs:
           done
           found="$(node -p "require('./skills/voiceoverfit/scripts/lib/version')")"
           test "$found" = "$version" || { echo "skills/voiceoverfit/scripts/lib/version.js says $found, package.json says $version"; exit 1; }
-          found="$(grep -o 'voiceoverfit@[0-9][^ `]*' skills/voiceoverfit/SKILL.md | sort -u | tr '\n' ' ')"
-          test "$found" = "voiceoverfit@$version " || { echo "skills/voiceoverfit/SKILL.md runs ${found}through npx, package.json says $version"; exit 1; }
+          for file in skills/voiceoverfit/SKILL.md README.md; do
+            found="$(grep -o 'voiceoverfit@[0-9][^ `]*' "$file" | sort -u | tr '\n' ' ')"
+            test "$found" = "voiceoverfit@$version " || { echo "$file runs ${found}through npx, package.json says $version"; exit 1; }
+          done
 
       - name: Publish with provenance
         run: npm publish --provenance --access public

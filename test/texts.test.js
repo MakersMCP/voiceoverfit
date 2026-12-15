@@ -619,10 +619,13 @@ test("every run of launch-film that SKILL.md and the README give is the one VOIC
   for (const name of packages) assert.match(name, /^[a-z0-9-]+@\d+\.\d+\.\d+$/, name);
   const files = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(folder, e.name)) : [path.join(folder, e.name)]));
   for (const file of files(path.join(root, "skills"))) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /[a-z0-9-]@latest\b/i, file);
-  // The README says how the skill runs a fit with music as SKILL.md gives
-  // it, at the skill's own version; its own usage lines keep @latest.
+  // The README says that a plugin or extension install does not make
+  // --music work, and that the run SKILL.md gives does, at the skill's own
+  // version; its own usage lines keep @latest.
   const agent = readme.slice(readme.indexOf("\n## Use it with your agent\n"), readme.indexOf("\n## Use it from the command line\n"));
-  assert.ok(agent.includes("so a fit with music runs through `npx -y voiceoverfit@<version>`, the skill's own version,"), agent);
+  const { version } = require("../package.json");
+  assert.ok(agent.includes("so neither the skill nor a plugin or extension install makes it work, even where the app puts musicfit beside its copy of this repository, as Claude Code does."), agent);
+  assert.ok(agent.includes(`A fit with music runs through \`npx -y voiceoverfit@${version}\` instead, as SKILL.md gives it,`), agent);
   assert.doesNotMatch(agent, /@latest/, agent);
 });
 

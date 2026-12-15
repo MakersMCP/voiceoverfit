@@ -25,9 +25,9 @@ const carried = (m) => (m && typeof m === "object" ? [m.version, m.metadata && m
 // commit moves (kit lessons 9.5): the package and its lockfile, every
 // version the four plugin manifests and the Gemini CLI extension carry,
 // the skill's own version.js, which a skill copied alone carries, and the
-// release SKILL.md runs through npx for a fit with music (kit lessons 9.2).
-// Each reader gives every value its file holds there, as many as the
-// number beside it, or one or more where it is null.
+// release SKILL.md and the README run through npx for a fit with music
+// (kit lessons 9.2). Each reader gives every value its file holds there, as
+// many as the number beside it, or one or more where it is null.
 const VERSION_FIELDS = [
   ["package.json", 1, (text) => [JSON.parse(text).version]],
   ["package-lock.json", 2, (text) => [JSON.parse(text).version, JSON.parse(text).packages[""].version]],
@@ -38,6 +38,9 @@ const VERSION_FIELDS = [
   ["gemini-extension.json", null, (text) => carried(JSON.parse(text))],
   ["skills/voiceoverfit/scripts/lib/version.js", 1, (text) => [...text.matchAll(/^module\.exports = "([^"]*)";$/gm)].map((m) => m[1])],
   ["skills/voiceoverfit/SKILL.md", 2, (text) => [...text.matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1])],
+  // Its own usage lines keep @latest, and its plugin lines name the plugin
+  // as voiceoverfit@voiceoverfit.
+  ["README.md", 1, (text) => [...text.matchAll(/\bvoiceoverfit@(\d[^\s`]*)/g)].map((m) => m[1])],
 ];
 
 // The JSON files a plugin or extension manager reads a version from: at the
@@ -86,7 +89,7 @@ function versionTree(name) {
   return to;
 }
 
-test("every field that carries the version holds package.json's, so a version commit that leaves one behind fails here: the lockfile's two, every version the four plugin manifests and the Gemini CLI extension carry, the skill's version.js and the release SKILL.md runs through npx; no other manifest carries one", () => {
+test("every field that carries the version holds package.json's, so a version commit that leaves one behind fails here: the lockfile's two, every version the four plugin manifests and the Gemini CLI extension carry, the skill's version.js and the release SKILL.md and the README run through npx; no other manifest carries one", () => {
   const root = path.join(__dirname, "..");
   const version = require("../package.json").version;
   assert.match(version, /^\d+\.\d+\.\d+$/);
@@ -100,7 +103,7 @@ test("every field that carries the version holds package.json's, so a version co
   assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), new RegExp(`needs ${needs}`));
 });
 
-test("publish.yml's tag check refuses a release whose tag differs from package.json's version, or where any field the versions test reads holds another, the lockfile's two, every version a manifest carries, version.js and the release SKILL.md runs through npx among them (note 3 of the scoped verify of 0.2.2)", { skip: process.platform === "win32" && "the step runs in bash on GitHub's Ubuntu runner" }, () => {
+test("publish.yml's tag check refuses a release whose tag differs from package.json's version, or where any field the versions test reads holds another, the lockfile's two, every version a manifest carries, version.js and the release SKILL.md and the README run through npx among them (note 3 of the scoped verify of 0.2.2)", { skip: process.platform === "win32" && "the step runs in bash on GitHub's Ubuntu runner" }, () => {
   const { spawnSync } = require("node:child_process");
   const version = require("../package.json").version;
   const publish = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "publish.yml"), "utf8");
@@ -133,7 +136,7 @@ test("publish.yml's tag check refuses a release whose tag differs from package.j
       assert.ok(r.stdout.includes(file === "package.json" ? "does not match package.json version 9.9.9" : `${file} `), `${file}: ${r.stdout}`);
     }
   }
-  assert.ok(n >= 11, `${n} fields moved`);
+  assert.ok(n >= 12, `${n} fields moved`);
 });
 
 test("the versions test reads a version wherever a manifest can carry one, a marketplace's metadata.version among them, in a plugin folder such as .cursor-plugin, in Copilot CLI's .plugin and .github/plugin and in Codex's .agents/plugins, so a version there that the list does not hold fails it (note 2 of the scoped verify of 0.2.2)", () => {
@@ -1307,7 +1310,7 @@ test("on Windows the musicfit installed with voiceoverfit runs with this node, n
   fs.rmSync(path.join(kit, "node_modules"), { recursive: true });
   const none = fit(path.join(home, "cmd-none"));
   assert.equal(none.status, 2, none.stderr);
-  assert.match(none.stderr, /^voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is\./);
+  assert.match(none.stderr, /^voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: /);
 });
 
 test("on Windows a rename refused for a moment, as a virus scanner holds a file just written, is tried again, into a new folder and into one that is there", () => {
