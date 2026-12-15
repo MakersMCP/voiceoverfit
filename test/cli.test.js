@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE, asGiven } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE, asGiven, literal } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 // A run CHECK.md gives, as its parameters (see report's params), with the
 // test's whole paths in it given from the folder the run was started in,
@@ -86,25 +86,54 @@ function versionTree(name) {
   return to;
 }
 
-test("every field that carries the version holds package.json's, so a version commit that leaves one behind fails here: the lockfile's two, every version the four plugin manifests and the Gemini CLI extension carry, the skill's version.js and the release SKILL.md runs through npx; no other manifest carries one, and publish.yml checks each manifest against the release tag", () => {
+test("every field that carries the version holds package.json's, so a version commit that leaves one behind fails here: the lockfile's two, every version the four plugin manifests and the Gemini CLI extension carry, the skill's version.js and the release SKILL.md runs through npx; no other manifest carries one", () => {
   const root = path.join(__dirname, "..");
   const version = require("../package.json").version;
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(versionProblems(root), []);
   assert.equal(require("../skills/voiceoverfit/scripts/lib/version"), version);
   assert.equal(run(["-v"]).stdout.trim(), version);
-  // publish.yml refuses a release whose tag differs from package.json's
-  // version, and then from each manifest of the list.
-  const listed = VERSION_FIELDS.map(([file]) => file);
-  const publish = fs.readFileSync(path.join(root, ".github", "workflows", "publish.yml"), "utf8");
-  const loop = /\n {10}for file in ([^;\n]+); do\n/.exec(publish);
-  assert.ok(loop, "publish.yml's loop over the manifests");
-  assert.deepEqual(loop[1].split(" ").sort(), listed.filter((file) => file.endsWith(".json") && !file.startsWith("package")).sort());
   // The Codex manifest names the ffmpeg it needs as the README and the
   // help do.
   const needs = "Node 22 or newer and ffmpeg 4.4 or newer";
   assert.match(require("../.codex-plugin/plugin.json").interface.longDescription, new RegExp(needs));
   assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), new RegExp(`needs ${needs}`));
+});
+
+test("publish.yml's tag check refuses a release whose tag differs from package.json's version, or where any field the versions test reads holds another, the lockfile's two, every version a manifest carries, version.js and the release SKILL.md runs through npx among them (note 3 of the scoped verify of 0.2.2)", { skip: process.platform === "win32" && "the step runs in bash on GitHub's Ubuntu runner" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const version = require("../package.json").version;
+  const publish = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "publish.yml"), "utf8");
+  const step = /\n {6}- name: Check the tag matches the version\n {8}run: \|\n((?: {10}.*\n)+)/.exec(publish);
+  assert.ok(step, "publish.yml's tag check");
+  // As GitHub's runner runs a step's lines, with bash -e, in a copy of the
+  // files that carry the version.
+  const script = step[1].replace(/^ {10}/gm, "");
+  const check = (root, tag) => spawnSync("bash", ["-e", "-c", script], { cwd: root, encoding: "utf8", env: { ...process.env, GITHUB_REF_NAME: tag } });
+  const base = versionTree("publish-base");
+  const passed = check(base, `v${version}`);
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  const other = check(base, "v9.9.9");
+  assert.equal(other.status, 1, other.stdout);
+  assert.match(other.stdout, /^Release tag v9\.9\.9 does not match package\.json version /m);
+  // Each version a field of the list holds, moved alone, as a version
+  // commit that leaves it behind would.
+  const marks = { ".json": `"version": "${version}"`, ".js": `"${version}"`, ".md": `voiceoverfit@${version}` };
+  let n = 0;
+  for (const [file, , read] of VERSION_FIELDS) {
+    const text = fs.readFileSync(path.join(base, file), "utf8");
+    const mark = marks[path.extname(file)];
+    const places = [...text.matchAll(new RegExp(literal(mark).source, "g"))].map((m) => m.index);
+    assert.equal(places.length, read(text).length, file);
+    for (const at of places) {
+      const root = versionTree(`publish-${n++}`);
+      fs.writeFileSync(path.join(root, file), text.slice(0, at) + mark.replace(version, "9.9.9") + text.slice(at + mark.length));
+      const r = check(root, `v${version}`);
+      assert.equal(r.status, 1, `${file}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stdout.includes(file === "package.json" ? "does not match package.json version 9.9.9" : `${file} `), `${file}: ${r.stdout}`);
+    }
+  }
+  assert.ok(n >= 11, `${n} fields moved`);
 });
 
 test("the versions test reads a version wherever a manifest can carry one, a marketplace's metadata.version among them, in a plugin folder such as .cursor-plugin, in Copilot CLI's .plugin and .github/plugin and in Codex's .agents/plugins, so a version there that the list does not hold fails it (note 2 of the scoped verify of 0.2.2)", () => {

@@ -59,14 +59,23 @@ jobs:
       - name: Install latest npm
         run: npm install -g npm@latest
 
+      # Every field the versions test reads: the lockfile's two, every
+      # version a manifest carries, the skill's version.js and the release
+      # SKILL.md runs through npx.
       - name: Check the tag matches the version
         run: |
           version="$(node -p "require('./package.json').version")"
           test "${GITHUB_REF_NAME#v}" = "$version" || { echo "Release tag $GITHUB_REF_NAME does not match package.json version $version"; exit 1; }
+          found="$(node -p "const l = require('./package-lock.json'); l.version + ' ' + l.packages[''].version")"
+          test "$found" = "$version $version" || { echo "package-lock.json says $found, package.json says $version"; exit 1; }
           for file in .claude-plugin/marketplace.json .claude-plugin/plugin.json .codex-plugin/plugin.json plugin.json gemini-extension.json; do
-            found="$(node -p "const m = require('./$file'); (m.plugins ? m.plugins[0] : m).version")"
+            found="$(node -p "const m = require('./$file'); [...new Set([m.version, m.metadata && m.metadata.version, ...(m.plugins || []).map((p) => p.version)].filter((v) => v !== undefined))].join(' ')")"
             test "$found" = "$version" || { echo "$file says $found, package.json says $version"; exit 1; }
           done
+          found="$(node -p "require('./skills/voiceoverfit/scripts/lib/version')")"
+          test "$found" = "$version" || { echo "skills/voiceoverfit/scripts/lib/version.js says $found, package.json says $version"; exit 1; }
+          found="$(grep -o 'voiceoverfit@[0-9][^ `]*' skills/voiceoverfit/SKILL.md | sort -u | tr '\n' ' ')"
+          test "$found" = "voiceoverfit@$version " || { echo "skills/voiceoverfit/SKILL.md runs ${found}through npx, package.json says $version"; exit 1; }
 
       - name: Publish with provenance
         run: npm publish --provenance --access public
