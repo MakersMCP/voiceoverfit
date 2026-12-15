@@ -603,7 +603,7 @@ test("launch-film's check, which takes its file on its command line, is given in
   }
 });
 
-test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, and no file of the skill names one at @latest (kit lessons 9.2)", () => {
+test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
   assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
   const root = path.join(__dirname, "..");
   const skill = fs.readFileSync(path.join(root, "skills", "voiceoverfit", "SKILL.md"), "utf8");
@@ -618,12 +618,23 @@ test("every run of launch-film that SKILL.md and the README give is the one VOIC
   assert.equal(packages.length, 4, packages.join(" "));
   for (const name of packages) assert.match(name, /^[a-z0-9-]+@\d+\.\d+\.\d+$/, name);
   const files = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(folder, e.name)) : [path.join(folder, e.name)]));
-  for (const file of files(path.join(root, "skills"))) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /[a-z0-9-]@latest\b/i, file);
+  for (const file of files(path.join(root, "skills"))) {
+    const text = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /[a-z0-9-]@latest\b/i, file);
+    // Nor through npx or npm install with no version, as the advice of a
+    // refusal for want of a musicfit gave its install (note 4 of the scoped
+    // verify of 0.2.2).
+    assert.doesNotMatch(text, /\b(?:npx(?: -y)?|npm (?:install|i)(?: -g)?) (?:voiceoverfit|launch-film|musicfit)\b(?!@)/, file);
+  }
   // The README says that a plugin or extension install does not make
   // --music work, and that the run SKILL.md gives does, at the skill's own
   // version; its own usage lines keep @latest.
   const agent = readme.slice(readme.indexOf("\n## Use it with your agent\n"), readme.indexOf("\n## Use it from the command line\n"));
   const { version } = require("../package.json");
+  // CHECK.md's commands, through npx, at the version its check.json records
+  // (note 4 of the scoped verify of 0.2.2).
+  assert.ok(readme.includes("with npx they start with `npx voiceoverfit@<version>`, the version its `check.json` records as `voiceoverfit`,"), "README's CHECK.md commands");
+  assert.equal((readme.match(/with npx they start with/g) || []).length, 1);
   assert.ok(agent.includes("so neither the skill nor a plugin or extension install makes it work, even where the app puts musicfit beside its copy of this repository, as Claude Code does."), agent);
   assert.ok(agent.includes(`A fit with music runs through \`npx -y voiceoverfit@${version}\` instead, as SKILL.md gives it,`), agent);
   assert.doesNotMatch(agent, /@latest/, agent);

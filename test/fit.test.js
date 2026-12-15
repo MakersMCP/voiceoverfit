@@ -1361,7 +1361,7 @@ test("--music runs the musicfit installed with voiceoverfit only where voiceover
     assert.match(r.stderr, new RegExp(`Fitting the music with node \\S*${at.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\n`));
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   };
-  const NONE = `voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
+  const NONE = `voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
   // SKILL.md tells an assistant what the refusal means by its words up to
   // the colon.
   const lead = NONE.slice("voiceoverfit: ".length, NONE.indexOf(":", "voiceoverfit: ".length));

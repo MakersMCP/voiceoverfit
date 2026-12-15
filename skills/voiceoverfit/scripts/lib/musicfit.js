@@ -33,8 +33,9 @@ const OWN = path.resolve(__dirname, "..", "..", "..", "..");
 // through npx names this copy's own version, as every package a kit or its
 // skill runs through npx is named by its exact version (kit lessons 9.2):
 // that release reads the parameters as this copy does, where npx with no
-// version could run an older copy it kept, or a release made since.
-const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
+// version could run an older copy it kept, or a release made since. Its
+// install names that version too (note 4 of the scoped verify of 0.2.2).
+const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit@${ownVersion}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
 
 // Whether `file` lies inside `folder`, both real paths.
 function inside(folder, file) {
