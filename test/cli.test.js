@@ -22,6 +22,9 @@ test("the skill folder carries its own version, the same as the package's, every
   assert.equal(version, require("../package-lock.json").version);
   assert.equal(version, require("../package-lock.json").packages[""].version);
   assert.equal(version, require("../.claude-plugin/marketplace.json").plugins[0].version);
+  // Claude Code's own manifest, whose version wins over the marketplace
+  // entry's, beside it.
+  assert.equal(version, require("../.claude-plugin/plugin.json").version);
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
   assert.equal(run(["-v"]).stdout.trim(), version);
@@ -43,6 +46,32 @@ test("the Agent Plugins manifest keeps to its closed schema", () => {
   for (const key of Object.keys(manifest)) assert.ok(allowed.has(key), `plugin.json has ${key}`);
   assert.equal(manifest.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
   assert.match(manifest.name, /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
+});
+
+test("Claude Code's plugin manifest names the plugin as its marketplace entry and the package do, with no component of its own, so the entry's skill is the one that loads", () => {
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
+  const manifest = read(".claude-plugin/plugin.json");
+  const marketplace = read(".claude-plugin/marketplace.json");
+  const entry = marketplace.plugins[0];
+  const pkg = require("../package.json");
+  assert.deepEqual(Object.keys(manifest), ["name", "version", "description", "author", "homepage", "repository", "license", "keywords"]);
+  // The entry's name is the one a person installs, the manifest's the
+  // prefix of its skill; Claude Code wants them the same.
+  assert.equal(manifest.name, pkg.name);
+  assert.equal(manifest.name, entry.name);
+  assert.equal(manifest.description, pkg.description);
+  assert.deepEqual(manifest.author, read("plugin.json").author);
+  assert.equal(manifest.homepage, entry.homepage);
+  assert.equal(manifest.repository, entry.repository);
+  assert.equal(manifest.license, pkg.license);
+  assert.deepEqual(manifest.keywords, read("plugin.json").keywords);
+  // The plugin is the marketplace's root, and its skill is the entry's,
+  // which Claude Code adds to a manifest that declares none; from an entry
+  // whose source is the root it loads the skills listed and no other.
+  assert.equal(marketplace.plugins.length, 1);
+  assert.equal(entry.source, "./");
+  assert.deepEqual(entry.skills, ["./skills/voiceoverfit"]);
+  assert.ok(fs.existsSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md")));
 });
 
 test("the help explains all three commands and wrong arguments exit with 2", () => {
