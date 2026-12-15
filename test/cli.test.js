@@ -16,29 +16,60 @@ const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 const { params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
 const params = (object) => reportParams(asGiven(object));
 
-test("the skill folder carries its own version, the same as the package's, every plugin manifest's and the one SKILL.md runs through npx", () => {
-  const version = require("../skills/voiceoverfit/scripts/lib/version");
-  assert.equal(version, require("../package.json").version);
-  assert.equal(version, require("../package-lock.json").version);
-  assert.equal(version, require("../package-lock.json").packages[""].version);
-  assert.equal(version, require("../.claude-plugin/marketplace.json").plugins[0].version);
-  // Claude Code's own manifest, whose version wins over the marketplace
-  // entry's, beside it.
-  assert.equal(version, require("../.claude-plugin/plugin.json").version);
-  assert.equal(version, require("../.codex-plugin/plugin.json").version);
-  assert.equal(version, require("../plugin.json").version);
-  assert.equal(version, require("../gemini-extension.json").version);
+// Every field that carries voiceoverfit's version, by the file a version
+// commit moves (kit lessons 9.5): the package and its lockfile, the four
+// plugin manifests and the Gemini CLI extension's, the skill's own
+// version.js, which a skill copied alone carries, and the release SKILL.md
+// runs through npx for a fit with music (kit lessons 9.2). Each reader gives
+// every value its file holds there, as many as the number beside it.
+const VERSION_FIELDS = [
+  ["package.json", 1, (text) => [JSON.parse(text).version]],
+  ["package-lock.json", 2, (text) => [JSON.parse(text).version, JSON.parse(text).packages[""].version]],
+  ["plugin.json", 1, (text) => [JSON.parse(text).version]],
+  [".claude-plugin/marketplace.json", 1, (text) => JSON.parse(text).plugins.map((plugin) => plugin.version)],
+  [".claude-plugin/plugin.json", 1, (text) => [JSON.parse(text).version]],
+  [".codex-plugin/plugin.json", 1, (text) => [JSON.parse(text).version]],
+  ["gemini-extension.json", 1, (text) => [JSON.parse(text).version]],
+  ["skills/voiceoverfit/scripts/lib/version.js", 1, (text) => [...text.matchAll(/^module\.exports = "([^"]*)";$/gm)].map((m) => m[1])],
+  ["skills/voiceoverfit/SKILL.md", 2, (text) => [...text.matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1])],
+];
+
+test("every field that carries the version holds package.json's, so a version commit that leaves one behind fails here: the lockfile's two, the four plugin manifests' and the Gemini CLI extension's, the skill's version.js and the release SKILL.md runs through npx; no other manifest carries one, and publish.yml checks each manifest against the release tag", () => {
+  const root = path.join(__dirname, "..");
+  const version = require("../package.json").version;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  for (const [file, count, read] of VERSION_FIELDS) {
+    const found = read(fs.readFileSync(path.join(root, file), "utf8"));
+    assert.equal(found.length, count, `${file}: ${found.join(", ")}`);
+    for (const value of found) assert.equal(value, version, `${file} says ${value}, package.json says ${version}`);
+  }
+  assert.equal(require("../skills/voiceoverfit/scripts/lib/version"), version);
   assert.equal(run(["-v"]).stdout.trim(), version);
-  // SKILL.md runs this release through npx, by its exact version (kit
-  // lessons 9.2), for a fit with music.
-  const pins = [...fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1]);
-  assert.equal(pins.length, 2, "SKILL.md's two runs through npx");
-  for (const pin of pins) assert.equal(pin, version, "SKILL.md's npx -y voiceoverfit@<version>");
+  // A JSON file at the root, or in a plugin folder beside it such as
+  // .claude-plugin, that carries a version is one the list reads, so a
+  // manifest added later is not left out of it.
+  const listed = VERSION_FIELDS.map(([file]) => file);
+  const manifests = fs.readdirSync(root, { withFileTypes: true }).flatMap((e) => {
+    if (e.isFile() && e.name.endsWith(".json")) return [e.name];
+    if (e.isDirectory() && /^\..+-plugin$/.test(e.name)) return fs.readdirSync(path.join(root, e.name)).filter((name) => name.endsWith(".json")).map((name) => `${e.name}/${name}`);
+    return [];
+  });
+  for (const file of manifests) {
+    const m = JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+    const carries = m.version !== undefined || (Array.isArray(m.plugins) && m.plugins.some((plugin) => plugin.version !== undefined));
+    if (carries) assert.ok(listed.includes(file), `${file} carries a version the list does not read`);
+  }
+  // publish.yml refuses a release whose tag differs from package.json's
+  // version, and then from each manifest of the list.
+  const publish = fs.readFileSync(path.join(root, ".github", "workflows", "publish.yml"), "utf8");
+  const loop = /\n {10}for file in ([^;\n]+); do\n/.exec(publish);
+  assert.ok(loop, "publish.yml's loop over the manifests");
+  assert.deepEqual(loop[1].split(" ").sort(), listed.filter((file) => file.endsWith(".json") && !file.startsWith("package")).sort());
   // The Codex manifest names the ffmpeg it needs as the README and the
   // help do.
   const needs = "Node 22 or newer and ffmpeg 4.4 or newer";
   assert.match(require("../.codex-plugin/plugin.json").interface.longDescription, new RegExp(needs));
-  assert.match(fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8"), new RegExp(`needs ${needs}`));
+  assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), new RegExp(`needs ${needs}`));
 });
 
 test("the Agent Plugins manifest keeps to its closed schema", () => {
