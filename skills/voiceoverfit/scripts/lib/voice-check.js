@@ -18,7 +18,7 @@ const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES 
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
 const { formatOf } = require("./media");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, LAUNCH, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, LAUNCH, LAUNCH_FILM, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1808,7 +1808,7 @@ function checkMarkdown(r) {
     // which file in words.
     const folder = m.report ? path.join(path.dirname(file), ...(m.above ? [".."] : [])) : null;
     const ownMix = Boolean(folder) && (!r.audio.video || path.basename(file) === "mix.mp4");
-    const video = cuesOnly ? null : ownMix ? `\`npx launch-film@latest check mix.mp4\`, run in ${named(fromStart(folder))},` : r.audio.video ? "launch-film's check of this file" : null;
+    const video = cuesOnly ? null : ownMix ? `\`npx ${LAUNCH_FILM} check mix.mp4\`, run in ${named(fromStart(folder))},` : r.audio.video ? "launch-film's check of this file" : null;
     // Over the video's own sound alone, which can be silent where the fit
     // laid no line, as a screen recording's muted track is, launch-film's
     // check fails the mix for that silence unless it is given the stretches

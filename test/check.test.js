@@ -10,7 +10,11 @@ const test = require("node:test");
 const { dir, CLI, run, take, ffmpeg, ffmpegOneOf, read, literal, vouched, musicfitEnv, fromStart, asGiven } = require("./helpers");
 // A name as CHECK.md and VOICE.md write it in their sentences (see report's
 // named).
-const { named, prose, params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
+const { named, prose, params: reportParams, LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
+// launch-film's check as VOICE.md and CHECK.md give it, at the version they
+// name, and as a pattern.
+const LAUNCH_CHECK = `npx ${LAUNCH_FILM} check mix.mp4`;
+const LAUNCH_RE = literal(LAUNCH_CHECK).source;
 // A run as CHECK.md gives it (see report's params), the test's whole paths
 // in it given from the folder the check was started in, `at`, the tests'
 // own unless given (see helpers' asGiven).
@@ -260,8 +264,8 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     // Over the video's own sound, which can be silent between the lines,
     // with the stretches VOICE.md gives (v12 third round, item 9 of the v12
     // second rechecks).
-    if (folder === withSound) assert.ok(md.includes(`, and \`npx launch-film@latest check mix.mp4\`, run in \`${fromStart(folder)}\`, measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), md);
-    else assert.doesNotMatch(md, /npx launch-film@latest check/);
+    if (folder === withSound) assert.ok(md.includes(`, and \`${LAUNCH_CHECK}\`, run in \`${fromStart(folder)}\`, measures the finished video's sound and picture, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence.`), md);
+    else assert.doesNotMatch(md, /npx launch-film/);
   }
   // Given from where the check runs, the run it gives names the fit's
   // voice.wav by its path from there, and runs from there.
@@ -328,7 +332,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
   run(["check", path.join(overNamed, "mix.mp4"), "--lufs", "-14", "--out", trimmedOut]);
   const trimmedMd = fs.readFileSync(path.join(trimmedOut, "CHECK.md"), "utf8");
   assert.match(trimmedMd, /it has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell/);
-  assert.match(trimmedMd, /`npx launch-film@latest check mix\.mp4`, run in `[^`]+`, measures the finished video's sound and picture\./);
+  assert.match(trimmedMd, new RegExp(`\`${LAUNCH_RE}\`, run in \`[^\`]+\`, measures the finished video's sound and picture\\.`));
   assert.doesNotMatch(trimmedMd, /--allow/);
   assert.equal(read(path.join(trimmedOut, "check.json")).mix.ownSound, true);
   // Over the music and the video's own sound, the music plays between the
@@ -348,7 +352,7 @@ test("a fit's mix with music or the video's own sound under the voice is checked
     const md = fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8");
     assert.match(md, known, out);
     assert.match(md, /the voice over the music and (?:the video's|`check-mix-film\.mp4`'s) own sound/, out);
-    assert.match(md, /(?:`npx launch-film@latest check mix\.mp4`, run in `[^`]+`,|launch-film's check of this file) measures the finished video's sound and picture\./, out);
+    assert.match(md, new RegExp(`(?:\`${LAUNCH_RE}\`, run in \`[^\`]+\`,|launch-film's check of this file) measures the finished video's sound and picture\\.`), out);
     assert.doesNotMatch(md, /--allow/, out);
     assert.equal(read(path.join(dir, out, "check.json")).timeline.ownSound, undefined, out);
   }

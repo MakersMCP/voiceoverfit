@@ -22,13 +22,19 @@ const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, formatOf, startOf } = require("./media");
 const { sweepScratch, MARK } = require("./out");
+const ownVersion = require("./version");
 
 const SCRIPT = /\.(c?js|mjs)$/i;
 // voiceoverfit's own package folder, four folders above this one
 // (skills/voiceoverfit/scripts/lib).
 const OWN = path.resolve(__dirname, "..", "..", "..", "..");
 
-const HOW = "Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.";
+// What a run refused for want of a musicfit tells the person to do. Its run
+// through npx names this copy's own version, as every package a kit or its
+// skill runs through npx is named by its exact version (kit lessons 9.2):
+// that release reads the parameters as this copy does, where npx with no
+// version could run an older copy it kept, or a release made since.
+const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
 
 // Whether `file` lies inside `folder`, both real paths.
 function inside(folder, file) {

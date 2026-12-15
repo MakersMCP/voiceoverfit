@@ -10,7 +10,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, take, ffmpeg, read, vouched, musicfitEnv, fromStart, asGiven } = require("./helpers");
+const { dir, CLI, run, runParams, take, ffmpeg, read, vouched, musicfitEnv, fromStart, asGiven, literal } = require("./helpers");
+// launch-film's check as VOICE.md and CHECK.md give it, at the version they
+// name (see report's LAUNCH_FILM).
+const { LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
+const LAUNCH_CHECK = `npx ${LAUNCH_FILM} check mix.mp4`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 const markOf = (file) => spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags=comment", "-of", "json", file], { encoding: "utf8" });
@@ -538,7 +542,7 @@ test("CHECK.md writes the checked file's name, a mark's names and a clean.json's
 // starts {"command":, read back as JSON.
 const runsOf = (md) => [...md.matchAll(/`(\{"command":[^`\n]*\})`/g)].map((m) => JSON.parse(m[1]));
 // A command line with a name in it, as the reports wrote them before.
-const COMMAND_LINE = /`voiceoverfit (?:clean|check|fit) |`npx launch-film@latest check (?!mix\.mp4`)/;
+const COMMAND_LINE = /`voiceoverfit (?:clean|check|fit) |`npx launch-film\S* check (?!mix\.mp4`)/;
 
 test("CHECK.md gives each run it suggests as its parameters with the paths of the files the check found given from the folder it was started in, after ./, so a folder named --cues=zz, --out=zz or -h is a name and no option (V31)", () => {
   const at = path.join(dir, "v31");
@@ -559,7 +563,7 @@ test("CHECK.md gives each run it suggests as its parameters with the paths of th
       const runs = runsOf(md);
       const check = runs.find((x) => x.command === "check");
       assert.deepEqual(check, { command: "check", voice: `.${path.sep}${path.join(name, "voice.wav")}` });
-      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in \`.${path.sep}${name}\`,`), md);
+      assert.ok(md.includes(`\`${LAUNCH_CHECK}\`, run in \`.${path.sep}${name}\`,`), md);
       assert.ok(md.includes("`voiceoverfit --params-once <that file>`"), md);
       for (const x of runs) for (const v of [x.voice, x.words, x.out].filter(Boolean)) assert.ok(v.startsWith(`.${path.sep}`) && path.resolve(at, v).startsWith(at + path.sep), JSON.stringify(x));
     }
@@ -584,7 +588,7 @@ test("launch-film's check, which takes its file on its command line, is given in
     const vmd = fs.readFileSync(path.join(fit, "VOICE.md"), "utf8");
     const launch = vmd.split("\n").filter((l) => l.includes("npx launch-film"));
     assert.equal(launch.length, 1, vmd);
-    assert.match(launch[0], /^- `npx launch-film@latest check mix\.mp4( --allow [\d.,-]+)?`, run in this folder, /, launch[0]);
+    assert.match(launch[0], new RegExp(`^- \`${literal(LAUNCH_CHECK).source}( --allow [\\d.,-]+)?\`, run in this folder, `), launch[0]);
     assert.ok(launch[0].endsWith(` ${LAUNCH}`), launch[0]);
     const k = run(["check", path.join(fit, "mix.mp4"), "--out", path.join(at, `k-${video === film ? "film" : "silent"}`)]);
     assert.ok(k.status === 0 || k.status === 1, k.stderr);
@@ -592,11 +596,34 @@ test("launch-film's check, which takes its file on its command line, is given in
     // Over the video's own sound, CHECK.md gives it beside the voice's
     // check; the voice alone is checked as voice.wav would be.
     if (video === film) {
-      assert.ok(md.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(fromStart(fit))},`), md);
+      assert.ok(md.includes(`\`${LAUNCH_CHECK}\`, run in ${named(fromStart(fit))},`), md);
       assert.ok(md.includes(LAUNCH), md);
     }
-    assert.equal((md.match(/npx launch-film@latest check [^`]*`/g) || []).filter((c) => c !== "npx launch-film@latest check mix.mp4`").length, 0, md);
+    assert.equal((md.match(/npx launch-film\S* check [^`]*`/g) || []).filter((c) => c !== `${LAUNCH_CHECK}\``).length, 0, md);
   }
+});
+
+test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, and no file of the skill names one at @latest (kit lessons 9.2)", () => {
+  assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
+  const root = path.join(__dirname, "..");
+  const skill = fs.readFileSync(path.join(root, "skills", "voiceoverfit", "SKILL.md"), "utf8");
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  // Each run of launch-film as written, up to the word after the package.
+  const launches = (text) => [...text.matchAll(/npx (?:-y )?launch-film\S* \S+/g)].map((m) => m[0]);
+  assert.deepEqual(launches(skill), [`npx ${LAUNCH_FILM} check`, `npx ${LAUNCH_FILM} check`]);
+  assert.deepEqual(launches(readme), [`npx ${LAUNCH_FILM} check`]);
+  // voiceoverfit's own runs among them, which cli.test.js holds to the
+  // package's version.
+  const packages = [...skill.matchAll(/`npx (?:-y )?([^\s`]+)/g)].map((m) => m[1]);
+  assert.equal(packages.length, 4, packages.join(" "));
+  for (const name of packages) assert.match(name, /^[a-z0-9-]+@\d+\.\d+\.\d+$/, name);
+  const files = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(folder, e.name)) : [path.join(folder, e.name)]));
+  for (const file of files(path.join(root, "skills"))) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /[a-z0-9-]@latest\b/i, file);
+  // The README says how the skill runs a fit with music as SKILL.md gives
+  // it, at the skill's own version; its own usage lines keep @latest.
+  const agent = readme.slice(readme.indexOf("\n## Use it with your agent\n"), readme.indexOf("\n## Use it from the command line\n"));
+  assert.ok(agent.includes("so a fit with music runs through `npx -y voiceoverfit@<version>`, the skill's own version,"), agent);
+  assert.doesNotMatch(agent, /@latest/, agent);
 });
 
 test("a clean.json's words file and folder go into the clean CHECK.md suggests only as plain names beside the take, from a clean.json that holds its own sum, so a planted one reads and writes nothing elsewhere (V32)", () => {
@@ -839,7 +866,7 @@ test("every run a report suggests, CHECK.md's fixes and next steps, the clean ag
     assert.deepEqual(runs.voice.filter((x) => x.command === "fit"), [fitAgain], md.voice);
     for (const x of runs.voice.filter((y) => y.command === "clean")) assert.equal(x.voice, given(path.join("fit", "voice.wav")), md.voice);
     assert.deepEqual(runs.mix, [{ command: "check", voice: given(path.join("fit", "voice.wav")) }, fitAgain], md.mix);
-    assert.ok(md.mix.includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(given("fit"))},`), md.mix);
+    assert.ok(md.mix.includes(`\`${LAUNCH_CHECK}\`, run in ${named(given("fit"))},`), md.mix);
     assert.deepEqual(runs.talk, [{ command: "fit", voice: given("talk.mp4"), cues: given("cues.list.json"), lufs: -18, video: given("talk.mp4"), out: given("talk-fit") }], md.talk);
     // Every path of every run so, and each report says once where they are
     // given from.
@@ -967,9 +994,9 @@ test("a run started in a folder reached through a link, its files given by whole
   assert.deepEqual(runs["k-clean"].find((x) => x.out !== undefined), { command: "clean", voice: "./take.wav", "max-pause": 0.3, words: "./words.json", lufs: -30, out: "./cleaned" }, md["k-clean"]);
   assert.deepEqual(runs["k-voice"].filter((x) => x.command === "fit"), [fitAgain], md["k-voice"]);
   assert.deepEqual(runs["k-mix"], [{ command: "check", voice: "./fit/voice.wav" }, fitAgain], md["k-mix"]);
-  assert.ok(md["k-mix"].includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named("./fit")},`), md["k-mix"]);
+  assert.ok(md["k-mix"].includes(`\`${LAUNCH_CHECK}\`, run in ${named("./fit")},`), md["k-mix"]);
   assert.deepEqual(runs["k-here"].filter((x) => x.command === "check"), [{ command: "check", voice: "./voice.wav" }], md["k-here"]);
-  assert.ok(md["k-here"].includes(`\`npx launch-film@latest check mix.mp4\`, run in ${named(".")},`), md["k-here"]);
+  assert.ok(md["k-here"].includes(`\`${LAUNCH_CHECK}\`, run in ${named(".")},`), md["k-here"]);
   assert.ok(runs["k-media"].length && runs["k-media"].every((x) => x.voice === "./media/take2.wav"), md["k-media"]);
   assert.deepEqual(runs.talk, [{ command: "fit", voice: "./talk.mp4", cues: "./cues.list.json", lufs: -18, video: "./talk.mp4", out: "./talk-fit" }], md.talk);
   // Each path of each run, and each check.json keeps, leads to its file

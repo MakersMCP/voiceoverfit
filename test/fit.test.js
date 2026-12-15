@@ -9,9 +9,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, fakePackage, FAKE_PACKAGE } = require("./helpers");
+const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, fakePackage, FAKE_PACKAGE, literal } = require("./helpers");
 // A warning or a note as VOICE.md writes it, as text (see report's prose).
-const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
+const { prose, LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
+// launch-film's check as VOICE.md gives it, at the version it names, and as
+// a pattern.
+const LAUNCH_CHECK = `npx ${LAUNCH_FILM} check mix.mp4`;
+const LAUNCH_RE = literal(LAUNCH_CHECK).source;
+// The kit's own version, which the run through npx it suggests names.
+const version = require("../skills/voiceoverfit/scripts/lib/version");
 
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 
@@ -1355,7 +1361,7 @@ test("--music runs the musicfit installed with voiceoverfit only where voiceover
     assert.match(r.stderr, new RegExp(`Fitting the music with node \\S*${at.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\n`));
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   };
-  const NONE = "voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is. Run voiceoverfit from npm, with npx voiceoverfit or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.";
+  const NONE = `voiceoverfit: --music runs the musicfit installed with voiceoverfit, and none is. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
   const none = (cli, name, options = {}) => {
     for (const dry of [[], ["--dry-run"]]) {
       const r = fit(cli, path.join(dir, name), dry, options);
@@ -2379,7 +2385,7 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // rechecks).
   // The line ends with who runs that check, and where (TN6 of the round 2
   // review).
-  const quietLine = voiceMd.split("\n").find((l) => l.startsWith("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that."));
+  const quietLine = voiceMd.split("\n").find((l) => l.startsWith(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`));
   assert.ok(quietLine && quietLine.endsWith(` ${require("../skills/voiceoverfit/scripts/lib/report").LAUNCH}`), voiceMd);
   const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
   assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\`, where the table above has no line, passes them,`), voiceMd);
@@ -2451,7 +2457,7 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   // The command, as typed in this folder, takes no flag of voiceoverfit's:
   // launch-film's own --allow, for a mix of the voice alone, as ffprobe
   // finds no sound in the film here, and its --lufs.
-  assert.match(md, /- `npx launch-film@latest check mix\.mp4 --allow [\d.,-]+`, run in this folder, measures the finished video's sound and picture\. [^\n]* Add launch-film's `--lufs -16` to hold its sound to the loudness asked for here\./);
+  assert.match(md, new RegExp(`- \`${LAUNCH_RE} --allow [\\d.,-]+\`, run in this folder, measures the finished video's sound and picture\\. [^\\n]* Add launch-film's \`--lufs -16\` to hold its sound to the loudness asked for here\\.`));
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.
   const site = path.join(dir, "easyscreenshotkit-demo-words.test");
@@ -3059,7 +3065,7 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   assert.equal(r.status, 0, r.stderr);
   const { allow } = stretches(out);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.ok(md.includes(`- \`npx launch-film@latest check mix.mp4 --allow ${allow}\`, run in this folder,`), md);
+  assert.ok(md.includes(`- \`${LAUNCH_CHECK} --allow ${allow}\`, run in this folder,`), md);
   assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
   assert.ok(md.includes(`\`--allow\` ${passes}.`), md);
   assert.doesNotMatch(md, /as meant/);
@@ -3094,7 +3100,7 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     assert.ok(s.c.videoSound && !s.c.videoSound.left, name);
     assert.ok(!(s.c.loudness.mix && s.c.loudness.mix.quietVideoSound), name);
     const smd = fs.readFileSync(path.join(at, "VOICE.md"), "utf8");
-    assert.ok(smd.includes("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture; add launch-film's `--lufs -16` to hold its sound to the loudness asked for here."), smd);
+    assert.ok(smd.includes(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs -16\` to hold its sound to the loudness asked for here.`), smd);
     assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\`, where the table above has no line, ${passes}.`), smd);
     assert.doesNotMatch(smd, /as meant/);
     assert.doesNotMatch(smd, /holds the voice alone|check mix\.mp4 --allow/, name);
@@ -3109,7 +3115,7 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   const mc = read(path.join(withMusic, "cues.json"));
   assert.ok(mc.music && mc.videoSound && !mc.videoSound.left, JSON.stringify(mc.videoSound));
   const mmd = fs.readFileSync(path.join(withMusic, "VOICE.md"), "utf8");
-  assert.ok(mmd.includes("- `npx launch-film@latest check mix.mp4`, run in this folder, measures the finished video's sound and picture"), mmd);
+  assert.ok(mmd.includes(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture`), mmd);
   assert.doesNotMatch(mmd, /Where the video's own sound is silent|--allow/);
 });
 

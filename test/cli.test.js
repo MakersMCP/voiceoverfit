@@ -16,7 +16,7 @@ const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 const { params: reportParams } = require("../skills/voiceoverfit/scripts/lib/report");
 const params = (object) => reportParams(asGiven(object));
 
-test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
+test("the skill folder carries its own version, the same as the package's, every plugin manifest's and the one SKILL.md runs through npx", () => {
   const version = require("../skills/voiceoverfit/scripts/lib/version");
   assert.equal(version, require("../package.json").version);
   assert.equal(version, require("../package-lock.json").version);
@@ -25,6 +25,11 @@ test("the skill folder carries its own version, the same as the package's and ev
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
   assert.equal(run(["-v"]).stdout.trim(), version);
+  // SKILL.md runs this release through npx, by its exact version (kit
+  // lessons 9.2), for a fit with music.
+  const pins = [...fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1]);
+  assert.equal(pins.length, 2, "SKILL.md's two runs through npx");
+  for (const pin of pins) assert.equal(pin, version, "SKILL.md's npx -y voiceoverfit@<version>");
   // The Codex manifest names the ffmpeg it needs as the README and the
   // help do.
   const needs = "Node 22 or newer and ffmpeg 4.4 or newer";
