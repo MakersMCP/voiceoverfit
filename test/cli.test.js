@@ -27,6 +27,7 @@ test("the skill folder carries its own version, the same as the package's, every
   assert.equal(version, require("../.claude-plugin/plugin.json").version);
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
+  assert.equal(version, require("../gemini-extension.json").version);
   assert.equal(run(["-v"]).stdout.trim(), version);
   // SKILL.md runs this release through npx, by its exact version (kit
   // lessons 9.2), for a fit with music.
@@ -72,6 +73,24 @@ test("Claude Code's plugin manifest names the plugin as its marketplace entry an
   assert.equal(entry.source, "./");
   assert.deepEqual(entry.skills, ["./skills/voiceoverfit"]);
   assert.ok(fs.existsSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md")));
+});
+
+test("the Gemini CLI extension names voiceoverfit as the package and the other manifests do, and brings the skill from skills/, where Gemini CLI looks for an extension's skills, with no context file", () => {
+  const root = path.join(__dirname, "..");
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "gemini-extension.json"), "utf8"));
+  const pkg = require("../package.json");
+  assert.deepEqual(Object.keys(manifest), ["name", "version", "description"]);
+  assert.equal(manifest.name, pkg.name);
+  // Gemini CLI takes letters, digits and dashes, and installs the
+  // extension in a folder of that name, the repository's.
+  assert.match(manifest.name, /^[a-zA-Z0-9-]+$/);
+  assert.equal(manifest.name, path.basename(pkg.repository.url, ".git"));
+  assert.equal(manifest.description, pkg.description);
+  // Gemini CLI loads skills/voiceoverfit/SKILL.md when a task calls for
+  // it. A context file, GEMINI.md unless the manifest names another, it
+  // would load into every session, so there is none.
+  assert.ok(fs.existsSync(path.join(root, "skills", "voiceoverfit", "SKILL.md")));
+  assert.ok(!fs.existsSync(path.join(root, "GEMINI.md")));
 });
 
 test("the help explains all three commands and wrong arguments exit with 2", () => {
