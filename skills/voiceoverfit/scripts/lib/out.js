@@ -809,10 +809,14 @@ const claimed = new Set();
 const filled = new Set();
 let hooked = false;
 
-// Written at once, as the process ends next: a pipe can be asynchronous.
+// Written whole at once, as the process ends next: a pipe a reader reads
+// slowly refuses a write when it is full, and writeAll writes on until all
+// of it went, giving up once the reader has taken nothing for 10 s
+// (lib/params.js), where a write that met the full pipe lost the words. An
+// error but EAGAIN, as when nobody reads any more, ends the writing.
 function say(fd, text) {
   try {
-    fs.writeSync(fd, text);
+    require("./params").writeAll(fd, text);
   } catch {
     // Nobody is reading.
   }

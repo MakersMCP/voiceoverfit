@@ -165,15 +165,16 @@ exits with 1 when a check fails:
 
 The options can come as one JSON object instead, alone on the command
 line: --params - reads it from stdin, --params-once <file> reads it from
-a file and removes the file before any other work, and --params <file>
-reads it and keeps the file. Such a file is read only as a regular file,
-not a link, owned by the user who runs voiceoverfit, which is not checked
-on Windows. Its members are command (fit, clean or check), voice (a path,
-or a list of paths) and each option by its flag's name without the two
-dashes, as {"voice": "take.wav", "cues": "0,4.5,9"}, and skip takes its
-steps as text or as a list, as {"skip": ["denoise", "deess"]}. On the
-command line -- ends the options: every word after it is a voice file,
-also one whose name starts with a dash.
+a file and removes the file once it takes the parameters, before any
+other work, and leaves a file it refuses as it was, as the refusal says,
+and --params <file> reads it and keeps the file. Such a file is read only
+as a regular file, not a link, owned by the user who runs voiceoverfit,
+which is not checked on Windows. Its members are command (fit, clean or
+check), voice (a path, or a list of paths) and each option by its flag's
+name without the two dashes, as {"voice": "take.wav", "cues": "0,4.5,9"},
+and skip takes its steps as text or as a list, as {"skip": ["denoise",
+"deess"]}. On the command line -- ends the options: every word after it
+is a voice file, also one whose name starts with a dash.
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. A file in WAV,
@@ -386,7 +387,9 @@ function build(r) {
   // before any pattern meets them: a list of times past 2 MB took the
   // reading of times past its stack.
   if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.ceil(bytes(raw.cues) / 1024)} KB of text, more than the ${CUES_TEXT_MOST / 1024} KB cues given as text may hold; give them in a cues file`);
-  if (raw.cues !== undefined && !typed(raw.cues) && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
+  // Told by its form alone: a value past PATH_MOST names no file, so cues
+  // typed as times or as a JSON list need no look at the disk here.
+  if (raw.cues !== undefined && long(raw.cues) && !isTimes(raw.cues) && !/^\[[\s\S]*\]$/.test(String(raw.cues).trim())) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
   const options = { command, ...flags, inputs: rest };
   // A script given as text comes only in the parameters: on the command
   // line --script names a file (see readArgv).
@@ -434,11 +437,8 @@ function build(r) {
     if (!rest.length) throw new Error(`Give the voice: one take, one file per line, or a folder of line files, for example: ${example("voiceoverfit take.wav --cues steps.json", '{"voice": "take.wav", "cues": "steps.json"}')}`);
     if (raw.cues === undefined) throw new Error("Give --cues: easyscreenshotkit's steps.json, launch-film's film.timeline.json, or seconds like 0,4.5,9");
     options.cues = raw.cues;
-    // Times that are not all good, and no file of that name: the time that
-    // is wrong is named, rather than a file that is not there.
-    if (!isTimes(raw.cues) && /^[\d\s,:.sSfF]+$/.test(raw.cues) && /\d/.test(raw.cues) && !fs.existsSync(raw.cues)) {
-      for (const item of String(raw.cues).split(",")) parseTime("--cues", item, options.fps || 30);
-    }
+    // Times that are not all good, where no file has that name, are refused
+    // once the options are built and the parameters taken (see looked()).
     if (isTimes(raw.cues)) {
       const items = String(raw.cues).split(",").map((s) => s.trim());
       // Seconds can be told now; frames without --fps once the rate is known.
@@ -835,41 +835,81 @@ const asJson = (r) => toJson(r.folder && (r.folder.removed.length || r.folder.re
 // round, items 4, 7 and 12 of the v12 second rechecks). --json gives the
 // message as it is. On one line, as a message is one, so a name in it
 // starts no line of its own (see report's oneLine).
-const stated = (err) => {
-  const message = String(err && err.message !== undefined ? err.message : err);
-  return err && err.unusable && /^voiceoverfit /.test(message) ? oneLine(message) : `voiceoverfit: ${oneLine(message)}`;
-};
+// `message` is the error's own, or its words with what became of a
+// --params-once file after them (lib/params.js removedWords()).
+const stated = (err, message = String(err && err.message !== undefined ? err.message : err)) => (err && err.unusable && /^voiceoverfit /.test(message) ? oneLine(message) : `voiceoverfit: ${oneLine(message)}`);
+
+// The checks of the world the options call for before any work, made once
+// the parameters are taken (lib/params.js takeParams()), so that no name on
+// the disk but the file of parameters is looked at before a --params-once
+// file is gone: cues typed as times that are not all good are refused by
+// the time that is wrong, rather than as a file that is not there, unless a
+// file has that name. build() checks the options' forms alone.
+function looked(o) {
+  if (o.command !== "fit" || isTimes(o.cues) || !/^[\d\s,:.sSfF]+$/.test(o.cues) || !/\d/.test(o.cues) || fs.existsSync(o.cues)) return;
+  for (const item of String(o.cues).split(",")) parseTime("--cues", item, o.fps || 30);
+}
 
 async function main() {
+  // First, before any write: when a write to stdout or stderr fails, as
+  // when whatever reads it went away (EPIPE: a pipe into head or true), a
+  // terminal was closed (EIO) or the disk is full (ENOSPC, /dev/full), the
+  // run goes on quietly to its end, and ends with its own exit code,
+  // instead of failing half way in Node's trace of an unhandled error.
+  // Touching both streams also makes a pipe's descriptor not wait, as
+  // writeAll() needs to give up on a reader that never reads
+  // (lib/params.js).
+  let quiet = false;
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", () => {
+      quiet = true;
+    });
+  }
   const argv = process.argv.slice(2);
+  const { spellingAt, paramsForm, takeParams, removedWords } = require("./lib/params");
   let options;
+  let form = null;
   // Asked for JSON by --json before any --, or by json in the parameters.
   let json = (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("--json");
   // A run made with one of the parameters' spellings, which a program or an
   // assistant writes: its refusals come without the usage of the flags.
-  const params = require("./lib/params").spellingAt(argv, VALUED) >= 0;
+  const params = spellingAt(argv, VALUED) >= 0;
+  // Whether the parameters were taken, and a --params-once file is gone.
+  let taken = false;
   try {
-    // The parameters as one JSON object, read before any other work: a
-    // --params-once file is gone before any program starts.
-    const form = require("./lib/params").paramsForm(argv, VALUED);
+    // The parameters as one JSON object, read and taken before any other
+    // work: a --params-once file goes once they are taken, before any name
+    // on the disk is looked at and before any program starts, and stays
+    // where the kit refuses them (lib/params.js takeParams()).
+    form = paramsForm(argv, VALUED);
     if (form) {
-      const object = await require("./lib/params").readParams(form);
-      json = object.json === true;
-      options = build(readObject(object));
+      options = await takeParams(form, (object) => {
+        json = object.json === true;
+        return build(readObject(object));
+      });
+      taken = true;
     } else options = parse(argv);
+    if (!options.help && !options.version) looked(options);
   } catch (err) {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure. The usage of the flags follows on
     // stderr after a run made with flags, for the person who typed them, and
-    // not after one made with the parameters.
-    if (json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(params ? `${stated(err)}\n` : `${stated(err)}\n\n${USAGE}\n`);
-    process.exit(2);
+    // not after one made with the parameters. The process ends once both
+    // are written, as a reader that reads slowly gets all of a refusal (an
+    // exit here cut stdout at 64 KiB). Refused once a --params-once file was
+    // removed: the words say so.
+    const message = taken ? removedWords(err.message, form) : err.message;
+    if (json) process.stdout.write(toJson({ ok: false, error: message }) + "\n");
+    process.stderr.write(params ? `${stated(err, message)}\n` : `${stated(err, message)}\n\n${USAGE}\n`);
+    process.exitCode = 2;
+    return;
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
   // Each progress line on one line, as it names a file the user gave.
-  const log = options.json ? () => {} : (line) => process.stderr.write(`${oneLine(line)}\n`);
+  const log = options.json ? () => {} : (line) => {
+    if (!quiet) process.stderr.write(`${oneLine(line)}\n`);
+  };
   // A signal from here on stops the programs the run starts, and says so.
   require("./lib/out").hook({ json: options.json });
   try {
@@ -925,13 +965,23 @@ async function main() {
     const rel = path.relative(process.cwd(), r.dir) || ".";
     process.stdout.write(options.json ? asJson(r) : terminal(fitSummary({ dir: rel, result: r.result, folder: r.folder, hum: r.hum })) + "\n");
   } catch (err) {
-    const code = err.exitCode === 2 ? 2 : 1;
-    if (options.json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`${stated(err)}\n`);
-    process.exit(code);
+    // A --params-once file was removed once its parameters were taken, and
+    // the message says so. The process ends once the words are written, as
+    // a reader that reads slowly gets all of them (an exit here cut stdout
+    // at 64 KiB).
+    const message = removedWords(err.message, form);
+    if (options.json) process.stdout.write(toJson({ ok: false, error: message }) + "\n");
+    process.stderr.write(`${stated(err, message)}\n`);
+    // A program the run started that is still going is stopped now, as the
+    // exit that ended a failed run stopped it (lib/out.js hook()), so the
+    // process ends once the words are written.
+    require("./lib/children").stopAll();
+    process.exitCode = err.exitCode === 2 ? 2 : 1;
   }
 }
 
-if (require.main === module) main();
+// The process ends once main's last words are written, or 10 s after the
+// reader last took any of them (lib/params.js endInTime()).
+if (require.main === module) main().finally(() => require("./lib/params").endInTime());
 
 module.exports = { parse, readArgv, readObject, build, parseTime, parseFps, dryRun, USAGE, fitSummary, cleanSummary };

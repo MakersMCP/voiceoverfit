@@ -216,7 +216,7 @@ const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u20
 const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
 // How a reader makes such a run, said once in a report that gives one, with
 // the folder its paths are given from.
-const RUNS = "Each run given here is written as its parameters, a JSON object: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it before it starts. The paths in it are given from the folder this run was started in, so start it from that folder.";
+const RUNS = "Each run given here is written as its parameters, a JSON object: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it once it takes the parameters, before it starts, and leaves a file it refuses as it was. The paths in it are given from the folder this run was started in, so start it from that folder.";
 // launch-film 0.3.5, the release LAUNCH_FILM below names, takes its file
 // and its options on its command line, with no file of parameters, as
 // 0.3.3 did, so the check VOICE.md and CHECK.md give of it names mix.mp4

@@ -1923,6 +1923,80 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
   assert.ok(!said.split("\n").some((l) => l.startsWith("Next:")), said);
 });
 
+test("the words of a run stopped by a signal reach whole a reader that let the pipe of stdout fill up, as the run writes on while the reader takes what is there before it ends, where a write that met the full pipe lost them (lib/params.js writeAll)", { skip: process.platform === "win32" && "named pipes" }, async () => {
+  const { spawn } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("full-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
+  const top = path.join(dir, "stopped-full");
+  const out = path.join(top, "out");
+  fs.mkdirSync(top, { recursive: true });
+  // stdout is a named pipe this test reads, filled before the run starts,
+  // as a reader busy elsewhere leaves it.
+  const fifo = path.join(dir, "stopped-full-stdout");
+  assert.equal(require("node:child_process").spawnSync("mkfifo", [fifo]).status, 0);
+  const { O_RDONLY, O_WRONLY, O_NONBLOCK } = fs.constants;
+  const reader = fs.openSync(fifo, O_RDONLY | O_NONBLOCK);
+  const writer = fs.openSync(fifo, O_WRONLY | O_NONBLOCK);
+  let filled = 0;
+  for (;;) {
+    try {
+      filled += fs.writeSync(writer, Buffer.alloc(4096, 0x2e));
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+      break;
+    }
+  }
+  const child = spawn(process.execPath, [CLI, "clean", voice, "--json", "--out", out], { cwd: dir, stdio: ["ignore", writer, "pipe"] });
+  fs.closeSync(writer);
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const ended = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Stopped once its work folder is there, while it cleans.
+  const working = () => {
+    try {
+      return fs.readdirSync(top).some((name) => name.startsWith(".voiceoverfit-"));
+    } catch {
+      return false;
+    }
+  };
+  const got = [];
+  try {
+    for (let i = 0; i < 3000 && !working(); i++) await sleep(10);
+    assert.ok(working(), `the run never worked: ${stderr}`);
+    child.kill("SIGTERM");
+    // Read once the run has written what it had to, half a second on: 4
+    // KiB every 10 ms, to the end.
+    await sleep(500);
+    const buf = Buffer.alloc(4096);
+    for (;;) {
+      let n;
+      try {
+        n = fs.readSync(reader, buf, 0, buf.length, null);
+      } catch (err) {
+        if (err.code !== "EAGAIN") throw err;
+        await sleep(10);
+        continue;
+      }
+      if (!n) break;
+      got.push(Buffer.from(buf.subarray(0, n)));
+      await sleep(10);
+    }
+  } finally {
+    // A run the test failed before is not left waiting on the pipe.
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    fs.closeSync(reader);
+  }
+  const r = await ended;
+  assert.deepEqual([r.code, r.signal], [143, null], stderr);
+  const text = Buffer.concat(got).toString("utf8");
+  assert.equal(text.slice(0, filled), ".".repeat(filled));
+  const said = `stopped, so ${out} is as it was`;
+  assert.equal(text.slice(filled), `${JSON.stringify({ ok: false, error: said })}\n`);
+  assert.equal(stderr, `voiceoverfit: ${said}\n`);
+  assert.ok(!fs.existsSync(out), `${out} is still there`);
+});
+
 test("a second SIGTERM while the run stops, as a supervisor that passes on its group's signal sends one, is passed over: the run still stops as it does and leaves no work folder", async () => {
   const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
