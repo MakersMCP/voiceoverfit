@@ -32,9 +32,9 @@ const HOW = 'give the parameters as one JSON object, like {"voice": "take.wav", 
 
 // The kit run without waiting, so a watcher in this process can look at
 // /proc while it works.
-function runAsync(argv, { input, env = process.env, preload = [] } = {}) {
+function runAsync(argv, { input, env = process.env, preload = [], cwd = dir } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...preload.flatMap((p) => ["--require", p]), CLI, ...argv], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...preload.flatMap((p) => ["--require", p]), CLI, ...argv], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
@@ -492,7 +492,18 @@ test("a --params-once run that fails once it took its parameters says the file w
   }
 });
 
-test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused within two seconds of the thread's own time and a heap of 256 MB, with room for a slower runner, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", () => {
+// The most of the thread's own time (kit lessons 8.17) a kit process may
+// take to refuse 60 MB of parameters before JSON.parse, where JSON.parse
+// took 9 s to 27 s: 0.35 s to 0.75 s on an EPYC 7453; 0.27 s to 0.51 s in
+// infernevm:22.04 under Docker Desktop with four test files at once, and
+// 3.01 s there once for the brackets inside a string, in a release suite
+// of musicfit run beside other suites on the machine; and about 1.8 times
+// as much on GitHub's slowest runners as on the EPYC, as reframekit's pass
+// over escaped quotes took 0.27 s on ubuntu-22.04 against 0.15 s. Each case
+// writes its measure as a diagnostic of its test.
+const REFUSAL_MS = 10000;
+
+test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused within 10 s of the thread's time and a heap of 256 MB, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", (t) => {
   const { outOfBounds, DEEPEST } = require("../skills/voiceoverfit/scripts/lib/params");
   assert.equal(DEEPEST, 8);
   for (const [text, deep] of [
@@ -525,12 +536,13 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
     assert.equal(r.status, 2, `${said}\n${r.stderr.slice(0, 600)}`);
     assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
     const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    assert.ok(ms < 2000, `${said}: ${ms} ms`);
+    t.diagnostic(`${said.slice(0, 50)}: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
+    assert.ok(ms < REFUSAL_MS, `${said}: ${ms} ms`);
     assert.ok(rss < 512 * 1048576, `${said}: ${rss} bytes`);
   }
 });
 
-test("an object of more than 64 members is refused before JSON.parse meets it, by the same pass, which counts the colons on its first level: 5.2 million members in 60 MB are refused within two seconds of the thread's own time and a heap of 256 MB, with room for a slower runner, where JSON.parse and the check of each member took 27 s and 1.56 GB, and an object of 64 members is still read", () => {
+test("an object of more than 64 members is refused before JSON.parse meets it, by the same pass, which counts the colons on its first level: 5.2 million members in 60 MB are refused within 10 s of the thread's time and a heap of 256 MB, where JSON.parse and the check of each member took 27 s and 1.56 GB, and an object of 64 members is still read", (t) => {
   const { outOfBounds, MEMBERS } = require("../skills/voiceoverfit/scripts/lib/params");
   assert.equal(MEMBERS, 64);
   const object = (n) => `{${Array.from({ length: n }, (_, i) => `"m${i}": {"a": 1, "b": [1, 2], "c": "x:y"}`).join(", ")}}`;
@@ -553,7 +565,8 @@ test("an object of more than 64 members is refused before JSON.parse meets it, b
     assert.equal(r.status, 2, r.stderr.slice(0, 600));
     assert.equal(first(r.stderr), `voiceoverfit: --params ${asNamed(file)} holds more than 64 members, more than any parameters have`);
     const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    assert.ok(ms < 2000, `${ms} ms`);
+    t.diagnostic(`5.2 million members: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
+    assert.ok(ms < REFUSAL_MS, `${ms} ms`);
     assert.ok(rss < 512 * 1048576, `${rss} bytes`);
   } finally {
     fs.rmSync(file, { force: true });
@@ -932,22 +945,67 @@ test("on an NTFS disk by ntfs-3g, which keeps a removed open file under a hidden
   }
 });
 
-// Whether this system makes a user namespace in which root may give a file
-// to user 1, as the test below needs: tried once, on a file of its own.
-function otherUserNamespace() {
-  if (process.platform !== "linux") return false;
-  const probe = path.join(os.tmpdir(), `voiceoverfit-ns-probe-${process.pid}`);
-  try {
-    fs.writeFileSync(probe, "");
-    return spawnSync("unshare", ["--user", "--map-auto", "--map-root-user", process.execPath, "-e", "require('node:fs').chownSync(process.argv[1], 1, 1)", probe], { timeout: 60000 }).status === 0;
-  } catch {
-    return false;
-  } finally {
-    fs.rmSync(probe, { force: true });
+// A regular file of another user that this user may read: one of the
+// system's, or, for root, one root gives to user 1; null where none is.
+function otherUsersFile() {
+  if (typeof process.getuid !== "function") return null;
+  if (process.getuid() === 0) {
+    const file = path.join(dir, "root-gave.json");
+    fs.writeFileSync(file, "{}");
+    fs.chownSync(file, 1, 1);
+    return file;
   }
+  return ["/etc/passwd", "/etc/hosts", "/etc/hostname"].find((file) => {
+    try {
+      fs.accessSync(file, fs.constants.R_OK);
+      const st = fs.lstatSync(file);
+      return st.isFile() && st.uid !== process.getuid();
+    } catch {
+      return false;
+    }
+  }) || null;
 }
 
-test("the rules a file of parameters keeps, a regular file of this user's of 64 MiB at most, hold for the file opened, not only the name looked at: a file of another user put at the name between the look and the open, which ext4 gives the inode number of the one removed, is refused and left, in a user namespace where root inside may give a file to another user", { skip: !otherUserNamespace() && "no user namespace here in which a file can be given to another user" }, (t) => {
+test("the rules a file of parameters keeps hold for the descriptor opened on every run, as where a disk hands a new file a removed one's inode number: a named pipe and another user's file opened at the name in place of the file looked at, given its dev and ino by a preload, are refused for their kind and their owner, and the name is left as it was", { skip: process.platform === "win32" && "named pipes and owners as POSIX has them" }, (t) => {
+  const same = path.join(__dirname, "fixtures", "same-ino.js");
+  const run = (job, as) => spawnSync(process.execPath, ["--require", same, CLI, "--params-once", job], { cwd: dir, encoding: "utf8", timeout: 60000, killSignal: "SIGKILL", env: { ...process.env, SAME_INO_NAME: job, SAME_INO_AS: as } });
+  // A named pipe made at the name.
+  const piped = write("same-ino-fifo.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+  const r = run(piped, "fifo");
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stderr, `voiceoverfit: --params-once ${asNamed(piped)} is a named pipe, not a file, and ${asNamed(piped)} was left as it was\n`);
+  assert.ok(fs.lstatSync(piped).isFIFO());
+  // Another user's file, opened in the place of the one looked at.
+  const theirs = otherUsersFile();
+  if (!theirs) {
+    t.diagnostic("no file of another user that this user may read here: the owner is not tried");
+    return;
+  }
+  const job = write("same-ino-owner.json", { voice: "no-take.wav", cues: "0,4", "dry-run": true });
+  const before = fs.readFileSync(job);
+  const o = run(job, theirs);
+  assert.equal(o.status, 2, o.stderr);
+  assert.equal(o.stderr, `voiceoverfit: --params-once ${asNamed(job)} belongs to another user: voiceoverfit reads parameters only from a file of the user it runs as, and ${asNamed(job)} was left as it was\n`);
+  assert.ok(fs.readFileSync(job).equals(before));
+});
+
+// Why no user namespace can be made here in which root gives a file to
+// another user, or null where one can: unshare --map-auto maps this user's
+// subordinate ids, and root there needs CAP_CHOWN, which Ubuntu 24.04's
+// AppArmor rule for unprivileged user namespaces takes away, as on
+// GitHub's ubuntu-24.04 runners, where the chown failed with EPERM.
+function noOtherUser() {
+  if (process.platform !== "linux") return "user namespaces are Linux's";
+  const probe = path.join(dir, "userns-probe");
+  const r = spawnSync("unshare", ["--user", "--map-auto", "--map-root-user", process.execPath, "-e", "const fs = require('node:fs'); const f = process.argv[1]; fs.writeFileSync(f, ''); try { fs.chownSync(f, 1, 1); } finally { fs.rmSync(f); }", probe], { encoding: "utf8", timeout: 60000, killSignal: "SIGKILL" });
+  fs.rmSync(probe, { force: true });
+  if (r.error) return `unshare could not be run here (${r.error.code})`;
+  if (r.status === 0) return null;
+  const said = r.stderr.split("\n").map((line) => line.trim()).find((line) => /^(unshare|Error):/.test(line)) || `exit ${r.status}`;
+  return `no user namespace here in which root may give a file to another user: ${said.replace(` '${probe}'`, "").slice(0, 160)}`;
+}
+
+test("the rules a file of parameters keeps, a regular file of this user's of 64 MiB at most, hold for the file opened, not only the name looked at: a file of another user, readable to all, put at the name between the look and the open, which ext4 gives the inode number of the one removed, is refused for its owner and left, in a user namespace where root inside may give a file to another user", { skip: noOtherUser() || false }, (t) => {
   const folder = path.join(dir, "other-user");
   fs.mkdirSync(folder);
   const job = path.join(folder, "job.json");
@@ -973,11 +1031,10 @@ fs.openSync = function (name, ...rest) {
       }
       fs.renameSync(name, name + "." + i);
     }
-    fs.chownSync(name, 1, 1);
-    // Readable by anyone, as a umask that leaves a new file to its owner
-    // alone, as GitHub's runners have, refused the open before the owner
-    // was read ("permission denied").
+    // Readable to all, whatever the umask there, so the kit opens it and
+    // the rule of the owner on the descriptor opened is what refuses it.
     fs.chmodSync(name, 0o644);
+    fs.chownSync(name, 1, 1);
   }
   return open.call(this, name, ...rest);
 };
@@ -1167,7 +1224,7 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
 });
 
-test("anything but an object at the top of the parameters is refused at once, and the whole text holds at most 65,536 values, before JSON.parse: the verify's five shapes of 60 MB, a list of 20 million empty objects, an object holding 5.2 million members, one holding such a list, a list of 30 million numbers and an object holding one, and a string of 30 million escaped quotes, are each refused in words within two seconds of the thread's own time and a heap of 256 MB, with room for a slower runner, where they took up to 22 s and 1.9 GB", () => {
+test("anything but an object at the top of the parameters is refused at once, and the whole text holds at most 65,536 values, before JSON.parse: the verify's five shapes of 60 MB, a list of 20 million empty objects, an object holding 5.2 million members, one holding such a list, a list of 30 million numbers and an object holding one, and a string of 30 million escaped quotes, are each refused in words within 10 s of the thread's time and a heap of 256 MB, where they took up to 22 s and 1.9 GB, and the pass over the quotes walks them with a handful of calls of indexOf", (t) => {
   const { outOfBounds, VALUES } = require("../skills/voiceoverfit/scripts/lib/params");
   assert.equal(VALUES, 65536);
   // The values JSON.parse makes: 65,536 are taken, one more is not.
@@ -1196,17 +1253,36 @@ test("anything but an object at the top of the parameters is refused at once, an
     assert.equal(r.status, 2, `${name}\n${r.stderr.slice(0, 600)}`);
     assert.equal(r.stderr, `voiceoverfit: ${stdin} ${words}\n`, name);
     const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    assert.ok(ms < 2000, `${name}: ${ms} ms`);
+    t.diagnostic(`${name}: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
+    assert.ok(ms < REFUSAL_MS, `${name}: ${ms} ms`);
     assert.ok(rss < 512 * 1048576, `${name}: ${rss} bytes`);
   }
-  // The pass itself over 30 million escaped quotes, in this process: within
-  // a second of the thread's own time, with room for a slower runner of two
-  // cores (kit lessons 8.17), where JSON.parse of such shapes took seconds.
+  // The pass itself over 30 million escaped quotes, in this process. It
+  // walks the string from its first backslash, where going from quote to
+  // quote by indexOf took a call for each quote and 0.4 s to 0.55 s: the
+  // calls are counted, as that work does not change with the machine, and
+  // the pass is held within 3 s of the thread's own time, with the same room
+  // as the refusals above, as musicfit's is (0.15 s on an EPYC 7453, 0.13 s
+  // for musicfit in infernevm:22.04 with four test files at once, 0.27 s
+  // for reframekit on GitHub's ubuntu-22.04 runner).
   const quotes = `{"voice": "${'\\"'.repeat(30e6)}"}`;
   const before = process.threadCpuUsage();
   assert.equal(outOfBounds(quotes), null);
   const spent = process.threadCpuUsage(before);
-  assert.ok((spent.user + spent.system) / 1000 < 1000, `the pass: ${(spent.user + spent.system) / 1000} ms`);
+  t.diagnostic(`the pass over 30 million escaped quotes: ${Math.round((spent.user + spent.system) / 1000)} ms of the thread`);
+  assert.ok((spent.user + spent.system) / 1000 < 3000, `the pass: ${(spent.user + spent.system) / 1000} ms`);
+  const { indexOf } = String.prototype;
+  let calls = 0;
+  String.prototype.indexOf = function (...args) {
+    calls++;
+    return indexOf.apply(this, args);
+  };
+  try {
+    assert.equal(outOfBounds(quotes), null);
+  } finally {
+    String.prototype.indexOf = indexOf;
+  }
+  assert.ok(calls < 10, `the pass called indexOf ${calls} times`);
   // 30 million escaped quotes in a string: passed over within the bound,
   // and the value then refused as the path it cannot be.
   fs.rmSync(log, { force: true });
@@ -1214,7 +1290,8 @@ test("anything but an object at the top of the parameters is refused at once, an
   assert.equal(r.status, 2, r.stderr.slice(0, 600));
   assert.equal(first(r.stderr), `voiceoverfit: A voice file's name is 30000000 bytes, longer than any file's path: ${'"'.repeat(100)}...`);
   const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-  assert.ok(ms < 2000, `escaped quotes: ${ms} ms`);
+  t.diagnostic(`30 million escaped quotes refused: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
+  assert.ok(ms < REFUSAL_MS, `escaped quotes: ${ms} ms`);
   assert.ok(rss < 512 * 1048576, `escaped quotes: ${rss} bytes`);
 });
 
@@ -1630,8 +1707,21 @@ const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", 
 // reads in a dry run's JSON as in its text, so a JSON run of it tells no
 // more, but for the voice and --out, whose JSON names what was taken.
 const plain = (value) => (Array.isArray(value) ? value : [value]).every((v) => /^[\x20-\x7e]{0,1000}$/.test(v) && !/["\\]/.test(v));
+// Where the runs start: a folder of the test's own, as deep in it as the
+// set's longest climb, so a name such as ../../etc/passwd names a file of
+// the test's tree, which is not there, wherever the system keeps its
+// temporary folders. From a test folder in /tmp, as on GitHub's runners
+// and in Docker with TMPDIR=/tmp, it named the system's /etc/passwd, which
+// a dry run then looked at and read the first bytes of as a voice.
+const CLIMB = Math.max(...HOSTILE.map((v) => /^(?:\.\.\/)*/.exec(v)[0].length / 3));
+const HOSTILE_HOME = path.join(dir, "hostile-runs", ...Array.from({ length: CLIMB }, (_, i) => `level-${i + 1}`));
 
-test("the hostile set of I8 in every member of the parameters, a voice and steps to skip as lists too: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON", async () => {
+test("the hostile set of I8 in every member of the parameters, a voice and steps to skip as lists too: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON, at any depth of the test's folder", async () => {
+  // Every climb of the set stays in the test's own tree.
+  fs.mkdirSync(HOSTILE_HOME, { recursive: true });
+  const tree = path.join(dir, "hostile-runs");
+  assert.ok(CLIMB >= 2, `the set's longest climb is ${CLIMB}`);
+  for (const value of HOSTILE.filter((v) => v.startsWith("../"))) assert.ok(path.resolve(HOSTILE_HOME, value).startsWith(`${tree}${path.sep}`), value);
   const jobs = [];
   for (const member of MEMBERS) {
     const base = member === "max-pause" ? { command: "clean", voice: "no-take.wav" } : member === "command" ? { voice: "no-take.wav" } : member === "hit" ? { voice: "no-take.wav", cues: "0,4", music: "no-music.wav" } : { voice: "no-take.wav", cues: "0,4" };
@@ -1641,7 +1731,7 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
         const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };
         // The tests' musicfit named, so a run with music meets its values,
         // as this repository is no install of voiceoverfit's.
-        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params), env: musicfitEnv() }) }));
+        jobs.push(async () => ({ member, value, json, r: await runAsync(["--params", "-"], { input: JSON.stringify(params), env: musicfitEnv(), cwd: HOSTILE_HOME }) }));
       }
     }
   }
@@ -1661,13 +1751,15 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
     if (json && r.status === 0) {
       const d = JSON.parse(r.stdout);
       if (member === "voice") assert.deepEqual(d.inputs.map((i) => i.path), Array.isArray(value) ? value : [value], label);
-      if (member === "out") assert.equal(d.out, path.resolve(dir, value), label);
+      if (member === "out") assert.equal(d.out, path.resolve(HOSTILE_HOME, value), label);
     }
   }
   assert.ok(!fs.existsSync(RAN));
   // A member that names a file took values of the set as names, so none was
   // refused whole for its type.
   for (const member of ["voice", "cues", "script", "video", "music", "words", "out"]) assert.ok(done.some((d) => d.member === member && d.r.status === 0), member);
+  // And no folder was made for a run.
+  assert.deepEqual(fs.readdirSync(tree, { recursive: true }).filter((name) => /(^|[\\/])\.?voiceoverfit-/.test(name)), []);
 });
 
 // Every 50 ms, the command line and the environment of every process on the
