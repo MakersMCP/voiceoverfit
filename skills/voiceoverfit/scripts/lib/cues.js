@@ -14,6 +14,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 const { whereItBreaks } = require("./json");
+const { cut } = require("./params");
 const media = require("./media");
 
 // A count with its noun, one or more: "1 line", "2 lines".
@@ -493,7 +494,9 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     } catch {
       list = null;
     }
-    if (!Array.isArray(list)) throw new ArgumentError(`--cues ${text} is no JSON list; ${WHAT}`);
+    // The text cut as a refusal cuts a value of the parameters, as cues
+    // given as text may hold a megabyte, which the refusal gave whole.
+    if (!Array.isArray(list)) throw new ArgumentError(`--cues ${cut(text)} is no JSON list; ${WHAT}`);
     const cues = list.map((item, i) => {
       if (typeof item !== "number" && typeof item !== "string") throw new ArgumentError(`--cues: cue ${i + 1} is not a time`);
       return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };

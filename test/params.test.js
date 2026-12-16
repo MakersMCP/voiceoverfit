@@ -583,16 +583,16 @@ test("an object of more than 64 members is refused before JSON.parse meets it, b
 });
 
 // Runs the kit with its stdout read slowly: nothing is read until the run
-// has said its refusal on stderr and half a second more, then a chunk every
-// 20 ms, as a reader busy with other work takes it. Resolves { status,
+// has said its refusal on stderr, or with `from` "stdout" until its first
+// chunk on stdout has come, and half a second more, then a chunk every 20
+// ms, as a reader busy with other work takes it. Resolves { status,
 // signal, stdout, stderr }.
-function readSlowly(argv) {
+function readSlowly(argv, { from = "stderr" } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...argv], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
     const chunks = [];
     let stderr = "";
     let reading = false;
-    child.stdout.pause();
     const read = () => {
       if (reading) return;
       reading = true;
@@ -605,34 +605,65 @@ function readSlowly(argv) {
         child.stdout.resume();
       }, 500);
     };
+    if (from === "stdout") {
+      child.stdout.once("data", (chunk) => {
+        chunks.push(chunk);
+        child.stdout.pause();
+        read();
+      });
+    } else child.stdout.pause();
     child.stderr.on("data", (d) => {
       stderr += d;
-      if (stderr.includes("\n")) read();
+      if (from === "stderr" && stderr.includes("\n")) read();
     });
     child.on("exit", read);
     child.on("close", (status, signal) => resolve({ status, signal, stdout: Buffer.concat(chunks).toString("utf8"), stderr }));
   });
 }
 
-// A refusal of 600 KB, made once the parameters are taken, as the fit's plan
-// reads the cues: a JSON list of 300,000 cues given as text, which is no
-// JSON list, and which the refusal gives whole. A refusal under about 128
-// KiB would fit in the pipe and in what the reading process takes into its
-// stream before it reads, and say nothing of an exit that cut it.
-const LONG_CUES = `[${"1,".repeat(300000)}x]`;
+// A dry run's JSON of 600 KB: cues given as text, 90,000 times a
+// millisecond apart, which the dry run's settings give as they were
+// given. An output under about 128 KiB would fit in the pipe and in what
+// the reading process takes into its stream before it reads, and say
+// nothing of an exit that cut it. The refusal of a long text that is no
+// JSON list, which gave the text whole, cuts it now, as every refusal
+// cuts a value of the parameters.
+const LONG_CUES = Array.from({ length: 90000 }, (_, i) => (i / 1000).toFixed(3)).join(",");
 
-test("a refusal of 600 KB asked for as JSON reaches a reader that reads stdout slowly whole, where an exit right after the write cut it at 64 KiB, and says the --params-once file was removed", async () => {
+test("a dry run's JSON of 600 KB reaches a reader that reads stdout slowly whole, where an exit right after the write cut it at 64 KiB, its --params-once file removed: the settings give cues typed in as they were given", async () => {
   const voice = take("late-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
-  const file = write("late-cues.json", { voice, cues: LONG_CUES, out: path.join(dir, "late-cues"), json: true });
-  const r = await readSlowly(["--params-once", file]);
-  assert.equal(r.status, 2, r.stderr.slice(0, 600));
-  const { ok, error } = JSON.parse(r.stdout);
-  assert.equal(ok, false);
+  const file = write("late-cues.json", { voice, cues: LONG_CUES, out: path.join(dir, "late-cues"), "dry-run": true, json: true });
+  const r = await readSlowly(["--params-once", file], { from: "stdout" });
+  assert.equal(r.status, 0, r.stderr.slice(0, 600));
   assert.ok(Buffer.byteLength(r.stdout) > 600000, `${Buffer.byteLength(r.stdout)} bytes`);
-  assert.ok(error.startsWith(`--cues ${LONG_CUES} is no JSON list; `), error.slice(0, 200));
-  assert.ok(error.endsWith(`, and ${asNamed(file)} was removed`), error.slice(-200));
-  assert.equal(r.stderr, `voiceoverfit: ${error}\n`);
+  const d = JSON.parse(r.stdout);
+  assert.deepEqual([d.dryRun, d.command, d.settings.cues], [true, "fit", LONG_CUES]);
+  assert.equal(r.stderr, "");
   assert.ok(!fs.existsSync(file));
+  assert.ok(!fs.existsSync(path.join(dir, "late-cues")));
+});
+
+test("cues given as text that are no JSON list are refused with the text cut after 100 characters, as a refusal cuts a value of the parameters, where the refusal gave whole up to the 1 MiB such cues may hold: through the parameters, as JSON too, and on the command line", () => {
+  const { cut } = require("../skills/voiceoverfit/scripts/lib/params");
+  const voice = take("cut-cues-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
+  // A megabyte of a list that breaks at its end.
+  const long = `[${"1,".repeat(500000)}x]`;
+  assert.ok(Buffer.byteLength(long) > 1e6 && Buffer.byteLength(long) <= 1048576);
+  const r = runParams({ voice, cues: long, out: path.join(dir, "cut-cues"), json: true });
+  assert.equal(r.status, 2, r.stderr.slice(0, 600));
+  const { error } = JSON.parse(r.stdout);
+  assert.ok(error.startsWith(`--cues ${cut(long)} is no JSON list; --cues takes `), error.slice(0, 300));
+  assert.ok(Buffer.byteLength(r.stdout) < 1000, `${Buffer.byteLength(r.stdout)} bytes on stdout`);
+  assert.equal(r.stderr, `voiceoverfit: ${error}\n`);
+  assert.ok(!fs.existsSync(path.join(dir, "cut-cues")));
+  // On the command line, 100 KB of such a list, and a short one whole.
+  for (const typed of [`[${"2,".repeat(50000)}y]`, "[1, 2, x]"]) {
+    const k = kit([voice, "--cues", typed, "--out", path.join(dir, "cut-cues-typed")]);
+    assert.equal(k.status, 2, k.stderr.slice(0, 600));
+    assert.ok(first(k.stderr).startsWith(`voiceoverfit: --cues ${cut(typed)} is no JSON list; --cues takes `), first(k.stderr).slice(0, 300));
+    assert.ok(first(k.stderr).length < 1000, `${first(k.stderr).length} characters`);
+  }
+  assert.equal(cut("[1, 2, x]"), "[1, 2, x]");
 });
 
 // A reader of stdin, a pipe that does not wait, in a process of its own: it
@@ -1107,9 +1138,9 @@ test("a refusal or a run whose reader went away ends with the kit's own exit cod
 });
 
 test("a run that ends by its exit code with words still held for a reader that takes none of them ends anyway once the reader has taken nothing for 10 s, as writeAll gives up, with its own exit code", async () => {
-  // The refusal of 600 KB, asked for as JSON, into a stdout nobody reads.
+  // A dry run's JSON of 600 KB into a stdout nobody reads.
   const voice = take("held-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
-  const job = write("held-words.json", { voice, cues: LONG_CUES, out: path.join(dir, "held-words"), json: true });
+  const job = write("held-words.json", { voice, cues: LONG_CUES, out: path.join(dir, "held-words"), "dry-run": true, json: true });
   const child = spawn(process.execPath, [CLI, "--params", job], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.pause();
   child.stderr.on("data", () => {});
@@ -1118,7 +1149,7 @@ test("a run that ends by its exit code with words still held for a reader that t
   const [status, signal] = await new Promise((resolve) => child.on("exit", (code, sig) => resolve([code, sig])));
   clearTimeout(bound);
   child.stdout.destroy();
-  assert.deepEqual([status, signal], [2, null]);
+  assert.deepEqual([status, signal], [0, null]);
   const spent = Date.now() - began;
   assert.ok(spent >= 9000 && spent < 30000, `${spent} ms`);
 });
