@@ -1044,7 +1044,7 @@ test("files of the user's or another tool's under the names a run writes are kep
   fs.mkdirSync(path.join(own, "music"), { recursive: true });
   const track = path.join(dir, "own-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", track]);
-  const direct = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, track, "--length", "30", "--voice", voice, "--fps", "30", "--out", path.join(own, "music")], { encoding: "utf8" });
+  const direct = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, "--params", "-"], { encoding: "utf8", input: JSON.stringify({ track, length: 30, voice, fps: 30, out: path.join(own, "music") }) });
   assert.equal(direct.status, 0, direct.stderr);
   const before = fs.readFileSync(path.join(own, "music", "FIT.md"), "utf8");
   const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", own], { env: musicfitEnv() });
@@ -1059,7 +1059,7 @@ test("a music/ that is a link is never written through, with the music or withou
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", track]);
   // Another musicfit result, outside the output folder.
   const shared = path.join(dir, "shared-music");
-  const made = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, track, "--length", "12", "--voice", voice, "--fps", "30", "--out", shared], { encoding: "utf8" });
+  const made = require("node:child_process").spawnSync(process.execPath, [FAKE_MUSICFIT, "--params", "-"], { encoding: "utf8", input: JSON.stringify({ track, length: 12, voice, fps: 30, out: shared }) });
   assert.equal(made.status, 0, made.stderr);
   const snapshot = () => Object.fromEntries(fs.readdirSync(shared).sort().map((n) => [n, fs.readFileSync(path.join(shared, n)).toString("base64")]));
   const before = snapshot();
@@ -1827,22 +1827,21 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
 });
 
 test("a stopped run's JSON line on stdout writes the characters that act on a terminal or hide in text as \\u escapes, as every other line on stdout does (W2 of the whole review)", async () => {
-  const { spawn, spawnSync } = require("node:child_process");
-  const { CLI } = require("./helpers");
+  const { spawn } = require("node:child_process");
+  const { CLI, fakeMusicfits } = require("./helpers");
   const voice = take("stop-json-take.wav", { seconds: 8, spans: [[0.5, 3.4], [4.4, 7.6]] });
   const track = path.join(dir, "stop-json-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
   const out = path.join(dir, "stop-json-t\u202eabc\u0085x");
-  const child = spawn(process.execPath, [CLI, "--params", "-"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000" } });
+  const pids = path.join(dir, "stop-json-pids");
+  const child = spawn(process.execPath, [CLI, "--params", "-"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: pids } });
   child.stdin.end(JSON.stringify({ voice, cues: "0,4", length: 8, music: track, out, json: true }));
   let said = "";
   child.stdout.on("data", (d) => (said += d));
   const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
-  // Stopped while musicfit works, its folder of its own named by the run's
-  // process in its arguments.
-  const musicfits = () => spawnSync("ps", ["-ww", "-eo", "args="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(`voiceoverfit-music-${child.pid}-`) && l.includes("--length"));
-  for (let i = 0; i < 1200 && !musicfits().length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(musicfits().length >= 1, "musicfit runs");
+  // Stopped while musicfit works, as the process number it notes tells.
+  for (let i = 0; i < 1200 && !fakeMusicfits(pids).length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(fakeMusicfits(pids).length >= 1, "musicfit runs");
   child.kill("SIGTERM");
   assert.equal(await exited, 143);
   const line = said.trim().split("\n").pop();

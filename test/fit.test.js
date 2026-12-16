@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, fakePackage, FAKE_PACKAGE, literal } = require("./helpers");
+const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, FAKE_PACKAGE, literal } = require("./helpers");
 // A warning or a note as VOICE.md writes it, as text (see report's prose).
 const { prose, LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
 // launch-film's check as VOICE.md gives it, at the version it names, and as
@@ -598,8 +598,7 @@ test("a slide show slower than a frame a second counts its frames at 30, which m
   // Its frames count at 30, as --fps could, and the run says so.
   assert.equal(c.fps, 30);
   assert.match(r.stdout, /Note {5}slides\.mp4 shows a frame every 2 s, slower than the 1 to 240 fps voiceoverfit counts frames at, so the frame numbers in cues\.json count at 30 fps\. The seconds are exact\./);
-  const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
-  assert.equal(args[args.indexOf("--fps") + 1], "30", JSON.stringify(args));
+  assert.equal(musicfitCall(out).call.fps, 30);
   // VOICE.md and cues.json name the musicfit that ran by where it came from,
   // with no path of this machine's (the seventh fix round).
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
@@ -630,8 +629,7 @@ test("a slide show slower than a frame a second counts its frames at 30, which m
   assert.equal(s.status, 0, s.stderr);
   const cs = read(path.join(short, "cues.json"));
   assert.ok(cs.length < 1, String(cs.length));
-  const sargs = JSON.parse(fs.readFileSync(path.join(short, "music", "FIT.md"), "utf8").split("\n")[1]);
-  assert.equal(sargs[sargs.indexOf("--length") + 1], "1.000");
+  assert.equal(musicfitCall(short).call.length, 1);
   assert.ok(Math.abs(probe(path.join(short, "mix.wav")).duration - cs.length) < 0.01, "the mix is as long as the timeline");
   // A cues file's own frame rate, held to what --fps takes.
   const cuts = path.join(dir, "slow-cuts.json");
@@ -650,10 +648,9 @@ test("the music goes through musicfit with the voice, and a musicfit that fails 
   assert.equal(r.status, 0, r.stderr);
   const c = read(path.join(out, "cues.json"));
   assert.equal(c.music.dir, "music");
-  const args = JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
-  assert.equal(args[args.indexOf("--length") + 1], "12.000");
-  assert.equal(args[args.indexOf("--hit") + 1], "9.000");
-  assert.equal(path.basename(args[args.indexOf("--voice") + 1]), "voice.wav");
+  const { argv, call } = musicfitCall(out);
+  assert.deepEqual(argv, ["--params", "-"]);
+  assert.deepEqual([call.length, call.hit, path.basename(call.voice)], [12, 9, "voice.wav"]);
   assert.ok(fs.existsSync(path.join(out, "mix.wav")));
   assert.ok(Math.abs(probe(path.join(out, "mix.wav")).duration - 12) < 0.01);
   // A clean of that mix is refused before any work, in the dry run too: it
@@ -787,8 +784,7 @@ test("frames count at the video's rate, or the steps', in --hit, --length and a 
     assert.equal(c.fps, 25);
     assert.deepEqual(c.lines.map((l) => [l.cueTime, l.cueFrame]), [[0, 0], [3, 75], [6, 150]], name);
   }
-  const args = JSON.parse(fs.readFileSync(path.join(dir, "fit-frames-file", "music", "FIT.md"), "utf8").split("\n")[1]);
-  assert.equal(args[args.indexOf("--hit") + 1], "10.000");
+  assert.equal(musicfitCall(path.join(dir, "fit-frames-file")).call.hit, 10);
   // No video: the steps' rate.
   const steps = path.join(dir, "steps25.json");
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", video: { file: "none.mp4", fps: 25, duration: 12 }, steps: [{ n: 1, start: 0, note: "Open the board, then pick a card." }, { n: 2, start: 4, note: "Drag it to done." }, { n: 3, start: 8, note: "That is the whole loop." }] }));
@@ -1211,13 +1207,18 @@ test("--hit past the end of the lines is refused once they are placed, before mu
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /later     --hit against the end of the timeline, where the lines end, once the sound is read/);
   assert.match(dry.stdout, /the arguments are good as far as they can be told without the sound/);
-  // musicfit refusing an argument: its error once, without its usage.
-  const usage = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--hit", "9", "--out", path.join(dir, "fit-hit-usage")], { env: { ...musicfitEnv(), FAKE_MUSICFIT_FAIL: "usage" } });
-  assert.equal(usage.status, 1);
-  // Read from its refusal's line, which it prints before it reads --json,
-  // and no line of it passed on.
-  assert.match(usage.stderr, /\nvoiceoverfit: musicfit failed: --hit has to fall inside --length \(0 to 11\.9 s\)\n/);
-  assert.doesNotMatch(usage.stderr, / {2}musicfit: |Usage: musicfit|--length <time>/);
+  // musicfit refusing its call, with exit code 2: its refusal once, in
+  // voiceoverfit's words, from the JSON it prints as the call asks, or
+  // where it refuses the text before it reads json, from its line on
+  // stderr; no line of it passed on, and the run fails with 1.
+  for (const [how, said] of [["refuse", "--hit has to fall inside --length (0 to 12 s)"], ["text", "What --params - read on stdin is not JSON (it ends inside a string)"]]) {
+    const out = path.join(dir, `fit-hit-${how}`);
+    const refused = run([voice, "--cues", "0,4,8", "--script", SCRIPT, "--length", "12", "--music", track, "--hit", "9", "--out", out, "--json"], { env: { ...musicfitEnv(), FAKE_MUSICFIT_FAIL: how } });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(refused.stderr, `voiceoverfit: musicfit refused the options voiceoverfit gave it: ${said}\n`);
+    assert.deepEqual(JSON.parse(refused.stdout), { ok: false, error: `musicfit refused the options voiceoverfit gave it: ${said}` });
+    assert.ok(!fs.existsSync(out));
+  }
 });
 
 test("VOICEOVERFIT_MUSICFIT takes an installed musicfit package's folder or the script its package.json names, spaces in the path and links on the way and all, and anything else, a command, a lone script or a program of another kind, is named as it was given and refused before any sound is read", () => {
@@ -1440,7 +1441,7 @@ function gone(pid) {
 }
 
 test("a run stopped while musicfit runs stops musicfit and what it started too", async () => {
-  const { spawn, spawnSync } = require("node:child_process");
+  const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("stop-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "stop-track.wav");
@@ -1448,15 +1449,16 @@ test("a run stopped while musicfit runs stops musicfit and what it started too",
   const out = path.join(dir, "fit-stop-with-child");
   // A musicfit package whose script runs the stand-in as its child.
   const parent = fakePackage(path.join(dir, "parent-musicfit"), { script: path.join(__dirname, "fixtures", "parent-musicfit.js") });
-  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(process.env, parent), FAKE_MUSICFIT_WAIT: "600000" } });
+  const pids = path.join(dir, "fit-stop-with-child-pids");
+  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", out], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(process.env, parent), FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: pids } });
   let said = "";
   child.stderr.on("data", (d) => (said += d));
   const exited = new Promise((resolve) => child.on("exit", (c) => resolve(c)));
-  // The stand-in this run started, told by the folder of musicfit's own the
-  // run made, which its arguments name: it is stopped once that runs. It
-  // waits 10 minutes, longer than any machine takes to get there, and what
-  // a failure leaves of it is stopped below.
-  const left = () => spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" }).stdout.split("\n").filter((l) => /fake-musicfit\.js/.test(l) && l.includes(`voiceoverfit-music-${child.pid}-`));
+  // The stand-in this run's musicfit started as its child, told by the
+  // process number it notes: it is stopped once that runs. It waits 10
+  // minutes, longer than any machine takes to get there, and what a
+  // failure leaves of it is stopped below.
+  const left = () => fakeMusicfits(pids);
   try {
     // Up to 5 minutes for the run to get to musicfit, and 1 for musicfit to
     // be gone once the run is stopped, bounds no machine nears.
@@ -1472,7 +1474,7 @@ test("a run stopped while musicfit runs stops musicfit and what it started too",
     assert.deepEqual(still, [], "musicfit still runs");
     assert.ok(!fs.existsSync(out));
   } finally {
-    for (const l of left()) gone(Number(l.trim().split(/\s+/)[0]));
+    for (const { pid } of left()) gone(pid);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 });
@@ -1746,32 +1748,26 @@ test("a fit counts the samples that are not numbers in a video's own sound only 
 });
 
 test("musicfit stays in the run's process group, so a supervisor that stops the group stops it and a sweep of other groups leaves it, and a musicfit stopped from outside is said to be", async () => {
-  const { spawn, spawnSync } = require("node:child_process");
+  const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("group-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "group-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  // The processes running the stand-in package's script for the run whose
-  // process is `pid`, told by the folder of musicfit's own the run made,
-  // which their arguments name, as [pid, process group]. Matched on the
-  // whole line, since the folders in it can have spaces.
-  const script = path.join(FAKE_PACKAGE, "musicfit.js");
-  const musicfits = (pid) =>
-    spawnSync("ps", ["-ww", "-eo", "pid=,pgid=,args="], { encoding: "utf8" })
-      .stdout.split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.includes(script) && l.includes(`voiceoverfit-music-${pid}-`) && !l.includes(CLI))
-      .map((l) => l.split(/\s+/).slice(0, 2).map(Number));
-  // Until the stand-in runs: no line of its is passed on now, so ps tells.
-  // Up to 5 minutes, a bound no machine nears; the stand-in waits 10.
+  // The processes running the stand-in package's script for a run, told
+  // by the process numbers they note in the file FAKE_MUSICFIT_PIDS names
+  // for that run, as [pid, process group].
+  const pidsOf = new Map();
+  const musicfits = (child) => fakeMusicfits(pidsOf.get(child)).map(({ pid, pgid }) => [pid, pgid]);
+  // Until the stand-in runs: no line of its is passed on now, so its note
+  // tells. Up to 5 minutes, a bound no machine nears; the stand-in waits 10.
   const running = async (child) => {
-    for (let i = 0; i < 6000 && !musicfits(child.pid).length && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 6000 && !musicfits(child).length && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
   };
   // What a failure leaves of a run and its stand-in, stopped.
   const runs = [];
   const sweep = () => {
     for (const run of runs) {
-      for (const [pid] of musicfits(run.pid)) gone(pid);
+      for (const [pid] of musicfits(run)) gone(pid);
       if (run.exitCode === null && run.signalCode === null) run.kill("SIGKILL");
     }
   };
@@ -1782,32 +1778,36 @@ test("musicfit stays in the run's process group, so a supervisor that stops the 
   };
   // In a group of its own, as makersmcp's supervisor starts a kit.
   const out = path.join(dir, "fit-group");
-  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", out], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000" } });
+  const groupPids = path.join(dir, "fit-group-pids");
+  const child = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", out], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: groupPids } });
+  pidsOf.set(child, groupPids);
   runs.push(child);
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
   saying(child);
   try {
     await running(child);
-    const found = musicfits(child.pid);
+    const found = musicfits(child);
     assert.equal(found.length, 1, JSON.stringify(found));
     assert.equal(found[0][1], child.pid, "musicfit is in the run's group");
     process.kill(-child.pid, "SIGTERM");
     await exited;
-    let left = musicfits(child.pid);
+    let left = musicfits(child);
     for (let i = 0; i < 600 && left.length; i++) {
       await new Promise((r) => setTimeout(r, 100));
-      left = musicfits(child.pid);
+      left = musicfits(child);
     }
     assert.deepEqual(left, [], "the group's stop reached musicfit");
     assert.ok(!fs.existsSync(out));
     // musicfit killed alone, as a sweep or the system might.
     const alone = path.join(dir, "fit-group-killed");
-    const run2 = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", alone], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000" } });
+    const alonePids = path.join(dir, "fit-group-killed-pids");
+    const run2 = spawn(process.execPath, [CLI, voice, "--cues", "0,4,8", "--script", SCRIPT_FILE, "--length", "12", "--music", track, "--out", alone], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: alonePids } });
+    pidsOf.set(run2, alonePids);
     runs.push(run2);
     const done = new Promise((resolve) => run2.on("exit", (code) => resolve(code)));
     const said = saying(run2);
     await running(run2);
-    const killed = musicfits(run2.pid);
+    const killed = musicfits(run2);
     assert.equal(killed.length, 1, JSON.stringify(killed));
     for (const [pid] of killed) process.kill(pid, "SIGKILL");
     assert.equal(await done, 1);

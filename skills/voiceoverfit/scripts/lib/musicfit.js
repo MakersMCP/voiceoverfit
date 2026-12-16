@@ -1,7 +1,7 @@
 "use strict";
 
 // The music goes through musicfit: it fits the original track to the
-// video's length and ducks it under voice.wav (musicfit --voice), so the
+// video's length and ducks it under voice.wav (musicfit's voice), so the
 // ducking stays in one place and the track is fitted once. musicfit is a
 // script run with this node, and only one of two: the musicfit installed
 // with voiceoverfit, in node_modules where npm puts voiceoverfit's
@@ -11,7 +11,9 @@
 // inside that package, real paths and all. A musicfit on PATH alone, or one
 // the current folder or a project above holds, is never run, nothing runs
 // through a shell, and nothing is fetched while a run works: with none,
-// --music is refused before any work, in the dry run too.
+// --music is refused before any work, in the dry run too. musicfit is
+// given its call as one JSON object on its stdin, with --params - alone on
+// its command line (see callOf).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -176,13 +178,46 @@ function describe(cmd) {
   return cmd.map((p) => (p === process.execPath ? "node" : p)).join(" ");
 }
 
+// All that stands on musicfit's command line after its script: the call
+// goes on its stdin (see callOf).
+const ARGS = ["--params", "-"];
+
 // musicfit runs in the process group the run is in: a supervisor that
 // stops the group (makersmcp's, a terminal's Ctrl-C) stops it too, and one
 // that keeps only the groups of the jobs still running (the hosted worker's
 // sweep) leaves it alone. A run that is stopped stops it, and what it
 // started under it, by their process numbers (see children.js).
-function start(cmd, args) {
-  return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+function start(cmd) {
+  return spawn(cmd[0], [...cmd.slice(1), ...ARGS], { stdio: ["pipe", "pipe", "pipe"] });
+}
+
+// The call musicfit is given, one JSON object it reads on its stdin with
+// --params -, as musicfit 0.3.0 and newer take one: its members are
+// musicfit's options by their flags' names, each path one the kit chose in
+// musicfit's own folder, absolute (the copy of the track under the kit's
+// own name, the voice the run wrote and the folder musicfit writes), and
+// each number one the kit parsed, as a JSON number. So no path, number or
+// text of the call stands on a command line, where every user of the
+// machine reads it in /proc, and a number reaches musicfit as that number:
+// a duck under a millionth, which JSON and String() write as 1e-7, was
+// refused by musicfit 0.2.3 as the text "1e-7" on its command line, as no
+// number people write. musicfit takes a frame rate of 1 to 240, which it
+// counts its own frame numbers at, as a fit does (any other is left to
+// musicfit's default), and fits a track to 1 second or more: a timeline
+// under a second gets a second of music, which the mix cuts to the
+// timeline. The length and the hit go as the run holds them, unrounded, so
+// musicfit holds the hit to half a second before the end on the very
+// numbers voiceoverfit held it to: rounded to the millisecond, as they went
+// as text, a hit half a second before an end just past a power of two, as
+// 7.501 before 8.0011, passed voiceoverfit's check and its dry run, and
+// musicfit refused it once the work was done. json has a refusal come as
+// JSON on stdout too, which failureOf reads first.
+function callOf({ track, voice, out, length, lufs, fps, duck, hit }) {
+  const call = { track, length: Math.max(1, length), voice, lufs };
+  if (fps >= 1 && fps <= 240) call.fps = fps;
+  Object.assign(call, { duck, out, json: true });
+  if (hit !== undefined && hit !== null) call.hit = hit;
+  return call;
 }
 
 // The name of the signal a process ended by: given, or as a shell gives
@@ -350,10 +385,11 @@ async function handOver(track, file) {
   return file;
 }
 
-// What musicfit gave as its failure: the {"ok": false, "error": ...} that
-// --json has it print on stdout, or where it refused its arguments, which
-// it does before it reads --json, its first line on stderr, "musicfit: "
-// and the reason. Never another line of its output, which can carry a name.
+// What musicfit gave as its failure or its refusal: the {"ok": false,
+// "error": ...} that json has it print on stdout, or where it refused the
+// text of its parameters, which it does before it reads json, its first
+// line on stderr, "musicfit: " and the reason. Never another line of its
+// output, which can carry a name.
 function failureOf(stdout, stderr) {
   for (const line of stdout.split("\n").reverse()) {
     if (!line.trim().startsWith("{")) continue;
@@ -508,26 +544,23 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
     throw new Error(`Could not copy voice.wav for musicfit (${whyNot(err)})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
   }
   const into = path.join(scratch, "out");
-  // musicfit takes a frame rate of 1 to 240, which it counts its own frame
-  // numbers at, as a fit does (any other is left to musicfit's default), and
-  // fits a track to 1 second or more: a timeline under a second gets a
-  // second of music, which the mix cuts to the timeline. Every value on its
-  // command line is a path the kit chose in musicfit's own folder, absolute
-  // (the track under the kit's own name, the voice it wrote and the folder
-  // musicfit writes), or a number the kit parsed and wrote itself; it moves
-  // to --params - once musicfit takes the parameters on stdin.
-  const args = [handed, "--length", Math.max(1, length).toFixed(3), "--voice", voiced, "--lufs", String(lufs), ...(fps >= 1 && fps <= 240 ? ["--fps", String(fps)] : []), "--duck", String(duck), "--out", into, "--json"];
-  if (hit !== undefined && hit !== null) args.push("--hit", hit.toFixed(3));
+  const call = callOf({ track: handed, voice: voiced, out: into, length, lufs, fps, duck, hit });
   log(`Fitting the music with ${describe(cmd)}`);
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = children.track(start(cmd, args), { tree: true });
+      child = children.track(start(cmd), { tree: true });
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
     }
-    // With --json musicfit prints its cues on stdout once it has fitted the
+    // The call on its stdin, one line, which then ends: musicfit reads
+    // stdin to its end before any work. A musicfit that ends before it reads
+    // it says why on its way out, so a write that finds no reader any more
+    // is no error of the run's.
+    child.stdin.on("error", () => {});
+    child.stdin.end(`${JSON.stringify(call)}\n`);
+    // With json musicfit prints its cues on stdout once it has fitted the
     // music, and nothing on stderr while it works: none of its lines is
     // passed on, and its failure is read whole (see failureOf).
     let stdout = "";
@@ -542,11 +575,14 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
       // Stopped from outside: what it said last is not why.
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
-      const why = failureOf(stdout, stderr) || `exit ${code}`;
+      const why = (failureOf(stdout, stderr) || `exit ${code}`).replace(/[.!\s]+$/, "");
+      // musicfit exits with 2 where it refuses its call before any work,
+      // and with 1 where it fails at the work, as on a track it cannot fit.
+      if (code === 2) return reject(new Error(`musicfit refused the options voiceoverfit gave it: ${why}`));
       // A full disk where musicfit writes, as musicfit says it, is the temp
       // folder's, where its folder is.
       const full = /: the disk (?:is full|quota is used up)(?:\.|$)/.test(why);
-      reject(Object.assign(new Error(`musicfit failed: ${why.replace(/[.!\s]+$/, "")}${full ? `. ${tempRoom()}` : ""}`), { musicfit: true }));
+      reject(Object.assign(new Error(`musicfit failed: ${why}${full ? `. ${tempRoom()}` : ""}`), { musicfit: true }));
     });
   });
   // musicfit's files taken into the run's folder, through the folder the

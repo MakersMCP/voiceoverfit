@@ -1,17 +1,19 @@
 "use strict";
 
 // The musicfit --music runs, and how the music reaches it: under a name of
-// the kit's own in its work folder, with its failure read from its --json,
-// so a track's name reaches neither musicfit's command line nor its lines,
-// nor its FIT.md, nor the kit's own lines (V09, V10, V28 and V34 of the
-// injection audit). Which musicfit runs is in fit.test.js.
+// the kit's own in its work folder, in a call of one JSON object on
+// musicfit's stdin with --params - alone on its command line, with its
+// failure read from the JSON it prints, so a track's name reaches neither
+// musicfit's command line nor its lines, nor its FIT.md, nor the kit's own
+// lines (V09, V10, V28 and V34 of the injection audit). Which musicfit runs
+// is in fit.test.js.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawn } = require("node:child_process");
-const { dir, CLI, run, take, ffmpeg, musicfitEnv, installTree } = require("./helpers");
+const { dir, CLI, run, take, ffmpeg, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree } = require("./helpers");
 
 const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
 const fitMd = (out) => fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n");
@@ -62,14 +64,16 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
     const r = await done;
     assert.equal(r.status, 0, `${file}: ${r.signal} ${r.stderr}`);
     const lines = fitMd(out);
-    const args = JSON.parse(lines[1]);
+    const { argv, call } = JSON.parse(lines[1]);
     // In a folder of musicfit's own in the system's temp folder, by an
-    // absolute path, never the track's (S14 of the third review round).
-    assert.equal(path.basename(args[0]), handed, file);
-    assert.equal(path.dirname(path.dirname(args[0])), require("node:os").tmpdir(), args[0]);
-    assert.match(path.basename(path.dirname(args[0])), /^voiceoverfit-music-/);
-    assert.ok(!fs.existsSync(path.dirname(args[0])), "musicfit's folder went with its fit");
-    assert.ok(!args.some((a) => a.includes(file)), JSON.stringify(args));
+    // absolute path in the call on its stdin, never the track's (S14 of the
+    // third review round), and nothing but --params - on its command line.
+    assert.deepEqual(argv, ["--params", "-"]);
+    assert.equal(path.basename(call.track), handed, file);
+    assert.equal(path.dirname(path.dirname(call.track)), require("node:os").tmpdir(), call.track);
+    assert.match(path.basename(path.dirname(call.track)), /^voiceoverfit-music-/);
+    assert.ok(!fs.existsSync(path.dirname(call.track)), "musicfit's folder went with its fit");
+    assert.ok(!Object.values(call).some((v) => String(v).includes(file)), JSON.stringify(call));
     assert.deepEqual(JSON.parse(lines[2]), { name: handed, link: false, names: 1, mode: 0o600, sha: sha(track) }, file);
     // The work folder went with the run, and the track is as it was, with
     // no other name made for it.
@@ -83,6 +87,52 @@ test("musicfit is handed a copy of the told track, a new file of the kit's own u
     assert.equal(JSON.parse(fitMd(out)[2]).sha, told, how);
     assert.match(fs.readFileSync(track, "utf8"), /^#EXTM3U/, `${how}: the stand-in changed the track`);
   }
+});
+
+test("musicfit is given its call as one JSON object on its stdin, with --params - alone on its command line after its script: the track, the length, the voice, the loudness, the frame rate, the duck, the folder, json and the hit, each number a JSON number and each path one the kit chose in musicfit's own folder, so no path, number or text of the call stands on its command line", () => {
+  const voice = take("call-take.wav", { seconds: 12, spans: [[0.5, 2.6], [3.3, 5.8], [6.6, 8.1], [9.2, 11.4]] });
+  const track = path.join(dir, "call-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const out = path.join(dir, "call-out");
+  const r = run([voice, "--cues", "0,4,8", "--length", "12", "--music", track, "--hit", "9", "--fps", "25", "--lufs", "-14", "--duck", "6.5", "--out", out], { env: musicfitEnv() });
+  assert.equal(r.status, 0, r.stderr);
+  const { argv, call } = musicfitCall(out);
+  assert.deepEqual(argv, ["--params", "-"]);
+  assert.deepEqual(Object.keys(call), ["track", "length", "voice", "lufs", "fps", "duck", "out", "json", "hit"]);
+  assert.deepEqual([call.length, call.lufs, call.fps, call.duck, call.json, call.hit], [12, -14, 25, 6.5, true, 9]);
+  const own = path.dirname(call.track);
+  assert.match(path.basename(own), /^voiceoverfit-music-/);
+  assert.equal(path.dirname(own), require("node:os").tmpdir());
+  assert.deepEqual([call.track, call.voice, call.out], [path.join(own, "music.wav"), path.join(own, "voice.wav"), path.join(own, "out")]);
+});
+
+test("a fit with music and a duck under a millionth, 1e-7, is placed: the musicfit installed with voiceoverfit is given --params - alone on its command line and the duck as the JSON number 1e-7 on its stdin, which it takes, where voiceoverfit 0.2.2 gave it the text 1e-7 on its command line, which musicfit refuses as no number people write", { skip: process.platform === "win32" && "a preload in NODE_OPTIONS reads each process's command line" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("duck-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "duck-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-ac", "2", track]);
+  const cli = installTree("duck-tree");
+  const env = { ...process.env };
+  delete env.VOICEOVERFIT_MUSICFIT;
+  // Each node process of the run writes its command line to a file, so
+  // the test reads musicfit's as it was started.
+  const argvs = path.join(dir, "duck-argv.log");
+  const hook = path.join(dir, "duck-argv.js");
+  fs.writeFileSync(hook, `"use strict";\nrequire("node:fs").appendFileSync(${JSON.stringify(argvs)}, JSON.stringify(process.argv.slice(1)) + "\\n");\n`);
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS || ""} --require ${JSON.stringify(hook)}`.trim();
+  const out = path.join(dir, "duck-out");
+  const r = spawnSync(process.execPath, [cli, "--params", "-"], { cwd: dir, input: JSON.stringify({ voice, cues: "0,4", length: 8, music: track, duck: 1e-7, out, json: true }), encoding: "utf8", timeout: 300000, env });
+  assert.equal(r.status, 0, r.stderr);
+  // Placed, with the music fitted and ducked under the voice by that much.
+  const c = JSON.parse(r.stdout);
+  assert.equal(c.music.musicfit.version, require("../node_modules/musicfit/package.json").version);
+  for (const name of ["voice.wav", "mix.wav", "cues.json", "VOICE.md", "music/mix.wav", "music/fitted.wav", "music/cues.json"]) assert.ok(fs.existsSync(path.join(out, name)), name);
+  const fitted = JSON.parse(fs.readFileSync(path.join(out, "music", "cues.json"), "utf8"));
+  assert.deepEqual([fitted.length, fitted.voice.file, fitted.voice.duck], [8, "voice.wav", 1e-7]);
+  // musicfit's own command lines: asked its version before any work, then
+  // started with --params - alone.
+  const started = fs.readFileSync(argvs, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((a) => /musicfit\.js$/.test(a[0]));
+  assert.deepEqual(started.map((a) => a.slice(1)), [["--version"], ["--params", "-"]]);
 });
 
 test("a track behind ID3 tags goes to musicfit as a copy from its first byte after all of them, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it, and a second tag of an MP3 that holds an SDP line never reaches musicfit's ffprobe, whose probe passes only the first (S12 of the second review round)", () => {
@@ -281,18 +331,18 @@ test("a fit killed outright while musicfit works leaves musicfit's own folder wi
   const track = path.join(dir, "killed-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
   const env = { ...musicfitEnv(), TMPDIR: temp };
-  const child = spawn(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "killed-one"), "--", voice], { cwd: dir, stdio: "ignore", env: { ...env, FAKE_MUSICFIT_WAIT: "600000" } });
+  const pids = path.join(dir, "killed-pids");
+  const child = spawn(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "killed-one"), "--", voice], { cwd: dir, stdio: "ignore", env: { ...env, FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: pids } });
   const exited = new Promise((resolve) => child.on("exit", resolve));
-  // The stand-in this run started, told by the folder of musicfit's own its
-  // arguments name; the run and it are killed outright once it runs, as a
-  // machine out of memory kills them.
-  const musicfits = () => spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(`voiceoverfit-music-${child.pid}-`) && l.includes("--length"));
-  for (let i = 0; i < 1200 && !musicfits().length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-  const running = musicfits();
+  // The stand-in this run started, told by the process number it notes;
+  // the run and it are killed outright once it runs, as a machine out of
+  // memory kills them.
+  for (let i = 0; i < 1200 && !fakeMusicfits(pids).length && child.exitCode === null; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  const running = fakeMusicfits(pids);
   assert.ok(running.length >= 1, "musicfit runs");
   child.kill("SIGKILL");
   await exited;
-  for (const l of running) process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL");
+  for (const { pid } of running) process.kill(pid, "SIGKILL");
   const left = fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${child.pid}-`));
   assert.equal(left.length, 1, fs.readdirSync(temp).join(", "));
   const at = path.join(temp, left[0]);
@@ -555,4 +605,79 @@ test("musicfit's failure is read from its --json, so a line it prints that a nam
   const real = require("node:child_process").spawnSync(process.execPath, [installTree("said-tree"), voice, "--cues", "0,4", "--length", "8", "--music", silent, "--out", path.join(dir, "said-silent")], { cwd: dir, encoding: "utf8", timeout: 300000, env });
   assert.equal(real.status, 1, real.stderr);
   assert.match(real.stderr, /^voiceoverfit: musicfit failed: The track is silent$/m);
+});
+
+test("musicfit 0.3.0's own refusal of its call, with exit code 2, is said in voiceoverfit's words, \"musicfit refused the options voiceoverfit gave it:\" and its reason, from its JSON on stdout where it read json, and from its line on stderr where it refused the text before, and the run ends with 1 and writes nothing", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("refused-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "refused-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  // A musicfit package whose script hands the musicfit installed with
+  // voiceoverfit, 0.3.0, the call it was given made into one it refuses:
+  // a loudness past its bounds, or a text that is no JSON. Its version it
+  // asks of that musicfit.
+  const real = path.join(__dirname, "..", "node_modules", "musicfit", "skills", "musicfit", "scripts", "musicfit.js");
+  const pkg = path.join(dir, "refusing-musicfit");
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: require("../node_modules/musicfit/package.json").version, bin: { musicfit: "musicfit.js" } }));
+  fs.writeFileSync(path.join(pkg, "musicfit.js"), `"use strict";
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const argv = process.argv.slice(2);
+const input = argv[0] === "--version" ? undefined : process.env.REFUSING === "text" ? "{" : JSON.stringify({ ...JSON.parse(fs.readFileSync(0, "utf8")), lufs: -4 });
+const r = spawnSync(process.execPath, [${JSON.stringify(real)}, ...argv], { input, stdio: [input === undefined ? "ignore" : "pipe", "inherit", "inherit"] });
+process.exitCode = r.status === null ? 1 : r.status;
+`);
+  for (const [how, said] of [["lufs", "--lufs takes -40 to -5, for example -14 or -16"], ["text", 'What --params - read on stdin is not JSON: give the parameters as one JSON object, like {"track": "track.mp3", "length": 32}']]) {
+    for (const json of [[], ["--json"]]) {
+      const out = path.join(dir, `refused-${how}`);
+      const r = spawnSync(process.execPath, [CLI, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, ...json], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(process.env, pkg), REFUSING: how } });
+      assert.equal(r.status, 1, r.stderr);
+      const line = r.stderr.split("\n").find((l) => l.startsWith("voiceoverfit: ")) || r.stderr;
+      assert.equal(line, `voiceoverfit: musicfit refused the options voiceoverfit gave it: ${said}`);
+      if (json.length) assert.deepEqual(JSON.parse(r.stdout), { ok: false, error: `musicfit refused the options voiceoverfit gave it: ${said}` });
+      // None of musicfit's own lines passed on.
+      assert.doesNotMatch(r.stderr, /^musicfit: /m);
+      assert.ok(!fs.existsSync(out));
+    }
+  }
+});
+
+test("a hit half a second before an end just past a power of two, as --hit 7.501 or 7.5009 before --length 8.0011, is placed with musicfit 0.3.0, which is given the length and the hit as the run holds them, unrounded, and holds them as voiceoverfit does: rounded to the millisecond, they passed voiceoverfit's check and its dry run, and musicfit refused them after all the work (the scoped verify of 0.2.3)", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("bound-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "bound-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-ac", "2", track]);
+  // The musicfit installed with voiceoverfit, in an install tree of its own.
+  const cli = installTree("bound-tree");
+  const env = { ...process.env };
+  delete env.VOICEOVERFIT_MUSICFIT;
+  for (const hit of ["7.501", "7.5009"]) {
+    const out = path.join(dir, `bound-${hit}`);
+    const args = [cli, voice, "--cues", "0,4", "--length", "8.0011", "--music", track, "--hit", hit, "--out", out];
+    const dry = spawnSync(process.execPath, [...args, "--dry-run"], { cwd: dir, encoding: "utf8", timeout: 300000, env });
+    assert.equal(dry.status, 0, dry.stderr);
+    const r = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", timeout: 300000, env });
+    assert.equal(r.status, 0, `${hit}: ${r.stderr}`);
+    const fitted = JSON.parse(fs.readFileSync(path.join(out, "music", "cues.json"), "utf8"));
+    assert.ok(Math.abs(fitted.length - 8.0011) < 0.001 && Math.abs(fitted.drop.time - Number(hit)) < 0.001, JSON.stringify([fitted.length, fitted.drop]));
+    assert.ok(fs.existsSync(path.join(out, "mix.wav")));
+  }
+});
+
+test("a musicfit that closes its stdin unread, so the call voiceoverfit then writes there meets a pipe with no reader (EPIPE), and refuses after that, ends the run in voiceoverfit's words with exit code 1, never in Node's trace of an unhandled error, as no suite test reached that write before (the scoped verify of 0.2.3)", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("epipe-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "epipe-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const pkg = fakePackage(path.join(dir, "epipe-musicfit"), { script: path.join(__dirname, "fixtures", "closed-stdin-musicfit.js") });
+  const marks = { CLOSED_MARK: path.join(dir, "epipe-closed"), WRITTEN_MARK: path.join(dir, "epipe-written") };
+  const out = path.join(dir, "epipe-out");
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "late-stdin.js"), CLI, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(process.env, pkg), ...marks } });
+  // The call was written once musicfit had closed its stdin.
+  assert.ok(fs.existsSync(marks.CLOSED_MARK) && fs.existsSync(marks.WRITTEN_MARK), r.stderr);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /\nvoiceoverfit: musicfit refused the options voiceoverfit gave it: closed its stdin unread\n$/);
+  assert.doesNotMatch(r.stderr, /Unhandled 'error' event|EPIPE|node:internal|\n\s+at /);
+  assert.ok(!fs.existsSync(out));
 });

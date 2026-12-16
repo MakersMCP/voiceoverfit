@@ -66,6 +66,11 @@ function run(args, options = {}) {
 const FAKE_MUSICFIT = path.join(__dirname, "fixtures", "fake-musicfit.js");
 const FAKE_PACKAGE = path.join(__dirname, "fixtures", "musicfit");
 const musicfitEnv = (env = process.env, pkg = FAKE_PACKAGE) => ({ ...env, VOICEOVERFIT_MUSICFIT: pkg });
+// What the tests' musicfit was given for a fit whose folder is `out`: the
+// command line after its script, `argv`, and the `call` it read on its
+// stdin, as it writes them on the second line of the FIT.md it leaves in
+// music/.
+const musicfitCall = (out) => JSON.parse(fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n")[1]);
 
 // A musicfit package of the tests' own in `folder`: a package.json that
 // names `name`, with `bin` as its musicfit script, and that bin, where it
@@ -349,4 +354,23 @@ function vouched(at, name, report) {
   return JSON.stringify(r, null, 2) + "\n";
 }
 
-module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+// The tests' musicfit runs a run started that still run, by the process
+// numbers they note in `file` as FAKE_MUSICFIT_PIDS names it, as ps gives
+// them: [{ pid, pgid }]. musicfit's command line names nothing of the run's,
+// as it takes its call on its stdin, so its own note tells it.
+function fakeMusicfits(file) {
+  let pids = [];
+  try {
+    pids = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const pid of pids) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(spawnSync("ps", ["-ww", "-o", "pid=,pgid=,stat=,args=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+    if (m && !m[3].startsWith("Z") && /musicfit/.test(m[4])) found.push({ pid: Number(m[1]), pgid: Number(m[2]) });
+  }
+  return found;
+}
+
+module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
