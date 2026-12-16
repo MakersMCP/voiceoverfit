@@ -274,7 +274,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // v8 rechecks: it said 2 of every program that "cannot be run").
   // So does an environment too large to start one with, which it named
   // nowhere (v9 round).
-  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself\. .* An ffmpeg, ffprobe or musicfit the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work, and so does an environment too large to start one with, which needs fewer or shorter environment variables\./);
+  assert.match(flat, /and with 2 when an argument is wrong: .*, and when the ffmpeg, ffprobe or musicfit it would run is not there, is no program this machine can start or does not answer as itself, or is a musicfit older than 0\.3\.0, by the version its package\.json gives or the one it answers\. .* An ffmpeg, ffprobe or musicfit the system has too few open files, processes or memory to start, or that gives no answer in time, ends the run with 1, as another try can work, and so does an environment too large to start one with, which needs fewer or shorter environment variables\./);
   // The file of cuts the frame rate's default names is one --cues takes.
   assert.match(flat, /--cues <cues> where the lines go: .*a JSON file of cuts in frames like \{"fps": 30, "cuts": \[96, 225\]\}/);
   assert.match(flat, /--fps <n> .* else the cues file's: steps\.json, an earlier fit's cues\.json or a file of cuts/);
@@ -2045,35 +2045,14 @@ test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses i
   assert.equal(r.status, 1);
   assert.match(r.stderr, /refusing-ffprobe 4\.4\.2 \(.*refusing-ffprobe\) refused something voiceoverfit asks of it: Unrecognized option 'show_entries'\. voiceoverfit works with ffmpeg 4\.4 and newer/);
   assert.doesNotMatch(r.stderr, /damaged/);
-  // musicfit 0.1.2 and older cannot run on such an ffmpeg: --music with one
-  // is refused before any sound is read, in the run and the dry run.
+  // A fit with music runs on such an ffmpeg too: voiceoverfit asks it for
+  // nothing for musicfit, whose 0.3.0 and newer, which alone it runs, take
+  // ffmpeg 4.4.
   const track = path.join(dir, "old-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
-  const refusedMusic = /--music runs musicfit 0\.1\.2 \(node \S*fixtures\/musicfit\/musicfit\.js\), and that musicfit asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6\.0 \(4\.4 and 5 have none\): this ffmpeg( \([^)]+\))? has none\. Give --music with ffmpeg 6 or newer \(FFMPEG_PATH picks it\) or a musicfit newer than 0\.1\.2 \(VOICEOVERFIT_MUSICFIT picks it\)/;
-  for (const extra of [[], ["--dry-run"]]) {
-    const music = run([voice, "--cues", "0,3,6,9", "--music", track, ...extra, "--out", path.join(dir, "old-music")], { env: { ...musicfitEnv(env), FAKE_MUSICFIT_VERSION: "0.1.2" } });
-    assert.equal(music.status, 2, music.stderr);
-    assert.match(music.stderr, refusedMusic);
-    assert.doesNotMatch(music.stderr, /Reading|Placing|Loudness/);
-  }
-  assert.ok(!fs.existsSync(path.join(dir, "old-music")));
-  // A newer musicfit asks the meter for nothing such an ffmpeg lacks, and runs.
-  const newer = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", path.join(dir, "old-music-newer")], { env: { ...musicfitEnv(env), FAKE_MUSICFIT_VERSION: "0.2.0" } });
-  assert.equal(newer.status, 0, newer.stderr);
-  assert.ok(fs.existsSync(path.join(dir, "old-music-newer", "music", "mix.wav")));
-  // So does one whose own lib/audio.js asks for framelog=verbose, and one
-  // whose lib/audio.js asks for quiet is refused, whatever it says it is.
-  for (const [meter, status] of [["verbose", 0], ["quiet", 2]]) {
-    // A musicfit package with the stand-in as its script and that lib/audio.js beside it.
-    const pkg = path.join(dir, `musicfit-${meter}`);
-    const copy = path.join(pkg, "scripts");
-    fs.mkdirSync(path.join(copy, "lib"), { recursive: true });
-    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.1.0", bin: { musicfit: "scripts/musicfit.js" } }));
-    fs.copyFileSync(FAKE_MUSICFIT, path.join(copy, "musicfit.js"));
-    fs.writeFileSync(path.join(copy, "lib", "audio.js"), `const METER = "ebur128=peak=true:framelog=${meter}";\n`);
-    const r = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", path.join(dir, `old-music-${meter}`)], { env: { ...musicfitEnv(env, pkg), FAKE_MUSICFIT_VERSION: "0.1.0" } });
-    assert.equal(r.status, status, `${meter}: ${r.stderr}`);
-  }
+  const music = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", path.join(dir, "old-music")], { env: musicfitEnv(env) });
+  assert.equal(music.status, 0, music.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "old-music", "music", "mix.wav")));
 });
 
 test("mistakes that need no sound to find exit with 2, and the dry run finds them as the run does", () => {
@@ -2429,7 +2408,7 @@ test("VOICEOVERFIT_MUSICFIT takes an installed musicfit's package folder, runnin
   const pkg = path.join(home, "node_modules", "musicfit");
   fs.mkdirSync(path.join(pkg, "skills", "musicfit", "scripts"), { recursive: true });
   fs.copyFileSync(FAKE_MUSICFIT, path.join(pkg, "skills", "musicfit", "scripts", "musicfit.js"));
-  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.3.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
   const dry = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, pkg) });
   assert.equal(dry.status, 0, dry.stderr);
   const out = path.join(home, "folder-fit");
@@ -2437,7 +2416,7 @@ test("VOICEOVERFIT_MUSICFIT takes an installed musicfit's package folder, runnin
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   // Its one script given as a string, as package.json may give it.
-  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: "skills/musicfit/scripts/musicfit.js" }));
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.3.0", bin: "skills/musicfit/scripts/musicfit.js" }));
   assert.equal(run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, pkg) }).status, 0);
   // A folder with no package in it.
   const none = run([voice, "--cues", "0,3,6,9", "--music", track, "--dry-run"], { cwd: home, env: musicfitEnv(process.env, home) });

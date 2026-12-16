@@ -31,11 +31,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const argv = process.argv.slice(2);
-// Its version, as musicfit gives it: 0.2.0, which asks ffmpeg 4.4 for
-// nothing it lacks and so runs on every ffmpeg here, unless
-// FAKE_MUSICFIT_VERSION says another.
+// Its version, as musicfit gives it, the one its package.json gives.
 if (argv.length === 1 && argv[0] === "--version") {
-  process.stdout.write(`${process.env.FAKE_MUSICFIT_VERSION || "0.2.0"}\n`);
+  process.stdout.write("0.3.0\n");
   process.exit(0);
 }
 if (!(argv.length === 2 && argv[0] === "--params" && argv[1] === "-")) {

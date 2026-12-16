@@ -77,7 +77,7 @@ const musicfitCall = (out) => JSON.parse(fs.readFileSync(path.join(out, "music",
 // is a .js file in the folder, a script that runs `script` (by default the
 // stand-in) in its process. voiceoverfit runs it where the name is musicfit
 // and the bin lies inside the folder.
-function fakePackage(folder, { name = "musicfit", bin = "musicfit.js", script = FAKE_MUSICFIT, version = "0.2.0" } = {}) {
+function fakePackage(folder, { name = "musicfit", bin = "musicfit.js", script = FAKE_MUSICFIT, version = "0.3.0" } = {}) {
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name, version, bin: { musicfit: bin } }));
   const file = path.resolve(folder, bin);

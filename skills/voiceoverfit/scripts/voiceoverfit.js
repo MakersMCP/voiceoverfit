@@ -57,11 +57,10 @@ music, mix.wav and music/.
                       known by its mark alone, which cannot tell a
                       voice.wav edited since, and a take over 8 GiB keeps
                       no hash and is refused as another take)
-  --music <file>      a music track: musicfit, the one installed with
-                      voiceoverfit or the package VOICEOVERFIT_MUSICFIT
-                      names, fits it to the video and ducks it under the
-                      voice, into music/ and the mix (musicfit 0.1.2 and
-                      older need ffmpeg 6 or newer)
+  --music <file>      a music track: musicfit 0.3.0 or newer, the one
+                      installed with voiceoverfit or the package
+                      VOICEOVERFIT_MUSICFIT names, fits it to the video and
+                      ducks it under the voice, into music/ and the mix
   --hit <time>        with --music: where the music's drop lands
   --length <time>     how long voice.wav is when there is no video, 1
                       second to 30 minutes, e.g. 30, 900f or 1:05
@@ -183,39 +182,40 @@ Matroska, WebM, MXF, DV, WMA, WMV, MPEG-TS, MPEG-PS, FLV, AVI or AMR,
 told by its first bytes, whose sound mixes down to one or two
 channels, works given by its name, a video's sound included, but a
 file, not an address, and not a list of other files such as an HLS
-playlist. Needs Node 22 or
-newer and ffmpeg 4.4 or newer (6 or newer for --music with musicfit
-0.1.2 or older); set FFMPEG_PATH to pick it. Before any work a run
-checks that ffmpeg and ffprobe start and answer as themselves. Where
-VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that
-many seconds, as --length is held to the take. A run into a folder an
-earlier run wrote replaces or removes only the files that run's report
-lists with the size and a hash of each, and is refused before any work
-when one of them, or the report, changed since, as that size and hash
-tell (of a file over 8 GiB, its size and its first and last 64 MiB), or
-when the report keeps none: move that file elsewhere, or that run's
-files with the report, or give another --out. An earlier fit's cues.json
-given as --cues is read whole first, and may be replaced.
+playlist. Needs Node 22 or newer and ffmpeg 4.4 or newer; set
+FFMPEG_PATH to pick it. Before any work a run checks that ffmpeg and
+ffprobe start and answer as themselves. Where VOICEOVERFIT_MAX_SECONDS
+is set, clean refuses a take longer than that many seconds, as --length
+is held to the take. A run into a folder an earlier run wrote replaces
+or removes only the files that run's report lists with the size and a
+hash of each, and is refused before any work when one of them, or the
+report, changed since, as that size and hash tell (of a file over 8 GiB,
+its size and its first and last 64 MiB), or when the report keeps none:
+move that file elsewhere, or that run's files with the report, or give
+another --out. An earlier fit's cues.json given as --cues is read whole
+first, and may be replaced.
 Exits with 1 when the run fails or a check fails, and with 2 when an
 argument is wrong: a file that is not there, or that is no file, as a
-named pipe, or that ffprobe cannot open, an --out it cannot write to, or
-one that does not suit the run, like --length next to a video, and when
-the ffmpeg, ffprobe or musicfit it would run is not there, is no program
-this machine can start or does not answer as itself. A file ffprobe
-opens that ffmpeg then cannot read, as one an ffmpeg kept to some
-formats will not open or one whose sound it cannot decode at all, ends
-the run with 1, and one it decodes only in part is read as that part,
-or refused so where a stretch the run reads lies in the damage. Music
-given with --music in which ffprobe finds no sound stream is refused
-with 2, in the dry run too; music whose sound stream ffprobe finds is
-musicfit's to read, so music whose sound holds no samples, or only
-silence, ends the run with 1, and music with samples that are not
-numbers is not refused: musicfit can stop on it with 1, or fit it, such
-samples in the part it uses then clicks in music/ and the mix. An
-ffmpeg, ffprobe or musicfit the system has too few open files, processes
-or memory to start, or that gives no answer in time, ends the run with
-1, as another try can work, and so does an environment too large to
-start one with, which needs fewer or shorter environment variables.`;
+named pipe, or that ffprobe cannot open, an --out it cannot write to,
+or one that does not suit the run, like --length next to a video, and
+when the ffmpeg, ffprobe or musicfit it would run is not there, is no
+program this machine can start or does not answer as itself, or is a
+musicfit older than 0.3.0, by the version its package.json gives or the
+one it answers. A file ffprobe opens that ffmpeg then cannot read, as
+one an ffmpeg kept to some formats will not open or one whose sound it
+cannot decode at all, ends the run with 1, and one it decodes only in
+part is read as that part, or refused so where a stretch the run reads
+lies in the damage. Music given with --music in which ffprobe finds no
+sound stream is refused with 2, in the dry run too; music whose sound
+stream ffprobe finds is musicfit's to read, so music whose sound holds
+no samples, or only silence, ends the run with 1, and music with
+samples that are not numbers is not refused: musicfit can stop on it
+with 1, or fit it, such samples in the part it uses then clicks in
+music/ and the mix. An ffmpeg, ffprobe or musicfit the system has too
+few open files, processes or memory to start, or that gives no answer
+in time, ends the run with 1, as another try can work, and so does an
+environment too large to start one with, which needs fewer or shorter
+environment variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // Each option by its flag's name without the two dashes, as the parameters
@@ -549,11 +549,7 @@ async function planDry(o) {
     // A folder of line files has nothing to split by its words, also with
     // a words file not there yet: refused as the run refuses it.
     if (o.words && o.inputs.length === 1 && exists(o.inputs[0]) && fs.statSync(o.inputs[0]).isDirectory() && require("./lib/voice-fit").voiceFiles(o.inputs).files.length > 1) throw new ArgumentError("--words splits one take; with one file per line there is nothing to split");
-    if (o.music) {
-      const { command, musicfitRuns } = require("./lib/musicfit");
-      command();
-      await musicfitRuns();
-    }
+    if (o.music) require("./lib/musicfit").command();
   } else add("words", o.words);
   const video = o.command === "fit" ? o.video || named : null;
   // With a file missing the run's plan is not made, so the media files that

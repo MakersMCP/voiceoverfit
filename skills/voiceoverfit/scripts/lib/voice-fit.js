@@ -23,7 +23,7 @@ const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, notNumbers, notNumbersError, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
-const { runMusicfit, musicfitRuns, command } = require("./musicfit");
+const { runMusicfit, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf, frameRate } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { ArgumentError } = require("./errors");
@@ -810,11 +810,8 @@ async function planning(inputs, options) {
   // What can be told wrong before any sound is read.
   if (options.words && !fs.existsSync(options.words)) throw new ArgumentError(`Cannot read ${options.words}: no such file`);
   if (options.music) await musicTrack(options.music);
-  // The musicfit that would run, there and able to run on this ffmpeg.
-  if (options.music) {
-    command();
-    await musicfitRuns();
-  }
+  // The musicfit that would run, there and new enough.
+  if (options.music) command();
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
   // frames count at. This first reading is made before that rate is known.

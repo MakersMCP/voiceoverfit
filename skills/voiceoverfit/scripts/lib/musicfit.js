@@ -39,6 +39,30 @@ const OWN = path.resolve(__dirname, "..", "..", "..", "..");
 // install names that version too (note 4 of the scoped verify of 0.2.2).
 const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit@${ownVersion}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
 
+// The oldest musicfit that takes the call voiceoverfit makes, one JSON
+// object on its stdin with --params - (see callOf), which musicfit 0.3.0
+// was the first to take: an older one refuses --params as an option it
+// does not know.
+const NEEDS = [0, 3, 0];
+
+// Whether a version, as a package.json gives it or musicfit answers it, is
+// older than NEEDS: its numbers, and a prerelease of NEEDS itself, as
+// 0.3.0-rc.1, as older, as semver orders them. A version that is no such
+// text, or none, says nothing either way: every musicfit is asked its
+// version before any work, and its answer is held to NEEDS too (see
+// musicfitReady).
+function older(version) {
+  const m = typeof version === "string" ? /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(version.trim()) : null;
+  if (!m) return false;
+  const [a, b, c] = m.slice(1, 4).map(Number);
+  for (const [have, need] of [[a, NEEDS[0]], [b, NEEDS[1]], [c, NEEDS[2]]]) if (have !== need) return have < need;
+  return Boolean(m[4]);
+}
+
+// A musicfit too old for this voiceoverfit, in words that follow where it
+// was found: which version it is and which voiceoverfit needs.
+const tooOld = (version) => `is musicfit ${version.trim()}, and voiceoverfit ${ownVersion} needs musicfit ${NEEDS.join(".")} or newer, the first that takes its options as one JSON object on its stdin, as voiceoverfit gives them`;
+
 // Whether `file` lies inside `folder`, both real paths.
 function inside(folder, file) {
   const rel = path.relative(folder, file);
@@ -56,11 +80,12 @@ function packageOf(folder) {
   }
 }
 
-// The musicfit package in `folder`: { script, folder } with real paths, or
-// { why } in words that follow the folder's name. Its package.json names
-// musicfit, and its bin for musicfit is a JavaScript file inside it once
-// every link on the way is followed, so a bin that climbs out of the
-// package, or a link in it that leads out, is never run.
+// The musicfit package in `folder`: { script, folder } with real paths and
+// the version its package.json gives, or { why } in words that follow the
+// folder's name. Its package.json names musicfit, and its bin for musicfit
+// is a JavaScript file inside it once every link on the way is followed,
+// so a bin that climbs out of the package, or a link in it that leads out,
+// is never run.
 function packageScript(folder) {
   let real;
   try {
@@ -82,7 +107,7 @@ function packageScript(folder) {
   }
   if (!inside(real, script)) return { why: `names a musicfit script that lies outside it, ${script}` };
   if (!SCRIPT.test(script) || !fs.statSync(script).isFile()) return { why: "names a musicfit script that is no JavaScript file" };
-  return { script, folder: real };
+  return { script, folder: real, version: meta.version };
 }
 
 // A script given by its path: the bin of the musicfit package it lies in,
@@ -117,8 +142,8 @@ function holderOf(pkg) {
 // project is no installed package, so a musicfit in its node_modules, a
 // project's or the current folder's is never run, where a project's
 // .claude/package.json and .claude/node_modules/musicfit beside a copied
-// skill ran (S4). { script } where it is one, { folder, why } where it is no
-// musicfit, {} where there is none.
+// skill ran (S4). { script, folder, version } where it is one, { folder,
+// why } where it is no musicfit, {} where there is none.
 function installed() {
   let holder = holderOf(OWN);
   if (!holder) return {};
@@ -139,9 +164,13 @@ function installed() {
 
 const given = () => String(process.env.VOICEOVERFIT_MUSICFIT || "").trim();
 
-// The command to run, [this node, musicfit's script], or a refusal before
-// any work that says which musicfit it is and why it is none.
-function command() {
+// The musicfit a run would start, { cmd, old }: cmd the command, [this
+// node, musicfit's script], and old(version) the refusal of that musicfit
+// as one older than NEEDS, in words that say where it was found; or a
+// refusal before any work that says which musicfit it is and why it is
+// none. The version its package.json gives is held to NEEDS here, and the
+// one it answers when asked before any work in musicfitReady.
+function found() {
   const raw = given();
   if (raw) {
     let stat = null;
@@ -157,10 +186,18 @@ function command() {
     if (!stat.isDirectory() && !stat.isFile()) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} is ${notFile(stat)}, not a file`);
     const p = stat.isDirectory() ? packageScript(raw) : scriptPackage(raw);
     if (p.why) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} ${p.why}; ${takes}`);
-    return [process.execPath, p.script];
+    const old = (version) => new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} ${tooOld(version)}: point it at a newer musicfit, or leave it unset to run the one installed with voiceoverfit`);
+    if (older(p.version)) throw old(p.version);
+    return { cmd: [process.execPath, p.script], old };
   }
   const own = installed();
-  if (own.script) return [process.execPath, own.script];
+  if (own.script) {
+    const old = (version) => new ArgumentError(`--music runs the musicfit installed with voiceoverfit, and ${own.folder} ${tooOld(version)}. ${HOW}`);
+    // The one npm installed is of the range package.json names, unless the
+    // install was changed by hand since.
+    if (older(own.version)) throw old(own.version);
+    return { cmd: [process.execPath, own.script], old };
+  }
   if (own.why) throw new ArgumentError(`--music runs the musicfit installed with voiceoverfit, and ${own.folder} ${own.why}. ${HOW}`);
   // Said as what is looked for: a plugin's copy of voiceoverfit is no
   // package npm installed, also where its app installed musicfit beside it,
@@ -169,6 +206,10 @@ function command() {
   // 0.2.2). SKILL.md quotes the words before the colon.
   throw new ArgumentError(`--music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. ${HOW}`);
 }
+
+// The command to run, [this node, musicfit's script], or a refusal before
+// any work (see found).
+const command = () => found().cmd;
 
 // Where the musicfit a run uses came from, in words a report can carry to
 // whoever reads it, with no path of this machine's in them.
@@ -230,77 +271,6 @@ function signalOf(code, signal) {
   return name ? name[0] : null;
 }
 
-// Whether the ffmpeg in use has framelog=quiet for its loudness meter,
-// which musicfit 0.1.2 and older ask for: FFmpeg added it in 6.0, so 4.4
-// (Ubuntu 22.04's) and 5 (Debian 12's) have none. A newer musicfit asks for
-// framelog=verbose, which they have.
-const quiet = new Map();
-async function meterTakesQuiet() {
-  const { ffmpeg, ffmpegPath } = require("./ffmpeg");
-  const program = ffmpegPath();
-  if (!quiet.has(program)) {
-    try {
-      const { stdout } = await ffmpeg(["-h", "filter=ebur128"]);
-      quiet.set(program, /^\s*quiet\s/m.test(stdout.toString("utf8")));
-    } catch {
-      return true;
-    }
-  }
-  return quiet.get(program);
-}
-
-const QUIET = "asks ffmpeg's loudness meter for framelog=quiet, which FFmpeg added in 6.0 (4.4 and 5 have none)";
-
-// Whether the musicfit a command runs asks the meter for framelog=quiet, as
-// musicfit 0.1.2 and older do: by the lib/audio.js next to its script, else
-// by the version it gives. { needs: true, false, or null when it cannot be
-// told; version }.
-function needsQuiet(cmd) {
-  const script = cmd[1];
-  try {
-    return { needs: /framelog=quiet/.test(fs.readFileSync(path.join(path.dirname(script), "lib", "audio.js"), "utf8")), version: null };
-  } catch {
-    // Not musicfit's own folder: its version says.
-  }
-  const { spawnSync } = require("node:child_process");
-  let said = "";
-  try {
-    const r = spawnSync(cmd[0], [...cmd.slice(1), "--version"], { encoding: "utf8", timeout: 30000 });
-    said = r.status === 0 ? String(r.stdout || "") : "";
-  } catch {
-    said = "";
-  }
-  const m = /^\s*v?(\d+)\.(\d+)\.(\d+)/m.exec(said);
-  if (!m) return { needs: null, version: null };
-  const [a, b, c] = m.slice(1).map(Number);
-  return { needs: a === 0 && (b === 0 || (b === 1 && c <= 2)), version: `${a}.${b}.${c}` };
-}
-
-// Refused before any work when the musicfit that would run asks the ffmpeg
-// in use for what it does not have. The ffmpeg is asked first: one of 6.0
-// or newer runs any musicfit.
-async function musicfitRuns() {
-  if (await meterTakesQuiet()) return;
-  const cmd = command();
-  const { needs, version } = needsQuiet(cmd);
-  if (needs !== true) return;
-  const { ffmpegPath, versionOf } = require("./ffmpeg");
-  const ff = versionOf(ffmpegPath());
-  throw new ArgumentError(`--music runs musicfit${version ? ` ${version}` : ""} (${describe(cmd)}), and that musicfit ${QUIET}: this ffmpeg${ff ? ` (${ff})` : ""} has none. Give --music with ffmpeg 6 or newer (FFMPEG_PATH picks it) or a musicfit newer than 0.1.2 (VOICEOVERFIT_MUSICFIT picks it), or leave it out and put the music under the video afterwards.`);
-}
-
-// Runs musicfit on the track with the voice; resolves the folder it wrote.
-// A musicfit that fails on an ffmpeg with no framelog=quiet, and that was
-// not found to need none, may have failed on that, and is said to.
-async function runMusicfit(track, options) {
-  try {
-    return await fitMusic(track, options);
-  } catch (err) {
-    if (err.musicfit && !(await meterTakesQuiet()) && needsQuiet(command()).needs !== false) err.message += `. musicfit 0.1.2 and older ${QUIET}, so with them --music needs ffmpeg 6 or newer.`;
-    throw err;
-  }
-}
-
 // The extensions people give a file of each format of media.js's table.
 // musicfit's ffmpeg tells a file by its name as well as by its first bytes,
 // and a name like music.y can make it take a short MP3 for planes of a
@@ -341,7 +311,7 @@ function handedName(track, format) {
 // WAV behind such a tag, and the probe of musicfit's ffprobe, which reads
 // with no -f, passes the first tag alone, so a second one holding an SDP
 // line was read as SDP (S12 of the second review round); the copy is told
-// again before musicfit runs (see fitMusic). Handed over through a link to the person's file, a track
+// again before musicfit runs (see fitIn). Handed over through a link to the person's file, a track
 // written over or another file put in its place once musicfit ran gave
 // musicfit's ffmpeg, which reads with no -f, a DASH manifest (S1).
 async function handOver(track, file) {
@@ -513,7 +483,8 @@ function dropScratch(at) {
   quietly(() => fs.rmdirSync(at));
 }
 
-async function fitMusic(track, { voice, length, lufs, fps, duck, hit, dir, look = () => {}, log = () => {} }) {
+// Runs musicfit on the track with the voice; resolves the folder it wrote.
+async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, look = () => {}, log = () => {} }) {
   const scratch = makeScratch();
   try {
     return await fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir, look, log });
@@ -582,7 +553,7 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
       // A full disk where musicfit writes, as musicfit says it, is the temp
       // folder's, where its folder is.
       const full = /: the disk (?:is full|quota is used up)(?:\.|$)/.test(why);
-      reject(Object.assign(new Error(`musicfit failed: ${why}${full ? `. ${tempRoom()}` : ""}`), { musicfit: true }));
+      reject(new Error(`musicfit failed: ${why}${full ? `. ${tempRoom()}` : ""}`));
     });
   });
   // musicfit's files taken into the run's folder, through the folder the
@@ -613,19 +584,29 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
 // The musicfit --music runs, asked its version with this node before any
 // work, as ffmpeg is (see programs): one that does not answer with a
 // version, exiting with 0, stops the run with where it was found and the
-// first line it printed and how it ended, or what the system said. One
+// first line it printed and how it ended, or what the system said, and one
+// that answers with a version older than NEEDS is refused as one whose
+// package.json gives such a version is (see found). One
 // that gives no answer in time may be musicfit on a machine short of
 // memory as well as a script that is not, so nothing more is said of it.
 async function musicfitReady(limit = programs.LIMIT) {
-  const cmd = command();
+  const { cmd, old } = found();
   const script = cmd[1];
   const where = given() ? `VOICEOVERFIT_MUSICFIT points to ${script}, which` : `the musicfit installed with voiceoverfit, ${script},`;
   const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit });
   if (r.err) throw programs.startFailure(cmd[0], r.err, "node");
   if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
-  // Its version is the first line it prints on its output.
-  if (r.code === 0 && !r.signal && /^\s*v?\d+\.\d+\.\d+/.test(programs.firstLine(r.stdout) || "")) return;
+  // Its version is the first line it prints on its output, held to NEEDS
+  // as its package.json's is: a package.json can give no version, or none
+  // older() reads, as "next", and musicfit 0.2.3 so packed passed the dry
+  // run and then refused --params as an option it does not know, once the
+  // run's work was done (the scoped verify of 0.2.3).
+  const answer = /^\s*(v?\d+\.\d+\.\d+\S*)/.exec(programs.firstLine(r.stdout) || "");
+  if (r.code === 0 && !r.signal && answer) {
+    if (older(answer[1])) throw old(answer[1]);
+    return;
+  }
   throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), programs.REFUSED);
 }
 
-module.exports = { runMusicfit, musicfitRuns, musicfitReady, command, describe, whence, handedName, failureOf };
+module.exports = { runMusicfit, musicfitReady, command, describe, whence, handedName, failureOf, older };

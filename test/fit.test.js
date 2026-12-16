@@ -1322,6 +1322,81 @@ test("the musicfit that runs is an installed musicfit package's alone (V08): --m
   assert.ok(!fs.existsSync(mark), "a planted script ran");
 });
 
+test("a musicfit older than 0.3.0 by the version its package.json gives, or by the one it answers when asked its version before any work, which takes no options as one JSON object, is refused before any work, in the dry run too, in words that say which version it is and which voiceoverfit needs: as VOICEOVERFIT_MUSICFIT names it, by its folder or its script, and as the one installed with voiceoverfit; a prerelease of 0.3.0 is older, and 0.3.0, a later one and a package.json that gives no version voiceoverfit reads go on to be asked their version, as every musicfit is, and run where they answer 0.3.0", () => {
+  const { spawnSync } = require("node:child_process");
+  const voice = take("old-mf-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "old-mf-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  // The tests' musicfit, leaving a mark of each run, asked its version or not.
+  const mark = path.join(dir, "old-mf-ran");
+  const marking = path.join(dir, "old-mf-marking.js");
+  fs.writeFileSync(marking, `require("node:fs").appendFileSync(${JSON.stringify(mark)}, process.argv.slice(2).join(" ") + "\\n");\nrequire(${JSON.stringify(FAKE_MUSICFIT)});\n`);
+  const tooOld = (where, v) => `${where} is musicfit ${v}, and voiceoverfit ${version} needs musicfit 0.3.0 or newer, the first that takes its options as one JSON object on its stdin, as voiceoverfit gives them`;
+  for (const v of ["0.2.3", "0.1.2", "0.3.0-rc.1"]) {
+    const pkg = fakePackage(path.join(dir, `old-mf-${v}`), { version: v, script: marking });
+    for (const value of [pkg, path.join(pkg, "musicfit.js")]) {
+      for (const dry of [["--dry-run"], []]) {
+        const out = path.join(dir, "fit-old-mf");
+        const r = run([voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, ...dry], { env: musicfitEnv(process.env, value) });
+        assert.equal(r.status, 2, r.stderr);
+        assert.equal(r.stderr, `voiceoverfit: ${tooOld(`VOICEOVERFIT_MUSICFIT ${value}`, v)}: point it at a newer musicfit, or leave it unset to run the one installed with voiceoverfit\n`);
+        assert.ok(!fs.existsSync(out));
+      }
+    }
+  }
+  assert.ok(!fs.existsSync(mark), "an old musicfit ran");
+  // 0.3.0, a later one, and a package.json that gives no version
+  // voiceoverfit reads, which is asked its version before any work, as
+  // every musicfit is, and runs.
+  for (const v of ["0.3.0", "0.3.1", "1.0.0", undefined, "next"]) {
+    const pkg = fakePackage(path.join(dir, `new-mf-${v}`), { version: v, script: marking });
+    const out = path.join(dir, `fit-new-mf-${v}`);
+    const r = run([voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out], { env: musicfitEnv(process.env, pkg) });
+    assert.equal(r.status, 0, `${v}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")), String(v));
+  }
+  assert.deepEqual(fs.readFileSync(mark, "utf8").trim().split("\n"), Array(5).fill(["--version", "--params -"]).flat());
+  fs.rmSync(mark);
+  // A musicfit that answers 0.2.3 when asked its version, as musicfit
+  // 0.2.3 does, whose package.json gives no version, "next", which no
+  // version reads as, or 0.3.0: its answer is held to 0.3.0 too, so it is
+  // refused before any work, where it passed the dry run and refused
+  // --params once the run's work was done (the scoped verify of 0.2.3).
+  const answering = path.join(dir, "old-mf-answering.js");
+  fs.writeFileSync(answering, `require("node:fs").appendFileSync(${JSON.stringify(mark)}, process.argv.slice(2).join(" ") + "\\n");\nif (process.argv[2] === "--version") {\n  process.stdout.write("0.2.3\\n");\n  process.exit(0);\n}\nrequire(${JSON.stringify(FAKE_MUSICFIT)});\n`);
+  for (const v of [undefined, "next", "0.3.0"]) {
+    const pkg = fakePackage(path.join(dir, `answer-mf-${v}`), { version: v, script: answering });
+    for (const dry of [["--dry-run"], []]) {
+      const out = path.join(dir, "fit-answer-mf");
+      const r = run([voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, ...dry], { env: musicfitEnv(process.env, pkg) });
+      assert.equal(r.status, 2, `${v}: ${r.stderr}`);
+      assert.equal(r.stderr, `voiceoverfit: ${tooOld(`VOICEOVERFIT_MUSICFIT ${pkg}`, "0.2.3")}: point it at a newer musicfit, or leave it unset to run the one installed with voiceoverfit\n`);
+      assert.ok(!fs.existsSync(out));
+    }
+  }
+  // Each was asked its version, and none was run.
+  assert.deepEqual(fs.readFileSync(mark, "utf8").trim().split("\n"), Array(6).fill("--version"));
+  fs.rmSync(mark);
+  // The one installed with voiceoverfit, older than the range its
+  // package.json names, as an install changed by hand can leave it, by
+  // its package.json's version or, where that gives none, by its answer.
+  const env = { ...process.env };
+  delete env.VOICEOVERFIT_MUSICFIT;
+  for (const [tree, meta] of [["old-mf-tree", { version: "0.2.3", script: marking }], ["answer-mf-tree", { version: undefined, script: answering }]]) {
+    const kit = kitCopy(path.join(tree, "node_modules", "voiceoverfit"));
+    const installed = fakePackage(path.join(dir, tree, "node_modules", "musicfit"), meta);
+    for (const dry of [["--dry-run"], []]) {
+      const out = path.join(dir, `fit-${tree}`);
+      const r = spawnSync(process.execPath, [kit, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, ...dry], { cwd: dir, encoding: "utf8", timeout: 300000, env });
+      assert.equal(r.status, 2, r.stderr);
+      assert.equal(r.stderr, `voiceoverfit: --music runs the musicfit installed with voiceoverfit, and ${tooOld(fs.realpathSync(installed), "0.2.3")}. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.\n`);
+      assert.ok(!fs.existsSync(out));
+    }
+  }
+  // Only the one whose package.json gives no version was asked its version.
+  assert.deepEqual(fs.readFileSync(mark, "utf8").trim().split("\n"), ["--version", "--version"]);
+});
+
 // A copy of the kit's scripts in a folder of its own, laid out as npm puts
 // voiceoverfit: its package.json, which names it, at `name`'s root, unless
 // `alone` is set, as a skill copied by itself has none; and a node_modules
@@ -1334,7 +1409,7 @@ function kitCopy(name, musicfit = null, { alone = false } = {}) {
   if (musicfit) {
     const pkg = path.join(root, "node_modules", "musicfit");
     fs.mkdirSync(path.join(pkg, "skills", "musicfit", "scripts"), { recursive: true });
-    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.2.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "musicfit", version: "0.3.0", bin: { musicfit: "skills/musicfit/scripts/musicfit.js" } }));
     fs.copyFileSync(musicfit, path.join(pkg, "skills", "musicfit", "scripts", "musicfit.js"));
   }
   return path.join(root, "skills", "voiceoverfit", "scripts", "voiceoverfit.js");
