@@ -3177,7 +3177,7 @@ test("the note of a clean of a fit's track whose lines hold no pause says no pau
 test("VOICE.md names the musicfit a fit ran by its version and where it came from, never by its path on this machine (the seventh fix round)", () => {
   const { fitMarkdown } = require(path.join(lib, "report-fit"));
   const fit = (music) => ({ source: { videoFile: null, voice: "take.wav", cues: "--cues", cueKind: "cues", split: "pauses", lines: "cues", script: null }, length: 42, frames: 1260, fps: 30, loudness: { integrated: -16, truePeak: -1, target: -16, limited: false, mix: { integrated: -16, truePeak: -1 } }, mix: "mix.wav", video: null, captions: null, lines: [], before: { loudness: -20, truePeak: -3, room: -60, roomAfter: -66, hum: null, where: "between" }, clean: { steps: ["Cut the rumble under 80 Hz."], skipped: [], hum: null }, settings: { lead: 0.2, gap: 0.3, maxSpeed: 1.1 }, warnings: [], notes: [], music, videoSound: null });
-  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on `music-a\.mp3` with --voice voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
+  assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: "0.2.1", from: "installed with voiceoverfit" }, cues: null })), /\d\. Ran musicfit 0\.2\.1 \(installed with voiceoverfit\) on `music-a\.mp3` and voice\.wav: it fitted the track to 42\.00 s and ducked it under the voice\./);
   assert.match(fitMarkdown(fit({ dir: "music", track: "music-a.mp3", musicfit: { version: null, from: "found on PATH" }, cues: null })), /\d\. Ran musicfit \(found on PATH\) on `music-a\.mp3`/);
 });
 

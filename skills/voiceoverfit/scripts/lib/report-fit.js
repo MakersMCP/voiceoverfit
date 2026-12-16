@@ -324,7 +324,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   const then = kept ? (faster ? `it keeps its pauses (--skip pauses) and is ${faster}` : "it keeps its pauses (--skip pauses) and its speed (--max-speed 1)") : faster ? `its pauses are tightened (to 0.15 s at the least), then it is ${faster}` : "its pauses are tightened (to 0.15 s at the least), and it keeps its speed (--max-speed 1)";
   steps.push(`Placed each line ${sec(c.settings.lead)} after its cue, to end at least ${sec(c.settings.gap)} before the next. A line too long for that starts on its cue and ends up to ${c.settings.lead < 0.05 ? `${sec(0.15 - c.settings.lead)} before the next, so the next can start on its cue` : "0.1 s before the next"}; then ${then}.`);
   steps.push(`${reached(c.loudness.integrated, c.loudness.target)}${c.loudness.limited ? ", with a limiter holding the true peaks under -1 dBTP" : " with one gain change"}.`);
-  if (c.music) steps.push(`Ran musicfit${c.music.musicfit && c.music.musicfit.version ? ` ${prose(c.music.musicfit.version)}` : ""}${c.music.musicfit ? ` (${c.music.musicfit.from})` : ""} on ${c.music.track} with --voice voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
+  if (c.music) steps.push(`Ran musicfit${c.music.musicfit && c.music.musicfit.version ? ` ${prose(c.music.musicfit.version)}` : ""}${c.music.musicfit ? ` (${c.music.musicfit.from})` : ""} on ${c.music.track} and voice.wav: it fitted the track to ${sec(c.length)} and ducked it under the voice. Its own report is \`music/FIT.md\`.`);
   steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
   lines.push("");
 

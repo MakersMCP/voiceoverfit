@@ -1036,3 +1036,24 @@ test("a run started in a folder reached through a link, its files given by whole
     for (const i of d.inputs) assert.ok(i.exists && pathsIn(x).includes(i.path), JSON.stringify([x, i]));
   }
 });
+
+test("README says musicfit is given its options as one JSON object on its stdin with --params - alone on its command line, as lib/musicfit.js starts it, SKILL.md tells its refusal of them in the words the run gives, and no text of the kit, README, SKILL.md, the help or VOICE.md's step, has musicfit given a value on its command line, a flag of musicfit's with its value among them", () => {
+  const code = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "musicfit.js"), "utf8");
+  assert.match(code, /^const ARGS = \["--params", "-"\];$/m);
+  assert.ok(code.includes("spawn(cmd[0], [...cmd.slice(1), ...ARGS], "));
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+  const report = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report-fit.js"), "utf8");
+  assert.ok(readme.includes("so no value you give stands on a command line as you gave it, where other users of the machine can read it and a shell would act on it. The ffprobe and ffmpeg it runs take files by their paths, so the absolute paths of your files can stand on their command lines, and so can numbers the kit works out itself, as the time it reads a sound until (`-t 8.013708`),"));
+  // That number is one the kit works out: the time it reads a sound until.
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "ffmpeg.js"), "utf8").includes('...(until !== null ? ["-t", Number(until).toFixed(6)] : [])'));
+  assert.ok(readme.includes("musicfit is given its options the same way, as one JSON object on its stdin with `--params -` alone on its command line, and works on the run's copies in a folder of its own in the system's temp folder, so neither its command line nor those of the ffmpeg it runs hold your files' paths or the output folder's."));
+  // SKILL.md quotes the refusal's words up to its colon, as the run gives them.
+  assert.match(code, /`musicfit refused the options voiceoverfit gave it: \$\{why\}`/);
+  assert.ok(skill.includes('"musicfit refused the options voiceoverfit gave it:" means'));
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE], ["report-fit.js", report]]) {
+    assert.doesNotMatch(text, /until musicfit takes its options|numbers musicfit is given|but for the numbers/, name);
+    assert.doesNotMatch(text, /`?--(?:voice|lufs|length|duck|hit|fps|out) [^`\s]*`? (?:to|for) musicfit|musicfit[^.]*with `?--voice voice\.wav/, name);
+  }
+});

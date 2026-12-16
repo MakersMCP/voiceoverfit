@@ -602,7 +602,7 @@ test("a slide show slower than a frame a second counts its frames at 30, which m
   // VOICE.md and cues.json name the musicfit that ran by where it came from,
   // with no path of this machine's (the seventh fix round).
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.match(md, /\d\. Ran musicfit( \S+)? \(given with VOICEOVERFIT_MUSICFIT\) on `bounds-track\.wav` with --voice voice\.wav: it fitted the track to/);
+  assert.match(md, /\d\. Ran musicfit( \S+)? \(given with VOICEOVERFIT_MUSICFIT\) on `bounds-track\.wav` and voice\.wav: it fitted the track to/);
   assert.ok(!md.includes(FAKE_PACKAGE) && !JSON.stringify(c.music).includes(FAKE_PACKAGE), JSON.stringify(c.music));
   assert.equal(c.music.musicfit.from, "given with VOICEOVERFIT_MUSICFIT");
   // A new take on that fit's cues.json, with --fps, with the video, into

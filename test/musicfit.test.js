@@ -681,3 +681,36 @@ test("a musicfit that closes its stdin unread, so the call voiceoverfit then wri
   assert.doesNotMatch(r.stderr, /Unhandled 'error' event|EPIPE|node:internal|\n\s+at /);
   assert.ok(!fs.existsSync(out));
 });
+
+test("a fit with music through an ffmpeg kept to formats without WAV stops in musicfit, which cannot read the copy of voice.wav it is given, and the message names that copy as SKILL.md tells it: \"musicfit failed:\" with \"Cannot read\" and a voice.wav in a folder of musicfit's own in the system's temp folder, voiceoverfit-music- and the run's process, as lib/musicfit.js makes it, where SKILL.md named the run's own work folder, .voiceoverfit-, which musicfit has not been given the voice in since S14 (the scoped verify of 0.2.3)", { skip: process.platform === "win32" && "the kept ffmpeg is a shell script" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const os = require("node:os");
+  const real = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+  // An ffmpeg that opens no WAV given to it, as a hosted service's guard
+  // can keep one to the formats users' files come in.
+  const kept = path.join(dir, "no-wav", "ffmpeg");
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, `#!/bin/bash\nargs=()\nfor a in "$@"; do\n  if [ "$a" = "-i" ]; then args+=(-format_whitelist aac,mov,mp3,mp4,f32le,flac,ogg,matroska,webm); fi\n  args+=("$a")\ndone\nexec ${JSON.stringify(real("ffmpeg"))} "\${args[@]}"\n`, { mode: 0o755 });
+  const wav = take("no-wav-take.wav", { seconds: 8, spans: SPANS });
+  const voice = path.join(dir, "no-wav-take.mp3");
+  ffmpeg(["-i", wav, voice]);
+  const track = path.join(dir, "no-wav-track.mp3");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-ac", "2", track]);
+  const out = path.join(dir, "no-wav-out");
+  const r = spawnSync(process.execPath, [CLI, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, FFMPEG_PATH: kept, FFPROBE_PATH: real("ffprobe"), VOICEOVERFIT_MUSICFIT: path.join(__dirname, "..", "node_modules", "musicfit") } });
+  assert.equal(r.status, 1, r.stderr);
+  const line = r.stderr.split("\n").find((l) => l.startsWith("voiceoverfit: musicfit failed: Cannot read ")) || r.stderr;
+  const m = /^voiceoverfit: musicfit failed: Cannot read (\S+): /.exec(line);
+  assert.ok(m, line);
+  // The copy the call gives musicfit: voice.wav in a folder of musicfit's
+  // own in the system's temp folder, named after the run's process.
+  assert.equal(path.basename(m[1]), "voice.wav", line);
+  assert.equal(path.dirname(path.dirname(m[1])), os.tmpdir(), line);
+  assert.match(path.basename(path.dirname(m[1])), new RegExp(`^voiceoverfit-music-${r.pid}-`), line);
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "musicfit.js"), "utf8").includes("fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`))"));
+  // SKILL.md tells the line by that folder, and no more by the run's own.
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(skill.includes(`"musicfit failed:" with "Cannot read" and a voice.wav in a folder of musicfit's own in the system's temp folder, one whose name starts with voiceoverfit-music-, the copy of the fit's voice.wav that musicfit is given, means musicfit could not read the voice through that ffmpeg`));
+  assert.doesNotMatch(skill, /voice\.wav in the run's own work folder/);
+  assert.ok(!fs.existsSync(out));
+});
