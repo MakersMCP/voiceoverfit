@@ -727,9 +727,12 @@ test("word times split a take whose lines run together, and a cue past the video
   assert.match(fs.readFileSync(path.join(dir, "fit-joined", "VOICE.md"), "utf8"), /- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound\./);
   const film = path.join(dir, "short.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
+  // Refused by build() before any look at the disk, in the dry run's words;
+  // the plan's own words, which give the video's length, hold for a call
+  // made without build() (build.test.js).
   const withLength = run([file, "--cues", "0,2", "--video", film, "--length", "5", "--out", path.join(dir, "fit-length")]);
   assert.equal(withLength.status, 2);
-  assert.match(withLength.stderr, /as long as short\.mp4 \(3 s\) when a video is given or named by the cues file; leave out --length/);
+  assert.match(withLength.stderr, /^voiceoverfit: voice\.wav is as long as short\.mp4 when a video is given or named by the cues file; leave out --length\n/);
   const past = run([file, "--cues", "0,4", "--video", film, "--out", path.join(dir, "fit-past")]);
   assert.equal(past.status, 2);
   assert.match(past.stderr, /Cue 2 starts at 4 s, past the end of the video \(3 s\)/);

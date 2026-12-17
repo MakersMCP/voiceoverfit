@@ -16,6 +16,11 @@ const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { cut } = require("./params");
 const media = require("./media");
+// Taken as this file loads, so assign() requires no module as it runs:
+// voiceoverfit.js's build() calls it, and a program that judges a call by
+// build() finds it reads no file (report.js takes typed() from here when
+// it is called, not as it loads).
+const { oneLine } = require("./report");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -787,7 +792,11 @@ function readScript(value, { text: asText = true } = {}) {
 // fit or a clean wrote there (v9 round: "6 voice files, and --cues has 3
 // cues" named none of them, beside a folder of three that a fit with a
 // video had left its voice.wav, mix.wav and mix.mp4 in).
-function assign(script, cues, { voices = null, names = null } = {}) {
+// `orderKnown`, where some of the cues' times are not known yet, as times
+// in frames a video's rate decides (see voiceoverfit.js planned()), tells
+// whether the order of two cues is known all the same: a line that starts
+// with [n] is held to coming after the line above it only where it is.
+function assign(script, cues, { voices = null, names = null, orderKnown = null } = {}) {
   const where = cues.file ? path.basename(cues.file) : "--cues";
   const unit = cues.kind === "steps" ? "step" : cues.kind === "timeline" ? "clip" : "cue";
   // The voice files by name in every refusal of a count that differs, as a
@@ -798,7 +807,7 @@ function assign(script, cues, { voices = null, names = null } = {}) {
   // a name with a line break wrote a line of its own into the refusal, one
   // that could start "Next:" (v11 round, items 8 and 21 of the v10 second
   // rechecks).
-  const one = Array.isArray(names) ? names.map((n) => require("./report").oneLine(n)) : null;
+  const one = Array.isArray(names) ? names.map((n) => oneLine(n)) : null;
   const shown = (count) => (one && one.length === count && count > 1 ? ` (${one.length > 12 ? `${one.slice(0, 12).join(", ")} and ${one.length - 12} more` : `${one.slice(0, -1).join(", ")} and ${one[one.length - 1]}`})` : "");
   let lines = script ? script.lines.map((l) => ({ ...l })) : null;
   let from = script ? "script" : null;
@@ -828,7 +837,7 @@ function assign(script, cues, { voices = null, names = null } = {}) {
     });
     for (let i = 1; i < out.length; i++) {
       if (out[i].cue === out[i - 1].cue) throw new ArgumentError(`Lines ${i} and ${i + 1} of the script both go with ${unit} ${out[i].cue}; put them on one line`);
-      if (out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
+      if ((!orderKnown || orderKnown(out[i - 1], out[i])) && out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
     if (voices !== null && voices !== out.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")}${shown(voices)} for ${counted(out.length, "line", "lines")}; give one file per line, or one take to split`);
     return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };

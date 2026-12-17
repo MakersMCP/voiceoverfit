@@ -5,7 +5,9 @@
 
 const path = require("node:path");
 const { fillerOf } = require("./words");
-const { typed: typedCues } = require("./cues");
+// cues.js takes oneLine from this file as it loads, so this file takes its
+// typed() when a report is written, not as it loads.
+const typedCues = (value) => require("./cues").typed(value);
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);

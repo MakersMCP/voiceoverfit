@@ -245,7 +245,7 @@ function parseFps(value) {
   return fps;
 }
 
-const { parseTime, isTimes, typed } = require("./lib/cues");
+const { parseTime, isTimes, typed, readCues, readScript, assign } = require("./lib/cues");
 
 const inFrames = (value) => /^\s*\d+(?:\.\d+)?f\s*$/i.test(String(value));
 
@@ -469,14 +469,81 @@ function build(r) {
       if (!["duck", "drop"].includes(options.videoSound)) throw new Error("--video-sound takes duck (or keep, as musicfit says it) or drop");
     }
     if (options.words && rest.length > 1) throw new Error("--words splits one take; with one file per line there is nothing to split");
+    // What a fit's plan tells from these values alone, after every check
+    // above (see planned()).
+    planned(options, raw);
   } else if (rest.length !== 1) throw new Error(`Give one ${command === "clean" ? "recording to clean" : "voice track to check"}, for example: ${example(`voiceoverfit ${command} take.wav`, `{"command": "${command}", "voice": "take.wav"}`)}`);
   return options;
+}
+
+// What a fit's plan (lib/voice-fit.js planFit), which the dry run makes
+// too, refuses before any work from the values alone, refused here in its
+// words and in the order it tells them, so a program that asks build()
+// whether voiceoverfit takes a call, as makersmcp does before a hosted job
+// counts, is told then, where the job started and was refused at once.
+// Each check stays in the dry run and the plan, for a call made without
+// build(), and comes here after build's own, so a call build refused is
+// refused as it was. What needs a file stays there alone: a video the cues
+// file names, cues in a file or given as a JSON list (a file of that name
+// is read first), a script in a file, a folder of line files, which also
+// words the refusal of --words with no script otherwise, voice files given
+// one by one, which the plan counts against the cues and the lines once
+// each is looked at, as a voice named clean or check that is no file is
+// told first that clean and check take no --cues, and a time in frames
+// that counts at a video's rate or a cues file's.
+function planned(options, raw) {
+  // Frames count at --fps, else at the video's rate, else at the cues
+  // file's, else at 30 (see planFit): with cues typed as times and no
+  // video given, at 30.
+  const rate = options.fps || (raw.video === undefined && isTimes(raw.cues) ? 30 : null);
+  // Cues typed as times, read as the plan reads them: at that rate where
+  // it is known, refused where they go back in time; else as its first
+  // reading holds them, each a number at 30, a time in frames too large to
+  // be one refused, as it is that at any rate. `timed` where each time is
+  // known: at a known rate, or with none in frames.
+  let cueSet = null;
+  let timed = false;
+  if (isTimes(raw.cues)) {
+    cueSet = readCues(raw.cues, rate ? { fps: rate } : { fps: 30, ordered: false });
+    timed = Boolean(rate) || !cueSet.framesNeedFps;
+  }
+  // voice.wav is as long as a video given: the dry run's words, the name
+  // the last part of the path given. A video the cues file names waits for
+  // that file.
+  if (raw.video !== undefined && raw.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(String(raw.video))} when a video is given or named by the cues file; leave out --length`);
+  // A time in seconds, or undefined where a file's rate decides it, and a
+  // time in frames too large to be a number refused, as at any rate.
+  const seconds = (name, value) => {
+    if (typeof value === "number") return value;
+    const t = parseTime(name, value, rate || 30);
+    return rate ? t : undefined;
+  };
+  // With no video given, --length ends the timeline.
+  const length = options.length === undefined ? undefined : seconds("--length", options.length);
+  if (length !== undefined && !(length >= 1 && length <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${cut(options.length)}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(length)} s at ${rate} fps)` : ""}`);
+  if (timed) {
+    const late = cueSet.cues.find((c) => c.time > MAX_SECONDS);
+    if (late) throw new ArgumentError(`Cue ${late.n} is at ${r2(late.time)} s; voiceoverfit places voice on up to 1800 s (30 minutes) of video`);
+    const past = length ? cueSet.cues.find((c) => c.time >= length) : undefined;
+    if (past) throw new ArgumentError(`Cue ${past.n} starts at ${r2(past.time)} s, past the end of the timeline (${r2(length)} s)`);
+  }
+  const hit = options.hit === undefined ? undefined : seconds("--hit", options.hit);
+  if (hit !== undefined && length && hit > length - 0.5) throw new ArgumentError(`--hit lands at ${r2(hit)} s and has to leave at least half a second before the end (${r2(length)} s)`);
+  // A script given as text, read as the plan reads it, and its lines put
+  // on the cues as the plan puts them, as for one take: the plan counts the
+  // voice files against them once it has looked at each. Where a file's
+  // rate decides the times in frames, lines that start with [n] are held to
+  // the order of their cues only where it is known at any rate: of two
+  // times in seconds, or of two in frames. A script in a file the run reads.
+  const script = raw.script !== undefined && /\n/.test(raw.script) ? readScript(raw.script) : null;
+  const orderKnown = timed ? null : (a, b) => inFrames(a.label) === inFrames(b.label);
+  if (cueSet && script) assign(script, cueSet, { orderKnown });
 }
 
 // The options a command line gives.
 const parse = (argv) => build(readArgv(argv));
 
-const { sec, terminal, oneLine } = require("./lib/report");
+const { sec, terminal, oneLine, r2 } = require("./lib/report");
 
 // A name like https://example.com/take.wav. voiceoverfit reads files, each
 // by its path, so an address that is no file is refused before any work,
