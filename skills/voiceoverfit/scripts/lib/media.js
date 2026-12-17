@@ -254,7 +254,7 @@ function listed(demuxer) {
   return [ffprobePath(), ffmpegPath()].every((program) => {
     const key = `${program}\0${demuxer}`;
     if (!LISTED.has(key)) {
-      const r = require("node:child_process").spawnSync(program, ["-hide_banner", "-h", `demuxer=${demuxer}`], { encoding: "utf8", timeout: 120000, maxBuffer: 1 << 20 });
+      const r = require("node:child_process").spawnSync(program, ["-hide_banner", "-h", `demuxer=${demuxer}`], { encoding: "utf8", timeout: 120000, maxBuffer: 1 << 20, env: require("./children").programEnv() });
       LISTED.set(key, new RegExp(`^Demuxer ${demuxer}\\b`, "m").test(`${r.stdout || ""}`));
     }
     return LISTED.get(key);

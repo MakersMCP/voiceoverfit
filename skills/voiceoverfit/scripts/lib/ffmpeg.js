@@ -8,9 +8,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { track } = require("./children");
+const { track, programEnv } = require("./children");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
+const { programPath, placesOf, isBare } = require("./program");
 const media = require("./media");
 
 const RATE = 48000;
@@ -101,8 +102,11 @@ const FFPROBE = {
   names: [programs.exe("ffprobe")],
   first: () => {
     const named = process.env.FFMPEG_PATH;
-    if (!named || !/[\\/]/.test(named)) return [];
-    const ffmpeg = path.resolve(named);
+    if (!named || isBare(named)) return [];
+    // A whole path; a relative one ready() refuses with ffmpeg's.
+    const set = programPath(named, { env: programs.lookEnv() });
+    if (!set.file) return [];
+    const ffmpeg = path.resolve(set.file);
     return [{ file: path.join(path.dirname(ffmpeg), programs.exe("ffprobe")), name: "ffprobe", where: `next to ${ffmpeg}`, next: true }];
   },
   none: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
@@ -143,19 +147,31 @@ async function ready(limit = programs.LIMIT) {
 
 // The program a call runs: the one ready() found, else the one named or
 // looked up on PATH as the system would start it.
+// A program as a call made before ready() starts it, as a test of one part
+// does: the whole path its setting gives, else the first by the name in
+// PATH's absolute folders (program.js), never a bare name, which the system
+// would look up itself, in the folder the call starts in too. Where neither
+// gives one, the place the first of those folders would hold it, where
+// nothing is, so the call fails as for a program that is not there.
+function wholeOf(value, name) {
+  const env = programs.lookEnv();
+  const set = programPath(value, { env });
+  if (set.file) return set.file;
+  const bare = set.relative ? name : String(value);
+  return placesOf(bare, { env })[0] || path.join(path.parse(process.execPath).root, bare);
+}
+
 function ffmpegPath() {
   if (found && found.key === foundKey()) return found.ffmpeg;
-  return process.env.FFMPEG_PATH || "ffmpeg";
+  return wholeOf(process.env.FFMPEG_PATH || "ffmpeg", "ffmpeg");
 }
 
 function ffprobePath() {
   if (found && found.key === foundKey()) return found.ffprobe;
-  if (process.env.FFPROBE_PATH) return process.env.FFPROBE_PATH;
-  if (process.env.FFMPEG_PATH) {
-    const next = path.join(path.dirname(process.env.FFMPEG_PATH), programs.exe("ffprobe"));
-    if (fs.existsSync(next)) return next;
-  }
-  return "ffprobe";
+  if (process.env.FFPROBE_PATH) return wholeOf(process.env.FFPROBE_PATH, "ffprobe");
+  const next = FFPROBE.first().find((place) => fs.existsSync(place.file));
+  if (next) return next.file;
+  return wholeOf("ffprobe", "ffprobe");
 }
 
 // Why a call could not start a program, as an error: the system short of
@@ -269,7 +285,7 @@ const REFUSED = /No match for section|for option '|Unrecognized option|Option no
 // The version a program gives for itself, like 4.4.2-0ubuntu0.22.04.1.
 function versionOf(program) {
   try {
-    const r = require("node:child_process").spawnSync(program, ["-version"], { encoding: "utf8", timeout: 10000 });
+    const r = require("node:child_process").spawnSync(program, ["-version"], { encoding: "utf8", timeout: 10000, env: programEnv() });
     const m = /version\s+(\S+)/.exec(r.stdout || "");
     return m ? m[1] : null;
   } catch {
@@ -364,7 +380,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args) }));
+      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: programEnv() }));
     } catch (err) {
       reject(startError(program, err, missing));
       return;
@@ -454,7 +470,7 @@ function ffprobeCall(args, options = {}) {
 // `done` then fails with `stopped` set. `input`, a stream, is piped into it.
 function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
-  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args) }));
+  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: programEnv() }));
   // With no file descriptor left Node makes no pipes, and says why a moment
   // later: the stream ends at once, and `done` fails with that.
   if (!child.stdout || !child.stderr) {

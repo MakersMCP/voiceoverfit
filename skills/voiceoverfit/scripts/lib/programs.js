@@ -12,14 +12,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
-const { track } = require("./children");
+const { track, lookEnv, programEnv, DEFAULT_PATH } = require("./children");
+const { programPath, placesOf, folders: pathFolders, isBare } = require("./program");
 
 const WINDOWS = process.platform === "win32";
 
 const exe = (name) => (WINDOWS ? `${name}.exe` : name);
 
-// A name with no folder in it, which is looked up on PATH.
-const bare = (value) => !(value.includes("/") || (WINDOWS && value.includes("\\")));
+// A name with no folder in it, which is looked up on PATH (program.js).
+const bare = (value) => isBare(value);
 
 // The system's words for an error, as "permission denied", else its code.
 const worded = (err) => (getSystemErrorMap().get(err.errno) || [])[1] || err.code || String(err.message || err);
@@ -40,19 +41,29 @@ function enterable(folder) {
   }
 }
 
-// The path the system looks a program up in where PATH is not set at all,
-// as libuv's spawn and glibc's execvp do (_PATH_DEFPATH): a run with no
-// PATH still starts /usr/bin/ffmpeg.
-const DEFAULT_PATH = "/usr/bin:/bin";
+// Every program a run starts by a name is looked for in PATH's absolute
+// folders only, and started by the whole path found (program.js): never in
+// the folder a program starts in, which Windows looks in first and which an
+// empty entry of PATH, "." or any other relative entry stands for, as that
+// folder can hold files downloaded from anywhere. Until 0.2.4 a relative
+// entry was taken from the folder the run started in, so a program put
+// there ran, and ps and taskkill were started by their bare names (see
+// children.js). With no PATH at all, the system's default path is looked in
+// (children.js lookEnv).
 
-// The folders of PATH in order, each as a whole path: one given from the
-// current folder is taken from the folder the run started in. An empty
-// entry is passed over. With no PATH at all, the system's default path.
-const folders = () =>
-  String(process.env.PATH === undefined && !WINDOWS ? DEFAULT_PATH : process.env.PATH || "")
-    .split(path.delimiter)
-    .filter(Boolean)
-    .map((dir) => path.resolve(dir));
+// The folders of PATH a name is looked for in, in order: its absolute ones.
+const folders = () => pathFolders({ env: lookEnv() });
+
+// The environment a kit this run starts is given, as musicfit: the one every
+// program a run starts is given (children.js programEnv), PATH's absolute
+// folders alone on its PATH, so a program the kit looks up by its name is
+// never one in the folder it starts in, and `more` beside it.
+const handedEnv = (more = {}) => ({ ...programEnv(), ...more });
+
+// What keeps a relative path in a setting that names a program, as
+// FFMPEG_PATH, from being one: the folder it is read from would be the one
+// the program starts in (program.js programPath).
+const RELATIVE = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
 
 // The file a path goes through as if it were a folder, as notes.txt in
 // notes.txt/ffmpeg, or "".
@@ -111,12 +122,14 @@ function barred(file) {
 // What `file` did when run with `args`, given `limit` milliseconds: { code,
 // signal, stdout, stderr }, { late: true } when it gave no answer in that
 // time and was stopped, or { err } when the system did not start it. What
-// it printed is kept up to `cap` bytes.
-function ask(file, args, { limit = LIMIT, cap = 1 << 16 } = {}) {
+// it printed is kept up to `cap` bytes. It starts in `cwd` where given, else
+// in the run's own folder, with `env`, by default the one every program a
+// run starts is given (children.js programEnv).
+function ask(file, args, { limit = LIMIT, cap = 1 << 16, cwd = undefined, env = programEnv() } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] }));
+      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env, ...(cwd ? { cwd } : {}) }));
     } catch (err) {
       resolve({ err });
       return;
@@ -341,20 +354,22 @@ async function walk(spec, places, limit, { alone = false } = {}) {
   return { passed };
 }
 
-// The places a program is looked for on PATH, by each of its names.
+// The places a program is looked for on PATH, by each of its names, in
+// PATH's absolute folders, on Windows with each extension of PATHEXT.
 function onPathPlaces(spec, value) {
-  const names = value ? [value, ...(WINDOWS && !path.extname(value) ? [exe(value)] : [])] : spec.names;
+  const names = value ? [value] : spec.names;
   const named = value ? { variable: spec.variable, value } : {};
-  return names.flatMap((name) => folders().map((dir) => ({ file: path.join(dir, name), name, where: "on PATH", ...named })));
+  return names.flatMap((name) => placesOf(name, { env: lookEnv() }).map((file) => ({ file, name, where: "on PATH", ...named })));
 }
 
 // The program a run uses, found and asked its version before any work, as
-// { file, stdout, place }: the path its variable gives, as it is, or the
-// first program by its name on PATH the system would start; with the
-// variable unset, the first of the places before PATH that is there, else
-// the first on PATH. It is taken only when it exits with 0 and its answer
-// is one `spec` takes; otherwise the run stops before any work, with what
-// is wrong with it, what the system said or what it printed (see
+// { file, stdout, place }: the whole path its variable gives, as it is, or
+// the first program by the name it gives in PATH's absolute folders that
+// the system would start, a relative path in it refused; with the variable
+// unset, the first of the places before PATH that is there, else the first
+// in PATH's absolute folders. It is taken only when it exits with 0 and its
+// answer is one `spec` takes; otherwise the run stops before any work, with
+// what is wrong with it, what the system said or what it printed (see
 // unusable()), and when there is none, with `spec.none`.
 async function find(spec, limit = LIMIT) {
   const value = process.env[spec.variable] || "";
@@ -362,7 +377,11 @@ async function find(spec, limit = LIMIT) {
     const { found, stdout, passed } = await walk(spec, places, limit, options);
     return found ? { file: found.file, stdout, place: found } : { passed };
   };
-  if (value && !bare(value)) return through([{ file: path.resolve(value), variable: spec.variable, value }], { alone: true });
+  if (value && !bare(value)) {
+    const set = programPath(value, { env: lookEnv() });
+    if (set.relative) throw Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${spec.variable} is ${value}, ${RELATIVE}. ${spec.advice.variable}`), REFUSED);
+    return through([{ file: set.file, variable: spec.variable, value }], { alone: true });
+  }
   if (!value) {
     const first = (spec.first ? spec.first() : []).find((place) => fs.existsSync(place.file));
     if (first) return through([first], { alone: true });
@@ -374,4 +393,4 @@ async function find(spec, limit = LIMIT) {
   throw Object.assign(new Error(spec.none), REFUSED);
 }
 
-module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, firstLine, LIMIT, DEFAULT_PATH };
+module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, lookEnv, handedEnv, firstLine, LIMIT, DEFAULT_PATH, RELATIVE };

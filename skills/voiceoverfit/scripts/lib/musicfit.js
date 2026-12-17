@@ -227,10 +227,20 @@ const ARGS = ["--params", "-"];
 // stops the group (makersmcp's, a terminal's Ctrl-C) stops it too, and one
 // that keeps only the groups of the jobs still running (the hosted worker's
 // sweep) leaves it alone. A run that is stopped stops it, and what it
-// started under it, by their process numbers (see children.js).
-function start(cmd) {
-  return spawn(cmd[0], [...cmd.slice(1), ...ARGS], { stdio: ["pipe", "pipe", "pipe"] });
+// started under it, by their process numbers (see children.js). It starts
+// in `folder`, the run's own folder for it, never the one the run started
+// in, with `handed()`'s environment.
+function start(cmd, folder) {
+  return spawn(cmd[0], [...cmd.slice(1), ...ARGS], { cwd: folder, env: handed(), stdio: ["pipe", "pipe", "pipe"] });
 }
+
+// The environment musicfit is given: PATH with its absolute folders alone,
+// and as FFMPEG_PATH the whole path of the ffmpeg this run found and asked
+// its version, so musicfit starts that ffmpeg by that path and looks up no
+// program in the folder it starts in, which until 0.2.4 was the one the run
+// started in, where with "." or an empty entry on PATH, or on Windows, an
+// ffmpeg put there ran as musicfit's (programs.js handedEnv).
+const handed = () => programs.handedEnv({ FFMPEG_PATH: require("./ffmpeg").ffmpegPath() });
 
 // The call musicfit is given, one JSON object it reads on its stdin with
 // --params -, as musicfit 0.3.0 and newer take one: its members are
@@ -520,7 +530,7 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = children.track(start(cmd), { tree: true });
+      child = children.track(start(cmd, scratch), { tree: true });
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
@@ -593,7 +603,7 @@ async function musicfitReady(limit = programs.LIMIT) {
   const { cmd, old } = found();
   const script = cmd[1];
   const where = given() ? `VOICEOVERFIT_MUSICFIT points to ${script}, which` : `the musicfit installed with voiceoverfit, ${script},`;
-  const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit });
+  const r = await programs.ask(cmd[0], [...cmd.slice(1), "--version"], { limit, cwd: path.dirname(cmd[1]), env: handed() });
   if (r.err) throw programs.startFailure(cmd[0], r.err, "node");
   if (r.late) throw Object.assign(new Error(`voiceoverfit could not check musicfit, ${script}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run voiceoverfit again.`), { unusable: true });
   // Its version is the first line it prints on its output, held to NEEDS
