@@ -1,23 +1,27 @@
 "use strict";
 
 // What build() refuses from a call's values alone, before any look at the
-// disk. makersmcp and MakersMCP-Api judge a call with the installed kit's
-// own readObject() and build() before a hosted job counts, loading this
-// script's exports, never running it as the program, so a check that sat
-// only in the dry run or in a fit's plan let a job be counted and then
-// refused at once. Each check build() took from them stays there too, for
-// a call made without build(), and what needs a file stays there alone.
+// disk, and that it stays pure. makersmcp and MakersMCP-Api judge a call
+// with the installed kit's own readObject() and build() before a hosted job
+// counts, loading this script's exports, never running it as the program,
+// in their own process and in a worker thread, so a check that sat only in
+// the dry run or in a fit's plan let a job be counted and then refused at
+// once. Each check build() took from them stays there too, for a call made
+// without build(), and what needs a file stays there alone.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, take, ffmpeg, FAKE_PACKAGE } = require("./helpers");
+const { Worker } = require("node:worker_threads");
+const { dir, CLI, run, runParams, paramsOf, take, ffmpeg, FAKE_PACKAGE } = require("./helpers");
+const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 const { readArgv, readObject, build, dryRun } = require("../skills/voiceoverfit/scripts/voiceoverfit");
 const { fitVoice } = require("../skills/voiceoverfit/scripts/lib/voice-fit");
 const { ArgumentError } = require("../skills/voiceoverfit/scripts/lib/errors");
 const { cut } = require("../skills/voiceoverfit/scripts/lib/params");
+const version = require("../skills/voiceoverfit/scripts/lib/version");
 
 // The dry run's words for a --length beside a video given (planDry).
 const beside = (name) => `voice.wav is as long as ${name} when a video is given or named by the cues file; leave out --length`;
@@ -255,4 +259,128 @@ test("the dry run's and the fit's plan's own refusals hold for a call made witho
     assert.equal(r.stderr, `voiceoverfit: ${said}\n`);
   }
   assert.ok(!fs.existsSync(out));
+});
+
+// Every call of the corpus the purity and the worker's tests judge: the
+// command line's cases, each as the flags and as the parameters, the calls
+// above, every command taken with each of its options, and the parameters'
+// own refusals.
+function corpus() {
+  const calls = [];
+  const both = (args) => calls.push({ argv: args }, { object: paramsOf(args) });
+  for (const [args] of [...REFUSALS, ...LENGTHS, ...EXPONENTS]) both(args);
+  for (const [cues] of MISTYPED) both(["take.wav", "--cues", cues, "--dry-run"]);
+  for (const [kind, list] of Object.entries(BOUNDS)) for (const [flag, value] of list) both([...(kind === "fit" ? ["no-voice.wav", "--cues", "no-cues.json"] : [kind, "take.wav"]), flag, value]);
+  for (const [object] of [...MOVED, ...ORDER]) calls.push({ object });
+  for (const object of WAITS) calls.push({ object });
+  for (const object of [
+    { voice: "take.wav", cues: "0,4.5,9", video: "film.mp4", music: "music.wav", hit: "6", lead: 0.1, gap: 0.2, "max-speed": 1.2, duck: -12, "video-sound": "Keep", fps: "30000/1001", lufs: -14, skip: ["denoise", "deess"], "no-clean": true, json: true, "dry-run": true, out: "fit" },
+    { voice: ["01.wav", "02.wav"], cues: "0, 1:05, 120f", script: "[1] One.\n[2] Two.", length: "1:30", fps: 24 },
+    { voice: "take.wav", cues: "steps.json", words: "words.json", script: "One.\nTwo." },
+    { command: "clean", voice: "take.wav", lufs: -20, "max-pause": 0, length: "1:30:00", "max-speed": 1.25, words: "words.json", skip: "pauses", out: "clean" },
+    { command: "check", voice: "voice.wav", lufs: -16, "max-pause": 0.15, out: "check" },
+    { help: true },
+    { version: true },
+    { voice: "take.wav", cues: "0,4", wat: 1 },
+    { voice: "take.wav", cues: "0,4", out: "a\0b" },
+    { voice: "take.wav", cues: [0, 4] },
+    { voice: "take.wav", cues: "0,4", video: "v".repeat(4097) },
+    { command: "clean", voice: "take.wav", length: "20f" },
+  ])
+    calls.push({ object });
+  for (const args of [["--help"], ["-v"], ["--", "-1.wav", "--cues", "0,4"], ["take.wav", "--cues=0,4", "--json"], ["take.wav", "--cues", "0,4", "--script", "One.\nTwo."]]) calls.push({ argv: args });
+  return calls;
+}
+
+// Each call's outcome here, as the fixture and the worker write it: the
+// options build() made, or the words of its refusal and the error's name.
+function outcome({ object, argv }) {
+  try {
+    return { taken: JSON.parse(JSON.stringify(build(argv ? readArgv(argv) : readObject(object)))) };
+  } catch (err) {
+    return { refused: String(err.message), name: err.name };
+  }
+}
+
+test("build stays pure: voiceoverfit.js loaded in a process of its own, not as the program, adds no listener, handle, timer, exit code or global and touches no stream, and readObject() and build() over a corpus of calls, through both readers, read no environment variable and call nothing of fs, the network, another program, another thread or the system, which then throw, require no module, and end each call as they do here; run as the program, it answers --version", () => {
+  const calls = corpus();
+  const r = spawnSync(process.execPath, [path.join(__dirname, "fixtures", "pure.js"), CLI], { input: JSON.stringify(calls), encoding: "utf8", timeout: 120000, maxBuffer: 1 << 26 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, "");
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.loadError, null);
+  for (const name of ["readArgv", "readObject", "build"]) assert.ok(report.exports.includes(name), name);
+  assert.deepEqual(report.loadChanged, {});
+  assert.deepEqual(report.buildChanged, {});
+  assert.deepEqual(report.modulesInBuild, []);
+  assert.deepEqual(report.reached, []);
+  assert.deepEqual(report.judged, calls.map(outcome));
+  // The corpus holds calls taken and refused, and every check build() took
+  // from the plan is refused there in the plan's words.
+  const refused = report.judged.filter((o) => o.refused !== undefined).length;
+  assert.ok(refused > 60 && report.judged.length - refused > 30, `${refused} refused of ${report.judged.length}`);
+  // Required by another program, main() never runs; run as the program, it
+  // does.
+  const required = spawnSync(process.execPath, ["-e", `require(${JSON.stringify(CLI)}); process.on("exit", (code) => { if (code !== 0 || process.exitCode !== undefined) process.stdout.write("exit " + code + " " + process.exitCode); });`], { encoding: "utf8", timeout: 60000 });
+  assert.deepEqual([required.status, required.stdout, required.stderr], [0, "", ""]);
+  const asked = spawnSync(process.execPath, [CLI, "--version"], { encoding: "utf8", timeout: 60000 });
+  assert.deepEqual([asked.status, asked.stdout], [0, `${version}\n`]);
+});
+
+// makersmcp's judge (src/judge-worker.ts at its 0.2.9 candidate): the kit's
+// main script required in a worker thread, never as main, with an empty
+// environment and these resource limits, and its build(readObject()) run on
+// each call's parameters given as JSON text; it posts the outcomes back.
+const JUDGE = `"use strict";
+const { createRequire } = require("node:module");
+const { parentPort, workerData } = require("node:worker_threads");
+const { script, lines } = workerData;
+const kit = createRequire(script)(script);
+const outcomes = lines.map((line) => {
+  const started = process.hrtime.bigint();
+  try {
+    const taken = JSON.parse(JSON.stringify(kit.build(kit.readObject(JSON.parse(line)))));
+    return { taken, ms: Number(process.hrtime.bigint() - started) / 1e6 };
+  } catch (err) {
+    return { refused: String(err && err.message), name: err && err.name, ms: Number(process.hrtime.bigint() - started) / 1e6 };
+  }
+});
+parentPort.postMessage({ outcomes, env: Object.keys(process.env).length });
+`;
+const LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, codeRangeSizeMb: 64, stackSizeMb: 4 };
+
+function judged(objects) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(JUDGE, { eval: true, workerData: { script: CLI, lines: objects.map((o) => JSON.stringify(o)) }, env: {}, resourceLimits: LIMITS, stdout: true, stderr: true });
+    let written = "";
+    worker.stdout.on("data", (d) => (written += d));
+    worker.stderr.on("data", (d) => (written += d));
+    worker.once("message", (message) => {
+      worker.terminate().then(() => resolve({ ...message, written }), reject);
+    });
+    worker.once("error", reject);
+  });
+}
+
+test("readObject() and build() judge each call inside a worker thread as makersmcp's judge runs them, the script required there with an empty environment and makersmcp's resource limits, as they do here, and write nothing; a fit of 1 MiB of cues typed as times and a script of as many lines is taken there", async (t) => {
+  const objects = corpus().filter((c) => c.object !== undefined).map((c) => c.object);
+  const { outcomes, env, written } = await judged(objects);
+  assert.equal(env, 0);
+  assert.equal(written, "");
+  assert.deepEqual(
+    outcomes.map(({ ms, ...o }) => o),
+    objects.map((object) => outcome({ object })),
+  );
+  // Near the bounds build() holds a call to: cues given as text to 1 MiB,
+  // and a script of a line for each cue. Its time there is a diagnostic,
+  // as makersmcp gives a judgement 2 s of the clock.
+  const cues = [];
+  for (let bytes = 0, n = 0; bytes < 1048576 - 16; n++) {
+    cues.push((n / 100).toFixed(2));
+    bytes += cues[n].length + 1;
+  }
+  const near = { voice: "take.wav", cues: cues.join(","), script: cues.map((_, i) => `Line ${i + 1}.`).join("\n") };
+  const big = await judged([near]);
+  assert.ok(big.outcomes[0].taken, JSON.stringify(big.outcomes[0]).slice(0, 300));
+  t.diagnostic(`${cues.length} cues and a script of ${Buffer.byteLength(near.script)} bytes judged in ${big.outcomes[0].ms.toFixed(0)} ms in the worker`);
 });
