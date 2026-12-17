@@ -179,6 +179,36 @@ test("build refuses what a fit's plan refuses from the values alone, in its word
   for (const [object, words] of MOVED) refuses(object, words);
 });
 
+// The five calls makersmcp 0.2.9's judge listed as voiceoverfit's to fail
+// (its tests/kits.test.mjs, EXPECTED_TO_FAIL): voiceoverfit 0.2.3's dry run
+// refused them and its build() took them. Each is given as those tests give
+// it, with the cues they give a fit_voice call that names none, 0, and the
+// words 0.2.3's dry run gave it.
+const JUDGED = [
+  [{ length: "30", video: "tiny.mp4" }, beside("tiny.mp4")],
+  [{ length: "0f" }, "--length takes 1 second to 30 minutes, not 0f (0 s at 30 fps)"],
+  [{ length: "54001f" }, "--length takes 1 second to 30 minutes, not 54001f (1800.03 s at 30 fps)"],
+  [{ hit: "886f", music: "music.wav", length: "30" }, "--hit lands at 29.53 s and has to leave at least half a second before the end (30 s)"],
+  [{ cues: "0,54001f" }, "Cue 2 is at 1800.03 s; voiceoverfit places voice on up to 1800 s (30 minutes) of video"],
+];
+
+for (const [more, words] of JUDGED) {
+  test(`makersmcp 0.2.9's judge listed ${JSON.stringify(more)}${more.cues === undefined ? ", beside cues of 0," : ""} as a call voiceoverfit's build took and its dry run refused: build refuses it now, in the words 0.2.3's dry run gave it, "${words}"`, () => {
+    refuses({ voice: "take.wav", cues: "0", ...more }, words);
+  });
+}
+
+test("beside a video given or a cues file, whose rate a time in frames counts at, the frames of those five calls wait for that file: build takes them, and the dry run and the fit judge them once it is read", () => {
+  for (const object of [
+    { voice: "take.wav", cues: "0", video: "tiny.mp4", music: "music.wav", hit: "886f" },
+    { voice: "take.wav", cues: "0,54001f", video: "tiny.mp4" },
+    { voice: "take.wav", cues: "film.timeline.json", length: "54001f" },
+    { voice: "take.wav", cues: "steps.json", length: "0f" },
+    { voice: "take.wav", cues: "steps.json", music: "music.wav", length: "30", hit: "886f" },
+  ])
+    takes(object);
+});
+
 test("build takes what only a file tells, which the dry run and the fit's plan tell once it is read, and refuses as it did a call it refused for a check of its own, which comes first", () => {
   for (const object of WAITS) takes(object);
   for (const [object, words] of ORDER) {
@@ -272,6 +302,7 @@ function corpus() {
   for (const [cues] of MISTYPED) both(["take.wav", "--cues", cues, "--dry-run"]);
   for (const [kind, list] of Object.entries(BOUNDS)) for (const [flag, value] of list) both([...(kind === "fit" ? ["no-voice.wav", "--cues", "no-cues.json"] : [kind, "take.wav"]), flag, value]);
   for (const [object] of [...MOVED, ...ORDER]) calls.push({ object });
+  for (const [more] of JUDGED) calls.push({ object: { voice: "take.wav", cues: "0", ...more } });
   for (const object of WAITS) calls.push({ object });
   for (const object of [
     { voice: "take.wav", cues: "0,4.5,9", video: "film.mp4", music: "music.wav", hit: "6", lead: 0.1, gap: 0.2, "max-speed": 1.2, duck: -12, "video-sound": "Keep", fps: "30000/1001", lufs: -14, skip: ["denoise", "deess"], "no-clean": true, json: true, "dry-run": true, out: "fit" },
