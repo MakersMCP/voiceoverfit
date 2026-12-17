@@ -32,6 +32,7 @@ const children = require("./children");
 const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
 const { toJson } = require("./json");
+const { cut } = require("./params");
 
 const MUSIC = "music";
 // What musicfit writes in its folder; its cues.json says "musicfit".
@@ -99,10 +100,13 @@ function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) 
   return at;
 }
 
-// Whether the folder can be made and written, checked before any work: the
-// nearest folder that is there has to be one, and writable. A wrong --out
-// is a wrong argument.
+// Whether the folder can be made and written, checked before any work: its
+// path, made whole, leaves room for every path a run makes in it (see
+// tooLong), and the nearest folder that is there has to be one, and
+// writable. A wrong --out is a wrong argument.
 function writable(dir) {
+  const long = tooLong(dir);
+  if (long) throw new ArgumentError(long);
   const at = nearest(dir);
   try {
     if (!fs.statSync(at).isDirectory()) throw Object.assign(new Error(`${at} is a file`), { code: "ENOTDIR" });
@@ -768,6 +772,54 @@ const MARK = ".voiceoverfit";
 // as it was (S14 of the third review round).
 const hiddenGone = (plan, work) => new ArgumentError(`The run stopped: another folder came in the place of the run's hidden folder ${work} while it worked. ${plan.dir} is as it was.`);
 const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
+
+// ─── how long a path may be ────────────────────────────────────────────────
+// Linux takes no path of 4096 bytes, as PATH_MAX counts its end, and no name
+// of more than 255 bytes, as ext4 and APFS count bytes, not letters.
+const PATH_MOST = 4095;
+const NAME_MOST = 255;
+const bytesOf = (text) => Buffer.byteLength(String(text));
+// The most a run adds to its folder's path by the names it makes there, by
+// their names on any system: its hidden work folder, named after the run's
+// process, whose number takes 10 digits at most (Windows), or the folder
+// that becomes, kept beside it where a run cannot put back what it moved
+// aside, and in either the longest name it holds: what the run writes
+// (NAMES), musicfit's files in music/ (MUSICFIT), each as an earlier run's
+// is moved aside into .old, the longest the run's own temporary files take
+// in .work (voice-clean.js's trimmed.f32), the mark and the kept note. So a
+// folder of OUT_MOST bytes leaves every file a run writes or keeps a path
+// the system takes, and one past it is refused before any work, where its
+// files came out of reach, or the run failed at its end with the system's
+// ENAMETOOLONG once its work was done.
+const PID_DIGITS = 10;
+const WORK_NAME_MOST = Math.max(bytesOf(`.voiceoverfit-${"9".repeat(PID_DIGITS)}-ffffff`), bytesOf(`voiceoverfit-kept-${"9".repeat(PID_DIGITS)}-ffffff`));
+const WRITTEN_NAMES = [...new Set(Object.values(NAMES).flat())].flatMap((n) => (n === MUSIC ? MUSICFIT.map((m) => `${MUSIC}/${m}`) : [n]));
+const HELD_MOST = Math.max(...[...WRITTEN_NAMES, ...WRITTEN_NAMES.map((n) => `.old/${n}`), ".work/trimmed.f32", MARK, KEPT].map(bytesOf));
+const OUT_ROOM = 1 + WORK_NAME_MOST + 1 + HELD_MOST;
+const OUT_MOST = PATH_MOST - OUT_ROOM;
+
+// The first name of a path past NAME_MOST bytes, or null: no file or folder
+// has one.
+function longName(file) {
+  return String(file).split(process.platform === "win32" ? /[\\/]/ : "/").find((name) => bytesOf(name) > NAME_MOST) || null;
+}
+
+// Why a run cannot write in the folder `dir`, its --out or the folder it
+// takes without one, or null: its path, made whole from the folder the run
+// started in, past OUT_MOST bytes, or a name in it past NAME_MOST. build()
+// holds an --out given to the same bounds as it is given, in words of its
+// own; these come once the folder is made whole, before any work, for one
+// given from the folder the run started in and for the one a run takes
+// without --out.
+function tooLong(dir) {
+  const whole = path.resolve(String(dir));
+  const name = longName(whole);
+  if (name) return `The folder this run would write in holds a name of ${bytesOf(name)} bytes, longer than any folder's name (${NAME_MOST} bytes): ${cut(name)}`;
+  const n = bytesOf(whole);
+  if (n <= OUT_MOST) return null;
+  return `The folder this run would write in, ${cut(whole)}, is ${n} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give --out a folder whose whole path is at most ${OUT_MOST} bytes`;
+}
+
 function keepAside(work, held, stuck, mode = null) {
   const at = reach(held, work);
   const to = path.join(path.dirname(work), path.basename(work).replace(/^\.voiceoverfit-/, "voiceoverfit-kept-"));
@@ -1320,4 +1372,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, tooLong };

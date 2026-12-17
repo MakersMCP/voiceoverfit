@@ -234,8 +234,10 @@ const MAX_SECONDS = 30 * 60;
 // given in the parameters is held to the same; cues given as text to 1 MiB.
 const SCRIPT_MOST = 4 * 1048576;
 const CUES_TEXT_MOST = 1048576;
-// No file's path is longer: a value past it names no file.
-const PATH_MOST = 4096;
+// No file's path is longer, as Linux takes no path of 4096 bytes (PATH_MAX
+// counts its end), and no name in one: a value past either names no file.
+// An --out leaves room for the paths a run makes in it (lib/out.js).
+const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName } = require("./lib/out");
 const { cut, cutJson } = require("./lib/params");
 
 function parseFps(value) {
@@ -380,16 +382,38 @@ function build(r) {
   // that file would be; only the parameters carry values this long.
   const bytes = (value) => Buffer.byteLength(String(value));
   const long = (value) => bytes(value) > PATH_MOST;
-  for (const input of rest) if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
-  for (const key of ["video", "music", "words", "out"]) if (raw[key] !== undefined && long(raw[key])) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
+  // A name in a path past NAME_MOST bytes names no file either.
+  const nameIn = (label, value) => {
+    const name = longName(value);
+    if (name) throw new Error(`${label} holds a name of ${bytes(name)} bytes, longer than any file's name (${NAME_MOST} bytes): ${cut(name)}`);
+  };
+  for (const input of rest) {
+    if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
+    nameIn("A voice file's path", input);
+  }
+  for (const key of ["video", "music", "words"]) {
+    if (raw[key] === undefined) continue;
+    if (long(raw[key])) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
+    nameIn(`--${key}`, raw[key]);
+  }
+  // The folder to write in leaves room for the paths a run makes there: one
+  // given from the folder the run starts in is held to it once made whole,
+  // before any work (lib/out.js tooLong).
+  if (raw.out !== undefined) {
+    if (longName(raw.out)) throw new Error(`--out holds a name of ${bytes(longName(raw.out))} bytes, longer than any folder's name (${NAME_MOST} bytes): ${cut(longName(raw.out))}`);
+    if (bytes(raw.out) > OUT_MOST) throw new Error(`--out is ${bytes(raw.out)} bytes, and a run writes files in that folder, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give a folder whose path is at most ${OUT_MOST} bytes`);
+  }
   if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
+  if (raw.script !== undefined && !/\n/.test(raw.script)) nameIn("--script", raw.script);
   // Cues given as text are held to 1 MiB, a hundred thousand cues and more,
   // before any pattern meets them: a list of times past 2 MB took the
   // reading of times past its stack.
   if (raw.cues !== undefined && bytes(raw.cues) > CUES_TEXT_MOST) throw new Error(`--cues is ${Math.ceil(bytes(raw.cues) / 1024)} KB of text, more than the ${CUES_TEXT_MOST / 1024} KB cues given as text may hold; give them in a cues file`);
   // Told by its form alone: a value past PATH_MOST names no file, so cues
   // typed as times or as a JSON list need no look at the disk here.
-  if (raw.cues !== undefined && long(raw.cues) && !isTimes(raw.cues) && !/^\[[\s\S]*\]$/.test(String(raw.cues).trim())) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
+  const cuesFile = raw.cues !== undefined && !isTimes(raw.cues) && !/^\[[\s\S]*\]$/.test(String(raw.cues).trim());
+  if (cuesFile && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
+  if (cuesFile) nameIn("--cues", raw.cues);
   const options = { command, ...flags, inputs: rest };
   // A script given as text comes only in the parameters: on the command
   // line --script names a file (see readArgv).

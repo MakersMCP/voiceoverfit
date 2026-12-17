@@ -1,0 +1,228 @@
+"use strict";
+
+// How long a path or a name a run takes or makes may be. Linux takes no path
+// of 4096 bytes, as PATH_MAX counts its end, and no name of more than 255
+// bytes, as ext4 and APFS count bytes, not letters. Every path the kit takes
+// is held to that before any work, and its --out, the folder it takes
+// without one and, for a fit with music, the system's temp folder to less,
+// so the longest path a run makes in it or beside it stays within 4095
+// bytes; a value past a bound is refused as the parameters are taken where
+// its form tells it, with a --params-once file left, else before any work,
+// in the dry run too, and never as the system's ENAMETOOLONG, a wrong cause,
+// or a dry run that says fine for a run that then fails.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { spawnSync } = require("node:child_process");
+const { dir, CLI, take, ffmpeg } = require("./helpers");
+const { readObject, build } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+const out = require("../skills/voiceoverfit/scripts/lib/out");
+const { cut } = require("../skills/voiceoverfit/scripts/lib/params");
+
+const bytes = (text) => Buffer.byteLength(text);
+const MUSICFIT = path.join(__dirname, "..", "node_modules", "musicfit");
+let made = 0;
+
+// A path of exactly `n` bytes in a folder of the test's own: folders of up
+// to 200 bytes of `unit` (a letter of 1, 2 or 4 bytes), each made where
+// `make` asks, then a last name of `last` bytes, of the unit and padding.
+function pathOf(n, { unit = "d", last = 40, make = true } = {}) {
+  const root = path.join(dir, `p${made++}`);
+  const fill = (size) => unit.repeat(Math.floor(size / bytes(unit))) + "x".repeat(size % bytes(unit));
+  let folder = root;
+  let left = n - bytes(root) - 1 - last;
+  while (left > 0) {
+    const size = Math.min(200, left - 1 > 0 ? left - 1 : left);
+    if (left - (size + 1) < 0) break;
+    folder = path.join(folder, fill(size));
+    left -= size + 1;
+  }
+  const file = path.join(folder, fill(last + left));
+  assert.equal(bytes(file), n, file.slice(-80));
+  if (make) fs.mkdirSync(folder, { recursive: true });
+  return file;
+}
+
+// A folder of exactly `n` bytes, made, of folders of up to 200 bytes.
+function folderOf(n) {
+  let folder = path.join(dir, `f${made++}`);
+  let left = n - bytes(folder);
+  while (left > 0) {
+    const size = left - 1 > 201 ? 200 : left - 1;
+    folder = path.join(folder, "d".repeat(size));
+    left -= size + 1;
+  }
+  fs.mkdirSync(folder, { recursive: true });
+  assert.equal(bytes(folder), n);
+  return folder;
+}
+
+// What a run with the parameters `object` does, through --params - and
+// through --params-once, from `cwd`, and whether the file stayed.
+function runs(object, { cwd = dir, env = process.env } = {}) {
+  const stdin = spawnSync(process.execPath, [CLI, "--params", "-"], { input: JSON.stringify(object), encoding: "utf8", cwd, env, timeout: 300000 });
+  const job = path.join(dir, `job-${made++}.json`);
+  fs.writeFileSync(job, JSON.stringify(object));
+  const once = spawnSync(process.execPath, [CLI, "--params-once", job], { encoding: "utf8", cwd, env, timeout: 300000 });
+  return { stdin, once, job, left: fs.existsSync(job) };
+}
+
+const voice = take("bounds-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.5]] });
+
+test("build refuses a path of 4096 bytes, past what the system takes, and takes one of 4095, for the voice, --video, --music, --words, --script and --cues, of plain letters, é and emoji, through the parameters and the flags", () => {
+  for (const unit of ["d", "é", "😀"]) {
+    const at = (n) => pathOf(n, { unit, make: false });
+    const p4095 = at(4095);
+    const p4096 = at(4096);
+    const base = { voice: "take.wav", cues: "0,4" };
+    assert.doesNotThrow(() => build(readObject({ ...base, voice: p4095 })));
+    assert.throws(() => build(readObject({ ...base, voice: p4096 })), { message: `A voice file's name is 4096 bytes, longer than any file's path: ${cut(p4096)}` });
+    for (const key of ["video", "music", "words"]) {
+      assert.doesNotThrow(() => build(readObject({ ...base, [key]: p4095 })), key);
+      assert.throws(() => build(readObject({ ...base, [key]: p4096 })), { message: `--${key} takes a path, and was given 4096 bytes, longer than any file's path: ${cut(p4096)}` }, key);
+    }
+    assert.doesNotThrow(() => build(readObject({ ...base, script: p4095 })));
+    assert.throws(() => build(readObject({ ...base, script: p4096 })), { message: `--script takes a file's path or the script's text, and was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
+    assert.doesNotThrow(() => build(readObject({ ...base, cues: p4095 })));
+    assert.throws(() => build(readObject({ ...base, cues: p4096 })), { message: `--cues takes a file's path or the cues as text, and was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
+  }
+});
+
+test("build refuses a path that holds a name of 256 bytes, longer than any file's name, and takes one of 255, of plain letters, é and emoji, for each path it takes, --out among them", () => {
+  for (const [n255, n256] of [["d".repeat(255), "d".repeat(256)], [`${"é".repeat(127)}x`, "é".repeat(128)], [`${"😀".repeat(63)}xxx`, "😀".repeat(64)]]) {
+    assert.deepEqual([bytes(n255), bytes(n256)], [255, 256]);
+    const base = { voice: "take.wav", cues: "0,4" };
+    const ok = (more) => assert.doesNotThrow(() => build(readObject({ ...base, ...more })), JSON.stringify(Object.keys(more)));
+    const no = (more, label) => assert.throws(() => build(readObject({ ...base, ...more })), { message: `${label} holds a name of 256 bytes, longer than any ${label === "--out" ? "folder" : "file"}'s name (255 bytes): ${cut(n256)}` });
+    ok({ voice: `/x/${n255}` });
+    no({ voice: `/x/${n256}/take.wav` }, "A voice file's path");
+    for (const key of ["video", "music", "words", "script", "cues"]) {
+      ok({ [key]: `/x/${n255}` });
+      no({ [key]: `/x/${n256}` }, `--${key}`);
+    }
+    ok({ out: `/x/${n255}` });
+    no({ out: `/x/${n256}/out` }, "--out");
+  }
+});
+
+test("a voice of 4095 bytes, and one of a name of 255 bytes of é and of emoji, is read; one of 4096 bytes or of a name of 256 is refused as the parameters are taken, in a run and a dry run, with a --params-once file left, where the run said the file was not there", () => {
+  const p4095 = pathOf(4095, { unit: "é", last: 30 });
+  fs.copyFileSync(voice, p4095);
+  const name255 = path.join(dir, `${"😀".repeat(62)}xxx.wav`);
+  assert.equal(bytes(path.basename(name255)), 255);
+  fs.copyFileSync(voice, name255);
+  for (const file of [p4095, name255]) {
+    const { stdin } = runs({ command: "check", voice: file, out: path.join(dir, `read-${made++}`) });
+    assert.equal(stdin.status, 0, stdin.stderr.slice(-300));
+  }
+  const p4096 = `${p4095}x`;
+  const name256 = path.join(dir, `${"😀".repeat(62)}xxxx.wav`);
+  for (const [file, said] of [[p4096, `A voice file's name is 4096 bytes, longer than any file's path: ${cut(p4096)}`], [name256, `A voice file's path holds a name of 256 bytes, longer than any file's name (255 bytes): ${cut(path.basename(name256))}`]]) {
+    for (const extra of [{}, { "dry-run": true }]) {
+      const { stdin, once, job, left } = runs({ command: "check", voice: file, out: path.join(dir, "never-made"), ...extra });
+      assert.equal(stdin.status, 2, stdin.stderr);
+      assert.equal(stdin.stderr, `voiceoverfit: ${said}\n`);
+      assert.equal(once.status, 2, once.stderr);
+      assert.equal(once.stderr, `voiceoverfit: ${said}, and ${cut(job)} was left as it was\n`);
+      assert.ok(left);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "never-made")));
+});
+
+test("an --out of 4037 bytes, the bound that leaves the 58 bytes a run adds in it and beside it, takes a run whose every file has a path the system opens; one of 4038 is refused as the parameters are taken, in a run and a dry run, with a --params-once file left, where the dry run said fine and the run failed with ENAMETOOLONG once its work was done", () => {
+  assert.deepEqual([out.PATH_MOST, out.OUT_ROOM, out.OUT_MOST], [4095, 58, 4037]);
+  const at = pathOf(4037, { unit: "é", last: 20 });
+  const r = spawnSync(process.execPath, [CLI, "check", voice, "--out", at], { encoding: "utf8", cwd: dir, timeout: 300000 });
+  assert.equal(r.status, 0, r.stderr.slice(-300));
+  const files = fs.readdirSync(at).map((name) => path.join(at, name));
+  assert.deepEqual(fs.readdirSync(at).sort(), ["CHECK.md", "check.json", "wave.png"]);
+  for (const file of files) fs.closeSync(fs.openSync(file, "r"));
+  for (const unit of ["d", "😀"]) {
+    const far = pathOf(4038, { unit, last: 20, make: false });
+    const said = `--out is 4038 bytes, and a run writes files in that folder, and beside it, whose paths are up to 58 bytes longer, past the 4095 bytes a path may have: give a folder whose path is at most 4037 bytes`;
+    for (const extra of [{}, { "dry-run": true }]) {
+      const { stdin, once, job, left } = runs({ command: "check", voice, out: far, ...extra });
+      assert.equal(stdin.stderr, `voiceoverfit: ${said}\n`);
+      assert.equal(stdin.status, 2);
+      assert.equal(once.stderr, `voiceoverfit: ${said}, and ${cut(job)} was left as it was\n`);
+      assert.ok(left);
+    }
+    assert.ok(!fs.existsSync(far));
+  }
+});
+
+test("an --out given from the folder the run starts in, and the folder a run takes without --out, a fit's, a clean's or a check's beside its track, are held to that bound once made whole, before any work, in the dry run too, where a run under a long folder failed once its work was done", () => {
+  // Every folder a run of these takes is past 4037 bytes from here: a
+  // check's beside its track, check-v, the shortest.
+  const start = folderOf(4032);
+  fs.copyFileSync(voice, path.join(start, "v.wav"));
+  const words = (whole) => `The folder this run would write in, ${cut(whole)}, is ${bytes(whole)} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to 58 bytes longer, past the 4095 bytes a path may have: give --out a folder whose whole path is at most 4037 bytes`;
+  for (const [args, folder] of [
+    [["v.wav", "--cues", "0,3", "--out", "a-relative-folder-of-forty-bytes-xxxxxx"], path.join(start, "a-relative-folder-of-forty-bytes-xxxxxx")],
+    [["v.wav", "--cues", "0,3"], path.join(start, "voiceoverfit-v")],
+    [["clean", "v.wav"], path.join(start, "voiceoverfit-clean-v")],
+    [["check", path.join(start, "v.wav")], path.join(start, "check-v")],
+  ]) {
+    for (const extra of [[], ["--dry-run"]]) {
+      const r = spawnSync(process.execPath, [CLI, ...args, ...extra], { encoding: "utf8", cwd: start, timeout: 300000 });
+      assert.equal(r.status, 2, `${args.join(" ")} ${extra.join(" ")}: ${r.stderr.slice(-200)}`);
+      assert.equal(r.stderr, `voiceoverfit: ${words(folder)}\n`);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(start), ["v.wav"]);
+});
+
+test("a folder of line files whose line file's path passes 4095 bytes is refused before any work in words that say so, where it was read as no file at all", () => {
+  const folder = folderOf(3998);
+  const name = `${"l".repeat(120)}.wav`;
+  // Made from inside the folder, as its whole path the system takes not.
+  const r0 = spawnSync(process.execPath, ["-e", `require("fs").copyFileSync(${JSON.stringify(voice)}, ${JSON.stringify(name)})`], { cwd: folder, encoding: "utf8" });
+  assert.equal(r0.status, 0, r0.stderr);
+  const whole = path.join(folder, name);
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = spawnSync(process.execPath, [CLI, folder, "--cues", "0", "--out", path.join(dir, "lines-far"), ...extra], { encoding: "utf8", cwd: dir, timeout: 300000 });
+    assert.equal(r.status, 2, r.stderr.slice(-300));
+    assert.equal(r.stderr, `voiceoverfit: ${folder} holds ${name}, whose path is ${bytes(whole)} bytes, past the 4095 bytes a path may have: move the folder of line files to a shorter path\n`);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "lines-far")));
+  // Removed from inside its folder too, as the tests' folder goes by whole
+  // paths once they have run.
+  const r1 = spawnSync(process.execPath, ["-e", `require("fs").unlinkSync(${JSON.stringify(name)})`], { cwd: folder, encoding: "utf8" });
+  assert.equal(r1.status, 0, r1.stderr);
+});
+
+test("a fit with --music works with a temp folder of 4001 bytes, the bound that leaves the 94 bytes it and musicfit 0.3.0 add there, and refuses one of 4002 before any work, in the dry run too, where musicfit's folder came out of reach once the voice was placed", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+  const music = take("bounds-music.wav", { seconds: 10, spans: [[0, 10]], seed: 5 });
+  const t4001 = folderOf(4001);
+  const ok = spawnSync(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "music-4001")], { encoding: "utf8", cwd: dir, env: { ...process.env, TMPDIR: t4001, VOICEOVERFIT_MUSICFIT: MUSICFIT }, timeout: 300000 });
+  assert.equal(ok.status, 0, ok.stderr.slice(-400));
+  assert.ok(fs.existsSync(path.join(dir, "music-4001", "music", "FIT.md")));
+  assert.deepEqual(fs.readdirSync(t4001), []);
+  const t4002 = folderOf(4002);
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = spawnSync(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "music-4002"), ...extra], { encoding: "utf8", cwd: dir, env: { ...process.env, TMPDIR: t4002, VOICEOVERFIT_MUSICFIT: MUSICFIT }, timeout: 300000 });
+    assert.equal(r.status, 2, r.stderr.slice(-300));
+    assert.equal(r.stderr, `voiceoverfit: A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(t4002)}, which is 4002 bytes, and it makes paths there up to 94 bytes longer, past the 4095 bytes a path may have: set TMPDIR to a folder whose path is at most 4001 bytes\n`);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "music-4002")));
+  assert.deepEqual(fs.readdirSync(t4002), []);
+});
+
+test("the room an --out leaves counts every name a run makes there, and the temp folder's counts the names musicfit 0.3.0 makes in its own folder, as its lib/out.js has them", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+  const names = [...new Set(Object.values(out.NAMES).flat())].flatMap((n) => (n === out.MUSIC ? out.MUSICFIT.map((m) => `${out.MUSIC}/${m}`) : [n]));
+  const inside = Math.max(...[...names, ...names.map((n) => `.old/${n}`), out.MARK].map(bytes));
+  assert.ok(out.OUT_ROOM >= 1 + bytes(`voiceoverfit-kept-${"9".repeat(10)}-ffffff`) + 1 + inside);
+  // musicfit's own names, read from its code: its hidden folder, its kept
+  // folder and note, its outputs, and what goes in its .tmp.
+  const source = fs.readFileSync(path.join(MUSICFIT, "skills", "musicfit", "scripts", "lib", "out.js"), "utf8");
+  assert.match(source, /\.musicfit-part-\$\{process\.pid\}-\$\{crypto\.randomBytes\(4\)\.toString\("hex"\)\}/);
+  assert.match(source, /const KEPT = "musicfit-kept\.txt";/);
+  assert.match(source, /replace\(\/\^\\\.musicfit-part-\/, "musicfit-kept-"\)/);
+  const outputs = JSON.parse(/const OUTPUTS = (\[[^\]]*\]);/.exec(source)[1]);
+  const held = Math.max(...[...outputs, "video.mp4"].flatMap((n) => [n, `.old/${n}`]).map(bytes), bytes(".tmp/sound.m4a"), bytes("musicfit-kept.txt"));
+  const room = 1 + bytes(`voiceoverfit-music-${"9".repeat(10)}-XXXXXX`) + 1 + bytes("out") + 1 + bytes(`.musicfit-part-${"9".repeat(10)}-ffffffff`) + 1 + held;
+  assert.equal(room, 94);
+});

@@ -23,7 +23,8 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, formatOf, startOf } = require("./media");
-const { sweepScratch, MARK } = require("./out");
+const { sweepScratch, MARK, PATH_MOST, NAME_MOST, longName } = require("./out");
+const { cut } = require("./params");
 const ownVersion = require("./version");
 
 const SCRIPT = /\.(c?js|mjs)$/i;
@@ -207,9 +208,43 @@ function found() {
   throw new ArgumentError(`--music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. ${HOW}`);
 }
 
+// The most a fit with music adds to the path of the system's temp folder:
+// its folder of musicfit's own, voiceoverfit-music-<the process's number,
+// 10 digits at most>-<6 of mkdtemp's letters>, and in it the folder musicfit
+// writes, out, in which musicfit 0.3.0 makes a hidden folder of its own,
+// .musicfit-part-<its process's number>-<8 hex digits>, or keeps it as
+// musicfit-kept-<the same>, with musicfit-kept.txt in it, the longest of
+// the names its lib/out.js makes there (its .old/fitted.wav, .tmp/sound.m4a
+// and its files are shorter); the track and the voice it is handed beside
+// out take less. So a temp folder of TEMP_MOST bytes leaves every path of a
+// fit with music one the system takes.
+const bytesOf = (text) => Buffer.byteLength(String(text));
+const MUSICFIT_ROOM = 1 + Math.max(bytesOf(`.musicfit-part-${"9".repeat(10)}-ffffffff`), bytesOf(`musicfit-kept-${"9".repeat(10)}-ffffffff`)) + 1 + bytesOf("musicfit-kept.txt");
+const TEMP_ROOM = 1 + bytesOf(`voiceoverfit-music-${"9".repeat(10)}-XXXXXX`) + 1 + bytesOf("out") + MUSICFIT_ROOM;
+const TEMP_MOST = PATH_MOST - TEMP_ROOM;
+
+// Why a fit with music cannot work in the system's temp folder, or null:
+// its path past TEMP_MOST bytes, or a name in it past NAME_MOST, told
+// before any work, where musicfit's folder came out of reach after the
+// voice was placed.
+function tempTooLong() {
+  const tmp = path.resolve(os.tmpdir());
+  const name = longName(tmp);
+  if (name) return `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which holds a name of ${bytesOf(name)} bytes, longer than any folder's name (${NAME_MOST} bytes): set TMPDIR to another folder`;
+  const n = bytesOf(tmp);
+  if (n <= TEMP_MOST) return null;
+  return `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: set TMPDIR to a folder whose path is at most ${TEMP_MOST} bytes`;
+}
+
 // The command to run, [this node, musicfit's script], or a refusal before
-// any work (see found).
-const command = () => found().cmd;
+// any work (see found), and of a temp folder a fit with music has no room
+// in (tempTooLong).
+const command = () => {
+  const { cmd } = found();
+  const long = tempTooLong();
+  if (long) throw new ArgumentError(long);
+  return cmd;
+};
 
 // Where the musicfit a run uses came from, in words a report can carry to
 // whoever reads it, with no path of this machine's in them.

@@ -25,7 +25,7 @@ const { percentile } = require("./dsp");
 const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
 const { runMusicfit, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf, frameRate } = require("./voice-check");
-const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
+const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES, PATH_MOST } = require("./out");
 const { ArgumentError } = require("./errors");
 const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH } = require("./media");
 const { fitWave } = require("./draw");
@@ -56,6 +56,10 @@ function voiceFiles(inputs) {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
       .map((f) => path.join(dir, f));
     if (!files.length) throw new ArgumentError(`${inputs[0]} holds no sound files`);
+    // Each line file by its whole path, which the system takes up to
+    // PATH_MOST bytes: one past it would be read as no file at all.
+    const far = files.find((f) => Buffer.byteLength(f) > PATH_MOST);
+    if (far) throw new ArgumentError(`${inputs[0]} holds ${path.basename(far)}, whose path is ${Buffer.byteLength(far)} bytes, past the ${PATH_MOST} bytes a path may have: move the folder of line files to a shorter path`);
     return { files, folder: dir };
   }
   for (const f of inputs) {

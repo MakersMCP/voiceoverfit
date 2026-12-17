@@ -1504,7 +1504,7 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
   assert.equal(first(long.stderr), `voiceoverfit: --lufs takes -40 to -5, not ${"9".repeat(100)}...`);
 });
 
-test("the parameters hold a script's text to the 4 MB a script file may hold, cues given as text to 1 MiB, and every path to 4096 bytes, refused with exit 2 before any work", () => {
+test("the parameters hold a script's text to the 4 MB a script file may hold, cues given as text to 1 MiB, every path to 4095 bytes, the most the system takes, and --out to 4037, which leaves room for the files a run writes in it, refused with exit 2 before any work", () => {
   for (const [params, said] of [
     [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(5 * 1048576)}` }, "--script's text is 5121 KB, more than the 4096 KB a script may hold; give the words, one line per cue"],
     [{ voice: "a.wav", cues: "0,4", script: `One.\n${"x".repeat(4 * 1048576 - 4)}` }, "--script's text is 4097 KB, more than the 4096 KB a script may hold; give the words, one line per cue"],
@@ -1512,7 +1512,7 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
     [{ voice: "a.wav", cues: `0,${"1,".repeat(524287)}1` }, "--cues is 1025 KB of text, more than the 1024 KB cues given as text may hold; give them in a cues file"],
     [{ voice: "a".repeat(5000), cues: "0,4" }, `A voice file's name is 5000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
     [{ voice: ["a.wav", "b".repeat(4097)], cues: "0,4" }, `A voice file's name is 4097 bytes, longer than any file's path: ${"b".repeat(100)}...`],
-    [{ voice: "a.wav", cues: "0,4", out: "o".repeat(5000) }, `--out takes a path, and was given 5000 bytes, longer than any file's path: ${"o".repeat(100)}...`],
+    [{ voice: "a.wav", cues: "0,4", out: "o/".repeat(2500) }, "--out is 5000 bytes, and a run writes files in that folder, and beside it, whose paths are up to 58 bytes longer, past the 4095 bytes a path may have: give a folder whose path is at most 4037 bytes"],
     [{ voice: "a.wav", cues: "c".repeat(5000) }, `--cues takes a file's path or the cues as text, and was given a name of 5000 bytes, longer than any file's path: ${"c".repeat(100)}...`],
     [{ voice: "a.wav", cues: "0,4", script: "s".repeat(5000) }, `--script takes a file's path or the script's text, and was given a name of 5000 bytes, longer than any file's path: ${"s".repeat(100)}...`],
   ]) {
@@ -1520,8 +1520,15 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
     assert.equal(r.status, 2, r.stderr);
     assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
   }
-  // At the bounds they are taken.
-  const at = runParams({ voice: "v".repeat(4096), cues: "0,4", script: `One.\n${"x".repeat(4 * 1048576 - 6)}`, "dry-run": true, json: true });
+  // At the bounds they are taken: a voice's path of 4095 bytes, each name
+  // in it within the 255 bytes a name may have, and an --out of 4037, each
+  // a whole path in the tests' folder.
+  const exact = (n, letter) => {
+    let made = `${dir}/`;
+    while (Buffer.byteLength(made) + 2 < n) made += `${letter}/`;
+    return made + letter.repeat(n - Buffer.byteLength(made));
+  };
+  const at = runParams({ voice: exact(4095, "v"), cues: "0,4", script: `One.\n${"x".repeat(4 * 1048576 - 6)}`, out: exact(4037, "o"), "dry-run": true, json: true });
   assert.equal(at.status, 0, at.stderr);
 });
 

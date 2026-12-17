@@ -1076,7 +1076,14 @@ function checkDir(file) {
   const base = fitAbove(file) ? path.join(path.dirname(dir), `check-music-${slug(file, { hash: true })}`) : path.join(dir, `check-${slug(file, { hash: true })}`);
   const name = path.basename(file);
   const free = (at) => {
-    const s = fs.lstatSync(at, { throwIfNoEntry: false });
+    let s;
+    try {
+      s = fs.lstatSync(at, { throwIfNoEntry: false });
+    } catch {
+      // A path the system takes not, as one past PATH_MAX: free here, and
+      // refused before any work by its length (out's writable).
+      return true;
+    }
     if (!s) return true;
     if (!s.isDirectory() || s.isSymbolicLink()) return false;
     let earlier = null;
