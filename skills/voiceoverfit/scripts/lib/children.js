@@ -29,8 +29,9 @@ const lookEnv = () => (process.env.PATH === undefined && process.platform !== "w
 // The environment every program a run starts is given, ffmpeg, ffprobe, ps,
 // taskkill and musicfit: the run's own, with PATH's absolute folders alone
 // on its PATH (program.js wholePath), so a program that starts another by
-// its bare name, as a wrapper script does, finds none in the folder it
-// starts in either.
+// its bare name, as a wrapper script does, is led to none in the folder it
+// starts in by PATH either. Windows looks in that folder first whatever PATH
+// holds, for the programs a wrapper starts there.
 const programEnv = () => wholePath(process.env);
 
 const running = new Map();

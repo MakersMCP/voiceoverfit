@@ -1514,7 +1514,7 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
     [{ voice: ["a.wav", "b".repeat(4097)], cues: "0,4" }, `A voice file's name is 4097 bytes, longer than any file's path: ${"b".repeat(100)}...`],
     [{ voice: "a.wav", cues: "0,4", out: "o/".repeat(2500) }, "--out is 5000 bytes, and a run writes files in that folder, and beside it, whose paths are up to 58 bytes longer, past the 4095 bytes a path may have: give a folder whose path is at most 4037 bytes"],
     [{ voice: "a.wav", cues: "c".repeat(5000) }, `--cues takes a file's path or the cues as text, and was given a name of 5000 bytes, longer than any file's path: ${"c".repeat(100)}...`],
-    [{ voice: "a.wav", cues: "0,4", script: "s".repeat(5000) }, `--script takes a file's path or the script's text, and was given a name of 5000 bytes, longer than any file's path: ${"s".repeat(100)}...`],
+    [{ voice: "a.wav", cues: "0,4", script: "s".repeat(5000) }, `--script takes a file's path or the script's text, which has a line break in it, and was given a name of 5000 bytes, longer than any file's path: ${"s".repeat(100)}...`],
   ]) {
     const r = runParams(params);
     assert.equal(r.status, 2, r.stderr);

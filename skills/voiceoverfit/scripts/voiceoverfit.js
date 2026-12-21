@@ -387,10 +387,15 @@ function build(r) {
   // folder either; how long a shorter one may be is for its disk to say
   // (see addresses()). An address, which often has a longer part, as a
   // signed one does, is told there to be one.
-  const nameIn = (label, value, kind = "file") => {
+  const nameIn = (label, value, { kind = "file", says = "holds" } = {}) => {
     const name = ADDRESS.test(String(value)) ? null : longName(value);
-    if (name) throw new Error(`${label} holds a name of ${name.length} characters, longer than any ${kind}'s name (${NAME_MOST}): ${cut(name)}`);
+    if (name) throw new Error(`${label} ${says} a name of ${name.length} characters, longer than any ${kind}'s name (${NAME_MOST}): ${cut(name)}`);
   };
+  // What --script and --cues take beside a file, said of a value that can
+  // name none: a script given as text, which the parameters take, is told
+  // by a line break in it.
+  const scriptTakes = r.from === "params" ? "--script takes a file's path or the script's text, which has a line break in it, and" : "--script takes a file's path on the command line, and";
+  const cuesTake = "--cues takes a file's path or the cues as text, and";
   for (const input of rest) {
     if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
     nameIn("A voice file's path", input);
@@ -404,11 +409,11 @@ function build(r) {
   // given from the folder the run starts in is held to it once made whole,
   // before any work (lib/out.js tooLong).
   if (raw.out !== undefined) {
-    nameIn("--out", raw.out, "folder");
+    nameIn("--out", raw.out, { kind: "folder" });
     if (bytes(raw.out) > OUT_MOST) throw new Error(`--out is ${bytes(raw.out)} bytes, and a run writes files in that folder, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give a folder whose path is at most ${OUT_MOST} bytes`);
   }
-  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
-  if (raw.script !== undefined && !/\n/.test(raw.script)) nameIn("--script", raw.script);
+  if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `${scriptTakes} was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
+  if (raw.script !== undefined && !/\n/.test(raw.script)) nameIn(scriptTakes, raw.script, { says: "was given" });
   // Cues given as text are held to 1 MiB, a hundred thousand cues and more,
   // before any pattern meets them: a list of times past 2 MB took the
   // reading of times past its stack.
@@ -416,8 +421,11 @@ function build(r) {
   // Told by its form alone: a value past PATH_MOST names no file, so cues
   // typed as times or as a JSON list need no look at the disk here.
   const cuesFile = raw.cues !== undefined && !isTimes(raw.cues) && !/^\[[\s\S]*\]$/.test(String(raw.cues).trim());
-  if (cuesFile && long(raw.cues)) throw new Error(`--cues takes a file's path or the cues as text, and was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
-  if (cuesFile) nameIn("--cues", raw.cues);
+  // A list of times with one mistyped in it, longer than a file's name, is
+  // told by that time, as looked() tells a shorter one no file is named by.
+  if (cuesFile && (long(raw.cues) || longName(raw.cues)) && nearTimes(raw.cues)) refuseTimes(raw.cues);
+  if (cuesFile && long(raw.cues)) throw new Error(`${cuesTake} was given a name of ${bytes(raw.cues)} bytes, longer than any file's path: ${cut(raw.cues)}`);
+  if (cuesFile) nameIn(cuesTake, raw.cues, { says: "was given" });
   const options = { command, ...flags, inputs: rest };
   // A script given as text comes only in the parameters: on the command
   // line --script names a file (see readArgv).
@@ -548,6 +556,8 @@ function planned(options, raw) {
   };
   // With no video given, --length ends the timeline.
   const length = options.length === undefined ? undefined : seconds("--length", options.length);
+  // A length of no frames is none at any rate a file may give.
+  if (length === undefined && options.length !== undefined && parseTime("--length", options.length, 30) === 0) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${cut(options.length)}`);
   if (length !== undefined && !(length >= 1 && length <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${cut(options.length)}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(length)} s at ${rate} fps)` : ""}`);
   if (timed) {
     const late = cueSet.cues.find((c) => c.time > MAX_SECONDS);
@@ -568,6 +578,14 @@ function planned(options, raw) {
   if (cueSet && script) assign(script, cueSet, { orderKnown });
 }
 
+// Whether cues are typed as times of which some time is not one: figures,
+// commas, colons and the letters of a time alone, as 0,2:75. refuseTimes
+// refuses them by the first time that is none.
+const nearTimes = (cues) => !isTimes(cues) && /^[\d\s,:.sSfF]+$/.test(cues) && /\d/.test(cues);
+function refuseTimes(cues, fps = 30) {
+  for (const item of String(cues).split(",")) parseTime("--cues", item, fps);
+}
+
 // The options a command line gives.
 const parse = (argv) => build(readArgv(argv));
 
@@ -578,13 +596,16 @@ const { sec, terminal, oneLine, r2 } = require("./lib/report");
 // in the dry run too, as musicfit refuses one: the voice, the cues file,
 // the video, the music, the words file and a script given as a file. So is
 // a path that can be no file's on its disk, as a name in it is longer than
-// that disk takes, which was said not to be there (lib/out.js pastDisk).
+// that disk takes, or as it is longer than the system takes once made whole
+// from the folder the run starts in, as the run makes it: such a file was
+// said not to be there, or failed in the system's words (lib/out.js
+// pastDisk).
 const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 function addresses(o) {
   const named = o.command === "fit" ? [o.cues && !typed(o.cues) ? o.cues : null, o.video, o.music, o.script && !/\n/.test(String(o.script)) ? o.script : null] : [];
   for (const name of [...o.inputs, ...named, o.words].filter(Boolean)) {
     if (ADDRESS.test(String(name)) && !fs.existsSync(name)) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads files, not addresses, so download it first`);
-    const past = pastDisk(name);
+    const past = pastDisk(path.resolve(String(name)));
     if (past) throw new ArgumentError(`Cannot read ${cut(name)}: it ${past}`);
   }
 }
@@ -941,8 +962,7 @@ const stated = (err, message = String(err && err.message !== undefined ? err.mes
 // the time that is wrong, rather than as a file that is not there, unless a
 // file has that name. build() checks the options' forms alone.
 function looked(o) {
-  if (o.command !== "fit" || isTimes(o.cues) || !/^[\d\s,:.sSfF]+$/.test(o.cues) || !/\d/.test(o.cues) || fs.existsSync(o.cues)) return;
-  for (const item of String(o.cues).split(",")) parseTime("--cues", item, o.fps || 30);
+  if (o.command === "fit" && nearTimes(o.cues) && !fs.existsSync(o.cues)) refuseTimes(o.cues, o.fps || 30);
 }
 
 async function main() {

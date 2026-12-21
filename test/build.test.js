@@ -203,10 +203,11 @@ test("beside a video given or a cues file, whose rate a time in frames counts at
     { voice: "take.wav", cues: "0", video: "tiny.mp4", music: "music.wav", hit: "886f" },
     { voice: "take.wav", cues: "0,54001f", video: "tiny.mp4" },
     { voice: "take.wav", cues: "film.timeline.json", length: "54001f" },
-    { voice: "take.wav", cues: "steps.json", length: "0f" },
     { voice: "take.wav", cues: "steps.json", music: "music.wav", length: "30", hit: "886f" },
   ])
     takes(object);
+  // But a length of no frames, which is none at any rate.
+  for (const length of ["0f", "0.0F"]) refuses({ voice: "take.wav", cues: "steps.json", length }, `--length takes 1 second to 30 minutes, not ${length}`);
 });
 
 test("build takes what only a file tells, which the dry run and the fit's plan tell once it is read, and refuses as it did a call it refused for a check of its own, which comes first", () => {

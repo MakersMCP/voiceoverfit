@@ -72,6 +72,10 @@ function runs(object, { cwd = dir, env = process.env } = {}) {
 }
 
 const voice = take("bounds-take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.5]] });
+// What --script and --cues take beside a file, as a refusal of a value that
+// can name none begins.
+const SCRIPT_TAKES = "--script takes a file's path or the script's text, which has a line break in it, and";
+const CUES_TAKE = "--cues takes a file's path or the cues as text, and";
 
 test("build refuses a path of 4096 bytes, past what the system takes, and takes one of 4095, for the voice, --video, --music, --words, --script and --cues, of plain letters, é and emoji, through the parameters and the flags", () => {
   for (const unit of ["d", "é", "😀"]) {
@@ -86,9 +90,9 @@ test("build refuses a path of 4096 bytes, past what the system takes, and takes 
       assert.throws(() => build(readObject({ ...base, [key]: p4096 })), { message: `--${key} takes a path, and was given 4096 bytes, longer than any file's path: ${cut(p4096)}` }, key);
     }
     assert.doesNotThrow(() => build(readObject({ ...base, script: p4095 })));
-    assert.throws(() => build(readObject({ ...base, script: p4096 })), { message: `--script takes a file's path or the script's text, and was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
+    assert.throws(() => build(readObject({ ...base, script: p4096 })), { message: `${SCRIPT_TAKES} was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
     assert.doesNotThrow(() => build(readObject({ ...base, cues: p4095 })));
-    assert.throws(() => build(readObject({ ...base, cues: p4096 })), { message: `--cues takes a file's path or the cues as text, and was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
+    assert.throws(() => build(readObject({ ...base, cues: p4096 })), { message: `${CUES_TAKE} was given a name of 4096 bytes, longer than any file's path: ${cut(p4096)}` });
   }
 });
 
@@ -97,7 +101,8 @@ test("build refuses a path that holds a name of 256 characters, which no disk ta
     assert.deepEqual([n255.length, n256.length], [255, 256]);
     const base = { voice: "take.wav", cues: "0,4" };
     const ok = (more) => assert.doesNotThrow(() => build(readObject({ ...base, ...more })), JSON.stringify(Object.keys(more)));
-    const no = (more, label) => assert.throws(() => build(readObject({ ...base, ...more })), { message: `${label} holds a name of 256 characters, longer than any ${label === "--out" ? "folder" : "file"}'s name (255): ${cut(n256)}` });
+    const HOLDS = { "--script": `${SCRIPT_TAKES} was given`, "--cues": `${CUES_TAKE} was given` };
+    const no = (more, label) => assert.throws(() => build(readObject({ ...base, ...more })), { message: `${HOLDS[label] || `${label} holds`} a name of 256 characters, longer than any ${label === "--out" ? "folder" : "file"}'s name (255): ${cut(n256)}` });
     ok({ voice: `/x/${n255}` });
     no({ voice: `/x/${n256}/take.wav` }, "A voice file's path");
     for (const key of ["video", "music", "words", "script", "cues"]) {
@@ -114,6 +119,65 @@ test("build refuses a path that holds a name of 256 characters, which no disk ta
     const { stdin } = runs({ voice, cues: "0,3", ...more });
     assert.equal(stdin.status, 2, stdin.stderr);
     assert.equal(stdin.stderr, `${said}\n`);
+  }
+});
+
+test("a value longer than any file's name that is no file's path is told by what is wrong with it: cues typed as times by the one mistyped in them, however long the list, and a script given as text on one line by the line break it needs, and on the command line, which takes a script as a file alone, as a file's path", () => {
+  const list = (n) => [...Array.from({ length: n }, (_, i) => i * 3), "2:75", 9000].join(",");
+  for (const cues of [list(5), list(100), list(1200)]) {
+    for (const args of [["--params", "-"], [voice, "--cues", cues]]) {
+      const r = spawnSync(process.execPath, [CLI, ...args], { input: JSON.stringify({ voice, cues }), encoding: "utf8", cwd: dir });
+      assert.equal(r.status, 2, r.stderr.slice(0, 300));
+      assert.equal(r.stderr.split("\n")[0], "voiceoverfit: --cues takes a time such as 12, 12.5s, 375f, 1:05 or 1:30:00, not 2:75");
+    }
+  }
+  const line = "One long line of words that names no file. ".repeat(9).trim();
+  assert.throws(() => build(readObject({ voice, cues: "0,3", script: line })), { message: `${SCRIPT_TAKES} was given a name of ${line.length} characters, longer than any file's name (255): ${cut(line)}` });
+  assert.throws(() => build(readObject({ voice, cues: line })), { message: `${CUES_TAKE} was given a name of ${line.length} characters, longer than any file's name (255): ${cut(line)}` });
+  const typed = spawnSync(process.execPath, [CLI, voice, "--cues", "0,3", "--script", line], { encoding: "utf8", cwd: dir });
+  assert.equal(typed.stderr.split("\n")[0], `voiceoverfit: --script takes a file's path on the command line, and was given a name of ${line.length} characters, longer than any file's name (255): ${cut(line)}`);
+});
+
+test("a file given from a deep folder whose whole path is past 4095 bytes is refused before any work, in a run and a dry run, in words that say so, where the voice, the video, the music and the words were said not to be there and a script and cues failed in the system's words", () => {
+  const start = folderOf(4050);
+  const name = `${"n".repeat(46)}.wav`;
+  // Made from inside the folder, as its whole path the system takes not.
+  const inside = (code) => assert.equal(spawnSync(process.execPath, ["-e", code], { cwd: start, encoding: "utf8" }).status, 0);
+  inside(`require("fs").copyFileSync(${JSON.stringify(voice)}, ${JSON.stringify(name)})`);
+  const said = `voiceoverfit: Cannot read ${name}: it is 4101 bytes as a whole path, longer than the system takes`;
+  for (const more of [{ voice: name }, { video: name }, { music: name }, { words: name, script: "One.\nTwo." }, { script: name }, { cues: name }]) {
+    for (const extra of [{}, { "dry-run": true }]) {
+      const { stdin } = runs({ voice, cues: "0,3", out: path.join(dir, "deep-out"), ...more, ...extra }, { cwd: start });
+      assert.deepEqual([stdin.status, stdin.stderr], [2, `${said}\n`], JSON.stringify(more));
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "deep-out")));
+  inside(`require("fs").unlinkSync(${JSON.stringify(name)})`);
+});
+
+test("where the system takes shorter paths, as macOS takes one of 1023 bytes, it is asked: an output folder and a fit with --music's temp folder that leave no room for the paths a run makes there, and a file's path past it, are refused before any work, in the dry run too, in words that say so, and a folder that leaves it is taken", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+  const as = (args, env = process.env) => spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "shortpaths.js"), CLI, ...args], { encoding: "utf8", cwd: dir, env, timeout: 300000 });
+  const music = take("short-music.wav", { seconds: 10, spans: [[0, 10]], seed: 5 });
+  const [fits, far] = [pathOf(965, { make: false }), pathOf(966, { make: false })];
+  const [t929, t930] = [folderOf(929), folderOf(930)];
+  const file = pathOf(1024);
+  fs.copyFileSync(voice, file);
+  const outs = (folder) => [voice, "--cues", "0,3", "--out", folder];
+  const temps = (tmp) => [[voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "short-temp")], { ...process.env, TMPDIR: tmp, VOICEOVERFIT_MUSICFIT: MUSICFIT }];
+  for (const extra of [["--dry-run"], []]) {
+    const refused = (r, said) => assert.deepEqual([r.status, r.stderr.split("\n")[0]], [2, `voiceoverfit: ${said}`]);
+    refused(as([...outs(far), ...extra]), `The folder this run would write in, ${cut(far)}, is 966 bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to 58 bytes longer, past what the system takes: give --out a folder with a shorter path`);
+    const [args, env] = temps(t930);
+    refused(as([...args, ...extra], env), `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(t930)}, which is 930 bytes, and it makes paths there up to 94 bytes longer, past what the system takes: set TMPDIR to a folder with a shorter path`);
+    refused(as(["check", file, "--out", path.join(dir, "short-file"), ...extra]), `Cannot read ${cut(file)}: it is 1024 bytes as a whole path, longer than the system takes`);
+    assert.ok(!fs.existsSync(far) && !fs.existsSync(path.join(dir, "short-temp")) && !fs.existsSync(path.join(dir, "short-file")));
+    // At the bound a run does its work.
+    const taken = as([...outs(fits), ...extra]);
+    assert.equal(taken.status, 0, taken.stderr.slice(-300));
+    const [goes, given] = temps(t929);
+    const fit = as([...goes, ...extra], given);
+    assert.equal(fit.status, 0, fit.stderr.slice(-300));
+    if (!extra.length) assert.ok(fs.existsSync(path.join(fits, "VOICE.md")) && fs.existsSync(path.join(dir, "short-temp", "music", "FIT.md")));
   }
 });
 

@@ -102,9 +102,10 @@ function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) 
 
 // Whether the folder can be made and written, checked before any work: its
 // path, made whole, leaves room for every path a run makes in it (see
-// tooLong), the nearest folder that is there has to be one, and writable,
-// and its disk has to take the name of each folder still to be made in it
-// (see pastDisk). A wrong --out is a wrong argument.
+// tooLong, and noRoom for what the system itself takes), the nearest folder
+// that is there has to be one, and writable, and its disk has to take the
+// name of each folder still to be made in it (see pastDisk). A wrong --out
+// is a wrong argument.
 function writable(dir) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
@@ -113,6 +114,8 @@ function writable(dir) {
     const past = pastDisk(path.join(at, name));
     if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
   }
+  const tight = noRoom(path.resolve(dir), OUT_ROOM);
+  if (tight) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
   try {
     if (!fs.statSync(at).isDirectory()) throw Object.assign(new Error(`${at} is a file`), { code: "ENOTDIR" });
     fs.accessSync(at, fs.constants.W_OK);
@@ -843,8 +846,13 @@ function pastDisk(file) {
   const names = [...whole.matchAll(process.platform === "win32" ? /[^\\/]+/g : /[^/]+/g)];
   const first = names.find((m) => past(whole.slice(0, m.index + m[0].length)));
   const name = first ? first[0] : "";
-  return bytesOf(name) > NAME_LEAST ? `holds a name of ${bytesOf(name)} bytes, longer than its disk takes` : `is ${bytesOf(whole)} bytes, longer than a path the system takes`;
+  return bytesOf(name) > NAME_LEAST ? `holds a name of ${bytesOf(name)} bytes, longer than its disk takes` : `is ${bytesOf(whole)} bytes as a whole path, longer than the system takes`;
 }
+
+// Whether the system takes no path `room` bytes longer than the folder's: it
+// is asked for one, with a short name after the folder's, as macOS takes a
+// path of 1023 bytes and Linux one of 4095.
+const noRoom = (dir, room) => Boolean(pastDisk(path.join(dir, "r".repeat(room - 1))));
 
 // Why a run cannot write in the folder `dir`, its --out or the folder it
 // takes without one, or null: its path, made whole from the folder the run
@@ -1413,4 +1421,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk, noRoom };

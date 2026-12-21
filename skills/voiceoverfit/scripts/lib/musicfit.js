@@ -23,7 +23,7 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, formatOf, startOf } = require("./media");
-const { sweepScratch, MARK, PATH_MOST, pastDisk } = require("./out");
+const { sweepScratch, MARK, PATH_MOST, pastDisk, noRoom } = require("./out");
 const { cut } = require("./params");
 const ownVersion = require("./version");
 
@@ -239,6 +239,7 @@ function tempUnfit() {
   if (n > TEMP_MOST) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have`, `a folder whose path is at most ${TEMP_MOST} bytes`);
   const past = pastDisk(tmp);
   if (past) return said(past, "another folder");
+  if (noRoom(tmp, TEMP_ROOM)) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past what the system takes`, "a folder with a shorter path");
   try {
     if (!fs.statSync(tmp).isDirectory()) return said("is not a folder", "one");
     fs.accessSync(tmp, fs.constants.W_OK | fs.constants.X_OK);
