@@ -333,23 +333,31 @@ function outcome({ object, argv }) {
   }
 }
 
-test("build stays pure: voiceoverfit.js loaded in a process of its own, not as the program, adds no listener, handle, timer, exit code or global and touches no stream, and readObject() and build() over a corpus of calls, through both readers, read no environment variable and call nothing of fs, the network, another program, another thread or the system, which then throw, require no module, and end each call as they do here; run as the program, it answers --version", () => {
+// test/fixtures/pure.js is the purity fixture the MakersMCP kits share, the
+// same file in each, as musicfit's branch for 0.3.1 has it at cbf6992, where
+// its own tests are. voiceoverfit's own, which it replaces, watched no
+// reading of the user's id, and passed a load that read it.
+test("build stays pure: voiceoverfit.js loaded in a process of its own, not as the program, does no act and changes nothing, the user's id, the environment, the clock and the disk not read, no listener, handle, timer or global added, and readObject() and build() over a corpus of calls, through both readers, do none either, with each way out of the values stubbed to throw, and end each call as they do here; run as the program, it answers --version", () => {
   const calls = corpus();
-  const r = spawnSync(process.execPath, [path.join(__dirname, "fixtures", "pure.js"), CLI], { input: JSON.stringify(calls), encoding: "utf8", timeout: 120000, maxBuffer: 1 << 26 });
+  const file = path.join(dir, "pure-corpus.json");
+  fs.writeFileSync(file, JSON.stringify(calls));
+  const r = spawnSync(process.execPath, [path.join(__dirname, "fixtures", "pure.js"), CLI, file], { encoding: "utf8", timeout: 120000, maxBuffer: 1 << 26 });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, "");
   const report = JSON.parse(r.stdout);
-  assert.equal(report.loadError, null);
+  assert.equal(report.loadError, undefined);
   for (const name of ["readArgv", "readObject", "build"]) assert.ok(report.exports.includes(name), name);
-  assert.deepEqual(report.loadChanged, {});
-  assert.deepEqual(report.buildChanged, {});
-  assert.deepEqual(report.modulesInBuild, []);
-  assert.deepEqual(report.reached, []);
-  assert.deepEqual(report.judged, calls.map(outcome));
+  assert.deepEqual(report.load, { acts: [], noted: [], changed: [] });
+  const { outcomes, ...did } = report.build;
+  assert.deepEqual(did, { acts: [], noted: [], changed: [] });
+  assert.deepEqual(
+    outcomes.map((o) => (o.taken === undefined ? o : { taken: JSON.parse(o.taken) })),
+    calls.map(outcome).map(({ name, ...o }) => o),
+  );
   // The corpus holds calls taken and refused, and every check build() took
   // from the plan is refused there in the plan's words.
-  const refused = report.judged.filter((o) => o.refused !== undefined).length;
-  assert.ok(refused > 60 && report.judged.length - refused > 30, `${refused} refused of ${report.judged.length}`);
+  const refused = outcomes.filter((o) => o.refused !== undefined).length;
+  assert.ok(refused > 60 && outcomes.length - refused > 30, `${refused} refused of ${outcomes.length}`);
   // Required by another program, main() never runs; run as the program, it
   // does.
   const required = spawnSync(process.execPath, ["-e", `require(${JSON.stringify(CLI)}); process.on("exit", (code) => { if (code !== 0 || process.exitCode !== undefined) process.stdout.write("exit " + code + " " + process.exitCode); });`], { encoding: "utf8", timeout: 60000 });

@@ -630,7 +630,11 @@ function rename(from, to) {
 // looked at against what it holds before each step (see stage).
 const THROUGH = process.platform === "linux";
 const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
-const OWN = typeof process.getuid === "function" ? process.getuid() : null;
+// The user the run runs as, or null where the system has no such id: asked
+// as a folder is judged, not as this file is loaded, as makersmcp and
+// MakersMCP-Api load it with voiceoverfit.js to judge a call, a load that
+// reads nothing of the machine.
+const userId = () => (typeof process.getuid === "function" ? process.getuid() : null);
 
 // A folder opened as a descriptor without following a link, and what it is
 // by that descriptor: { fd, dev, ino, uid, mode, folder }. Windows opens no
@@ -1064,7 +1068,8 @@ function removeStale(at) {
     return;
   }
   try {
-    if (!held.folder || (OWN !== null && (held.uid !== OWN || (held.mode & 0o777) !== 0o700))) return;
+    const own = userId();
+    if (!held.folder || (own !== null && (held.uid !== own || (held.mode & 0o777) !== 0o700))) return;
     const mark = lstat(path.join(reach(held, at), MARK));
     if (!mark || !mark.isFile()) return;
     removeHeld(at, held);
@@ -1141,7 +1146,8 @@ function stage(plan) {
     }
     held.fd = null;
   };
-  if (!held.folder || (OWN !== null && held.uid !== OWN)) {
+  const own = userId();
+  if (!held.folder || (own !== null && held.uid !== own)) {
     letGo();
     throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
   }
