@@ -11,7 +11,7 @@ const { spawn } = require("node:child_process");
 const { track, programEnv } = require("./children");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
-const { programPath, placesOf, isBare } = require("./program");
+const { programPath, runnable, isBare } = require("./program");
 const media = require("./media");
 
 const RATE = 48000;
@@ -152,11 +152,11 @@ async function ready(limit = programs.LIMIT) {
 // gives one, the place the first of those folders would hold it, where
 // nothing is, so the call fails as for a program that is not there.
 function wholeOf(value, name) {
-  const env = programs.lookEnv();
-  const set = programPath(value, { env });
+  const set = isBare(value) ? {} : programPath(value, { env: programs.lookEnv() });
   if (set.file) return set.file;
   const bare = set.relative ? name : String(value);
-  return placesOf(bare, { env })[0] || path.join(path.parse(process.execPath).root, bare);
+  const places = programs.places(bare);
+  return places.find((file) => runnable(file)) || places[0] || path.join(path.parse(process.execPath).root, bare);
 }
 
 // The ffmpeg a call runs: the one ready() found, else the one FFMPEG_PATH

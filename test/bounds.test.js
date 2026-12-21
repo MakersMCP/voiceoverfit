@@ -252,6 +252,17 @@ test("an --out given from the folder the run starts in, and the folder a run tak
     }
   }
   assert.deepEqual(fs.readdirSync(start), ["v.wav"]);
+  // A check's folder beside a track of 4094 bytes is one of 4096, which the
+  // system does not look at: told so too, not in the system's words.
+  const far = path.join(folderOf(4049), `${"v".repeat(40)}.wav`);
+  fs.copyFileSync(voice, far);
+  const beside = path.join(path.dirname(far), `check-${"v".repeat(40)}`);
+  assert.deepEqual([bytes(far), bytes(beside)], [4094, 4096]);
+  for (const extra of [[], ["--dry-run"]]) {
+    const r = spawnSync(process.execPath, [CLI, "check", far, ...extra], { encoding: "utf8", cwd: dir, timeout: 300000 });
+    assert.equal(r.status, 2, r.stderr.slice(-200));
+    assert.equal(r.stderr, `voiceoverfit: ${words(beside)}\n`);
+  }
 });
 
 test("a folder of line files whose line file's path passes 4095 bytes is refused before any work in words that say so, where it was read as no file at all", () => {

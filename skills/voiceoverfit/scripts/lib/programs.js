@@ -354,12 +354,20 @@ async function walk(spec, places, limit, { alone = false } = {}) {
   return { passed };
 }
 
-// The places a program is looked for on PATH, by each of its names, in
-// PATH's absolute folders, on Windows with each extension of PATHEXT.
+// The places a program is looked for on PATH by a name: that name in each of
+// PATH's absolute folders, on Windows with the endings of PATHEXT the system
+// starts without a shell, .com and .exe. An ffmpeg.cmd or an ffmpeg.bat,
+// which Node starts through a shell alone, in a folder before ffmpeg.exe's
+// would stop a run whose FFMPEG_PATH is ffmpeg, where 0.2.3 found the .exe.
+// A name given with such an ending is looked for as it is, and a run says
+// what is wrong with what it finds.
+const places = (name) => placesOf(name, { env: lookEnv() }).filter((file) => process.platform !== "win32" || /\.(com|exe)$/i.test(file) || path.win32.basename(file) === name);
+
+// The places a program is looked for on PATH, by each of its names.
 function onPathPlaces(spec, value) {
   const names = value ? [value] : spec.names;
   const named = value ? { variable: spec.variable, value } : {};
-  return names.flatMap((name) => placesOf(name, { env: lookEnv() }).map((file) => ({ file, name, where: "on PATH", ...named })));
+  return names.flatMap((name) => places(name).map((file) => ({ file, name, where: "on PATH", ...named })));
 }
 
 // The program a run uses, found and asked its version before any work, as
@@ -393,4 +401,4 @@ async function find(spec, limit = LIMIT) {
   throw Object.assign(new Error(spec.none), REFUSED);
 }
 
-module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, lookEnv, handedEnv, firstLine, LIMIT, DEFAULT_PATH, RELATIVE };
+module.exports = { REFUSED, exe, places, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, lookEnv, handedEnv, firstLine, LIMIT, DEFAULT_PATH, RELATIVE };

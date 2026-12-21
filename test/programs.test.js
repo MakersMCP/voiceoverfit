@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, run, take, CLI } = require("./helpers");
+const { dir, run, take, CLI, FAKE_MUSICFIT, fakePackage } = require("./helpers");
 // A note as VOICE.md writes it, as text (see report's prose).
 const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 // The kit's own version, which the run through npx its musicfit refusals
@@ -775,17 +775,25 @@ function standInAt(folder, name, log) {
 }
 
 // What a run finds and starts for its programs, from the folder `start`
-// with the environment `env`: ffmpeg and ffprobe, asked their versions
-// (ready()), or what that said; what ps lists below the run; and, as on
-// Windows, where taskkill stops a program that started programs of its own
-// with all below it, taskkill, for one such program the run tracks.
-function startsFrom(start, env) {
-  const steps = `const lib = (name) => require(${JSON.stringify(LIB)} + "/" + name);
+// with the environment `env`: the ffmpeg and the ffprobe a call made before
+// ready() would start; ffmpeg and ffprobe, asked their versions (ready()),
+// or what that said, and then, as a run asks them, the version of an ffmpeg
+// that refused an option and whether both read an animated WebP; what ps
+// lists below the run; and, as on Windows, where taskkill stops a program
+// that started programs of its own with all below it, taskkill, for one such
+// program the run tracks. `platform` stands in for the system from the
+// start, as "win32", where it is given.
+const ANIMATED = Buffer.from("RIFF\x12\0\0\0WEBPANIM\x06\0\0\0\0\0\0\0\0\0", "latin1");
+function startsFrom(start, env, { platform = null } = {}) {
+  const moving = path.join(path.dirname(start), "moving.webp");
+  fs.writeFileSync(moving, ANIMATED);
+  const steps = `${platform ? `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });\n` : ""}const lib = (name) => require(${JSON.stringify(LIB)} + "/" + name);
 (async () => {
-  const out = {};
+  const out = { early: [lib("ffmpeg.js").ffmpegPath(), lib("ffmpeg.js").ffprobePath()] };
   try {
     const bins = await lib("ffmpeg.js").ready();
-    Object.assign(out, { ffmpeg: bins.ffmpeg, ffprobe: bins.ffprobe });
+    Object.assign(out, { ffmpeg: bins.ffmpeg, ffprobe: bins.ffprobe, version: lib("ffmpeg.js").versionOf(bins.ffmpeg) });
+    out.moving = lib("media.js").tell(${JSON.stringify(moving)}).format;
   } catch (err) {
     out.refused = err.message;
   }
@@ -818,20 +826,70 @@ test("a program put in the folder a run starts in, or in a folder in it, never r
   }
 });
 
-test("every program a run starts, ffmpeg and ffprobe asked their versions, ps and taskkill, is given PATH's absolute folders alone on its PATH, no ., empty or relative entry among them, so a program it starts by a name finds none in the folder it starts in (program.js wholePath)", { skip: !posix && "the programs here are shell scripts" }, () => {
+test("every program a run starts, ffmpeg and ffprobe asked their versions, that of an ffmpeg that refused an option and whether they read an animated WebP, ps and taskkill, is given PATH's absolute folders alone on its PATH, no ., empty or relative entry among them, so a program it starts by a name finds none in the folder it starts in (program.js wholePath)", { skip: !posix && "the programs here are shell scripts" }, () => {
   const p = startPlace();
   const handed = path.join(p.at, "handed.log");
   for (const name of ["ffmpeg", "ffprobe", "ps", "taskkill.exe"]) {
     const file = standInAt(p.bin, name, p.log);
-    // Each notes the PATH it was given, after its name.
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("\n", `\necho "${name} $PATH" >> ${JSON.stringify(handed)}\n`));
+    // Each notes its name, what it was asked and the PATH it was given, and
+    // answers that it has a reader for an animated WebP.
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("\n", `\nprintf '%s|%s|%s\\n' ${name} "$*" "$PATH" >> ${JSON.stringify(handed)}\ncase " $* " in *" demuxer=webp_anim "*) echo "Demuxer webp_anim [stand-in]:";; esac\n`));
   }
   const PATH = [".", p.bin, "", "sub", "../start"].join(path.delimiter);
   const got = startsFrom(p.start, { PATH, HOME: p.at });
-  assert.equal(got.refused, undefined);
-  const lines = fs.readFileSync(handed, "utf8").trim().split("\n");
-  assert.deepEqual([...new Set(lines.map((line) => line.split(" ")[0]))].sort(), ["ffmpeg", "ffprobe", "ps", "taskkill.exe"]);
-  for (const line of lines) assert.equal(line.slice(line.indexOf(" ") + 1), p.bin, line);
+  assert.deepEqual([got.refused, got.version, got.moving], [undefined, "0-test", "webp_anim"]);
+  const lines = fs.readFileSync(handed, "utf8").trim().split("\n").map((line) => line.split("|"));
+  const asked = (name) => lines.filter((line) => line[0] === name).map((line) => line[1]);
+  assert.deepEqual([asked("ffmpeg"), asked("ffprobe")], [["-version", "-version", "-hide_banner -h demuxer=webp_anim"], ["-version", "-hide_banner -h demuxer=webp_anim"]]);
+  assert.ok(asked("ps").length && asked("taskkill.exe").length, JSON.stringify(lines));
+  for (const line of lines) assert.equal(line[2], p.bin, line.join("|"));
+});
+
+test("every ffmpeg and ffprobe a run starts for its work, those it reads a long sound from as it comes among them, is given PATH's absolute folders alone on its PATH: a wrapper that starts another program by a name finds none in the folder the run started in", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the programs here are shell scripts") }, () => {
+  const p = startPlace();
+  const handed = path.join(p.at, "handed.log");
+  // Each a wrapper of the real one, as a person's own may be, that starts
+  // `nicely` by its name, which the folder the run starts in has too.
+  for (const name of ROLES) fs.writeFileSync(path.join(p.bin, name), `#!/bin/sh\nprintf '%s|%s\\n' ${name} "$PATH" >> ${JSON.stringify(handed)}\nnicely >/dev/null 2>&1\nexec ${JSON.stringify(real(name))} "$@"\n`, { mode: 0o755 });
+  for (const folder of [p.start, path.join(p.start, "sub")]) standInAt(folder, "nicely", p.log);
+  take("wrapped.wav", { seconds: 4, spans: [[0.5, 3.4]], at: p.start });
+  const PATH = [".", "sub", "", p.bin, "/usr/bin", "/bin"].join(path.delimiter);
+  const r = spawnSync(process.execPath, [CLI, "wrapped.wav", "--cues", "0", "--out", "made"], { cwd: p.start, env: { ...base, PATH }, encoding: "utf8", timeout: 300_000 });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = fs.readFileSync(handed, "utf8").trim().split("\n").map((line) => line.split("|"));
+  assert.ok(lines.length > 4 && ROLES.every((name) => lines.some((line) => line[0] === name)), JSON.stringify(lines));
+  for (const [name, given] of lines) assert.equal(given, [p.bin, "/usr/bin", "/bin"].join(path.delimiter), name);
+  assert.deepEqual(p.ran(), [], "a program in the folder the run started in ran");
+});
+
+test("a call made before ready(), as a part of the kit used on its own makes one, starts the ffmpeg and the ffprobe of PATH's absolute folders by their whole paths, or the ones the settings name, and with a relative FFMPEG_PATH none from the folder it starts in", { skip: !posix && "the programs here are shell scripts" }, () => {
+  for (const lead of LEADS) {
+    const p = startPlace();
+    for (const name of ROLES) for (const folder of [p.start, path.join(p.start, "sub"), path.join(p.start, "bin")]) standInAt(folder, name, p.log);
+    const own = Object.fromEntries([...ROLES, "kit-ffmpeg"].map((name) => [name, standInAt(p.bin, name, p.log)]));
+    const env = { PATH: `${lead}${path.delimiter}${p.bin}`, HOME: p.at };
+    const early = (more) => startsFrom(p.start, { ...env, ...more }).early;
+    assert.deepEqual(early({}), [own.ffmpeg, own.ffprobe], env.PATH);
+    assert.deepEqual(early({ FFMPEG_PATH: "kit-ffmpeg" }), [own["kit-ffmpeg"], own.ffprobe], env.PATH);
+    assert.deepEqual(early({ FFMPEG_PATH: "bin/ffmpeg" }), [own.ffmpeg, own.ffprobe], env.PATH);
+    assert.deepEqual(p.ran().filter((file) => !file.startsWith(`${p.bin}${path.sep}`)), [], env.PATH);
+  }
+});
+
+test("on Windows a bare name in FFMPEG_PATH or FFPROBE_PATH passes over a .bat, a .cmd or a script by that name in an earlier folder of PATH, which the system starts through a shell alone, and finds the .exe in a later one, as 0.2.3 did; a name given with such an ending is looked for as it is", { skip: !posix && "the programs here are shell scripts" }, () => {
+  const p = startPlace();
+  const early = path.join(p.at, "early");
+  for (const name of ROLES) for (const ending of [".bat", ".cmd", ".js"]) standInAt(early, `${name}${ending}`, p.log);
+  const own = Object.fromEntries(ROLES.map((name) => [name, standInAt(p.bin, `${name}.exe`, p.log)]));
+  const env = { PATH: `${early}${path.delimiter}${p.bin}`, PATHEXT: ".COM;.EXE;.BAT;.CMD;.JS", HOME: p.at, SystemRoot: p.at };
+  for (const more of [{}, { FFMPEG_PATH: "ffmpeg", FFPROBE_PATH: "ffprobe" }, { FFMPEG_PATH: "ffmpeg.exe" }]) {
+    const got = startsFrom(p.start, { ...env, ...more }, { platform: "win32" });
+    assert.deepEqual([got.refused, got.ffmpeg, got.ffprobe, got.early], [undefined, own.ffmpeg, own.ffprobe, [own.ffmpeg, own.ffprobe]], JSON.stringify(more));
+  }
+  assert.deepEqual(p.ran().filter((file) => file.startsWith(`${early}${path.sep}`)), []);
+  // Node starts no .cmd without a shell, which this system's stand-in does:
+  // the place is the one the name gives, for the run to say what is wrong.
+  assert.equal(startsFrom(p.start, { ...env, FFMPEG_PATH: "ffmpeg.cmd" }, { platform: "win32" }).ffmpeg, path.join(early, "ffmpeg.cmd"));
 });
 
 test("a relative path in FFMPEG_PATH or FFPROBE_PATH is refused before any work in the kit's words, as the folder a program starts in would read it, and nothing at it runs", { skip: !posix && "the programs here are shell scripts" }, () => {
@@ -879,5 +937,22 @@ test("musicfit, which looks up its own ffmpeg, starts in a folder of the run's o
     assert.equal(r.status, 0, r.stderr);
     assert.ok(fs.existsSync(path.join(p.at, "fit", "music", "FIT.md")), r.stderr);
     assert.deepEqual(p.ran(), [], `${JSON.stringify(lead)}: the ffmpeg put in the folder the run started in ran`);
+    // Each on its own, as the tests' stand-in notes it: the folder it starts
+    // in, its PATH, its FFMPEG_PATH and its temp folder, asked its version
+    // before any work and at its work.
+    const noted = path.join(p.at, "noted.log");
+    const noting = path.join(p.at, "noting.js");
+    fs.writeFileSync(noting, `require("node:fs").appendFileSync(${JSON.stringify(noted)}, JSON.stringify({ asked: process.argv[2], cwd: process.cwd(), PATH: process.env.PATH, FFMPEG_PATH: process.env.FFMPEG_PATH, TMPDIR: process.env.TMPDIR }) + "\\n");\nrequire(${JSON.stringify(FAKE_MUSICFIT)});\n`);
+    const pkg = fakePackage(path.join(p.at, "noting-musicfit"), { script: noting });
+    fs.mkdirSync(path.join(p.at, "temp"));
+    const s = spawnSync(process.execPath, [CLI, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(p.at, "fit-noted")], { cwd: p.start, env: { ...base, PATH, TMPDIR: "../temp", VOICEOVERFIT_MUSICFIT: pkg }, encoding: "utf8", timeout: 300_000 });
+    assert.equal(s.status, 0, s.stderr);
+    const starts = fs.readFileSync(noted, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(starts.map((each) => each.asked), ["--version", "--params"]);
+    const whole = PATH.split(path.delimiter).slice(1).join(path.delimiter);
+    const temp = path.join(p.at, "temp");
+    for (const each of starts) assert.deepEqual([each.PATH, each.FFMPEG_PATH, each.TMPDIR], [whole, real("ffmpeg"), temp], each.asked);
+    assert.equal(starts[0].cwd, fs.realpathSync(pkg));
+    assert.equal(path.dirname(starts[1].cwd), fs.realpathSync(temp), starts[1].cwd);
   }
 });
