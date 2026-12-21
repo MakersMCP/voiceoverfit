@@ -235,9 +235,10 @@ const MAX_SECONDS = 30 * 60;
 const SCRIPT_MOST = 4 * 1048576;
 const CUES_TEXT_MOST = 1048576;
 // No file's path is longer, as Linux takes no path of 4096 bytes (PATH_MAX
-// counts its end), and no name in one: a value past either names no file.
-// An --out leaves room for the paths a run makes in it (lib/out.js).
-const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName } = require("./lib/out");
+// counts its end), and no name in one is of more characters, on any disk: a
+// value past either names no file. An --out leaves room for the paths a run
+// makes in it (lib/out.js).
+const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk } = require("./lib/out");
 const { cut, cutJson } = require("./lib/params");
 
 function parseFps(value) {
@@ -382,10 +383,13 @@ function build(r) {
   // that file would be; only the parameters carry values this long.
   const bytes = (value) => Buffer.byteLength(String(value));
   const long = (value) => bytes(value) > PATH_MOST;
-  // A name in a path past NAME_MOST bytes names no file either.
-  const nameIn = (label, value) => {
-    const name = longName(value);
-    if (name) throw new Error(`${label} holds a name of ${bytes(name)} bytes, longer than any file's name (${NAME_MOST} bytes): ${cut(name)}`);
+  // A name in a path of more than NAME_MOST characters names no file or
+  // folder either; how long a shorter one may be is for its disk to say
+  // (see addresses()). An address, which often has a longer part, as a
+  // signed one does, is told there to be one.
+  const nameIn = (label, value, kind = "file") => {
+    const name = ADDRESS.test(String(value)) ? null : longName(value);
+    if (name) throw new Error(`${label} holds a name of ${name.length} characters, longer than any ${kind}'s name (${NAME_MOST}): ${cut(name)}`);
   };
   for (const input of rest) {
     if (long(input)) throw new Error(`A voice file's name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
@@ -400,7 +404,7 @@ function build(r) {
   // given from the folder the run starts in is held to it once made whole,
   // before any work (lib/out.js tooLong).
   if (raw.out !== undefined) {
-    if (longName(raw.out)) throw new Error(`--out holds a name of ${bytes(longName(raw.out))} bytes, longer than any folder's name (${NAME_MOST} bytes): ${cut(longName(raw.out))}`);
+    nameIn("--out", raw.out, "folder");
     if (bytes(raw.out) > OUT_MOST) throw new Error(`--out is ${bytes(raw.out)} bytes, and a run writes files in that folder, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give a folder whose path is at most ${OUT_MOST} bytes`);
   }
   if (raw.script !== undefined && (/\n/.test(raw.script) ? bytes(raw.script) > SCRIPT_MOST : long(raw.script))) throw new Error(/\n/.test(raw.script) ? `--script's text is ${Math.ceil(bytes(raw.script) / 1024)} KB, more than the ${SCRIPT_MOST / 1024} KB a script may hold; give the words, one line per cue` : `--script takes a file's path or the script's text, and was given a name of ${bytes(raw.script)} bytes, longer than any file's path: ${cut(raw.script)}`);
@@ -572,12 +576,16 @@ const { sec, terminal, oneLine, r2 } = require("./lib/report");
 // A name like https://example.com/take.wav. voiceoverfit reads files, each
 // by its path, so an address that is no file is refused before any work,
 // in the dry run too, as musicfit refuses one: the voice, the cues file,
-// the video, the music, the words file and a script given as a file.
+// the video, the music, the words file and a script given as a file. So is
+// a path that can be no file's on its disk, as a name in it is longer than
+// that disk takes, which was said not to be there (lib/out.js pastDisk).
 const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 function addresses(o) {
   const named = o.command === "fit" ? [o.cues && !typed(o.cues) ? o.cues : null, o.video, o.music, o.script && !/\n/.test(String(o.script)) ? o.script : null] : [];
-  for (const name of [...o.inputs, ...named, o.words]) {
-    if (name && ADDRESS.test(String(name)) && !fs.existsSync(name)) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads files, not addresses, so download it first`);
+  for (const name of [...o.inputs, ...named, o.words].filter(Boolean)) {
+    if (ADDRESS.test(String(name)) && !fs.existsSync(name)) throw new ArgumentError(`Cannot read ${name}: voiceoverfit reads files, not addresses, so download it first`);
+    const past = pastDisk(name);
+    if (past) throw new ArgumentError(`Cannot read ${cut(name)}: it ${past}`);
   }
 }
 

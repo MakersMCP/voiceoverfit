@@ -102,12 +102,17 @@ function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) 
 
 // Whether the folder can be made and written, checked before any work: its
 // path, made whole, leaves room for every path a run makes in it (see
-// tooLong), and the nearest folder that is there has to be one, and
-// writable. A wrong --out is a wrong argument.
+// tooLong), the nearest folder that is there has to be one, and writable,
+// and its disk has to take the name of each folder still to be made in it
+// (see pastDisk). A wrong --out is a wrong argument.
 function writable(dir) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
   const at = nearest(dir);
+  for (const name of namesIn(path.relative(at, path.resolve(dir)))) {
+    const past = pastDisk(path.join(at, name));
+    if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
+  }
   try {
     if (!fs.statSync(at).isDirectory()) throw Object.assign(new Error(`${at} is a file`), { code: "ENOTDIR" });
     fs.accessSync(at, fs.constants.W_OK);
@@ -774,8 +779,13 @@ const hiddenGone = (plan, work) => new ArgumentError(`The run stopped: another f
 const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
 
 // ─── how long a path may be ────────────────────────────────────────────────
-// Linux takes no path of 4096 bytes, as PATH_MAX counts its end, and no name
-// of more than 255 bytes, as ext4 and APFS count bytes, not letters.
+// Linux takes no path of 4096 bytes, as PATH_MAX counts its end. How long a
+// name in one may be is for its disk to say: most of Linux's take 255 bytes,
+// eCryptfs 143, and NTFS, on any system, 255 letters as UTF-16 counts them,
+// so a folder named with 99 Japanese letters, 297 bytes, is one on a Windows
+// disk and can be none on ext4. No disk takes a name of more than 255 such
+// letters: build() refuses that by a value's form alone (longName), and the
+// disk is asked about any other name before any work (pastDisk).
 const PATH_MOST = 4095;
 const NAME_MOST = 255;
 const bytesOf = (text) => Buffer.byteLength(String(text));
@@ -798,23 +808,48 @@ const HELD_MOST = Math.max(...[...WRITTEN_NAMES, ...WRITTEN_NAMES.map((n) => `.o
 const OUT_ROOM = 1 + WORK_NAME_MOST + 1 + HELD_MOST;
 const OUT_MOST = PATH_MOST - OUT_ROOM;
 
-// The first name of a path past NAME_MOST bytes, or null: no file or folder
-// has one.
-function longName(file) {
-  return String(file).split(process.platform === "win32" ? /[\\/]/ : "/").find((name) => bytesOf(name) > NAME_MOST) || null;
+// The names in a path, in order.
+const namesIn = (file) => String(file).split(process.platform === "win32" ? /[\\/]/ : "/").filter(Boolean);
+
+// The first name in a path of more than NAME_MOST characters, as UTF-16
+// counts them, two for an emoji, or null: no disk takes one, however it
+// counts.
+const longName = (file) => namesIn(file).find((name) => name.length > NAME_MOST) || null;
+
+// Why the path `file` can be no file's or folder's on the disk it would be
+// on, in words that follow "it", or null: a name in it is longer than that
+// disk takes, or, where none is longer than any disk takes, the path than
+// the system does, as macOS takes one of 1023 bytes. The system is asked,
+// and answers ENAMETOOLONG for such a path alone, with nothing made; a name
+// after one that is not there is not looked at. Without this a voice of such
+// a name was said not to be there, and an --out of one was said fine by the
+// dry run and failed once the run's work was done.
+const NAME_LEAST = 143;
+function pastDisk(file) {
+  const past = (at) => {
+    try {
+      fs.lstatSync(at, { throwIfNoEntry: false });
+      return false;
+    } catch (err) {
+      return err.code === "ENAMETOOLONG";
+    }
+  };
+  const whole = String(file);
+  if (!past(whole)) return null;
+  const names = [...whole.matchAll(process.platform === "win32" ? /[^\\/]+/g : /[^/]+/g)];
+  const first = names.find((m) => past(whole.slice(0, m.index + m[0].length)));
+  const name = first ? first[0] : "";
+  return bytesOf(name) > NAME_LEAST ? `holds a name of ${bytesOf(name)} bytes, longer than its disk takes` : `is ${bytesOf(whole)} bytes, longer than a path the system takes`;
 }
 
 // Why a run cannot write in the folder `dir`, its --out or the folder it
 // takes without one, or null: its path, made whole from the folder the run
-// started in, past OUT_MOST bytes, or a name in it past NAME_MOST. build()
-// holds an --out given to the same bounds as it is given, in words of its
-// own; these come once the folder is made whole, before any work, for one
-// given from the folder the run started in and for the one a run takes
-// without --out.
+// started in, is past OUT_MOST bytes. build() holds an --out given to the
+// same bound as it is given, in words of its own; these come once the folder
+// is made whole, before any work, for one given from the folder the run
+// started in and for the one a run takes without --out.
 function tooLong(dir) {
   const whole = path.resolve(String(dir));
-  const name = longName(whole);
-  if (name) return `The folder this run would write in holds a name of ${bytesOf(name)} bytes, longer than any folder's name (${NAME_MOST} bytes): ${cut(name)}`;
   const n = bytesOf(whole);
   if (n <= OUT_MOST) return null;
   return `The folder this run would write in, ${cut(whole)}, is ${n} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give --out a folder whose whole path is at most ${OUT_MOST} bytes`;
@@ -1372,4 +1407,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, tooLong };
+module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk };

@@ -145,8 +145,6 @@ async function ready(limit = programs.LIMIT) {
   return found;
 }
 
-// The program a call runs: the one ready() found, else the one named or
-// looked up on PATH as the system would start it.
 // A program as a call made before ready() starts it, as a test of one part
 // does: the whole path its setting gives, else the first by the name in
 // PATH's absolute folders (program.js), never a bare name, which the system
@@ -161,11 +159,15 @@ function wholeOf(value, name) {
   return placesOf(bare, { env })[0] || path.join(path.parse(process.execPath).root, bare);
 }
 
+// The ffmpeg a call runs: the one ready() found, else the one FFMPEG_PATH
+// names or PATH's absolute folders hold (wholeOf).
 function ffmpegPath() {
   if (found && found.key === foundKey()) return found.ffmpeg;
   return wholeOf(process.env.FFMPEG_PATH || "ffmpeg", "ffmpeg");
 }
 
+// The ffprobe a call runs, the same way: without FFPROBE_PATH, the one next
+// to the ffmpeg FFMPEG_PATH names where one is there.
 function ffprobePath() {
   if (found && found.key === foundKey()) return found.ffprobe;
   if (process.env.FFPROBE_PATH) return wholeOf(process.env.FFPROBE_PATH, "ffprobe");

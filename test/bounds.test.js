@@ -1,15 +1,17 @@
 "use strict";
 
 // How long a path or a name a run takes or makes may be. Linux takes no path
-// of 4096 bytes, as PATH_MAX counts its end, and no name of more than 255
-// bytes, as ext4 and APFS count bytes, not letters. Every path the kit takes
-// is held to that before any work, and its --out, the folder it takes
-// without one and, for a fit with music, the system's temp folder to less,
-// so the longest path a run makes in it or beside it stays within 4095
-// bytes; a value past a bound is refused as the parameters are taken where
-// its form tells it, with a --params-once file left, else before any work,
-// in the dry run too, and never as the system's ENAMETOOLONG, a wrong cause,
-// or a dry run that says fine for a run that then fails.
+// of 4096 bytes, as PATH_MAX counts its end. Every path the kit takes is
+// held to that before any work, and its --out, the folder it takes without
+// one and, for a fit with music, the system's temp folder to less, so the
+// longest path a run makes in it or beside it stays within 4095 bytes. A
+// name in a path is its disk's to bound, 255 bytes on ext4 and 255 letters
+// as UTF-16 counts them on NTFS, so its form alone refuses one of more than
+// 255 letters, which no disk takes, and the disk is asked about the rest. A
+// value past a bound is refused as the parameters are taken where its form
+// tells it, with a --params-once file left, else before any work, in the dry
+// run too, and never as the system's ENAMETOOLONG, a wrong cause, or a dry
+// run that says fine for a run that then fails.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -90,12 +92,12 @@ test("build refuses a path of 4096 bytes, past what the system takes, and takes 
   }
 });
 
-test("build refuses a path that holds a name of 256 bytes, longer than any file's name, and takes one of 255, of plain letters, é and emoji, for each path it takes, --out among them", () => {
-  for (const [n255, n256] of [["d".repeat(255), "d".repeat(256)], [`${"é".repeat(127)}x`, "é".repeat(128)], [`${"😀".repeat(63)}xxx`, "😀".repeat(64)]]) {
-    assert.deepEqual([bytes(n255), bytes(n256)], [255, 256]);
+test("build refuses a path that holds a name of 256 characters, which no disk takes, and takes one of 255, however many bytes, of plain letters, é, Japanese letters and emoji, which are two characters each, for each path it takes, --out among them; an address, which often has a longer part, is told to be one", () => {
+  for (const [n255, n256] of [["d".repeat(255), "d".repeat(256)], ["é".repeat(255), "é".repeat(256)], ["音".repeat(255), "音".repeat(256)], [`${"😀".repeat(127)}x`, "😀".repeat(128)]]) {
+    assert.deepEqual([n255.length, n256.length], [255, 256]);
     const base = { voice: "take.wav", cues: "0,4" };
     const ok = (more) => assert.doesNotThrow(() => build(readObject({ ...base, ...more })), JSON.stringify(Object.keys(more)));
-    const no = (more, label) => assert.throws(() => build(readObject({ ...base, ...more })), { message: `${label} holds a name of 256 bytes, longer than any ${label === "--out" ? "folder" : "file"}'s name (255 bytes): ${cut(n256)}` });
+    const no = (more, label) => assert.throws(() => build(readObject({ ...base, ...more })), { message: `${label} holds a name of 256 characters, longer than any ${label === "--out" ? "folder" : "file"}'s name (255): ${cut(n256)}` });
     ok({ voice: `/x/${n255}` });
     no({ voice: `/x/${n256}/take.wav` }, "A voice file's path");
     for (const key of ["video", "music", "words", "script", "cues"]) {
@@ -105,9 +107,28 @@ test("build refuses a path that holds a name of 256 bytes, longer than any file'
     ok({ out: `/x/${n255}` });
     no({ out: `/x/${n256}/out` }, "--out");
   }
+  // A signed address, as a store gives one for a file.
+  const address = `https://files.example.com/take.wav?signature=${"d".repeat(400)}`;
+  const said = `voiceoverfit: Cannot read ${address}: voiceoverfit reads files, not addresses, so download it first`;
+  for (const more of [{ voice: address }, { video: address }, { music: address }, { words: address }, { script: address }, { cues: address }]) {
+    const { stdin } = runs({ voice, cues: "0,3", ...more });
+    assert.equal(stdin.status, 2, stdin.stderr);
+    assert.equal(stdin.stderr, `${said}\n`);
+  }
 });
 
-test("a voice of 4095 bytes, and one of a name of 255 bytes of é and of emoji, is read; one of 4096 bytes or of a name of 256 is refused as the parameters are taken, in a run and a dry run, with a --params-once file left, where the run said the file was not there", () => {
+// Whether the disk the tests' folder is on takes a name of 256 bytes and
+// fewer than 255 letters, as NTFS does and ext4 does not.
+const takes256 = (() => {
+  try {
+    fs.lstatSync(path.join(dir, "é".repeat(128)), { throwIfNoEntry: false });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test("a voice of 4095 bytes, and one of a name of 255 bytes of é and of emoji, is read; one of 4096 bytes is refused as the parameters are taken, in a run and a dry run, with a --params-once file left, where the run said the file was not there", () => {
   const p4095 = pathOf(4095, { unit: "é", last: 30 });
   fs.copyFileSync(voice, p4095);
   const name255 = path.join(dir, `${"😀".repeat(62)}xxx.wav`);
@@ -118,18 +139,76 @@ test("a voice of 4095 bytes, and one of a name of 255 bytes of é and of emoji, 
     assert.equal(stdin.status, 0, stdin.stderr.slice(-300));
   }
   const p4096 = `${p4095}x`;
-  const name256 = path.join(dir, `${"😀".repeat(62)}xxxx.wav`);
-  for (const [file, said] of [[p4096, `A voice file's name is 4096 bytes, longer than any file's path: ${cut(p4096)}`], [name256, `A voice file's path holds a name of 256 bytes, longer than any file's name (255 bytes): ${cut(path.basename(name256))}`]]) {
-    for (const extra of [{}, { "dry-run": true }]) {
-      const { stdin, once, job, left } = runs({ command: "check", voice: file, out: path.join(dir, "never-made"), ...extra });
-      assert.equal(stdin.status, 2, stdin.stderr);
-      assert.equal(stdin.stderr, `voiceoverfit: ${said}\n`);
-      assert.equal(once.status, 2, once.stderr);
-      assert.equal(once.stderr, `voiceoverfit: ${said}, and ${cut(job)} was left as it was\n`);
-      assert.ok(left);
-    }
+  const said = `A voice file's name is 4096 bytes, longer than any file's path: ${cut(p4096)}`;
+  for (const extra of [{}, { "dry-run": true }]) {
+    const { stdin, once, job, left } = runs({ command: "check", voice: p4096, out: path.join(dir, "never-made"), ...extra });
+    assert.equal(stdin.status, 2, stdin.stderr);
+    assert.equal(stdin.stderr, `voiceoverfit: ${said}\n`);
+    assert.equal(once.status, 2, once.stderr);
+    assert.equal(once.stderr, `voiceoverfit: ${said}, and ${cut(job)} was left as it was\n`);
+    assert.ok(left);
   }
   assert.ok(!fs.existsSync(path.join(dir, "never-made")));
+});
+
+test("a name the disk takes not, 256 bytes in 192 letters or fewer on this one, is refused before any work, in a run and a dry run, in words that say so, for each file a run is given and for each folder it would make, where a voice of it was said not to be there, --cues of it failed in the system's words, and an --out of it was said fine by the dry run and failed once the work was done", { skip: takes256 && "this disk takes names of 256 bytes" }, () => {
+  for (const name of ["é".repeat(128), "😀".repeat(64), `${"音".repeat(85)}x`]) {
+    assert.equal(bytes(name), 256);
+    const words = "it holds a name of 256 bytes, longer than its disk takes";
+    const file = path.join(dir, name);
+    const cases = [{ voice: file }, { voice: [voice, file] }, { video: file }, { music: file }, { words: file }, { script: file }, { cues: file }].map((more) => [more, `Cannot read ${cut(file)}: ${words}`]);
+    // Under a folder that is there, and under one still to be made, which a
+    // look at the whole path would stop at.
+    const made1 = path.join(dir, "not-yet", name, "out");
+    cases.push([{ out: file }, `Cannot write to ${cut(file)}: ${words}`], [{ out: made1 }, `Cannot write to ${cut(made1)}: ${words}`]);
+    for (const [more, said] of cases) {
+      for (const extra of [{}, { "dry-run": true }]) {
+        const { stdin, once, job } = runs({ voice, cues: "0,3", ...more, ...extra });
+        assert.equal(stdin.status, 2, stdin.stderr);
+        assert.equal(stdin.stderr, `voiceoverfit: ${said}\n`);
+        assert.equal(once.stderr, `voiceoverfit: ${said}, and ${cut(job)} was removed\n`);
+      }
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "not-yet")));
+});
+
+// NTFS takes 255 letters a name, on Linux too, so a name can be of 765
+// bytes there: a YouTube title has up to 100 letters, 300 bytes in Japanese.
+test("on an NTFS disk by ntfs-3g a run from a folder named with 99 Japanese letters, 297 bytes, works, with an --out and without one, and so does a voice of a name of 255 letters; a name of 256 letters is refused by its form", { skip: ["mkntfs", "ntfs-3g", "fusermount"].some((tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status !== 0) && "needs mkntfs, ntfs-3g and fusermount" }, (t) => {
+  const image = path.join(dir, "names.img");
+  const mount = path.join(dir, "names-ntfs");
+  fs.mkdirSync(mount);
+  fs.closeSync(fs.openSync(image, "w"));
+  fs.truncateSync(image, 48 * 1048576);
+  const formatted = spawnSync("mkntfs", ["-F", "-f", "-Q", image], { encoding: "utf8" });
+  assert.equal(formatted.status, 0, formatted.stderr);
+  const mounted = spawnSync("ntfs-3g", ["-o", `uid=${process.getuid()},gid=${process.getgid()}`, image, mount], { encoding: "utf8" });
+  if (mounted.status !== 0) {
+    t.skip(`ntfs-3g could not mount the image here: ${mounted.stderr.trim()}`);
+    return;
+  }
+  try {
+    const start = path.join(mount, "音".repeat(99));
+    fs.mkdirSync(start);
+    const long = `${"音".repeat(251)}.wav`;
+    for (const name of ["take.wav", long]) fs.copyFileSync(voice, path.join(start, name));
+    for (const [args, wrote] of [[["check", "take.wav"], "check-take"], [["take.wav", "--cues", "0,3"], "voiceoverfit-take"], [["take.wav", "--cues", "0,3", "--out", `new/${"音".repeat(100)}`], `new/${"音".repeat(100)}`], [["check", long, "--out", "of-the-long"], "of-the-long"]]) {
+      for (const extra of [["--dry-run"], []]) {
+        const r = spawnSync(process.execPath, [CLI, ...args, ...extra], { encoding: "utf8", cwd: start, timeout: 300000 });
+        assert.equal(r.status, 0, `${args[0]} ${extra}: ${r.stderr.slice(-300)}`);
+      }
+      assert.ok(fs.readdirSync(path.join(start, wrote)).length > 0, wrote);
+    }
+    const past = spawnSync(process.execPath, [CLI, "check", "take.wav", "--out", "音".repeat(256)], { encoding: "utf8", cwd: start });
+    assert.equal(past.status, 2);
+    assert.ok(past.stderr.startsWith(`voiceoverfit: --out holds a name of 256 characters, longer than any folder's name (255): ${cut("音".repeat(256))}\n`), past.stderr);
+  } finally {
+    const off = spawnSync("fusermount", ["-u", mount], { encoding: "utf8" });
+    // Unmounted, or the test fails saying so, as a mount left would hold
+    // the tests' folder.
+    assert.equal(off.status, 0, `the NTFS image is still mounted at ${mount}: ${off.stderr.trim()}`);
+  }
 });
 
 test("an --out of 4037 bytes, the bound that leaves the 58 bytes a run adds in it and beside it, takes a run whose every file has a path the system opens; one of 4038 is refused as the parameters are taken, in a run and a dry run, with a --params-once file left, where the dry run said fine and the run failed with ENAMETOOLONG once its work was done", () => {
@@ -209,6 +288,27 @@ test("a fit with --music works with a temp folder of 4001 bytes, the bound that 
   }
   assert.ok(!fs.existsSync(path.join(dir, "music-4002")));
   assert.deepEqual(fs.readdirSync(t4002), []);
+});
+
+test("a fit with --music whose temp folder is not there, is a file or is one it cannot write in is refused before any work, in the dry run too, in words that name TMPDIR, where it failed in the system's words as musicfit's folder was made, once the voice was placed", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+  const music = take("temp-music.wav", { seconds: 10, spans: [[0, 10]], seed: 5 });
+  const shut = path.join(dir, "shut-temp");
+  fs.mkdirSync(shut, { mode: 0o555 });
+  const long = path.join(dir, "é".repeat(128));
+  const root = typeof process.getuid === "function" && process.getuid() === 0;
+  for (const [tmp, why] of [
+    [path.join(dir, "no-temp"), "is not there: set TMPDIR to a folder that is"],
+    [voice, "is not a folder: set TMPDIR to one"],
+    ...(root ? [] : [[shut, "this run cannot write in: set TMPDIR to a folder it can"]]),
+    ...(takes256 ? [] : [[long, "holds a name of 256 bytes, longer than its disk takes: set TMPDIR to another folder"]]),
+  ]) {
+    for (const extra of [[], ["--dry-run"]]) {
+      const r = spawnSync(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "no-temp-out"), ...extra], { encoding: "utf8", cwd: dir, env: { ...process.env, TMPDIR: tmp, VOICEOVERFIT_MUSICFIT: MUSICFIT }, timeout: 300000 });
+      assert.equal(r.status, 2, r.stderr.slice(-300));
+      assert.equal(r.stderr, `voiceoverfit: A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}\n`);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "no-temp-out")));
 });
 
 test("the room an --out leaves counts every name a run makes there, and the temp folder's counts the names musicfit 0.3.0 makes in its own folder, as its lib/out.js has them", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {

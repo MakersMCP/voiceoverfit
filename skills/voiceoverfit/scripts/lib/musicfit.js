@@ -23,7 +23,7 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, formatOf, startOf } = require("./media");
-const { sweepScratch, MARK, PATH_MOST, NAME_MOST, longName } = require("./out");
+const { sweepScratch, MARK, PATH_MOST, pastDisk } = require("./out");
 const { cut } = require("./params");
 const ownVersion = require("./version");
 
@@ -229,25 +229,32 @@ const TEMP_MOST = PATH_MOST - TEMP_ROOM;
 const tempFolder = () => path.resolve(os.tmpdir());
 
 // Why a fit with music cannot work in the system's temp folder, or null:
-// its path past TEMP_MOST bytes, or a name in it past NAME_MOST, told
-// before any work, where musicfit's folder came out of reach after the
-// voice was placed.
-function tempTooLong() {
+// its path is past TEMP_MOST bytes, or it is no folder this run can write
+// in. Told before any work, where a run stopped in the system's own words
+// as it made musicfit's folder there, once the voice was placed.
+function tempUnfit() {
   const tmp = tempFolder();
-  const name = longName(tmp);
-  if (name) return `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which holds a name of ${bytesOf(name)} bytes, longer than any folder's name (${NAME_MOST} bytes): set TMPDIR to another folder`;
+  const said = (why, way) => `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}: set TMPDIR to ${way}`;
   const n = bytesOf(tmp);
-  if (n <= TEMP_MOST) return null;
-  return `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: set TMPDIR to a folder whose path is at most ${TEMP_MOST} bytes`;
+  if (n > TEMP_MOST) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have`, `a folder whose path is at most ${TEMP_MOST} bytes`);
+  const past = pastDisk(tmp);
+  if (past) return said(past, "another folder");
+  try {
+    if (!fs.statSync(tmp).isDirectory()) return said("is not a folder", "one");
+    fs.accessSync(tmp, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (err) {
+    return ["EACCES", "EPERM", "EROFS"].includes(err.code) ? said("this run cannot write in", "a folder it can") : said("is not there", "a folder that is");
+  }
+  return null;
 }
 
 // The command to run, [this node, musicfit's script], or a refusal before
-// any work (see found), and of a temp folder a fit with music has no room
-// in (tempTooLong).
+// any work (see found), and of a temp folder a fit with music cannot work
+// in (tempUnfit).
 const command = () => {
   const { cmd } = found();
-  const long = tempTooLong();
-  if (long) throw new ArgumentError(long);
+  const unfit = tempUnfit();
+  if (unfit) throw new ArgumentError(unfit);
   return cmd;
 };
 
