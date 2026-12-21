@@ -1,3 +1,5 @@
+<img src=".github/assets/icon.svg" alt="" width="72" height="72">
+
 # voiceoverfit
 
 Fit a voice to a video. voiceoverfit cleans a recording or a text-to-speech take, lays each line of the script on its step or scene so it ends before the next one, and writes the voice on the video's timeline with captions from the script.
