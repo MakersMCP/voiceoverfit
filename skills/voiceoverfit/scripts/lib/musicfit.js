@@ -223,12 +223,17 @@ const MUSICFIT_ROOM = 1 + Math.max(bytesOf(`.musicfit-part-${"9".repeat(10)}-fff
 const TEMP_ROOM = 1 + bytesOf(`voiceoverfit-music-${"9".repeat(10)}-XXXXXX`) + 1 + bytesOf("out") + MUSICFIT_ROOM;
 const TEMP_MOST = PATH_MOST - TEMP_ROOM;
 
+// The system's temp folder as a whole path: TMPDIR, or TEMP on Windows, may
+// name it from the folder the run started in, and musicfit starts in another
+// (see start).
+const tempFolder = () => path.resolve(os.tmpdir());
+
 // Why a fit with music cannot work in the system's temp folder, or null:
 // its path past TEMP_MOST bytes, or a name in it past NAME_MOST, told
 // before any work, where musicfit's folder came out of reach after the
 // voice was placed.
 function tempTooLong() {
-  const tmp = path.resolve(os.tmpdir());
+  const tmp = tempFolder();
   const name = longName(tmp);
   if (name) return `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which holds a name of ${bytesOf(name)} bytes, longer than any folder's name (${NAME_MOST} bytes): set TMPDIR to another folder`;
   const n = bytesOf(tmp);
@@ -274,8 +279,11 @@ function start(cmd, folder) {
 // its version, so musicfit starts that ffmpeg by that path and looks up no
 // program in the folder it starts in, which until 0.2.4 was the one the run
 // started in, where with "." or an empty entry on PATH, or on Windows, an
-// ffmpeg put there ran as musicfit's (programs.js handedEnv).
-const handed = () => programs.handedEnv({ FFMPEG_PATH: require("./ffmpeg").ffmpegPath() });
+// ffmpeg put there ran as musicfit's (programs.js handedEnv). Each name a
+// system gives the temp folder by is given whole where it is set, as one
+// given from the folder the run started in would be read from musicfit's.
+const TEMP_NAMES = ["TMPDIR", "TMP", "TEMP"];
+const handed = () => programs.handedEnv({ ...Object.fromEntries(TEMP_NAMES.filter((name) => process.env[name]).map((name) => [name, path.resolve(process.env[name])])), FFMPEG_PATH: require("./ffmpeg").ffmpegPath() });
 
 // The call musicfit is given, one JSON object it reads on its stdin with
 // --params -, as musicfit 0.3.0 and newer take one: its members are
@@ -463,7 +471,7 @@ const whyNot = (err) => ({ ELOOP: "it is a link", EEXIST: "a file was there alre
 // which a fit that voiceoverfit 0.1.1 made in its work folder failed once
 // musicfit worked in the temp folder (W1 of the whole review).
 const FULL = { ENOSPC: "the disk is full", EDQUOT: "the disk quota is used up" };
-const tempRoom = () => `musicfit works in a folder of its own in the system's temp folder, ${os.tmpdir()}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
+const tempRoom = () => `musicfit works in a folder of its own in the system's temp folder, ${tempFolder()}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
 
 // The folders of musicfit's own this process made, each removed as its fit
 // ends, and as the process ends however it ends.
@@ -484,8 +492,8 @@ let scratchHooked = false;
 // run killed outright left, as it removes a killed run's hidden folder
 // (see out's sweepScratch).
 function makeScratch() {
-  sweepScratch(os.tmpdir(), "voiceoverfit-music-");
-  const at = fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`));
+  sweepScratch(tempFolder(), "voiceoverfit-music-");
+  const at = fs.mkdtempSync(path.join(tempFolder(), `voiceoverfit-music-${process.pid}-`));
   fs.writeFileSync(path.join(at, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
   SCRATCH.add(at);
   if (!scratchHooked) {

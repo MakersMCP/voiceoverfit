@@ -374,6 +374,44 @@ test("a fit with music that finds no room in the system's temp folder, where mus
   }
 });
 
+// musicfit starts in the folder of its own the run makes in the system's temp
+// folder, so a TMPDIR given from the folder the run starts in, as ./tmp, is
+// made whole before anything in it is named to musicfit: until the last check
+// before 0.2.4 a fit with one placed the voice and then stopped, "Cannot read
+// tmp/voiceoverfit-music-...: no such file".
+test("a fit with music in a temp folder TMPDIR gives from the folder the run starts in ends as one in a whole path does, with the musicfit installed with voiceoverfit, and musicfit is given that folder, and every path in it, whole", () => {
+  const { spawnSync } = require("node:child_process");
+  const start = path.join(dir, "near-start");
+  fs.mkdirSync(path.join(start, "near"), { recursive: true });
+  const voice = take("near-take.wav", { seconds: 6, spans: [[0.5, 1.4], [3.2, 4.4]] });
+  const track = path.join(dir, "near-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12", "-f", "wav", track]);
+  const installed = path.join(__dirname, "..", "node_modules", "musicfit");
+  const named = (at) => fs.readdirSync(at).filter((n) => n.startsWith("voiceoverfit-music-"));
+  const fit = (tmp, name, pkg, env = {}) => {
+    const out = path.join(dir, name);
+    const r = spawnSync(process.execPath, [CLI, "--cues", "0,3", "--length", "6", "--music", track, "--out", out, "--", voice], { cwd: start, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(process.env, pkg), TMPDIR: tmp, ...env } });
+    assert.equal(r.status, 0, `${tmp}: ${r.stderr}`);
+    // Nothing of the run's is left where it worked.
+    assert.deepEqual(named(path.resolve(start, tmp)), [], tmp);
+    return out;
+  };
+  for (const [i, tmp] of ["near", "./near", ".", "../near-start/near"].entries()) assert.ok(fs.existsSync(path.join(fit(tmp, `near-out-${i}`, installed), "mix.wav")), tmp);
+  // What musicfit is given: the folder it starts in, every path of its call,
+  // and the temp folder by each name a system gives it, one not set left so.
+  const seen = path.join(dir, "near-seen.json");
+  const pkg = path.join(dir, "near-musicfit");
+  fakePackage(pkg);
+  const script = path.join(pkg, "musicfit.js");
+  fs.writeFileSync(script, `if (process.argv[2] !== "--version") require("node:fs").writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ cwd: process.cwd(), temp: ["TMPDIR", "TMP", "TEMP"].map((n) => process.env[n] ?? null) }));\n${fs.readFileSync(script, "utf8")}`);
+  const { call } = musicfitCall(fit("./near", "near-seen-out", pkg, { TMP: "near", TEMP: undefined }));
+  const near = path.join(start, "near");
+  const got = JSON.parse(fs.readFileSync(seen, "utf8"));
+  assert.deepEqual(got.temp, [near, near, null]);
+  assert.equal(path.dirname(got.cwd), fs.realpathSync(near));
+  for (const key of ["track", "voice", "out"]) assert.equal(path.dirname(path.dirname(call[key])), near, `${key}: ${call[key]}`);
+});
+
 test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
@@ -707,7 +745,7 @@ test("a fit with music through an ffmpeg kept to formats without WAV stops in mu
   assert.equal(path.basename(m[1]), "voice.wav", line);
   assert.equal(path.dirname(path.dirname(m[1])), os.tmpdir(), line);
   assert.match(path.basename(path.dirname(m[1])), new RegExp(`^voiceoverfit-music-${r.pid}-`), line);
-  assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "musicfit.js"), "utf8").includes("fs.mkdtempSync(path.join(os.tmpdir(), `voiceoverfit-music-${process.pid}-`))"));
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "musicfit.js"), "utf8").includes("fs.mkdtempSync(path.join(tempFolder(), `voiceoverfit-music-${process.pid}-`))"));
   // SKILL.md tells the line by that folder, and no more by the run's own.
   const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
   assert.ok(skill.includes(`"musicfit failed:" with "Cannot read" and a voice.wav in a folder of musicfit's own in the system's temp folder, one whose name starts with voiceoverfit-music-, the copy of the fit's voice.wav that musicfit is given, means musicfit could not read the voice through that ffmpeg`));
