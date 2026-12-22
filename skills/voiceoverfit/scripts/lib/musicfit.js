@@ -22,7 +22,7 @@ const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
-const { TABLE, READS, tell, formatOf, startOf } = require("./media");
+const { TABLE, READS, tell, tellFile, heldHandle, formatOf, startOf, GIVEN } = require("./media");
 const { sweepScratch, MARK, PATH_MOST, pastDisk, noRoom } = require("./out");
 const { cut } = require("./params");
 const ownVersion = require("./version");
@@ -375,11 +375,13 @@ function handedName(track, format) {
 // neither musicfit's command line nor the lines it prints nor its FIT.md,
 // where a line break in it added lines of its own (V09, V10, V28 and V34 of
 // the injection audit), and so musicfit reads only what the run told. The
-// track is opened once, the person's own link followed, without waiting,
-// and known as a regular file by what was opened; its bytes are read from
-// that descriptor, up to the size it had then, so a track that grows while
-// it is read fills no disk, into a new file only the kit may write (O_EXCL,
-// mode 0600), byte for byte from the first byte after all its leading ID3v2
+// track is the file the run holds since it told it before any work (see
+// voice-fit's musicTrack), the person's own link followed then, and its
+// bytes are read from that descriptor: its name was opened again for this
+// copy, so another track of the same format put in its place meanwhile was
+// fitted under the voice (kit-lessons 3.23). They are read up to the size
+// it has now, so a track that grows while it is read fills no disk, into a
+// new file only the kit may write (O_EXCL, mode 0600), byte for byte from the first byte after all its leading ID3v2
 // tags (media.js startOf), for every format, as musicfit's ffmpeg 9 reads no
 // WAV behind such a tag, and the probe of musicfit's ffprobe, which reads
 // with no -f, passes the first tag alone, so a second one holding an SDP
@@ -389,41 +391,26 @@ function handedName(track, format) {
 // musicfit's ffmpeg, which reads with no -f, a DASH manifest (S1).
 async function handOver(track, file) {
   const name = path.basename(String(track));
-  const changed = () => new Error(`The music ${name} changed while the run worked, so it was not given to musicfit`);
-  const failed = (err) => new Error(`Could not copy the music ${name} for musicfit (${FULL[err.code] || err.code || err.message})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
-  const { O_RDONLY, O_NONBLOCK = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  const { O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  // Held already in a run; told and held here for a caller that has not.
+  await tellFile(track, GIVEN);
+  const from = heldHandle(track);
   const skip = startOf(track);
-  let from;
-  try {
-    from = await fs.promises.open(path.resolve(String(track)), O_RDONLY | O_NONBLOCK);
-  } catch (err) {
-    // Gone, or no longer to be read, since it was told.
-    throw ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"].includes(err.code) ? changed() : failed(err);
-  }
+  let to;
   try {
     const st = await from.stat();
-    if (!st.isFile()) throw changed();
-    let to;
-    try {
-      to = await fs.promises.open(file, O_WRONLY | O_CREAT | O_EXCL, 0o600);
-    } catch (err) {
-      throw failed(err);
+    to = await fs.promises.open(file, O_WRONLY | O_CREAT | O_EXCL, 0o600);
+    const buf = Buffer.allocUnsafe(1 << 20);
+    for (let at = skip; at < st.size; ) {
+      const { bytesRead } = await from.read(buf, 0, Math.min(buf.length, st.size - at), at);
+      if (!bytesRead) break;
+      for (let put = 0; put < bytesRead; ) put += (await to.write(buf, put, bytesRead - put, at - skip + put)).bytesWritten;
+      at += bytesRead;
     }
-    try {
-      const buf = Buffer.allocUnsafe(1 << 20);
-      for (let at = skip; at < st.size; ) {
-        const { bytesRead } = await from.read(buf, 0, Math.min(buf.length, st.size - at), at);
-        if (!bytesRead) break;
-        for (let put = 0; put < bytesRead; ) put += (await to.write(buf, put, bytesRead - put, at - skip + put)).bytesWritten;
-        at += bytesRead;
-      }
-    } catch (err) {
-      throw failed(err);
-    } finally {
-      await to.close();
-    }
+  } catch (err) {
+    throw new Error(`Could not copy the music ${name} for musicfit (${FULL[err.code] || err.code || err.message})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
   } finally {
-    await from.close();
+    if (to) await to.close();
   }
   return file;
 }

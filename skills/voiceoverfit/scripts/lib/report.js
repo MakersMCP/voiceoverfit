@@ -118,6 +118,23 @@ function asText(text) {
 // own, and as text (see asText), with no white space first, which four
 // spaces after a list's dash would make code of.
 const prose = (text) => asText(oneLine(text).replace(/^\s+/, ""));
+// That a name the user gave is a link out of its own folder, and what it led
+// to, by its name alone, for the summary, the dry run and the reports (see
+// media's ledTo): [the note] for each such file of `given`, by its path or,
+// for a folder of line files, { folder }, each path once.
+function linkNotes(given) {
+  const { ledTo } = require("./media");
+  const seen = new Set();
+  return given.filter(Boolean).flatMap((g) => {
+    const at = typeof g === "object" ? g.folder : g;
+    const full = path.resolve(String(at));
+    const to = seen.has(full) ? null : ledTo(full);
+    seen.add(full);
+    if (to === null) return [];
+    const name = path.basename(full);
+    return [typeof g === "object" ? `${name} is a link to the folder ${to} elsewhere, and its line files are the ones read.` : `${name} is a link to ${to} in another folder, and that file is the one read.`];
+  });
+}
 // The words of a script, a step's note or a words file as VOICE.md quotes
 // them: as a screen shows them (see text's wordsOf), on one line, and as
 // text (see asText), so they stand there as the captions, phrases.json and
@@ -789,4 +806,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

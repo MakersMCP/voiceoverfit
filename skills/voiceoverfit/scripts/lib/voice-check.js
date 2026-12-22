@@ -16,10 +16,10 @@ const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
-const { formatOf } = require("./media");
+const { formatOf, releaseAll, GIVEN } = require("./media");
 const { wordsOf } = require("./text");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, linkNotes, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1124,11 +1124,11 @@ async function planCheck(input, options = {}) {
   if (name === "fitted.wav" && fitAbove(file)) {
     throw new ArgumentError(`${name} is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check. musicfit's FIT.md next to it says how it was fitted and how loud it is; check that fit's mix.wav for the voice over the music, or its voice.wav for the voice.`);
   }
-  const info = await probe(file);
+  const info = await probe(file, GIVEN);
   if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || checkDir(file);
-  return { file, name, info, dir, plan: await claim(dir, { kind: "check", inputs: [file] }) };
+  return { file, name, info, dir, links: linkNotes([file]), plan: await claim(dir, { kind: "check", inputs: [file] }) };
 }
 
 // A room that changes level part way and whose louder part sits within
@@ -1273,9 +1273,19 @@ async function roomReadOf(file, { made = null, fit = null } = {}) {
   return { room: r.room, digital: r.digital, hum: a.hum.found && !(some && trace) ? { found: true, level: a.hum.level, base: a.hum.base } : { found: false, measured: humMeasured(a) && !a.hum.under && !some } };
 }
 
+// A check, whose track, held since planCheck told it, goes as it ends,
+// however it ends (see media's tellFile `hold`).
 async function checkVoice(input, options = {}) {
+  try {
+    return await checking(input, options);
+  } finally {
+    await releaseAll();
+  }
+}
+
+async function checking(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, dir, plan } = await planCheck(input, options);
+  const { file, name, info, dir, plan, links } = await planCheck(input, options);
   // The track by the sum the report beside it keeps, hashed without holding
   // the main thread, before anything reads it by that report.
   await primeSums(file);
@@ -1693,6 +1703,9 @@ async function checkVoice(input, options = {}) {
     // The file given from the folder the check was started in, as the
     // fixes in CHECK.md name it (see report's fromStart).
     path: fromStart(input),
+    // Whether that name is a link out of its own folder, and the file it
+    // led to (see report's linkNotes).
+    ...(links.length ? { notes: links } : {}),
     // The report beside it that says it changed since its run wrote it, or
     // that keeps no size and hash of it.
     ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}),
@@ -1764,6 +1777,9 @@ async function checkVoice(input, options = {}) {
     await out.report("check.json", result, NAMES);
     folder = await out.finish();
   } catch (err) {
+    // The track goes first, so its descriptor is free for the removal of the
+    // work folder (kit-lessons 5.25).
+    await releaseAll();
     out.abort();
     throw err;
   }
@@ -1781,6 +1797,7 @@ function checkMarkdown(r) {
   const ch = r.audio.channels === 1 ? "mono" : r.audio.channels === 2 ? "stereo" : r.audio.channels > 0 ? `${r.audio.channels} channels` : "no channels";
   const heard = r.audio.channels > 0 && r.audio.sampleRate > 0 ? `, ${ch} at ${r.audio.sampleRate} Hz${r.audio.video ? ", from a video" : ""}` : `${r.audio.video ? ", from a video" : ""}, ${ch} and ${r.audio.sampleRate > 0 ? `${r.audio.sampleRate} Hz` : "no rate"} as ffprobe gives it`;
   lines.push(`${sec(r.audio.seconds)} of sound${heard}. ${r.audio.channels === 1 ? "Loudness is measured as the mono sound plays from two speakers." : ""}`.trim(), "");
+  for (const n of r.notes || []) lines.push(prose(n), "");
   const t = r.timeline;
   // The runs this report suggests are their parameters (see report's
   // params), with the paths of the files the check found, the file it read

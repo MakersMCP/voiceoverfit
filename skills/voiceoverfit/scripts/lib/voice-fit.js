@@ -27,11 +27,11 @@ const { runMusicfit, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf, frameRate } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES, PATH_MOST } = require("./out");
 const { ArgumentError } = require("./errors");
-const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH } = require("./media");
+const { tell, tellFile, heldHandle, inputName, releaseAll, roomLeft, THROUGH, GIVEN } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { toJson } = require("./json");
-const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -79,9 +79,17 @@ function voiceFiles(inputs) {
 function tellThere(inputs, others = []) {
   if (inputs.length && inputs.every((f) => fs.existsSync(f))) {
     const { files, folder } = voiceFiles(inputs);
-    for (const f of files) tell(f, folder ? { follow: false, refuse: () => lineLink(folder, f) } : {});
+    for (const f of files) tell(f, lineHow(folder, f, false));
   }
   for (const o of others) if (o.path && fs.existsSync(o.path) && !fs.statSync(o.path).isDirectory()) tell(o.path, o.how || {});
+}
+
+// Whether two files the run reads are one: the files themselves, by the
+// descriptors it holds them by where it reads them through those (see
+// media's inputName), whatever stands at their names now.
+function sameFile(a, b) {
+  const one = identity(inputName(a));
+  return one !== null && one === identity(inputName(b));
 }
 
 // The refusal of a folder's line file that is a link (see planFit).
@@ -104,7 +112,7 @@ function lineLink(folder, file) {
 async function holdLines(folder, files) {
   let short;
   try {
-    for (const f of files) await tellFile(f, { follow: false, hold: true, refuse: () => lineLink(folder, f) });
+    for (const f of files) await tellFile(f, lineHow(folder, f, true));
     short = roomLeft();
   } catch (err) {
     if (!err.shortOf || err.shortOf === "ENOMEM") throw err;
@@ -113,8 +121,14 @@ async function holdLines(folder, files) {
   if (!short) return;
   await releaseAll();
   const why = short === "ENFILE" ? "the system has too many files open now to keep them: run it again once fewer are" : "this process may not have that many open beside the ones its work needs (ulimit -n): raise that limit and run it again";
-  throw new ArgumentError(`${path.basename(folder)} holds ${files.length} line files, and voiceoverfit keeps each open from the look that tells it to the end of the run, so that a file put in a line file's place while the run works brings no other recording into the fit; ${why}`);
+  throw new ArgumentError(`${folder ? `${path.basename(folder)} holds ${files.length} line files` : `The fit is given ${files.length} line files`}, and voiceoverfit keeps each open from the look that tells it to the end of the run, so that a file put in a line file's place while the run works brings no other recording into the fit; ${why}`);
 }
+
+// How a line file is opened: one in a folder as a file of its own there,
+// never through a link, and one given by its name as the user gave it, held
+// where the reads go through the descriptor (`held`), else looked at by its
+// name before each call (see media's toldOf).
+const lineHow = (folder, file, held) => (folder ? { follow: false, hold: held, refuse: () => lineLink(folder, file) } : { given: true, hold: held });
 
 // A level (dB) at a gain: digital silence stays that at any loudness.
 const atGain = (level, gain) => (level <= -100 ? level : level + gain);
@@ -835,9 +849,10 @@ async function planning(inputs, options) {
   // Opened once as a file of its own when the cues file names it next to
   // it, so a link that came in its place since is refused too, and held for
   // the run: every read after is through that descriptor (see media's
-  // tellFile `hold`), as is a video an earlier fit's cues.json vouched for.
+  // tellFile `hold`), as is a video an earlier fit's cues.json vouched for
+  // and one given with --video.
   const besideVideo = !options.video && first.besideVideo;
-  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, hold: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : {}) : null;
+  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, hold: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : GIVEN) : null;
   // How the cues file goes with the video it names, in words: a launch-film
   // timeline sits next to the film it is named after (see missingVideoNote).
   const namedAs = (name) => (first.kind === "timeline" ? `${path.basename(first.file)} is the timeline of ${name}` : `${path.basename(first.file)} names ${name} as its video`);
@@ -871,7 +886,7 @@ async function planning(inputs, options) {
   const fps = fps0 || (counts(videoRate) ? videoRate : null) || first.fps || 30;
   // Every time written in frames counts at that rate: the cues (a file of
   // cuts with its own rate keeps it), --length and --hit.
-  const cueSet = readCues(options.cues, { fps });
+  const cueSet = readCues(options.cues, { fps, again: first });
   // The picture's length on the video's timeline, whatever its sound's.
   const picture = videoInfo ? videoInfo.video.end || videoInfo.duration : null;
   // A still is not a video: easyscreenshotkit leaves poster.png next to
@@ -886,7 +901,6 @@ async function planning(inputs, options) {
   // names it in its cues.json: its sound holds that fit's voice. Refused
   // below wherever the mix keeps the video's own sound.
   const mixOf = videoInfo ? fitMix(videoFile, videoInfo) : null;
-  const voiceIsVideo = files.length === 1 && identity(files[0]) !== null && identity(files[0]) === identity(videoFile);
   if (videoInfo && options.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(videoFile)} (${r2(picture)} s) when a video is given or named by the cues file; leave out --length`);
   const asked = options.length !== undefined ? toSeconds("--length", options.length, fps) : undefined;
   if (asked !== undefined && !(asked >= 1 && asked <= MAX_SECONDS)) throw new ArgumentError(`--length takes 1 second to 30 minutes, not ${options.length}${typeof options.length === "string" && /f$/i.test(options.length) ? ` (${r2(asked)} s at ${fps} fps)` : ""}`);
@@ -916,10 +930,13 @@ async function planning(inputs, options) {
   // A folder's line files are opened as files of their own in it, never
   // through a link, which a folder from someone else can hold: a link named
   // 02.wav laid another recording, a private one, as line 2 of voice.wav.
-  // On Linux each is held from that look to the run's end (see holdLines).
-  if (folder && THROUGH) await holdLines(folder, files);
+  // On Linux each is held from that look to the run's end (see holdLines),
+  // as line files given by their names are, and a take anywhere.
+  if (THROUGH && (folder || files.length > 1)) await holdLines(folder, files);
   const infos = [];
-  for (const f of files) infos.push(await probe(f, folder ? { follow: false, refuse: () => lineLink(folder, f) } : {}));
+  for (const f of files) infos.push(await probe(f, files.length > 1 || folder ? lineHow(folder, f, false) : GIVEN));
+  // Whether the take is the video itself, by the files the run holds.
+  const voiceIsVideo = files.length === 1 && Boolean(videoFile) && sameFile(files[0], videoFile);
   infos.forEach((info, i) => {
     if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(files[i])}`);
   });
@@ -1019,6 +1036,8 @@ async function planning(inputs, options) {
     const keep = own ? `Give ${of ? `${of} itself` : "the video that fit laid its lines on"} as --video to keep ${of ? "its" : "that video's"} own sound under these lines${music ? ", or --music with a track to put music under them" : ""}.` : "Give --music with a track to put music under these lines.";
     warnings.push(`${path.basename(videoFile)}'s own sound is an earlier fit's mix of this voice over ${said}: it is left out of the mix, so the voice is not heard twice, and ${said} under that fit's lines ${beds.length === 1 ? "goes" : "go"} with it. ${keep}`);
   }
+  // Each file given by its name that is a link out of its own folder.
+  notes.unshift(...linkNotes([...(folder ? [{ folder: inputs[0] }] : files), cueSet.file, scriptFile, options.video, options.music, options.words]));
   return { files, folder, first, videoFile, videoFound, missingVideo, video, videoInfo, vfr, fps, cueSet, picture, length, hit, script, plan, infos, wordsRead, fromVideo, mixOf, ownVoice, ...(beds ? { beds } : {}), name, dir, writes, folderPlan, job, jobNames, replaces, warnings, notes };
 }
 
@@ -1107,9 +1126,10 @@ function wordsInside(read, plan, { words: name, take, duration }) {
 // The music track, read as the voice and the video are, before any work: a
 // folder, a file ffmpeg cannot read and one with no sound are wrong
 // arguments, in the dry run too, rather than musicfit's error once the
-// voice is cleaned and placed.
+// voice is cleaned and placed. Held for the run, whose copy for musicfit is
+// read from that descriptor (see musicfit's handOver).
 async function musicTrack(file) {
-  const info = await probe(file);
+  const info = await probe(file, GIVEN);
   if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(file)}; --music takes a music track`);
   return info;
 }
@@ -1946,7 +1966,7 @@ async function fitting(inputs, options) {
     const frame = (t) => Math.round(r3(t) * fps);
     // A take or a video with more than one sound stream: only the first is
     // read, and mix.mp4 holds the picture and the mix.
-    const isVideo = (f) => Boolean(videoInfo) && identity(f) === identity(videoFile);
+    const isVideo = (f) => Boolean(videoInfo) && sameFile(f, videoFile);
     // Each line file by its label, its line beside its name where two share
     // it (see fileLabels), where the note named it by its name alone.
     const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(labels[i], infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);

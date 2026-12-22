@@ -690,8 +690,11 @@ async function planDry(o) {
   // run's file of one of those names is not said to go, only when it would.
   const undecided = [];
   if (o.command === "check") {
-    if (!missing.length) ({ dir: out, plan } = await require("./lib/voice-check").planCheck(o.inputs[0], o));
-    else {
+    if (!missing.length) {
+      const p = await require("./lib/voice-check").planCheck(o.inputs[0], o);
+      ({ dir: out, plan } = p);
+      notes.push(...p.links);
+    } else {
       out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
       plan = await claim(out, { kind: "check", inputs: [] });
     }
@@ -702,7 +705,7 @@ async function planDry(o) {
       out = p.dir;
       writes = p.writes;
       plan = p.plan;
-      notes.push(...replacesNote(p.replaces, p.dir));
+      notes.push(...p.links, ...replacesNote(p.replaces, p.dir));
     } else {
       // A VOICEOVERFIT_MAX_SECONDS that is no number of seconds refuses the
       // run whatever the take is (see maxSeconds).
@@ -930,6 +933,7 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
 function checkSummary({ dir, result: r, folder }) {
   const lines = [`${r.pass ? "PASS" : "FAIL"} ${r.file}${r.warnings.length ? `, ${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}` : ""}`];
   for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.expected && c.status !== "info" ? `${String(c.found).replace(/\.$/, "")} (asked for ${c.expected})` : c.found}`);
+  for (const n of r.notes || []) lines.push(`  note  ${n}`);
   lines.push(...folderLines(dir, folder));
   lines.push("", `Read ${dir}/CHECK.md for every check.`);
   return lines.map(oneLine).join("\n");

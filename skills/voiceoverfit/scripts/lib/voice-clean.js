@@ -17,8 +17,9 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
-const { cleanMarkdown, edgeNote, streamsLine, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
+const { releaseAll, GIVEN } = require("./media");
 const { writtenSumOf } = require("./cues");
 const { timelineOf, madeOn, changedSince, keptNone, fromFit, laidLinesOf, primeSums, fitAbove, fitOf, madeBy, cleanMade, roomReadOf } = require("./voice-check");
 const version = require("./version");
@@ -405,7 +406,7 @@ async function planClean(input, options) {
   const file = path.resolve(input);
   const name = path.basename(file);
   const most = maxSeconds();
-  const info = await probe(file);
+  const info = await probe(file, GIVEN);
   if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   // The track by the sum the report beside it keeps, hashed without holding
   // the main thread, before anything reads it by that report (see
@@ -467,7 +468,9 @@ async function planClean(input, options) {
   const sum = await writtenSumOf(file);
   const job = { input: jobOf([file], dir), ...(sum ? { inputSum: sum } : {}) };
   const replaces = earlierRun(dir, { kind: "clean", job, names: { input: name } });
-  return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces, most };
+  // A file given that is a link out of its own folder (see report's linkNotes).
+  const links = linkNotes([file, options.words]);
+  return { file, name, info, isVideo, still, dir, writes, plan, words, job, replaces, most, links };
 }
 
 // What stays in voice.wav of the louder part of a room that changes level,
@@ -581,9 +584,19 @@ function fromTake(file, to) {
   return path.isAbsolute(rel) ? null : rel.split(path.sep).join("/") || ".";
 }
 
+// A clean, whose recording, held since planClean told it, goes as it ends,
+// however it ends (see media's tellFile `hold`).
 async function cleanVoice(input, options) {
+  try {
+    return await cleaning(input, options);
+  } finally {
+    await releaseAll();
+  }
+}
+
+async function cleaning(input, options) {
   const log = options.log || (() => {});
-  const { file, name, info, isVideo, still, plan, words, job, most } = await planClean(input, options);
+  const { file, name, info, isVideo, still, plan, words, job, most, links } = await planClean(input, options);
   const english = words ? isEnglish(words) : false;
   const skip = options.skip || [];
   // A fit's voice.wav has the silence the fit laid between its lines, which
@@ -747,6 +760,7 @@ async function cleanVoice(input, options) {
     const noPause = notes.indexOf(NO_PAUSE);
     if (noPause >= 0 && r2(longestOf(told.pauses)) >= STRETCH) notes[noPause] = NO_ROOM_READ;
     const warnings = [];
+    notes.push(...links);
     if (a.map.note) notes.push(a.map.note);
     // A room read at the take's edges, in the quiet stretch before the first
     // word or after the last, or with its level taken from such a stretch
@@ -1245,6 +1259,9 @@ async function cleanVoice(input, options) {
     const folder = await out.finish({ kind: "clean", job, names: { input: name } });
     return { dir: out.dir, result, folder, roomAfter: roomRead };
   } catch (err) {
+    // The recording goes first, so its descriptor is free for the removal
+    // of the work folder (kit-lessons 5.25).
+    await releaseAll();
     out.abort();
     throw err;
   }

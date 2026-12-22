@@ -412,7 +412,7 @@ test("a fit with music in a temp folder TMPDIR gives from the folder the run sta
   for (const key of ["track", "voice", "out"]) assert.equal(path.dirname(path.dirname(call[key])), near, `${key}: ${call[key]}`);
 });
 
-test("the copy for musicfit is made from a regular file opened without waiting, up to the size it had, into a new file: a named pipe or a folder put in the track's place as it is opened stops the run, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1)", () => {
+test("the copy for musicfit is made from the file the run told, by the descriptor it holds it by, up to the size it had, into a new file: a named pipe, a folder or another track put in the track's place before the copy is not what musicfit is given, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1, kit-lessons 3.23)", { skip: process.platform !== "linux" && "off Linux another file at the name stops the run" }, () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
   const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
@@ -423,17 +423,19 @@ test("the copy for musicfit is made from a regular file opened without waiting, 
     ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
     return track;
   };
-  for (const how of ["pipe", "folder"]) {
+  for (const how of ["pipe", "folder", "track"]) {
     const track = made(`handover-${how}.wav`);
+    const was = sha(fs.readFileSync(track));
     const target = path.join(dir, `handover-${how}-other`);
     if (how === "pipe") assert.equal(spawnSync("mkfifo", [target]).status, 0);
-    else fs.mkdirSync(target);
+    else if (how === "folder") fs.mkdirSync(target);
+    else ffmpeg(["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=20", "-f", "wav", target]);
     const out = path.join(dir, `handover-${how}-out`);
     const r = fit(track, out, how, target);
     assert.equal(r.signal, null, `${how}: held`);
-    assert.equal(r.status, 1, `${how}: ${r.stderr}`);
-    assert.ok(r.stderr.includes(`voiceoverfit: The music handover-${how}.wav changed while the run worked, so it was not given to musicfit`), r.stderr);
-    assert.ok(!fs.existsSync(out));
+    assert.equal(r.status, 0, `${how}: ${r.stderr}`);
+    assert.ok(!fs.existsSync(target), `${how}: the swap was made`);
+    assert.equal(JSON.parse(fitMd(out)[2]).sha, was, how);
   }
   const grows = made("handover-grow.wav");
   const was = fs.readFileSync(grows);

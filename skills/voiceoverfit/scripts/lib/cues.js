@@ -477,8 +477,18 @@ const isList = (value) => /^\[[\s\S]*\]$/.test(String(value).trim()) && !isFile(
 // Cues typed in, as seconds or as a JSON list, rather than a file's name.
 const typed = (value) => isTimes(value) || isList(value);
 
-function readCues(value, { fps = null, ordered = true } = {}) {
-  const check = (c) => checked(c, ordered);
+// `again` is the cues an earlier reading of the same file gave: what that
+// reading took from the file is read again, now that the frame rate is
+// known, and the file is not opened anew, so another one put in its place
+// meanwhile gives a fit no cue and no word (kit-lessons 3.23).
+const TAKEN = new WeakMap();
+function readCues(value, { fps = null, ordered = true, again = null } = {}) {
+  const check = (c) => {
+    const set = checked(c, ordered);
+    if (c.file) TAKEN.set(set, json);
+    return set;
+  };
+  let json;
   if (isTimes(value)) {
     const items = String(value).split(",").map((s) => s.trim());
     const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: `${item}` }));
@@ -505,7 +515,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
     return check({ kind: "seconds", file: null, cues, framesNeedFps: list.some((i) => /f$/i.test(String(i))) });
   }
   const file = path.resolve(String(value));
-  const json = readJson(file, WHAT);
+  json = again && TAKEN.has(again) ? TAKEN.get(again) : readJson(file, WHAT);
   const dir = path.dirname(file);
   const where = path.basename(file);
   // A video named next to the cues file, as a fit takes it (see beside):

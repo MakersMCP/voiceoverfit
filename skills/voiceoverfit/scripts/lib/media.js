@@ -477,7 +477,7 @@ function verdict(file, what, now, how) {
   // that run's first frame, its tags and the bytes before it passed by, as
   // ffmpeg's aac demuxer took a sync in random bytes before it for a frame.
   const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), dev: now.dev, ino: now.ino, follow: how.follow !== false, oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), dev: now.dev, ino: now.ino, follow: how.follow !== false, given: Boolean(how.given), oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -494,7 +494,9 @@ function verdict(file, what, now, how) {
 // one behind an ID3v2 tag that ffmpeg 9 does not read there, are refused
 // before any work, the dry run too, with exit code 2. tellFile reads it
 // without holding the main thread; tell, for a look that has to know at
-// once, on it.
+// once, on it. With `given`, as for a file the user gave by its name that
+// the run does not hold, another file at that name later is refused (see
+// toldOf).
 function tell(file, how = {}) {
   const follow = how.follow !== false;
   let st;
@@ -584,13 +586,23 @@ async function tellFile(file, how = {}) {
 // holdLines): each look by a line file's name before a read found the file
 // told, and ffmpeg then opened the name, so a link put in its place and
 // taken out again between two reads laid another recording, a private one,
-// as that line of voice.wav (round 1b).
+// as that line of voice.wav (round 1b). So is every file the user gives by
+// its name, a recording, a track, a voice, a video or a track of music: each
+// was told by its first bytes and then opened by its name again in every
+// call, so a file another user put in its place while the run worked was
+// cleaned, checked or laid as if the user had given it, with exit 0
+// (kit-lessons 3.23). A link the user gives is followed as it is told, and
+// the file it led to then is the one read to the end.
 const HELD = new Map();
 // The same by descriptor, and the folders the run holds open (see out's
 // stage), each by its descriptor with the name it was made under.
 const BY_FD = new Map();
 const FOLDERS = new Map();
 const THROUGH = process.platform === "linux";
+// How a file the user gives by its name is opened, a take, a track, a video
+// or music: held for the run, and off Linux, where its name is opened by
+// every call, refused once another file stands there.
+const GIVEN = Object.freeze({ hold: true, given: true });
 const isHeld = (file) => HELD.has(path.resolve(file));
 const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null;
 // The name ffprobe and ffmpeg open a file by: its descriptor's, for a file
@@ -598,6 +610,25 @@ const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null
 function inputName(file) {
   const held = HELD.get(path.resolve(file));
   return held && THROUGH ? `/proc/self/fd/${held.fd}` : file;
+}
+// The name of the file or the folder a name the user gave led to, where
+// that name is a link that leads out of its own folder, else null. Such a
+// link is followed, as the user chose the name, and the run says so (see
+// report's linkNote): one that someone else left in a folder can lead to a
+// file its owner meant to keep to themselves, whose words went into the
+// captions with no word of it (kit-lessons 3.2). Asked of the file the run
+// holds where it reads it through its descriptor.
+function ledTo(file) {
+  const full = path.resolve(String(file));
+  try {
+    if (!fs.lstatSync(full).isSymbolicLink()) return null;
+    const real = fs.realpathSync(inputName(full));
+    const from = path.relative(fs.realpathSync(path.dirname(full)), real);
+    return from === ".." || from.startsWith(`..${path.sep}`) || path.isAbsolute(from) ? path.basename(real) : null;
+  } catch {
+    // Gone since, or on a system with no /proc: nothing to say of it.
+    return null;
+  }
 }
 // The descriptor a name reaches through, /proc/self/fd/<n> or a name inside
 // the folder that is: n, else null.
@@ -707,40 +738,43 @@ function toldOf(file) {
     // Windows, is the one told or none: another file in its place since is
     // refused, as a link there is, where a line file swapped for another
     // recording between two reads was told again and laid as its line, the
-    // run ending with exit 0 (D18 of the third review round). The same file
-    // changed in place is told again.
-    if (!kept.follow) {
-      let st = null;
-      try {
-        st = fs.lstatSync(full);
-      } catch {
-        // Gone: told again below, which says so.
-      }
-      if (st && !st.isSymbolicLink() && (st.dev !== kept.dev || st.ino !== kept.ino)) throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
+    // run ending with exit 0 (D18 of the third review round). So is another
+    // file at a name the user gave, looked at where a link there leads. The
+    // same file changed in place is told again.
+    if (!kept.follow || kept.given) {
+      const st = lookedAt(full, kept);
+      if (st && !st.isSymbolicLink() && (st.dev !== kept.dev || st.ino !== kept.ino)) throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
     }
   }
-  tell(file, kept ? { follow: kept.follow, oneName: kept.oneName, refuse: kept.refuse } : {});
+  tell(file, kept ? { follow: kept.follow, given: kept.given, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
+}
+const OTHER = "another file came in its place while the run worked";
+// What stands at a file's name now: where a link there leads, for one that
+// was told so, else the link itself. Null for nothing there.
+function lookedAt(full, kept) {
+  try {
+    return kept.follow ? fs.statSync(full) : fs.lstatSync(full);
+  } catch {
+    return null;
+  }
 }
 // On macOS and Windows, where ffmpeg opens a held file by its name, that
 // name is looked at before each call against the descriptor the file was
 // told from: a link, or another file, in its place is refused, as a look by
 // the name refused it before files were held (b639491), where a held video
 // was looked at no more there and a link swapped in reached mix.mp4 (S13 of
-// the second review round). A file put in its place between this look and
-// ffmpeg's open is not caught there, as README's Limits says.
+// the second review round). A file the user gave, or that an earlier fit
+// was given, can be reached through a link, so what stands where that link
+// leads is held against the descriptor. A file put in its place between
+// this look and ffmpeg's open is not caught there, as README's Limits says.
 function stillHeld(file, full, kept) {
   const held = HELD.get(full);
-  let st = null;
-  try {
-    st = fs.lstatSync(full);
-  } catch {
-    // Gone: refused below.
-  }
+  const st = lookedAt(full, kept);
   if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
   if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
   if (st.isSymbolicLink()) throw new ArgumentError(kept.refuse ? kept.refuse("link") : `${file} is a link`);
-  throw new ArgumentError(`Cannot read ${file}: another file came in its place while the run worked`);
+  throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
 }
 const formatOf = (file) => toldOf(file).format;
 const skipOf = (file) => toldOf(file).skip;
@@ -751,4 +785,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, ledTo, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
