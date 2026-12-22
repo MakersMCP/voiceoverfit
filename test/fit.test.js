@@ -9,13 +9,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, FAKE_PACKAGE, literal } = require("./helpers");
+const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, FAKE_PACKAGE, launchCheck } = require("./helpers");
 // A warning or a note as VOICE.md writes it, as text (see report's prose).
-const { prose, LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
-// launch-film's check as VOICE.md gives it, at the version it names, and as
-// a pattern.
-const LAUNCH_CHECK = `npx ${LAUNCH_FILM} check mix.mp4`;
-const LAUNCH_RE = literal(LAUNCH_CHECK).source;
+const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 // The kit's own version, which the run through npx it suggests names.
 const version = require("../skills/voiceoverfit/scripts/lib/version");
 
@@ -2470,13 +2466,10 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   // and the stretches where no line was laid, for a sound of the video's
   // own that is silent there (v12 third round, item 6 of the v12 second
   // rechecks).
-  // The line ends with who runs that check, and where (TN6 of the round 2
-  // review).
-  const quietLine = voiceMd.split("\n").find((l) => l.startsWith(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`));
-  assert.ok(quietLine && quietLine.endsWith(` ${require("../skills/voiceoverfit/scripts/lib/report").LAUNCH}`), voiceMd);
+  assert.ok(voiceMd.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(out, "mix.mp4"))}. Leave its \`lufs\` out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`), voiceMd);
   const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
-  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${allow}\`, where the table above has no line, passes them,`), voiceMd);
-  assert.doesNotMatch(voiceMd, /--lufs -16/);
+  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${allow}"\`, where the table above has no line, passes them,`), voiceMd);
+  assert.doesNotMatch(voiceMd, /"lufs"/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.
   run(["check", path.join(out, "mix.wav"), "--lufs", "-16"]);
@@ -2523,7 +2516,7 @@ test("VOICE.md says a line keeps its speed with --max-speed 1, and check's summa
   assert.match(c.stdout, /warn  channels: Only the left channel carries the voice \(the right one is \d+ dB quieter\) \(asked for the voice on both channels\)\n/);
 });
 
-test("VOICE.md names a script and cues given as text as that, the summary gives each line's cue by the cues' own word, and the launch-film command runs as written", () => {
+test("VOICE.md names a script and cues given as text as that, the summary gives each line's cue by the cues' own word, and launch-film's check is given whole, as its own parameters", () => {
   const voice = take("words-take.wav", { seconds: 8, spans: SPANS });
   const film = path.join(dir, "words-film.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", film]);
@@ -2541,10 +2534,10 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   // decisions).
   assert.match(md, /`mix\.wav` is the voice alone, as ffprobe finds no sound in `words-film\.mp4`, at -16\.0 LUFS\./);
   assert.doesNotMatch(md, /no sound of its own/);
-  // The command, as typed in this folder, takes no flag of voiceoverfit's:
-  // launch-film's own --allow, for a mix of the voice alone, as ffprobe
-  // finds no sound in the film here, and its --lufs.
-  assert.match(md, new RegExp(`- \`${LAUNCH_RE} --allow [\\d.,-]+\`, run in this folder, measures the finished video's sound and picture\\. [^\\n]* Add launch-film's \`--lufs -16\` to hold its sound to the loudness asked for here\\.`));
+  // launch-film's own parameters, the mix by its path from the folder the
+  // fit was started in, with its allow, for a mix of the voice alone, as
+  // ffprobe finds no sound in the film here, and its lufs said beside them.
+  assert.match(md, /\n- launch-film's check measures the finished video's sound and picture: write `\{"command":"check","film":"\.\/fit-words\/mix\.mp4","allow":"[\d.,-]+"\}` to a new file and run `npx -y launch-film@\d+\.\d+\.\d+ --params-once <that file>` from the folder this run was started in\. [^\n]* Add `"lufs": -16` to hold its sound to the loudness asked for here\.\n/);
   assert.match(r.stdout, /\n {3}1 .* cue 1 {2}/);
   // On steps, each line is on its step.
   const site = path.join(dir, "easyscreenshotkit-demo-words.test");
@@ -3130,7 +3123,7 @@ test("a new recording saved where an earlier fit's take was, or a clean of that 
   assert.equal(stale.status, 2, stale.stdout + stale.stderr);
 });
 
-test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as --allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gives the same stretches for a sound of the video's that is silent or under launch-film's bound for silence there, which it failed with no word of them; and both say that --allow passes a black or still picture in them too, and the end of a video cut short only where the last of them runs to the video's end (v12 round, items 2, 8 and 14 of the v11 second rechecks; v12 second round, items 3, 10, 13, 20 and 21 of the v12 first rechecks; v12 seventh round, item 6 of the v12 sixth rechecks)", () => {
+test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with the stretches it is silent in as its allow, before the first line, between the lines and after the last, as the fit laid them, where it gave that check with none and launch-film failed such a mix, or warned of the stretch before a first line that starts late; a mix over the video's own sound gives the same stretches for a sound of the video's that is silent or under launch-film's bound for silence there, which it failed with no word of them; and both say that allow passes a black or still picture in them too, and the end of a video cut short only where the last of them runs to the video's end (v12 round, items 2, 8 and 14 of the v11 second rechecks; v12 second round, items 3, 10, 13, 20 and 21 of the v12 first rechecks; v12 seventh round, item 6 of the v12 sixth rechecks)", () => {
   const lines = path.join(dir, "allow-lines");
   fs.mkdirSync(lines, { recursive: true });
   take("01.wav", { seconds: 3, spans: [[0.3, 2.6]], noise: 0.002, at: lines });
@@ -3142,19 +3135,19 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     const [a, b] = c.lines;
     return { c, allow: [`0.00-${a.start.toFixed(2)}`, `${a.end.toFixed(2)}-${b.start.toFixed(2)}`, `${b.end.toFixed(2)}-${c.length.toFixed(2)}`].join(",") };
   };
-  // --allow passes whatever the stretches hold, the end of a video cut
+  // allow passes whatever the stretches hold, the end of a video cut
   // short among it, where they were given as meant, which the fit cannot
   // tell of such an end (v12 sixth round, item 13 of the v12 fifth
   // rechecks).
-  const passes = "passes them, and whatever they hold: a black or still picture, which launch-film's check without `--allow` shows, or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends";
+  const passes = "passes them, and whatever they hold: a black or still picture, which launch-film's check without `allow` shows, or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends";
   const out = path.join(dir, "fit-allow");
   const r = run([lines, "--cues", "3,8", "--video", picture, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   const { allow } = stretches(out);
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
-  assert.ok(md.includes(`- \`${LAUNCH_CHECK} --allow ${allow}\`, run in this folder,`), md);
+  assert.ok(md.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(out, "mix.mp4"), { allow })}. mix.mp4 holds`), md);
   assert.match(md, /mix\.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last/);
-  assert.ok(md.includes(`\`--allow\` ${passes}.`), md);
+  assert.ok(md.includes(`\`allow\` ${passes}.`), md);
   assert.doesNotMatch(md, /as meant/);
   // Where the last line runs to the video's end, the last stretch lies
   // between two lines, and the clause on a video cut short, which puts that
@@ -3168,12 +3161,12 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   const e = read(path.join(toEnd, "cues.json"));
   assert.ok(e.lines[1].end >= e.length - 0.005, JSON.stringify(e.lines));
   const emd = fs.readFileSync(path.join(toEnd, "VOICE.md"), "utf8");
-  assert.ok(emd.includes(`check mix.mp4 --allow 0.00-${e.lines[0].start.toFixed(2)},${e.lines[0].end.toFixed(2)}-${e.lines[1].start.toFixed(2)}\``), emd);
-  assert.ok(emd.includes("and `--allow` passes them, and whatever they hold: a black or still picture, which launch-film's check without `--allow` shows. Add launch-film's"), emd);
+  assert.ok(emd.includes(launchCheck(path.join(toEnd, "mix.mp4"), { allow: `0.00-${e.lines[0].start.toFixed(2)},${e.lines[0].end.toFixed(2)}-${e.lines[1].start.toFixed(2)}` })), emd);
+  assert.ok(emd.includes("and `allow` passes them, and whatever they hold: a black or still picture, which launch-film's check without `allow` shows. Add `\"lufs\": -16`"), emd);
   assert.doesNotMatch(emd, /cut short/);
   // Over a sound of the video's own, loud enough that the mix is at the
-  // loudness asked for, and over one of digital silence: the command with
-  // --lufs and no --allow, and the stretches where no line was laid for a
+  // loudness asked for, and over one of digital silence: the check with no
+  // allow, its lufs beside it, and the stretches where no line was laid for a
   // sound silent there, never that the mix holds the voice alone.
   const loud = take("allow-sound.wav", { seconds: 14, spans: [[0.2, 13.8]], noise: 0.05, peak: 0.99, seed: 41 });
   const film = path.join(dir, "allow-film.mp4");
@@ -3187,10 +3180,10 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
     assert.ok(s.c.videoSound && !s.c.videoSound.left, name);
     assert.ok(!(s.c.loudness.mix && s.c.loudness.mix.quietVideoSound), name);
     const smd = fs.readFileSync(path.join(at, "VOICE.md"), "utf8");
-    assert.ok(smd.includes(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs -16\` to hold its sound to the loudness asked for here.`), smd);
-    assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${s.allow}\`, where the table above has no line, ${passes}.`), smd);
+    assert.ok(smd.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(at, "mix.mp4"))}. Add \`"lufs": -16\` to hold its sound to the loudness asked for here.`), smd);
+    assert.ok(smd.includes(` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${s.allow}"\`, where the table above has no line, ${passes}.`), smd);
     assert.doesNotMatch(smd, /as meant/);
-    assert.doesNotMatch(smd, /holds the voice alone|check mix\.mp4 --allow/, name);
+    assert.doesNotMatch(smd, /holds the voice alone|"allow":"/, name);
   }
   // Music under the voice and the video's own sound kept with it: the
   // music plays between the lines, so no stretch is given (v12 third round,
@@ -3202,8 +3195,8 @@ test("VOICE.md gives launch-film's check of a mix.mp4 of the voice alone with th
   const mc = read(path.join(withMusic, "cues.json"));
   assert.ok(mc.music && mc.videoSound && !mc.videoSound.left, JSON.stringify(mc.videoSound));
   const mmd = fs.readFileSync(path.join(withMusic, "VOICE.md"), "utf8");
-  assert.ok(mmd.includes(`- \`${LAUNCH_CHECK}\`, run in this folder, measures the finished video's sound and picture`), mmd);
-  assert.doesNotMatch(mmd, /Where the video's own sound is silent|--allow/);
+  assert.ok(mmd.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(withMusic, "mix.mp4"))}.`), mmd);
+  assert.doesNotMatch(mmd, /Where the video's own sound is silent|`allow`|"allow"/);
 });
 
 test("VOICE.md quotes a script line's words as the script has them, a zero width non-joiner and joiner and the direction marks kept, as Persian's half-space and the joiner inside an emoji need them, where it wrote each as ?, while the captions kept them; the zero width space, the word joiner, the invisible operators and U+FEFF left out, so a Thai line's word joiners leave its words as written, and the flags of England, Scotland and Wales kept whole, where each stood as ?; a character that turns text around, an isolate or another Unicode tag stands as ? still; and a line cut short there is never cut between the two halves of an emoji (v12 second round, item 6 of the v12 first rechecks; v12 third round, items 1 and 5 of the v12 second rechecks)", () => {

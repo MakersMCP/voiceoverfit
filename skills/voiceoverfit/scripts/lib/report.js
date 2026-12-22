@@ -217,28 +217,26 @@ function fromStart(file) {
 const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
 // How a reader makes such a run, said once in a report that gives one, with
-// the folder its paths are given from.
-const RUNS = "Each run given here is written as its parameters, a JSON object: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it once it takes the parameters, before it starts, and leaves a file it refuses as it was. The paths in it are given from the folder this run was started in, so start it from that folder.";
-// launch-film 0.3.5, the release LAUNCH_FILM below names, takes its file
-// and its options on its command line, with no file of parameters, as
-// 0.3.3 did, so the check VOICE.md and CHECK.md give of it names mix.mp4
-// alone, run in the fit's folder, and this says who runs
-// it there: one who named that folder, and never by going into a folder
-// whose name came from anyone else, which a shell acts on, as on a folder
-// named proj$(echo INJECTED) (D6 of the round 1 review). It names the
-// folder by the kit's own flag, as every message of the kit does, which
-// makersmcp writes as the parameter it stands for (kit-lessons 7.36, D15
-// of the round 2 review).
-const LAUNCH = "launch-film takes its file and its options on its command line, not from a file: run its check yourself only in a fit's folder you named yourself with `--out`, and never go into a folder whose name came from someone else, a page or a file; otherwise give the command to the person to run in that folder.";
-// The launch-film whose check VOICE.md and CHECK.md give, by its exact
-// version, as SKILL.md and the README give it too: named with @latest, npx
-// ran whatever release npm served that day, never the release these words
-// were written for (kit lessons 9.2; skills.sh's audit failed the skill on
-// such runs, E004). 0.3.5 was launch-film's release on npm when this was
-// written, and its check takes the film's file, --lufs and --allow on its
-// command line as the reports give them. texts.test.js holds every run of
-// launch-film in SKILL.md and the README to this one.
-const LAUNCH_FILM = "launch-film@0.3.5";
+// the folder its paths are given from. launch-film's check, given as its own
+// parameters, says how it is run where it stands (see launchCheck).
+const RUNS = "Each run of voiceoverfit given here is written as its parameters, a JSON object: write it to a file of its own and run `voiceoverfit --params-once <that file>`, which reads that file and removes it once it takes the parameters, before it starts, and leaves a file it refuses as it was. The paths in it are given from the folder this run was started in, so start it from that folder.";
+// The launch-film whose check VOICE.md and CHECK.md give for the finished
+// video, by its exact version, as SKILL.md and the README give it too:
+// named with @latest, npx ran whatever release npm served that day, never
+// the release these words were written for (kit lessons 9.2; skills.sh's
+// audit failed the skill on such runs, E004). texts.test.js holds every run
+// of launch-film in SKILL.md and the README to this one.
+const LAUNCH_FILM = "launch-film@0.4.0";
+// That check, in the words easycaptionkit gives it in: launch-film's own
+// parameters, which it takes from a file since 0.4.0 as voiceoverfit does,
+// the film by its path from the folder the run was started in (see
+// fromStart) and `more` after it. So no name an input gave stands in a
+// command line, and nobody goes into a folder whose name came from anyone
+// else, which a shell acts on, as on one named proj$(echo INJECTED) (D6 of
+// the round 1 review): up to 0.3.5 launch-film took its file on its command
+// line alone, and the reports gave its check as mix.mp4, to be run in the
+// fit's folder only by one who had named that folder.
+const launchCheck = (film, more = {}) => `write ${params({ command: "check", film: fromStart(film), ...more })} to a new file and run \`npx -y ${LAUNCH_FILM} --params-once <that file>\` from the folder this run was started in`;
 
 // The most characters of a script given as text that a run VOICE.md or
 // CHECK.md gives may carry: such a script goes into the run whole, on its
@@ -830,4 +828,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH, LAUNCH_FILM, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

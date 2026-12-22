@@ -3,7 +3,8 @@
 // VOICE.md for a fit: where each line landed and what was done to make it
 // fit, for people and coding agents.
 
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, LAUNCH, LAUNCH_FILM, scriptTooLong, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const path = require("path");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, launchCheck, scriptTooLong, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -36,7 +37,7 @@ function what(l) {
 // sound of the video's own, or that sound left out, as VOICE.md's opening
 // says.
 const voiceAlone = (c) => Boolean(c.mix) && !c.music && !(c.videoSound && !c.videoSound.left);
-// The stretches such a mix is silent in, as launch-film's --allow takes
+// The stretches such a mix is silent in, as launch-film's allow takes
 // them, from where the fit laid its lines, as their rows give them: from
 // the timeline's start to the first line's start, from each line's end to
 // the next line's start, and from the last line's end to the timeline's
@@ -135,7 +136,7 @@ const scriptName = (c) => (c.source.script === "--script" ? "the script given as
 // voice.wav (see report's checkedAfter). `again`: for a voice that is a
 // video given with no video, the parameters of this fit with that video as
 // its video too (see report's fitParams), which Using it gives.
-function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false, again = null } = {}) {
+function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room <= -100, roomShown = fit.room, humShown = null, unread = false, again = null, folder = "." } = {}) {
   // The names in it as its sentences write them (see report's named), but
   // the words that stand for cues or a script given as text, step notes or
   // a cues file's own words, which the sentences below look for.
@@ -354,10 +355,11 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // A take split by a words file has its phrases timed by its word times.
   if (c.captions && c.source.split === "words") lines.push("- The captions' phrases are timed from the word times in the words file, where each line landed, not from recognizing the words here; the word times inside a phrase in `phrases.json` are estimates. Read them once against the sound.");
   else if (c.captions) lines.push("- The captions' timing comes from the script and the pauses in the voice, not from speech recognition, so read them once against the sound. Word times in `phrases.json` are estimates.");
-  // launch-film's own --lufs stays after the command, which runs as it is.
+  // launch-film's check of the finished video, by its path in `folder`, the
+  // fit's own. Its lufs is said beside the check, which runs as it is given.
   // A mix left under the loudness asked for, over a quiet sound of the
   // video's own, would fail it: no loudness is given then. launch-film's
-  // --allow passes whatever its stretches hold, a black or a still picture
+  // allow passes whatever its stretches hold, a black or a still picture
   // too (its check reads one list for all three), which its check without
   // it shows (v12 second round, item 20 of the v12 first rechecks), and the
   // end of a video ffmpeg decodes only in part, whose picture stops before
@@ -370,7 +372,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // between two lines, and the sentence put a video's end there (v12
   // seventh round, item 6 of the v12 sixth rechecks).
   const gaps = c.video ? silentStretches(c) : "";
-  const passes = `passes them, and whatever they hold: a black or still picture, which launch-film's check without \`--allow\` shows${c.video && silentStretches(c, { toEnd: true }) ? ", or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends" : ""}`;
+  const passes = `passes them, and whatever they hold: a black or still picture, which launch-film's check without \`allow\` shows${c.video && silentStretches(c, { toEnd: true }) ? ", or the end of a video cut short, whose picture stops before the end its header states, where the last of them ends" : ""}`;
   // Over a sound of the video's own that is silent between the lines, or
   // under launch-film's own bound for silence, as a screen recording's
   // muted track is, its mix is as silent there as one of the voice alone,
@@ -378,10 +380,12 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // stretches where the fit laid no line are given for that case, which
   // holds whatever that sound is (v12 second round, items 3, 13 and 21 of
   // the v12 first rechecks).
-  const overSound = c.video && gaps && !c.music && c.videoSound && !c.videoSound.left ? ` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`--allow ${gaps}\`, where the table above has no line, ${passes}.` : "";
-  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`- \`npx ${LAUNCH_FILM} check mix.mp4\`, run in this folder, measures the finished video's sound and picture. Leave launch-film's --lufs out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound} ${LAUNCH}`);
-  else if (c.video && voiceAlone(c) && gaps) lines.push(`- \`npx ${LAUNCH_FILM} check mix.mp4 --allow ${gaps}\`, run in this folder, measures the finished video's sound and picture. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`--allow\` ${passes}. Add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here. ${LAUNCH}`);
-  else if (c.video) lines.push(`- \`npx ${LAUNCH_FILM} check mix.mp4\`, run in this folder, measures the finished video's sound and picture; add launch-film's \`--lufs ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound} ${LAUNCH}`);
+  const overSound = c.video && gaps && !c.music && c.videoSound && !c.videoSound.left ? ` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${gaps}"\`, where the table above has no line, ${passes}.` : "";
+  const check = "- launch-film's check measures the finished video's sound and picture:";
+  const film = path.join(folder, "mix.mp4");
+  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`${check} ${launchCheck(film)}. Leave its \`lufs\` out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound}`);
+  else if (c.video && voiceAlone(c) && gaps) lines.push(`${check} ${launchCheck(film, { allow: gaps })}. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`allow\` ${passes}. Add \`"lufs": ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
+  else if (c.video) lines.push(`${check} ${launchCheck(film)}. Add \`"lufs": ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound}`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");
   lines.push("`wave.png` shows the take (or the line files) on top and the voice on the timeline below, with each cue, each line's room and how it was fitted.");
   return lines.join("\n") + "\n";

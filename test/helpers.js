@@ -373,4 +373,12 @@ function fakeMusicfits(file) {
   return found;
 }
 
-module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+// launch-film's check of a finished video as VOICE.md and CHECK.md give it
+// (see report's launchCheck): its own parameters, the film by its path from
+// the folder the run was started in, `at`, the tests' own unless given.
+const launchCheck = (film, more = {}, at = dir) => {
+  const { params, LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
+  return `write ${params({ command: "check", film: fromStart(film, at), ...more })} to a new file and run \`npx -y ${LAUNCH_FILM} --params-once <that file>\` from the folder this run was started in`;
+};
+
+module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, launchCheck, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };

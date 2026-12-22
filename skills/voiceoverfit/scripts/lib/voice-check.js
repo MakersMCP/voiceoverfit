@@ -18,7 +18,7 @@ const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES 
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
 const { formatOf } = require("./media");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, LAUNCH, LAUNCH_FILM, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -1810,16 +1810,15 @@ function checkMarkdown(r) {
   if (m) {
     // The fit's folder, where its cues.json is, the folder above it for
     // musicfit's mix in a fit's music/; a copy known by its mark alone has
-    // no folder of the fit's beside it. launch-film's check of the finished
-    // video names the fit's own mix.mp4 alone, run in that folder, or says
-    // which file in words.
+    // no folder of the fit's beside it. The finished video launch-film's
+    // check measures is the file itself where it is a video, else the fit's
+    // mix.mp4 in that folder.
     const folder = m.report ? path.join(path.dirname(file), ...(m.above ? [".."] : [])) : null;
-    const ownMix = Boolean(folder) && (!r.audio.video || path.basename(file) === "mix.mp4");
-    const video = cuesOnly ? null : ownMix ? `\`npx ${LAUNCH_FILM} check mix.mp4\`, run in ${named(fromStart(folder))},` : r.audio.video ? "launch-film's check of this file" : null;
+    const film = cuesOnly ? null : r.audio.video ? file : folder ? path.join(folder, "mix.mp4") : null;
     // Over the video's own sound alone, which can be silent where the fit
     // laid no line, as a screen recording's muted track is, launch-film's
     // check fails the mix for that silence unless it is given the stretches
-    // the fit's VOICE.md gives for it as --allow, where this sentence gave
+    // the fit's VOICE.md gives for it as `allow`, where this sentence gave
     // that check with none (v12 third round, item 9 of the v12 second
     // rechecks). By what the fit's cues.json or its mark says is under the
     // voice (`ownSound`), where the bed's words decided it, and a video
@@ -1832,15 +1831,15 @@ function checkMarkdown(r) {
     // mark cannot tell (D26 of the v11 decisions), where such a copy trimmed
     // at its head was sent to them as surely as one beside its cues.json
     // (v12 fifth round, items 9 and 17 of the v12 fourth rechecks).
-    const allowed = m === t && m.ownSound ? `, with the \`--allow\` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence${m.report ? "" : ". Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since"}` : "";
+    const allowed = film && m === t && m.ownSound ? ", with the `allow` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence" : "";
+    const video = film ? `launch-film's check measures the finished video's sound and picture${allowed}: ${launchCheck(film)}` : null;
     const also = m.report
-      ? `the check ${params({ command: "check", voice: fromStart(path.join(folder, "voice.wav")) })} checks the voice alone${video ? `, and ${video} measures the finished video's sound and picture${allowed}` : ""}`
-      : `check the fit's voice.wav for the voice alone${video ? `; ${video} measures the finished video's sound and picture${allowed}` : ""}`;
+      ? `the check ${params({ command: "check", voice: fromStart(path.join(folder, "voice.wav")) })} checks the voice alone${video ? `, and ${video}` : ""}`
+      : `check the fit's voice.wav for the voice alone${video ? `; ${video}` : ""}`;
+    const until = allowed && !m.report ? " Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since." : "";
     // Changed since, it is off the fit's timeline, and still that mix.
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
-    // launch-film takes its file on its command line: who runs it, and
-    // where (see report's LAUNCH).
-    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${ownMix && video ? ` ${LAUNCH}` : ""}`, "");
+    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${until}`, "");
   }
   // No pause of a fit's track is held against it, between its lines or
   // inside one: a pause a line keeps is the take's own, where this sentence
@@ -2223,8 +2222,10 @@ function checkMarkdown(r) {
     for (const f of fixes) lines.push(`- ${f}`);
     lines.push("");
   }
-  // How to make a run this report gives, said once, before the first.
-  const first = lines.findIndex((l) => l.includes("`{\"command\":"));
+  // How to make a run of voiceoverfit this report gives, said once, before
+  // the first: each names its voice after its command, where launch-film's
+  // check names a film.
+  const first = lines.findIndex((l) => /`\{"command":"[a-z]+","voice":/.test(l));
   if (first !== -1) lines.splice(lines[first].startsWith("- ") ? lines.indexOf("## What to fix") + 2 : first, 0, RUNS, "");
   lines.push("## How it was measured", "");
   // A track a clean or a fit wrote is read by the report beside it only

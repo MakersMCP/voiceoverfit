@@ -2248,7 +2248,7 @@ async function fitting(inputs, options) {
     // A voice that is a video given with no video: the fit again with it as
     // its video too, into this folder (see report's fitParams).
     const again = moving ? fitParams({ ...options, inputs: files }, { video: files[0], out: folderPlan.target }) : null;
-    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null, again }));
+    fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null, again, folder: folderPlan.target }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.
     const voicePeaks = peaksOf(voiceOut);
