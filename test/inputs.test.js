@@ -1321,6 +1321,41 @@ test("a file given by its name that is a link out of its own folder is read, and
   some([path.join(at_("long"), "a.wav"), "--cues", at_("cues.json")], [said("cues.json", "times.json")]);
 });
 
+// A disk that ignores letter case finds a name in any letters, and Linux says
+// where an open file is with each name as it was first looked up: a take given
+// as Proj/take.wav was said to be a link where a program had opened proj/ before.
+test("a file given in other letters than its disk was first asked for it is said to be no link, and one that lies in another folder of such a name is", { skip: process.platform !== "linux" && "only Linux tells where an open file is" }, () => {
+  const { keepLed, ledTo, forgetLed } = require("../skills/voiceoverfit/scripts/lib/led");
+  const at = path.join(dir, "letters");
+  const voice = path.join(at, "Proj", "take.wav");
+  fs.mkdirSync(path.dirname(voice), { recursive: true });
+  fs.writeFileSync(voice, "a take");
+  const { readlinkSync, lstatSync } = fs;
+  const led = () => {
+    const fd = fs.openSync(voice, "r");
+    try {
+      keepLed(voice, fd);
+      return ledTo(voice);
+    } finally {
+      fs.closeSync(fd);
+      forgetLed();
+    }
+  };
+  fs.readlinkSync = (link, ...rest) => {
+    const to = readlinkSync(link, ...rest);
+    return String(link).startsWith("/proc/self/fd/") ? Buffer.from(to.toString("latin1").replace("/Proj/", "/proj/"), "latin1") : to;
+  };
+  try {
+    assert.deepEqual(led(), { name: "take.wav" }, "nothing has that name");
+    fs.mkdirSync(path.join(at, "proj"));
+    assert.deepEqual(led(), { name: "take.wav" }, "another folder has it");
+    fs.lstatSync = (name, ...rest) => lstatSync(String(name).replace(/\/proj$/, "/Proj"), ...rest);
+    assert.equal(led(), null);
+  } finally {
+    Object.assign(fs, { readlinkSync, lstatSync });
+  }
+});
+
 // The path the system gives a file's own is cut off past the length it takes,
 // and the name of the file a link led to was asked from there: a link that
 // goes by such folders was read with no word of it. The system names the file

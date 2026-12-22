@@ -66,6 +66,21 @@ const isLink = (full) => {
 // The folder a path of the disk's own lies in.
 const above = (at) => at.subarray(0, Math.max(1, at.lastIndexOf(SEP)));
 
+// Whether `place` lies in the folder `folder`, or below it, two paths of the
+// disk's own with no link on them, by what their names lead to. On a disk that
+// ignores letter case Linux says where an open file is with each name as it was
+// first looked up, whatever this run was given: a take given as Audio/take.wav
+// was said to be a link where a program had opened audio/ before.
+function under(place, folder) {
+  const [its, own] = [place, folder].map((at) => at.toString("latin1").split(path.sep).filter(Boolean));
+  const look = (names, n) => fs.lstatSync(Buffer.from(path.sep + names.slice(0, n).join(path.sep), "latin1"), { bigint: true, throwIfNoEntry: false });
+  return process.platform === "linux" && its.length >= own.length && own.every((name, i) => {
+    if (name === its[i]) return true;
+    const [a, b] = [own, its].map((names) => look(names, i + 1));
+    return Boolean(a && b) && !a.isSymbolicLink() && oneFolder(a, b);
+  });
+}
+
 // { name }, the name of the file or the folder at `place`, where that is not
 // in the folder the name `full` is in, nor below it, as a link of that name
 // led there; { name: null } for a link whose place is not known; else null.
@@ -74,7 +89,7 @@ function away(full, place) {
     const from = place && fs.realpathSync.native(path.dirname(full), RAW);
     if (from) {
       const folder = from.subarray(-SEP.length).equals(SEP) ? from : Buffer.concat([from, SEP]);
-      return place.equals(from) || place.subarray(0, folder.length).equals(folder) ? null : { name: path.basename(place.toString()) };
+      return place.equals(from) || place.subarray(0, folder.length).equals(folder) || under(place, from) ? null : { name: path.basename(place.toString()) };
     }
   } catch {
     // The folder's own path is past what the system gives.
