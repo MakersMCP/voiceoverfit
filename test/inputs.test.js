@@ -1354,6 +1354,9 @@ test("an ffprobe or an ffmpeg that is a script that starts the program and passe
     assert.ok(r.stderr.includes(`Cannot read take.wav: the ${tool} this run uses did not get the file voiceoverfit holds open and hands to it, as when a script that starts ${tool} passes no open file on. Set ${variable} to ${tool} itself.`), r.stderr);
     assert.ok(!fs.existsSync(out));
   }
+  // SKILL.md quotes it.
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8");
+  assert.ok(skill.includes('"did not get the file voiceoverfit holds open"'));
 });
 
 test("where the system numbers files past what a double holds, as NTFS does, or numbers none, another file in a given file's place is refused on macOS and Windows all the same", () => {
