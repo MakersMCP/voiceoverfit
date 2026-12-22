@@ -92,7 +92,7 @@ function fakePackage(folder, { name = "musicfit", bin = "musicfit.js", script = 
 // an install tree of its own under the test's folder: <name>/node_modules/
 // voiceoverfit, its scripts and package.json, and beside it <name>/
 // node_modules/musicfit, a copy of the package folder `musicfit` names, by
-// default the musicfit this repository installed (0.3.0). The CLI of that
+// default the musicfit this repository installed. The CLI of that
 // copy, which takes that musicfit as installed with it, as the kit runs a
 // musicfit installed with it only where it is itself an installed package.
 function installTree(name, musicfit = path.join(__dirname, "..", "node_modules", "musicfit")) {

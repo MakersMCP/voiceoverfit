@@ -211,7 +211,7 @@ function found() {
 // The most a fit with music adds to the path of the system's temp folder:
 // its folder of musicfit's own, voiceoverfit-music-<the process's number,
 // 10 digits at most>-<6 of mkdtemp's letters>, and in it the folder musicfit
-// writes, out, in which musicfit 0.3.0 makes a hidden folder of its own,
+// writes, out, in which musicfit makes a hidden folder of its own,
 // .musicfit-part-<its process's number>-<8 hex digits>, or keeps it as
 // musicfit-kept-<the same>, with musicfit-kept.txt in it, the longest of
 // the names its lib/out.js makes there (its .old/fitted.wav, .tmp/sound.m4a

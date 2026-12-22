@@ -357,7 +357,7 @@ test("a folder of line files whose line file's path passes 4095 bytes is refused
   assert.equal(r1.status, 0, r1.stderr);
 });
 
-test("a fit with --music works with a temp folder of 4001 bytes, the bound that leaves the 94 bytes it and musicfit 0.3.0 add there, and refuses one of 4002 before any work, in the dry run too, where musicfit's folder came out of reach once the voice was placed", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+test("a fit with --music works with a temp folder of 4001 bytes, the bound that leaves the 94 bytes it and musicfit add there, and refuses one of 4002 before any work, in the dry run too, where musicfit's folder came out of reach once the voice was placed", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
   const music = take("bounds-music.wav", { seconds: 10, spans: [[0, 10]], seed: 5 });
   const t4001 = folderOf(4001);
   const ok = spawnSync(process.execPath, [CLI, voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "music-4001")], { encoding: "utf8", cwd: dir, env: { ...process.env, TMPDIR: t4001, VOICEOVERFIT_MUSICFIT: MUSICFIT }, timeout: 300000 });
@@ -395,7 +395,7 @@ test("a fit with --music whose temp folder is not there, is a file or is one it 
   assert.ok(!fs.existsSync(path.join(dir, "no-temp-out")));
 });
 
-test("the room an --out leaves counts every name a run makes there, and the temp folder's counts the names musicfit 0.3.0 makes in its own folder, as its lib/out.js has them", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
+test("the room an --out leaves counts every name a run makes there, and the temp folder's counts the names the musicfit installed with voiceoverfit makes in its own folder, as its lib/out.js has them", { skip: !fs.existsSync(MUSICFIT) && "needs the musicfit installed with voiceoverfit" }, () => {
   const names = [...new Set(Object.values(out.NAMES).flat())].flatMap((n) => (n === out.MUSIC ? out.MUSICFIT.map((m) => `${out.MUSIC}/${m}`) : [n]));
   const inside = Math.max(...[...names, ...names.map((n) => `.old/${n}`), out.MARK].map(bytes));
   assert.ok(out.OUT_ROOM >= 1 + bytes(`voiceoverfit-kept-${"9".repeat(10)}-ffffff`) + 1 + inside);
