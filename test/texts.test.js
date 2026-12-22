@@ -1174,6 +1174,12 @@ test("a text in any field of a clean.json or a fit's cues.json from anyone, seal
   }
   assert.ok(tried > 700, String(tried));
   assert.deepEqual([...names].sort(), NAMED);
+  // A name with a backtick is shown whole too, and check.json keeps it.
+  const [filmed, report] = made[3];
+  const ticked = { ...read(report), input: "fi`lm.mp4" };
+  ticked.sums["clean.json"] = sealOf(ticked, "clean.json");
+  fs.writeFileSync(report, JSON.stringify(ticked));
+  assert.equal(check.madeOn(filmed, { video: { still: false }, comment: "" }).video, "fi`lm.mp4");
 });
 
 test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", () => {

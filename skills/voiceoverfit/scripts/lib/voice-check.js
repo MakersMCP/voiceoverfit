@@ -100,7 +100,7 @@ function madeOn(file, info = null) {
     return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(under && !fit.music ? { ownSound: true } : {}), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
   }
   const clean = read("clean.json");
-  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: sayable(clean.input) ? clean.input : true };
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: plainName(clean.input) || true };
   // The mark a run wrote on the file, which a copy keeps.
   const m = info && MARK.exec(info.comment || "");
   if (m) {
