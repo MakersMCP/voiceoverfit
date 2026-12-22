@@ -238,7 +238,7 @@ test("--params-once and --params read only a regular file of the user who runs t
       const missing = kit([flag, path.join(dir, "no-params.json")]);
       assert.equal(missing.status, 2, missing.stderr);
       assert.equal(first(missing.stderr), `voiceoverfit: Cannot read ${asNamed(path.join(dir, "no-params.json"))}: no such file`);
-      for (const [file, said] of [[path.join(good, "params.json"), "no such file"], ["p".repeat(5000), "its name is too long"], [path.join(loop, "params.json"), "its path goes round through links"], ...(locked ? [[path.join(locked, "params.json"), "permission denied"]] : [])]) {
+      for (const [file, said] of [[path.join(good, "params.json"), "no such file"], ["p".repeat(5000), "its path or a name in it is too long"], [path.join(loop, "params.json"), "its path goes round through links"], ...(locked ? [[path.join(locked, "params.json"), "permission denied"]] : [])]) {
         const r = kit([flag, file]);
         assert.equal(r.status, 2, r.stderr);
         assert.equal(r.stderr, `voiceoverfit: Cannot read ${asNamed(file)}: ${said}\n`);
@@ -1244,15 +1244,42 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   ]) assert.ok(flat.includes(item), item);
   assert.ok(flat.indexOf("(g) ") < flat.indexOf("(h) "), "(g) before (h)");
   // The kit's own name and example, and nothing else of the kit's: the
-  // rest is reframekit 2367f18's file as it is, which every kit takes.
+  // rest is the one file every kit has, reframekit 2367f18's with the words
+  // for a path too long.
   assert.match(source, /^const KIT = "voiceoverfit";$/m);
   assert.match(source, /^const HOW = 'give the parameters as one JSON object, like \{"voice": "take\.wav", "cues": "0,4\.5,9"\}';$/m);
   const rest = source.replace(/^const KIT = .*$/m, "const KIT = KIT;").replace(/^const HOW = .*$/m, "const HOW = HOW;");
   assert.doesNotMatch(rest, /voiceover|take\.wav|cues/i);
-  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "df73be18c45b6c687d3f7d85647cf4cbf733f50e61f28f5896d819ef0727253a");
+  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "a485304146a30c8353c83553fa968687598c908350b99af399bb6c0432464bad");
   // The old API is gone from the kit.
   const main = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "voiceoverfit.js"), "utf8");
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
+});
+
+test("README and SKILL.md say of the parameters' text and of a .params- file what the code does: a list at its top is refused before the text is parsed, a text, a number, true, false or null once it is, and only a .params- file that no refusal named is safe to remove", () => {
+  const { parsed } = require("../skills/voiceoverfit/scripts/lib/params");
+  const { parse } = JSON;
+  for (const [text, kind, asked] of [["[1]", "a list", 0], ['"a"', "a string", 1], ["5", "a number", 1], ["true", "a boolean", 1], ["false", "a boolean", 1], ["null", "null", 1]]) {
+    let calls = 0;
+    JSON.parse = (...args) => {
+      calls++;
+      return parse(...args);
+    };
+    try {
+      assert.throws(() => parsed(text, "What was given"), (err) => err.message.startsWith(`What was given holds ${kind}, not one JSON object: `), text);
+    } finally {
+      JSON.parse = parse;
+    }
+    assert.equal(calls, asked, text);
+  }
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8");
+  assert.ok(readme.includes("before the text is parsed, a text that is not UTF-8, a list at its top, an object nested more than 8 levels deep"));
+  assert.ok(readme.includes("and, right after it is parsed, a text, a number, true, false or null at its top"));
+  for (const text of [readme, skill]) {
+    assert.match(text, /that no refusal named holds the parameters of a run killed in the instant of their removal/);
+    assert.match(text, /[Oo]ne that a refusal named can hold (?:another file|a file of the user's), put at that name in the instant of the removal/);
+  }
 });
 
 test("anything but an object at the top of the parameters is refused at once, and the whole text holds at most 65,536 values, before JSON.parse: the verify's five shapes of 60 MB, a list of 20 million empty objects, an object holding 5.2 million members, one holding such a list, a list of 30 million numbers and an object holding one, and a string of 30 million escaped quotes, are each refused in words within 10 s of the thread's time and a heap of 256 MB, where they took up to 22 s and 1.9 GB, and the pass over the quotes walks them with a handful of calls of indexOf", (t) => {
@@ -1331,7 +1358,7 @@ test("what the system said of a file is told in words, never as a bare code, and
   for (const [code, words] of [
     ["ENOENT", "no such file"],
     ["ENOTDIR", "no such file"],
-    ["ENAMETOOLONG", "its name is too long"],
+    ["ENAMETOOLONG", "its path or a name in it is too long"],
     ["EACCES", "permission denied"],
     ["EPERM", "permission denied"],
     ["EISDIR", "it is a folder"],
