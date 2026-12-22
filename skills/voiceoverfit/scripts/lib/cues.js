@@ -492,6 +492,21 @@ const typed = (value) => isTimes(value) || isList(value);
 // line separator.
 const labelOf = (time) => wordsOf(time).trim();
 
+// Whether any text in what a JSON file held has a letter written from right
+// to left. By a list of what is still to look at, as a file nested 100,000
+// lists deep ends JSON.stringify, and any walk that calls itself, with the
+// stack full.
+function anyRightToLeft(json) {
+  const left = [json];
+  while (left.length) {
+    const value = left.pop();
+    if (typeof value === "string" && rightToLeft(value)) return true;
+    if (!value || typeof value !== "object") continue;
+    for (const each of Object.values(value)) if (typeof each === "string" || (each && typeof each === "object")) left.push(each);
+  }
+  return false;
+}
+
 // `again` is the cues an earlier reading of the same file gave: what that
 // reading took from the file is read again, now that the frame rate is
 // known, and the file is not opened anew, so another one put in its place
@@ -565,7 +580,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   // which go into the captions and the reports. None is a file's name. Their
   // direction marks stay where any text of the file is written from right to
   // left, as a script's do.
-  const marks = rightToLeft(JSON.stringify(json));
+  const marks = anyRightToLeft(json);
   const textOf = (...values) => {
     for (const v of values) {
       const said = typeof v === "string" ? wordsOf(v, { marks }).trim() : "";
