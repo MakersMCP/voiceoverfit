@@ -732,7 +732,7 @@ async function planDry(o) {
       undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
     }
   } else if (!missing.length) {
-    const p = await require("./lib/voice-fit").planFit(o.inputs, o);
+    const p = await require("./lib/voice-fit").planFit(o.inputs, { ...o, cuesRead: cueSet });
     fitPlan = p;
     out = p.dir;
     plan = p.folderPlan;

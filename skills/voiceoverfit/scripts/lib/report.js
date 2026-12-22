@@ -120,10 +120,10 @@ function asText(text) {
 const prose = (text) => asText(oneLine(text).replace(/^\s+/, ""));
 // That a name the user gave is a link out of its own folder, and what it led
 // to, by its name alone, for the summary, the dry run and the reports (see
-// media's ledTo): [the note] for each such file of `given`, by its path or,
+// led's ledTo): [the note] for each such file of `given`, by its path or,
 // for a folder of line files, { folder }, each path once.
 function linkNotes(given) {
-  const { ledTo } = require("./media");
+  const { ledTo } = require("./led");
   const seen = new Set();
   return given.filter(Boolean).flatMap((g) => {
     const at = typeof g === "object" ? g.folder : g;

@@ -922,10 +922,11 @@ function frameRate(info, file) {
 
 // A video's frame rate as a fit counts at it with no --fps (see frameRate),
 // where voiceoverfit counts frames at it, 1 to 240, else null, and null
-// where ffprobe cannot read it now.
+// where ffprobe cannot read it now. Opened as a file of its own, as
+// fitAgainAt found it, and held as every file the run reads.
 async function videoRate(file) {
   try {
-    const { rate } = frameRate(await probe(file), file);
+    const { rate } = frameRate(await probe(file, { follow: false, hold: true }), file);
     return counts(rate) ? rate : null;
   } catch {
     return null;

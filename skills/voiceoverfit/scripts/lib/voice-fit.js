@@ -128,7 +128,7 @@ async function holdLines(folder, files) {
 // never through a link, and one given by its name as the user gave it, held
 // where the reads go through the descriptor (`held`), else looked at by its
 // name before each call (see media's toldOf).
-const lineHow = (folder, file, held) => (folder ? { follow: false, hold: held, refuse: () => lineLink(folder, file) } : { given: true, hold: held });
+const lineHow = (folder, file, held) => (folder ? { follow: false, hold: held, folder, refuse: () => lineLink(folder, file) } : { given: true, hold: held });
 
 // A level (dB) at a gain: digital silence stays that at any loudness.
 const atGain = (level, gain) => (level <= -100 ? level : level + gain);
@@ -834,7 +834,8 @@ async function planning(inputs, options) {
   const fps0 = options.fps || null;
   // The cues first: they may name the video, and its frame rate is what
   // frames count at. This first reading is made before that rate is known.
-  const first = readCues(options.cues, { fps: fps0, ordered: false });
+  // A dry run has read them so already (`cuesRead`).
+  const first = readCues(options.cues, { fps: fps0, ordered: false, again: options.cuesRead });
   // The video the cues file names, where the fit takes it: an earlier fit's
   // where that fit had it only by the hash of all of it (see cues'
   // vouchVideo), and none that is a link or a file of more names next to

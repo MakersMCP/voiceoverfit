@@ -1075,6 +1075,14 @@ function readError(file, from, { given = false } = {}) {
     const tool = from && from.tool === "ffprobe" ? "ffprobe" : "ffmpeg";
     return new As(`Cannot read ${name}: the ${tool} this run uses will not decode its ${codec[1]} stream, as its whitelist of codecs leaves ${codec[1]} out ("Codec (${codec[1]}) not on whitelist"). That is how that ${tool} is set up, not a fault of the file: give the file with another codec, one it decodes, or give voiceoverfit an ${tool} that decodes ${codec[1]} with ${tool === "ffprobe" ? "FFPROBE_PATH" : "FFMPEG_PATH"}.`);
   }
+  // A file the run holds is there, and on Linux the program is handed it as
+  // the run has it open (see media's inputName): one that finds nothing there
+  // was not handed it, as by a script that starts the program and passes no
+  // open file on, where the run said that no such file was there.
+  if (/No such file|does not exist/i.test(said) && media.THROUGH && media.isHeld(file)) {
+    const tool = from && from.tool === "ffprobe" ? "ffprobe" : "ffmpeg";
+    return new As(`Cannot read ${name}: the ${tool} this run uses did not get the file voiceoverfit holds open and hands to it, as when a script that starts ${tool} passes no open file on. Set ${tool === "ffprobe" ? "FFPROBE_PATH" : "FFMPEG_PATH"} to ${tool} itself.`);
+  }
   if (/No such file|does not exist/i.test(said)) return new As(`Cannot read ${file}: no such file`);
   if (/Permission denied/i.test(said)) return new As(`Cannot read ${file}: permission denied`);
   if (/Invalid data found|could not find codec|Invalid argument|moov atom not found|End of file/i.test(said)) return new As(`Cannot read ${name}: ffmpeg does not know this format, or the file is damaged`);

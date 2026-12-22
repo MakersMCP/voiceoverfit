@@ -76,7 +76,7 @@ function readJson(file, what) {
   refuseLarge(file, { most: 16 * 1048576, kind: "a cues file", what });
   let text;
   try {
-    text = readRegular(file, { most: 16 * 1048576 }).replace(/^﻿/, "");
+    text = readRegular(file, { most: 16 * 1048576, given: true }).replace(/^﻿/, "");
   } catch (err) {
     const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
     throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${noFile(err) ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
@@ -430,19 +430,20 @@ async function vouchVideo(cueSet) {
 // whole video again (W3 of the whole review).
 const handleSums = new Map();
 async function handleSum(handle) {
-  const stat = await handle.stat();
-  if (!stat.isFile() || stat.size > SUM_MOST) return null;
-  const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  const stat = await handle.stat({ bigint: true });
+  const size = Number(stat.size);
+  if (!stat.isFile() || size > SUM_MOST) return null;
+  const key = `${stat.dev}:${stat.ino}:${size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   if (handleSums.has(key)) return handleSums.get(key);
   const hash = crypto.createHash("sha256");
   const buf = Buffer.alloc(1 << 20);
-  for (let at = 0; at < stat.size; ) {
-    const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, stat.size - at), at);
+  for (let at = 0; at < size; ) {
+    const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, size - at), at);
     if (!bytesRead) break;
     hash.update(buf.subarray(0, bytesRead));
     at += bytesRead;
   }
-  const sum = `${stat.size}:${hash.digest("hex").slice(0, 32)}`;
+  const sum = `${size}:${hash.digest("hex").slice(0, 32)}`;
   handleSums.set(key, sum);
   return sum;
 }
@@ -471,8 +472,17 @@ function stated(value) {
 // Frames count at `fps`, else 30; with `ordered` off the order is not held
 // against them, for a first reading made before the frame rate is known.
 // A JSON list of seconds given as the value of --cues itself, like
-// [0, 4.5, 9], where no file of that name is there.
-const isList = (value) => /^\[[\s\S]*\]$/.test(String(value).trim()) && !isFile(path.resolve(String(value).trim()));
+// [0, 4.5, 9], where no file of that name is there: looked at once in a run,
+// so a file of that name put there while it works does not make a report
+// call the times typed in a file.
+const LISTED = new Map();
+function isList(value) {
+  const text = String(value).trim();
+  if (!/^\[[\s\S]*\]$/.test(text)) return false;
+  const at = path.resolve(text);
+  if (!LISTED.has(at)) LISTED.set(at, !isFile(at));
+  return LISTED.get(at);
+}
 
 // Cues typed in, as seconds or as a JSON list, rather than a file's name.
 const typed = (value) => isTimes(value) || isList(value);
@@ -768,7 +778,7 @@ function readScript(value, { text: asText = true } = {}) {
     file = path.resolve(text);
     refuseLarge(file, { most: 4 * 1048576, kind: "a script", what: `--script takes the words, one line per cue, in a text file${asText ? " or as text with a line break in it" : ""}` });
     try {
-      text = readRegular(file, { most: 4 * 1048576 });
+      text = readRegular(file, { most: 4 * 1048576, given: true });
     } catch (err) {
       const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
       throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${noFile(err) ? `no such file${asText ? " (a script given as text needs a line break in it)" : ""}` : err.code === "EISDIR" ? "it is a folder" : err.message}`);

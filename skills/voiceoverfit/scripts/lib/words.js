@@ -200,7 +200,7 @@ function readWords(file, { fillers = false } = {}) {
   refuseLarge(file, { most: 64 * 1048576, kind: "a words file", what: `--words takes ${takes}` });
   let text;
   try {
-    text = readRegular(file, { most: 64 * 1048576 }).replace(/^﻿/, "");
+    text = readRegular(file, { most: 64 * 1048576, given: true }).replace(/^﻿/, "");
   } catch (err) {
     const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
     throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${noFile(err) ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);

@@ -454,7 +454,10 @@ test("a broadcast recorded from its middle, cut at a byte or behind a recorder's
   // A recorder's head: text of its own, with no NUL byte in it.
   const head = (length) => Buffer.from("recorded by a set-top box, chapter marks follow: 00:01:12 ".repeat(1200)).subarray(0, length);
   const sound = (file, format) => execFileSync("ffmpeg", ["-v", "error", "-f", format, "-i", file, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  for (const [name, format, whole] of [["ts", "mpegts", ts], ["m2ts", "mpegts", m2ts], ["mpg", "mpeg", ps], ["mxf", "mxf", mxf]]) {
+  // Packets of 204 bytes, 16 of check bytes after each of 188.
+  const checked = Buffer.concat(Array.from({ length: ts.length / 188 }, (_, i) => Buffer.concat([ts.subarray(i * 188, (i + 1) * 188), Buffer.alloc(16, 0x5a)])));
+  fs.writeFileSync(path.join(at, "whole.204.ts"), checked);
+  for (const [name, format, whole] of [["ts", "mpegts", ts], ["204.ts", "mpegts", checked], ["m2ts", "mpegts", m2ts], ["mpg", "mpeg", ps], ["mxf", "mxf", mxf]]) {
     const wanted = sound(path.join(at, `whole.${name}`), format);
     for (const far of [300, 5000, 65000]) {
       const file = path.join(at, `head${far}.${name}`);
@@ -1011,7 +1014,7 @@ test("on macOS and Windows, where a file given by its name is opened by that nam
     const out = path.join(at, `out-${n++}`);
     const mac = ["--require", path.join(__dirname, "fixtures", "darwin.js")];
     const swap = other ? ["--require", path.join(__dirname, "fixtures", "swapvideo.js")] : [];
-    const r = spawnSync(process.execPath, [...mac, ...swap, CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, ...(other ? { SWAP_FROM: other, SWAP_TO: to, SWAP_WHEN: to } : {}) } });
+    const r = spawnSync(process.execPath, [...mac, ...swap, CLI, ...args, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE, ...(other ? { SWAP_FROM: other, SWAP_TO: to, SWAP_WHEN: to } : {}) } });
     if (!other) return assert.equal(r.status, 0, r.stderr);
     assert.ok(!fs.lstatSync(other, { throwIfNoEntry: false }), "the swap was made");
     assert.ok(r.status === 1 || r.status === 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
@@ -1056,6 +1059,28 @@ test("on macOS and Windows, where a file given by its name is opened by that nam
   go(["clean", link], link);
   go([link, second, "--cues", "0,9", "--length", "18"], link);
   go(["clean", link], link, linkTo(second, "relink-2"));
+  const track = path.join(at, "track.wav");
+  fs.symlinkSync(second, track);
+  go([voice, "--cues", "0,4.5", "--length", "10", "--music", track], track);
+  go([voice, "--cues", "0,4.5", "--length", "10", "--music", track], track, linkTo(voice, "relink-3"));
+});
+
+// The rate a fit counts at with no --fps, for the run a check suggests.
+test("a check of a fit's track reads the fit's video through the file it opened, as every file it reads, and never by its name", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "check-video");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002, at });
+  const video = privateVideo(path.join(at, "film.mp4"));
+  const out = path.join(at, "fit");
+  assert.equal(run([voice, "--cues", "0,3", "--video", video, "--out", out]).status, 0);
+  const other = path.join(at, "other.mp4");
+  fs.copyFileSync(video, other);
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swapvideo.js"), CLI, "check", path.join(out, "voice.wav"), "--lufs", "-22", "--out", path.join(at, "check")], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_FROM: other, SWAP_TO: video, SWAP_WHEN: video } });
+  assert.equal(r.status, 1, r.stderr);
+  // The fit it suggests, on that video.
+  assert.equal(read(path.join(at, "check", "check.json")).fitAgain.video, "./film.mp4");
+  assert.ok(fs.existsSync(other), "no program was given the video by its name");
 });
 
 test("a clean and a check let go of the file they held as they end, a dry run and a run that fails among them, as a fit does (kit-lessons 3.23)", () => {
@@ -1124,7 +1149,7 @@ test("a file given by its name that is a link out of its own folder is read, and
   holds(["clean", near], [], "VOICE.md");
   holds(["check", near], [], "CHECK.md");
   // One that leads to the very folder it is in stays in it.
-  assert.equal(require("../skills/voiceoverfit/scripts/lib/media").ledTo(link("here", ".")), null);
+  assert.equal(require("../skills/voiceoverfit/scripts/lib/led").ledTo(link("here", ".")), null);
   // A folder of line files reached through a link.
   const lines = path.join(priv, "lines");
   fs.mkdirSync(lines);
@@ -1155,8 +1180,9 @@ test("a file given by its name that is a link out of its own folder is read, and
 
 // The path the system gives a file's own is cut off past the length it takes,
 // and the name of the file a link led to was asked from there: a link that
-// goes by such folders was read with no word of it.
-test("a file given by its name that is a link out of its own folder by folders whose whole path is longer than the system takes is said to be one, without the name it led to", { skip: process.platform !== "linux" && "made by the paths of descriptors" }, () => {
+// goes by such folders was read with no word of it. The system names the file
+// once it is open, but not one that lies in such folders itself.
+test("a file given by its name that is a link out of its own folder by folders whose whole path is longer than the system takes is said to be one, with the name of the file it led to, and without it where that file lies in such folders, or was not opened, as in a dry run with another file missing", { skip: process.platform !== "linux" && "made by the paths of descriptors" }, () => {
   const at = path.join(dir, "deep-given");
   const priv = path.join(at, "private");
   const proj = path.join(at, "proj");
@@ -1167,23 +1193,29 @@ test("a file given by its name that is a link out of its own folder by folders w
   fs.writeFileSync(path.join(priv, "words.json"), JSON.stringify({ words: ["The", "first", "line.", "The", "second", "line."].map((word, i) => ({ word, start: (i < 3 ? 0.6 : 2.5) + i, end: (i < 3 ? 1.4 : 3.3) + i })) }));
   for (const name of ["01.wav", "02.wav"]) take(name, { seconds: 3, spans: [[0.3, 2.6]], at: path.join(priv, "lines") });
   const names = { "cues.json": "times.json", "script.txt": "notes.txt", "take.words.json": "words.json", lines: "lines" };
-  const away = [];
-  try {
-    for (const [name, to] of Object.entries(names)) away.unshift(deepLink(proj, name, path.join(priv, to)));
-    const said = (name) => `${name} is a link to a file in another folder, and that file is the one read.`;
-    for (const [args, says] of [
-      [[voice, "--cues", path.join(proj, "cues.json"), "--script", path.join(proj, "script.txt"), "--words", path.join(proj, "take.words.json")], ["cues.json", "script.txt", "take.words.json"].map(said)],
-      [[path.join(proj, "lines"), "--cues", "0,4", "--length", "8"], ["lines is a link to a folder elsewhere, and its line files are the ones read."]],
-    ]) {
-      for (const more of [["--dry-run"], ["--out", path.join(at, `out-${says.length}`)]]) {
-        const r = run([...args, ...more]);
+  const said = (name, to) => `${name} is a link to ${to || "a file"} in another folder, and that file is the one read.`;
+  const texts = Object.keys(names).slice(0, 3);
+  for (const inside of [false, true]) {
+    const deep = path.join(at, `deep-${inside}`);
+    fs.mkdirSync(deep);
+    const away = [];
+    const given = [voice, "--cues", path.join(deep, "cues.json"), "--script", path.join(deep, "script.txt"), "--words", path.join(deep, "take.words.json")];
+    try {
+      for (const [name, to] of Object.entries(names)) away.unshift(deepLink(deep, name, path.join(priv, to), { inside }));
+      for (const [i, [args, says]] of [
+        [[...given, "--dry-run"], texts.map((name) => said(name, inside ? null : names[name]))],
+        [[...given, "--out", path.join(at, `out-${inside}`)], texts.map((name) => said(name, inside ? null : names[name]))],
+        [[path.join(deep, "lines"), "--cues", "0,4", "--length", "8", "--dry-run"], [`lines is a link to ${inside ? "a folder" : "the folder lines"} elsewhere, and its line files are the ones read.`]],
+        // The cues are read here too, as a run reads them first.
+        [[...given, "--video", path.join(deep, "not-there.mp4"), "--dry-run"], texts.map((name) => said(name, inside || name !== "cues.json" ? null : names[name]))],
+      ].entries()) {
+        const r = run(args);
         assert.equal(r.status, 0, r.stderr);
-        for (const one of says) assert.equal(r.stdout.split(one).length, 2, `${one}\n${r.stdout}`);
-        assert.equal(r.stdout.split(" is a link to ").length - 1, says.length, r.stdout);
+        assert.deepEqual(r.stdout.match(/\S+ is a link to .*/g), says, `${inside} ${i}\n${r.stdout}`);
       }
+    } finally {
+      for (const each of away) each();
     }
-  } finally {
-    for (const each of away) each();
   }
 });
 
@@ -1214,6 +1246,65 @@ test("a file given by its name that is a link by a folder whose name is no UTF-8
   assert.deepEqual(read(path.join(at, "out", "cues.json")).lines.map((l) => l.cueTime), [0, 4.5]);
 });
 
+// The note was taken from the name once the run had made its plan: a link
+// put there, turned or taken away since the file was opened gave the name of
+// another file than the one read, or no word.
+test("the note on a link given is of the file that was opened, whatever comes at its name after: one taken away for a file of its own, or turned, names where it led, so does one whose file was saved anew, and a folder of line files whose link turned, and a link put in a file's place gets none", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "given-links-later");
+  const priv = path.join(at, "private");
+  const proj = path.join(at, "proj");
+  for (const each of [path.join(priv, "lines"), path.join(priv, "more")]) fs.mkdirSync(each, { recursive: true });
+  const diary = take("diary.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002, at: priv });
+  const home = privateVideo(path.join(priv, "home.mp4"));
+  fs.writeFileSync(path.join(priv, "notes.txt"), "The first line.\nThe second line.\n");
+  fs.writeFileSync(path.join(priv, "times.json"), "[0, 4.5]");
+  fs.writeFileSync(path.join(priv, "other.json"), "[0, 5]");
+  for (const name of ["01.wav", "02.wav"]) for (const into of ["lines", "more"]) take(name, { seconds: 3, spans: [[0.3, 2.6]], at: path.join(priv, into) });
+  const own = (from) => (to) => fs.copyFileSync(from, to);
+  const link = (to) => (name) => fs.symlinkSync(to, name);
+  const text = (words) => (name) => fs.writeFileSync(name, words);
+  // `made` stands at each name, and `swapped` comes at some while the run
+  // works.
+  const says = (args, made, swapped, wanted, { env = {}, mac = false, status = 0 } = {}) => {
+    fs.rmSync(proj, { recursive: true, force: true });
+    fs.mkdirSync(proj, { recursive: true });
+    for (const [name, make] of Object.entries(made)) make(path.join(proj, name));
+    const swaps = Object.entries(swapped).map(([name, make], i) => {
+      const from = path.join(at, `swap-${i}`);
+      fs.rmSync(from, { force: true });
+      make(from);
+      return [from, path.join(proj, name)];
+    });
+    const need = (name) => ["--require", path.join(__dirname, "fixtures", name)];
+    const r = spawnSync(process.execPath, [...(mac ? need("darwin.js") : []), ...need("swapnames.js"), CLI, ...args.map((a) => (Object.hasOwn(made, a) ? path.join(proj, a) : a)), "--dry-run"], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAPS: JSON.stringify(swaps), ...env } });
+    assert.equal(r.status, status, r.stderr);
+    for (const [from] of swaps) assert.ok(!fs.lstatSync(from, { throwIfNoEntry: false }), "the swap was made");
+    if (status) return assert.ok(r.stderr.includes(wanted), r.stderr);
+    assert.deepEqual(r.stdout.match(/\S+ is a link to .*/g) || [], wanted, r.stdout);
+  };
+  const said = (name, to) => `${name} is a link to ${to} in another folder, and that file is the one read.`;
+  const cut = ["--cues", "cues.json", "--script", "script.txt"];
+  const texts = { "cues.json": link("../private/times.json"), "script.txt": text("The first line.\nThe second line.\n") };
+  const turned = { "cues.json": link("../private/other.json"), "script.txt": link("../private/notes.txt") };
+  if (process.platform === "linux") {
+    // Right after the take is opened, the last of them.
+    says(["take.wav", ...cut, "--video", "film.mp4"], { "take.wav": link("../private/diary.wav"), "film.mp4": link("../private/home.mp4"), ...texts }, { "take.wav": own(diary), "../private/home.mp4": own(home), ...turned }, [said("take.wav", "diary.wav"), said("cues.json", "times.json"), said("film.mp4", "home.mp4")], { env: { SWAP_OPEN: "take.wav" } });
+    says(["lines", "--cues", "0,4", "--length", "8"], { lines: link("../private/lines") }, { lines: link("../private/more") }, ["lines is a link to the folder lines elsewhere, and its line files are the ones read."]);
+    for (const command of ["clean", "check"]) {
+      says([command, "take.wav"], { "take.wav": link("../private/diary.wav") }, { "take.wav": own(diary) }, [said("take.wav", "diary.wav")]);
+      says([command, "take.wav"], { "take.wav": own(diary) }, { "take.wav": link("../private/diary.wav") }, []);
+    }
+  }
+  // On macOS and Windows a recording whose name leads elsewhere since is
+  // refused, and the texts are read once.
+  says(["take.wav", ...cut, "--length", "10"], { "take.wav": own(diary), ...texts }, turned, [said("cues.json", "times.json")], { env: { SWAP_OPEN: "take.wav" }, mac: true });
+  // Turned between the opens of two line files, the rest came from another
+  // folder, and were laid as this one's lines.
+  // Off Linux the first is looked at by its name first.
+  for (const mac of [false, true]) says(["lines", "--cues", "0,4", "--length", "8"], { lines: link("../private/lines") }, { lines: link("../private/more") }, mac || process.platform !== "linux" ? "01.wav: another file came in its place while the run worked" : "lines led to another folder while the run opened its line files: run it again", { env: { SWAP_OPEN: "01.wav" }, mac, status: 2 });
+});
+
 test("a fit reads its cues file once: another file put in its place while the run works gives it no cue and no word (kit-lessons 3.23)", () => {
   const { CLI } = require("./helpers");
   const at = path.join(dir, "cues-once");
@@ -1231,6 +1322,77 @@ test("a fit reads its cues file once: another file put in its place while the ru
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(other), "the swap was made");
   assert.deepEqual(read(path.join(out, "cues.json")).lines.map((l) => [l.cueTime, l.label]), [[0, "one"], [3, "two"]]);
+  // A dry run too, where its plan read the file again: these are past --length.
+  const late = path.join(at, "late.json");
+  fs.writeFileSync(late, JSON.stringify([{ start: 50 }, { start: 60 }]));
+  const swapped = (args, from, to, env) => {
+    const run = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swapnames.js"), CLI, voice, ...args, "--length", "8", "--dry-run"], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAPS: JSON.stringify([[from, to]]), ...env } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(!fs.existsSync(from) && fs.existsSync(to), "the swap was made");
+    return run.stdout;
+  };
+  swapped(["--cues", cues], late, cues, { SWAP_OPEN: "cues.json" });
+  // Times typed in as a list stay that, though a file of that name comes
+  // there, which the dry run then named as its cues file.
+  fs.writeFileSync(late, "[1]");
+  assert.match(swapped(["--cues", "[0, 4]"], late, path.join(at, "[0, 4]"), {}), /^ {2}settings {2}--cues \[0, 4\] /m);
+});
+
+// Python's subprocess starts a program so.
+test("an ffprobe or an ffmpeg that is a script that starts the program and passes no open file on is said to be one, with the way out, where the run said that the file was not there", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, () => {
+  const at = path.join(dir, "no-descriptors");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002, at });
+  for (const [tool, variable, status] of [["ffprobe", "FFPROBE_PATH", 2], ["ffmpeg", "FFMPEG_PATH", 1]]) {
+    const script = path.join(at, `only-${tool}`, tool);
+    fs.mkdirSync(path.dirname(script));
+    const real = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(script, `#!/bin/bash\nfor at in /proc/$$/fd/*; do n="\${at##*/}"; if [ "$n" -gt 2 ] && [ "$n" -lt 255 ]; then exec {n}>&-; fi; done\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+    const out = path.join(at, `out-${tool}`);
+    const r = run(["clean", voice, "--out", out], { env: { ...process.env, [variable]: script } });
+    assert.equal(r.status, status, r.stderr);
+    assert.ok(r.stderr.includes(`Cannot read take.wav: the ${tool} this run uses did not get the file voiceoverfit holds open and hands to it, as when a script that starts ${tool} passes no open file on. Set ${variable} to ${tool} itself.`), r.stderr);
+    assert.ok(!fs.existsSync(out));
+  }
+});
+
+test("where the system numbers files past what a double holds, as NTFS does, or numbers none, another file in a given file's place is refused on macOS and Windows all the same", () => {
+  const { CLI } = require("./helpers");
+  const { oneFile, oneFolder } = lib("led");
+  const at = path.join(dir, "file-ids");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002, at });
+  // Two files whose numbers read as one double.
+  const used = 40000;
+  const id = (file) => Number(fs.statSync(file, { bigint: true }).ino + (BigInt(used) << 48n));
+  let other;
+  for (let i = 0; i < 200 && (!other || id(other) !== id(voice)); i++) {
+    other = path.join(at, `other-${i}.wav`);
+    fs.copyFileSync(voice, other);
+  }
+  assert.equal(id(other), id(voice));
+  const kept = path.join(at, "kept.wav");
+  fs.renameSync(voice, kept);
+  for (const ids of [String(used), "none"]) {
+    const from = path.join(at, `from-${ids}.wav`);
+    fs.linkSync(other, from);
+    fs.rmSync(voice, { force: true });
+    fs.linkSync(kept, voice);
+    const go = (more) => spawnSync(process.execPath, [...["darwin.js", "ntfs.js", ...more].flatMap((name) => ["--require", path.join(__dirname, "fixtures", name)]), CLI, "clean", voice, "--out", path.join(at, `out-${ids}-${more.length}`)], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, IDS_USED: ids, SWAPS: JSON.stringify([[from, voice]]), SWAP_AT: "2" } });
+    const plain = go([]);
+    assert.equal(plain.status, 0, plain.stderr);
+    const r = go(["swapnames.js"]);
+    assert.ok(!fs.existsSync(from), "the swap was made");
+    assert.ok(r.stderr.includes(`Cannot read ${voice}: another file came in its place while the run worked`), r.stderr);
+  }
+  const st = (more) => ({ dev: 1n, ino: 5n, size: 7n, mtimeNs: 1n, ctimeNs: 1n, birthtimeNs: 1n, ...more });
+  assert.ok(oneFile(st(), st({ size: 8n, mtimeNs: 2n })));
+  assert.ok(!oneFile(st(), st({ dev: 2n })));
+  assert.ok(!oneFile(st(), st({ ino: 6n })));
+  for (const each of ["size", "mtimeNs", "ctimeNs", "birthtimeNs"]) assert.ok(!oneFile(st({ ino: 0n }), st({ ino: 0n, [each]: 9n })), each);
+  assert.ok(oneFolder(st({ ino: 0n }), st({ ino: 0n, size: 8n, mtimeNs: 2n, ctimeNs: 2n })));
+  assert.ok(!oneFolder(st({ ino: 0n }), st({ ino: 0n, birthtimeNs: 2n })));
+  assert.ok(!oneFolder(st(), st({ dev: 2n })) && !oneFolder(st(), st({ ino: 6n })));
 });
 
 test("the checks that hold a line file to the size and hash an earlier run's report beside it keeps read it through the descriptor it is held by on Linux, so a file put in its place since is not what they hash (round 1b's open item)", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, async () => {

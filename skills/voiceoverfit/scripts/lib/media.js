@@ -19,6 +19,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { ArgumentError, notFile } = require("./errors");
+const { oneFile, keepLed, forgetLed } = require("./led");
 
 // How much of a file is read after its ID3v2 tags to tell its format: every
 // row below finds its marks in the first few hundred bytes, an MPEG audio
@@ -541,7 +542,10 @@ function* telling(size) {
 // The format told of each file, by its full path, with what tells it from a
 // file that came in its place since (see key) and how it was opened.
 const TOLD = new Map();
-const key = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+// Every look at a file is one of bigints, as NTFS numbers files past what a
+// double holds (see led's oneFile).
+const WHOLE = { bigint: true };
+const key = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 const flags = (follow) => fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (follow ? 0 : fs.constants.O_NOFOLLOW || 0);
 
 // What the look before the open, `st` (stat, or lstat without `follow`),
@@ -555,8 +559,14 @@ function looked(file, st, { follow = true, refuse = null }) {
 function opened(file, st, now, { follow = true, oneName = false, refuse = null }) {
   looked(file, now, { follow: true });
   // Another file came in its place between the look and the open.
-  if (!follow && (now.dev !== st.dev || now.ino !== st.ino)) throw new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
-  if (oneName && now.nlink !== 1) throw new ArgumentError(refuse ? refuse("names") : `${file} has more than one name`);
+  if (!follow && !oneFile(now, st)) throw new ArgumentError(refuse ? refuse("link") : `${file} is a link`);
+  if (oneName && now.nlink !== 1n) throw new ArgumentError(refuse ? refuse("names") : `${file} has more than one name`);
+}
+// Keeps where its name led, for the notes (see led.js). A folder's line files
+// lie in one folder: where a link the user gave as that folder turned between
+// two opens, the rest came from another folder, and were laid as its lines.
+function ledAt(file, fd, { folder = null }) {
+  if (!keepLed(file, fd, folder)) throw new ArgumentError(`${path.basename(folder)} led to another folder while the run opened its line files: run it again`);
 }
 // What the system is short of when it opens no more files, in words, as
 // each such refusal names it (`shortOf`, see voice-fit's holdLines).
@@ -589,7 +599,7 @@ function verdict(file, what, now, how) {
   // that run's first frame, its tags and the bytes before it passed by, as
   // ffmpeg's aac demuxer took a sync in random bytes before it for a frame.
   const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), dev: now.dev, ino: now.ino, follow: how.follow !== false, given: Boolean(how.given), oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), st: now, follow: how.follow !== false, given: Boolean(how.given), oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -613,7 +623,7 @@ function tell(file, how = {}) {
   const follow = how.follow !== false;
   let st;
   try {
-    st = follow ? fs.statSync(file) : fs.lstatSync(file);
+    st = follow ? fs.statSync(file, WHOLE) : fs.lstatSync(file, WHOLE);
   } catch {
     throw new ArgumentError(`Cannot read ${file}: no such file`);
   }
@@ -625,11 +635,12 @@ function tell(file, how = {}) {
     throw openError(file, err, how.refuse);
   }
   try {
-    const now = fs.fstatSync(fd);
+    const now = fs.fstatSync(fd, WHOLE);
     opened(file, st, now, how);
+    ledAt(file, fd, how);
     let what;
     try {
-      what = readsSync(fd, telling(now.size));
+      what = readsSync(fd, telling(Number(now.size)));
     } catch (err) {
       throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
     }
@@ -646,7 +657,7 @@ async function tellFile(file, how = {}) {
   const follow = how.follow !== false;
   let st;
   try {
-    st = follow ? await fs.promises.stat(file) : await fs.promises.lstat(file);
+    st = follow ? await fs.promises.stat(file, WHOLE) : await fs.promises.lstat(file, WHOLE);
   } catch {
     throw new ArgumentError(`Cannot read ${file}: no such file`);
   }
@@ -658,17 +669,18 @@ async function tellFile(file, how = {}) {
     throw openError(file, err, how.refuse);
   }
   try {
-    const now = await handle.stat();
+    const now = await handle.stat(WHOLE);
     opened(file, st, now, how);
+    ledAt(file, handle.fd, how);
     let what;
     try {
-      what = await readsAsync(handle, telling(now.size));
+      what = await readsAsync(handle, telling(Number(now.size)));
     } catch (err) {
       throw new ArgumentError(`Cannot read ${file}: ${err.code || err.message}`);
     }
     const told = verdict(file, what, now, how);
     if (how.hold) {
-      const entry = { handle, fd: handle.fd, file: path.resolve(file), dev: now.dev, ino: now.ino };
+      const entry = { handle, fd: handle.fd, file: path.resolve(file), st: now };
       HELD.set(path.resolve(file), entry);
       BY_FD.set(handle.fd, entry);
       handle = null;
@@ -680,7 +692,7 @@ async function tellFile(file, how = {}) {
 }
 
 // The files the run holds open from the look that told them to its end (see
-// tellFile's `hold`), by full path: { handle, fd, file, dev, ino }, `fd` the
+// tellFile's `hold`), by full path: { handle, fd, file, st }, `fd` the
 // descriptor, which a child process that reads it is given at that same
 // number, so a name through it is the same in both (see passed). A
 // video a document names, or that an earlier fit's cues.json vouches for,
@@ -722,33 +734,6 @@ const heldHandle = (file) => (HELD.get(path.resolve(file)) || {}).handle || null
 function inputName(file) {
   const held = HELD.get(path.resolve(file));
   return held && THROUGH ? `/proc/self/fd/${held.fd}` : file;
-}
-// The name of the file or the folder a name the user gave led to, as
-// { name }, where that name is a link that leads out of its own folder, else
-// null. Such a link is followed, as the user chose the name, and the run
-// says so (see report's linkNotes): one that someone else left in a folder
-// can lead to a file its owner meant to keep to themselves, whose words went
-// into the captions with no word of it (kit-lessons 3.2). Asked of the file
-// the run holds where it reads it through its descriptor. A link that leads
-// by a folder whose whole path is longer than the system gives back is one
-// too, with no `name`, where it was taken for none. The paths are compared
-// as the disk has them, byte for byte, as a name that is no UTF-8 reads as
-// text that is no name there, or another folder's.
-function ledTo(file) {
-  const full = path.resolve(String(file));
-  try {
-    if (!fs.lstatSync(full).isSymbolicLink()) return null;
-  } catch {
-    return null;
-  }
-  try {
-    const [to, from] = [inputName(full), path.dirname(full)].map((at) => fs.realpathSync.native(at, { encoding: "buffer" }));
-    const folder = from.toString("latin1").endsWith(path.sep) ? from : Buffer.concat([from, Buffer.from(path.sep)]);
-    return to.equals(from) || to.subarray(0, folder.length).equals(folder) ? null : { name: path.basename(to.toString()) };
-  } catch (err) {
-    // Gone since: nothing to say of it.
-    return err.code === "ENOENT" ? null : { name: null };
-  }
 }
 // The descriptor a name reaches through, /proc/self/fd/<n> or a name inside
 // the folder that is: n, else null.
@@ -795,6 +780,7 @@ async function release(file) {
 // its work folder, which takes descriptors of its own (kit-lessons 5.25).
 async function releaseAll() {
   for (const file of [...HELD.keys()]) await release(file);
+  forgetLed();
 }
 // Whether the descriptors the run's work needs are left beside the files it
 // holds and Node's own: ROOM of them, taken and given back at once, five
@@ -825,7 +811,7 @@ function roomLeft() {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, key: key(fs.statSync(file)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, key: key(fs.statSync(file, WHOLE)), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
@@ -849,7 +835,7 @@ function toldOf(file) {
   }
   if (kept) {
     try {
-      if (key(fs.statSync(full)) === kept.key) return kept;
+      if (key(fs.statSync(full, WHOLE)) === kept.key) return kept;
     } catch {
       // Told again below, which says what is wrong.
     }
@@ -863,7 +849,7 @@ function toldOf(file) {
     // same file changed in place is told again.
     if (!kept.follow || kept.given) {
       const st = lookedAt(full, kept);
-      if (st && !st.isSymbolicLink() && (st.dev !== kept.dev || st.ino !== kept.ino)) throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
+      if (st && !st.isSymbolicLink() && !oneFile(st, kept.st)) throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
     }
   }
   tell(file, kept ? { follow: kept.follow, given: kept.given, oneName: kept.oneName, refuse: kept.refuse } : {});
@@ -874,7 +860,7 @@ const OTHER = "another file came in its place while the run worked";
 // was told so, else the link itself. Null for nothing there.
 function lookedAt(full, kept) {
   try {
-    return kept.follow ? fs.statSync(full) : fs.lstatSync(full);
+    return kept.follow ? fs.statSync(full, WHOLE) : fs.lstatSync(full, WHOLE);
   } catch {
     return null;
   }
@@ -891,7 +877,7 @@ function lookedAt(full, kept) {
 function stillHeld(file, full, kept) {
   const held = HELD.get(full);
   const st = lookedAt(full, kept);
-  if (st && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino) return;
+  if (st && !st.isSymbolicLink() && oneFile(st, held.st)) return;
   if (!st) throw new ArgumentError(`Cannot read ${file}: no such file`);
   if (st.isSymbolicLink()) throw new ArgumentError(kept.refuse ? kept.refuse("link") : `${file} is a link`);
   throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
@@ -905,4 +891,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, ledTo, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };

@@ -28,6 +28,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, readRegular } = require("./errors");
+const { oneFolder } = require("./led");
 const children = require("./children");
 const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
@@ -239,7 +240,7 @@ function writable(dir) {
 }
 
 // What is at a path itself, a link not followed; undefined when nothing is.
-const lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false });
+const lstat = (at, options = {}) => fs.lstatSync(at, { ...options, throwIfNoEntry: false });
 
 // Which file a path is, whatever way it is reached: through a link, or in
 // other letters on a disk that ignores letter case. null when it is not there.
@@ -753,7 +754,7 @@ const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
 const userId = () => (typeof process.getuid === "function" ? process.getuid() : null);
 
 // A folder opened as a descriptor without following a link, and what it is
-// by that descriptor: { fd, dev, ino, uid, mode, folder }. Windows opens no
+// by that descriptor: { fd, st, uid, mode, folder }. Windows opens no
 // folder so: there `fd` is null, and what it is comes by its name.
 function openFolder(at) {
   let fd = null;
@@ -762,8 +763,8 @@ function openFolder(at) {
   } catch (err) {
     if (process.platform !== "win32") throw err;
   }
-  const st = fd === null ? fs.lstatSync(at) : fs.fstatSync(fd);
-  return { fd, dev: st.dev, ino: st.ino, uid: st.uid, mode: st.mode, folder: st.isDirectory() && !st.isSymbolicLink() };
+  const st = fd === null ? fs.lstatSync(at, { bigint: true }) : fs.fstatSync(fd, { bigint: true });
+  return { fd, st, uid: Number(st.uid), mode: Number(st.mode), folder: st.isDirectory() && !st.isSymbolicLink() };
 }
 
 // How the run reaches a folder it holds, named `at`: through its descriptor
@@ -772,8 +773,8 @@ const reach = (held, at) => (THROUGH && held.fd !== null ? `/proc/self/fd/${held
 
 // Whether a name is, as it is looked at, the folder held.
 function isHeldFolder(at, held) {
-  const st = lstat(at);
-  return Boolean(st) && st.isDirectory() && !st.isSymbolicLink() && st.dev === held.dev && st.ino === held.ino;
+  const st = lstat(at, { bigint: true });
+  return Boolean(st) && st.isDirectory() && !st.isSymbolicLink() && oneFolder(st, held.st);
 }
 
 // Everything inside a folder the run reaches at `dir`, removed entry by

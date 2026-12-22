@@ -7,6 +7,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { keepLed } = require("./led");
 
 class ArgumentError extends Error {
   constructor(message) {
@@ -58,8 +59,11 @@ function notFile(stat) {
 // for one over `most`.
 // It is looked at before it is opened, as a socket cannot be opened at all
 // and its open gave the system's ENXIO, which the run gave as a failure
-// with exit 1 (v10 round); what the open meets is looked at again.
-function readRegular(file, { most = 64 * 1048576 } = {}) {
+// with exit 1 (v10 round); what the open meets is looked at again. With
+// `given`, one the user gave by its name: where that name led is kept for the
+// notes (see led.js), and not from a later look at a file of that name as a
+// report beside a take.
+function readRegular(file, { most = 64 * 1048576, given = false } = {}) {
   const was = notFile(fs.statSync(file));
   if (was) throw Object.assign(new Error(`it is ${was}, not a file`), { code: "ENOTREG", kind: was });
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
@@ -69,6 +73,7 @@ function readRegular(file, { most = 64 * 1048576 } = {}) {
     const kind = notFile(stat);
     if (kind) throw Object.assign(new Error(`it is ${kind}, not a file`), { code: "ENOTREG", kind });
     if (stat.size > most) throw Object.assign(new Error(`it is ${Math.round(stat.size / 1048576)} MB`), { code: "EFBIG" });
+    if (given) keepLed(file, fd);
     const buf = Buffer.alloc(stat.size);
     let got = 0;
     while (got < buf.length) {

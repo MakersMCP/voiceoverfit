@@ -384,9 +384,10 @@ const launchCheck = (film, more = {}, at = dir) => {
 // A link `name` in the folder `project` that leads to `to` by folders in each
 // other whose whole path is longer than the system takes, as an archive can
 // bring: the system follows it, by the few letters of each link's target.
-// Made by the folders' descriptors, so on Linux alone. Gives back what
-// removes the folders again, from the deepest up, as rm cannot name them.
-function deepLink(project, name, to) {
+// Made by the folders' descriptors, so on Linux alone. With `inside`, `to`
+// itself, copied, lies in the deepest of them. Gives back what removes the
+// folders again, from the deepest up, as rm cannot name them.
+function deepLink(project, name, to, { inside = false } = {}) {
   const each = "d".repeat(200);
   const at = (fd) => `/proc/self/fd/${fd}`;
   const held = [fs.openSync(project, "r")];
@@ -397,9 +398,10 @@ function deepLink(project, name, to) {
   const down = Array(12).fill(each).join("/");
   fs.symlinkSync(`${down}/${name}`, path.join(project, name));
   fs.symlinkSync(`${down}/${name}`, path.join(at(held[12]), name));
-  fs.symlinkSync(to, path.join(at(held[24]), name));
+  if (inside) fs.cpSync(to, path.join(at(held[24]), name), { recursive: true });
+  else fs.symlinkSync(to, path.join(at(held[24]), name));
   return () => {
-    for (const fd of [held[24], held[12]]) fs.rmSync(path.join(at(fd), name), { force: true });
+    for (const fd of [held[24], held[12]]) fs.rmSync(path.join(at(fd), name), { recursive: true, force: true });
     for (let i = 23; i >= 0; i--) {
       try {
         fs.rmdirSync(path.join(at(held[i]), each));
