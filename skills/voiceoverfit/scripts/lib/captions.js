@@ -91,8 +91,9 @@ const ABBREVIATIONS = new Set(["mr", "mrs", "ms", "dr", "prof", "st", "vs", "e.g
 // After . ! ? ; : and an ellipsis a sentence ends only where a space comes
 // next (so 2.5, 10:30, acme.example and Node.js stay whole); after the CJK
 // marks, which take no space, it ends right there. Closing quotes and
-// brackets stay with the sentence they close.
-const ENDS = /(?<=[.!?;:\u2026]["'\u201d\u2019\u00bb)\]]*)\s+|(?<=[\u3002\uff01\uff1f\uff1b\uff1a][\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"]*)(?![\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"\u3002\uff01\uff1f\uff1b\uff1a])\s*/gu;
+// brackets stay with the sentence they close, and the selector that says
+// where such a mark stands in its square with the mark.
+const ENDS = /(?<=[.!?;:\u2026]["'\u201d\u2019\u00bb)\]]*)\s+|(?<=[\u3002\uff01\uff1f\uff1b\uff1a][\ufe00\ufe01]?[\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"]*)(?![\ufe00\ufe01\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"\u3002\uff01\uff1f\uff1b\uff1a])\s*/gu;
 
 function sentences(text) {
   const out = [];
@@ -119,13 +120,13 @@ function phrases(text) {
       out.push(part);
       continue;
     }
-    const clauses = part.split(/(?<=[,\u3001\uff0c])\s*/u).map((s) => s.trim()).filter(Boolean);
+    const clauses = part.split(/(?<=[,\u3001\uff0c][\ufe00\ufe01]?)(?![\ufe00\ufe01])\s*/u).map((s) => s.trim()).filter(Boolean);
     let current = "";
     for (const c of clauses) {
       if (current && width(current) + 1 + width(c) > MAX_CAPTION) {
         out.push(current);
         current = c;
-      } else current = current ? `${current}${/[\u3001\uff0c]$/u.test(current) ? "" : " "}${c}` : c;
+      } else current = current ? `${current}${/[\u3001\uff0c][\ufe00\ufe01]?$/u.test(current) ? "" : " "}${c}` : c;
     }
     if (current) out.push(current);
   }

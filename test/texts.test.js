@@ -579,6 +579,11 @@ test("a script in Persian, Arabic or Hebrew keeps, in cues.json, phrases.json an
   assert.deepEqual(readScript(`\u200f\n\u200f[2] ${lines[2]}\n \u200e\u200f \n\u200fC++\u200f!\n${lines[0]}`).lines, [{ text: lines[2], cue: 2 }, { text: "\u200fC++\u200f!", cue: null }, { text: lines[0], cue: null }]);
   const { build } = require("../skills/voiceoverfit/scripts/lib/captions");
   assert.deepEqual(build([{ n: 1, text: "\u05e9\u05dc\u05d5\u05dd. \u200fC++\u200f! \u200f\u200e", start: 0, end: 4, head: 0 }]).phrases.map((p) => p.text), ["\u05e9\u05dc\u05d5\u05dd.", "\u200fC++\u200f!"]);
+  // The selector that says where a mark of Japanese stands in its square
+  // stays with that mark where a sentence or a clause ends at it.
+  const clause = "\u3042\u3044\u3046\u3048\u304a".repeat(7);
+  const parts = [`${clause}\u3001\ufe00`, `${clause}\u3002\ufe01`, "\u304b\u3002\ufe01"];
+  assert.deepEqual(build([{ n: 1, text: parts.join(""), start: 0, end: 9, head: 0 }]).phrases.map((p) => p.text), parts);
 });
 
 test("a name the user gave that holds characters no screen shows is found as it is, shown with each of them as ? in VOICE.md, CHECK.md and the summary and written as an escape in every JSON file and line, so none is raw anywhere, while a joiner or a selector an emoji or a letter needs is shown; and a report written so keeps its own sum (kit-lessons 3.18)", () => {
