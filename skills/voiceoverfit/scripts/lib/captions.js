@@ -9,6 +9,7 @@
 // and marked so.
 
 const { weight, choose, byWords } = require("./split");
+const { wordsOf } = require("./text");
 
 const MAX_LINE = 42;
 const MAX_CAPTION = 2 * MAX_LINE;
@@ -303,26 +304,14 @@ function wordTimes(text, from, to) {
   });
 }
 
-// A phrase as the captions and phrases.json show it: without the C0 and C1
-// control characters, the zero width space, the word joiner, the invisible
-// operators and U+FEFF, the embeddings, overrides and isolates that turn
-// text around, and Unicode's tags but those of the flags of England,
-// Scotland and Wales, as kit-lessons 3.18 asks of text an input gave, where
-// a script's escapes and bidi controls went into captions.srt and
-// captions.vtt as they were and a terminal showing the file took its title
-// from them (V24 and V25 of the injection audit). The joiners and the
-// direction marks stay, as VOICE.md keeps them in the words (see report's
-// words): they shape Persian words and emoji and turn no text around. A
-// line and a paragraph separator read as a space. None of these counts in
-// a phrase's weight, which is its letters and digits, so no phrase is
-// timed otherwise.
-const LEFT_OUT = /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\p{Cc}\u200b\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu;
-const shown = (text) =>
-  String(text)
-    .replace(/[\u2028\u2029]/g, " ")
-    .replace(LEFT_OUT, (m, flag) => flag || "")
-    .replace(/\s+/g, " ")
-    .trim();
+// A phrase as the captions and phrases.json show it: as a screen shows it
+// (see text's wordsOf), on one line, where a script's escapes and bidi
+// controls went into captions.srt and captions.vtt as they were and a
+// terminal showing the file took its title from them (V24 and V25 of the
+// injection audit). A fit's lines come here so already (see cues.js), and
+// this holds for any other caller. None of what goes counts in a phrase's
+// weight, which is its letters and digits, but for the Hangul fillers.
+const shown = (text) => wordsOf(text).replace(/\s+/g, " ").trim();
 
 // Every phrase of every placed line, and the captions made from them. No
 // caption runs past `end`, the end of the timeline. A phrase is timed as

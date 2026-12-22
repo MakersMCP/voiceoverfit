@@ -30,6 +30,7 @@ const { ArgumentError } = require("./errors");
 const { tell, tellFile, heldHandle, releaseAll, roomLeft, THROUGH } = require("./media");
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
+const { toJson } = require("./json");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams } = require("./report");
 const version = require("./version");
 
@@ -1859,7 +1860,7 @@ async function fitting(inputs, options) {
         words: "estimated from each word's length inside its phrase",
         phrases: caps.phrases.map(phraseOf),
       };
-      fs.writeFileSync(out.file("phrases.json"), JSON.stringify(phrases, null, 2) + "\n");
+      fs.writeFileSync(out.file("phrases.json"), `${toJson(phrases, 2)}\n`);
     }
 
     // The mix: the voice over the video's own sound and the music.

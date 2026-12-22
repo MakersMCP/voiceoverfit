@@ -32,6 +32,7 @@ const children = require("./children");
 const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
 const { toJson } = require("./json");
+const { oneLine } = require("./text");
 const { cut } = require("./params");
 
 const MUSIC = "music";
@@ -203,10 +204,11 @@ function listedIn(target, family) {
 // hex digits.
 const isSum = (s) => typeof s === "string" && /^\d+:[0-9a-f]{32}$/.test(s);
 
-// A report as voiceoverfit writes it, and the sum of its text without its
-// own sum, which it keeps as `sums[<its name>]`: read and written again, a
-// report gives the text it was hashed as whatever its line ends, so an edit
-// of its values, and not of how it is laid out, changes it.
+// A report's text as its sum is made, and that sum, of the text without
+// the sum itself, which it keeps as `sums[<its name>]`: read and written
+// again, a report gives the text it was hashed as whatever its line ends and
+// its escapes (it is written with json's toJson), so an edit of its values,
+// and not of how it is laid out, changes it.
 const reportText = (r) => JSON.stringify(r, null, 2) + "\n";
 function sealOf(r, name) {
   const copy = JSON.parse(JSON.stringify(r));
@@ -342,7 +344,7 @@ async function writeReport(work, report, result, names) {
   }
   result.sums = sums;
   result.sums[report] = sealOf(result, report);
-  fs.writeFileSync(path.join(work, report), reportText(result));
+  fs.writeFileSync(path.join(work, report), `${toJson(result, 2)}\n`);
 }
 
 // Files an earlier run wrote that changed since, as a refusal names them,
@@ -955,7 +957,7 @@ function hook({ json = false } = {}) {
     const said = dirs.length ? dirs.map((d) => `stopped, so ${d} is as it was`) : filled.size ? [...filled].map((d) => `stopped, with the run's files in ${d}`) : ["stopped"];
     for (const message of said) {
       if (json) say(1, toJson({ ok: false, error: message }) + "\n");
-      say(2, `voiceoverfit: ${require("./report").oneLine(message)}\n`);
+      say(2, `voiceoverfit: ${oneLine(message)}\n`);
     }
     process.exit(code);
   };

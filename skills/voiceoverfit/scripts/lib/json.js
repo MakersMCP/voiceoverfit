@@ -7,6 +7,8 @@
 // and a run steered to /etc/passwd printed "root:x:0:0" (V32 of the
 // injection audit, and the round of 2026-11-25).
 
+const { escaped } = require("./text");
+
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const HEX = /^[0-9a-fA-F]$/;
 
@@ -136,13 +138,14 @@ function whereItBreaks(text) {
   return `it breaks at line ${line}, column ${fault.at - start + 1}`;
 }
 
-// JSON as stdout gets it: every character that acts on a terminal or hides
-// in text, which JSON.stringify writes as it is past C0, written as a \u
-// escape, as JSON's own rules allow, so the value reads back the same and a
-// name in it turns no text around and sets no title (kit lessons 3.18).
-// Every line on stdout is written so, a stopped run's too (W2 of the whole
-// review).
-const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
-const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+// JSON as the kit writes it, on stdout and in every file: each character
+// that acts on a terminal or that no screen shows, which JSON.stringify
+// writes as it is past C0, as a \u escape (see text's escaped), so the
+// value reads back the same and a name in it turns no text around and sets
+// no title (kit-lessons 3.18). Every line on stdout is written so, a
+// stopped run's too (W2 of the whole review), and so is every report, where
+// cues.json held a name's or a script's U+202E and C1 controls as they
+// were.
+const toJson = (value, space) => escaped(JSON.stringify(value, null, space));
 
 module.exports = { jsonBreak, whereItBreaks, toJson };

@@ -15,12 +15,8 @@ const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { cut } = require("./params");
+const { wordsOf, oneLine } = require("./text");
 const media = require("./media");
-// Taken as this file loads, so assign() requires no module as it runs:
-// voiceoverfit.js's build() calls it, and a program that judges a call by
-// build() finds it reads no file (report.js takes typed() from here when
-// it is called, not as it loads).
-const { oneLine } = require("./report");
 
 // A count with its noun, one or more: "1 line", "2 lines".
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -35,13 +31,13 @@ const TIMES = new RegExp(`^\\s*${TIME}(?:\\s*,\\s*${TIME})*\\s*$`);
 // Seconds from "12", "12.5s", "375f" (frames at fps), "1:05.5" or
 // "1:30:00". The one reading of a time, for the command line and the cues
 // files alike. `examples` are the times named when it is none of those.
-// A value as a refusal quotes it: on one line, each control character and
-// each one that turns text around or hides in it as ?, and cut to its first
-// 40 characters where it has more, never inside a character, as a cues
-// file's item can hold anything, where the refusal quoted all of it, line
-// breaks and escapes with them (the round of 2026-11-25).
+// A value as a refusal quotes it: on one line, each character that acts on
+// a terminal or that no screen shows as ? (see text's oneLine), and cut to
+// its first 40 characters where it has more, never inside a character, as a
+// cues file's item can hold anything, where the refusal quoted all of it,
+// line breaks and escapes with them (the round of 2026-11-25).
 function quotedValue(value) {
-  const shown = Array.from(String(value).replace(/[\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, "?"));
+  const shown = Array.from(oneLine(value));
   return shown.length > 40 ? `${shown.slice(0, 40).join("")}...` : shown.join("");
 }
 
@@ -534,7 +530,16 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       return NaN;
     }
   };
-  const textOf = (...values) => values.find((v) => typeof v === "string" && v.trim()) || null;
+  // The first of these that is text with something in it a screen shows, as
+  // a screen shows it (see text's wordsOf): a note, a label or a cue's words,
+  // which go into the captions and the reports. None is a file's name.
+  const textOf = (...values) => {
+    for (const v of values) {
+      const said = typeof v === "string" ? wordsOf(v).trim() : "";
+      if (said) return said;
+    }
+    return null;
+  };
   // Every item of a list in a cues file has to be an object of its kind.
   const each = (items, what) =>
     items.map((item, i) => {
@@ -544,13 +549,13 @@ function readCues(value, { fps = null, ordered = true } = {}) {
   if (json && json.kind === "demo" && Array.isArray(json.steps)) {
     // Its video by name, next to it, as easyscreenshotkit writes it.
     const given = json.video && typeof json.video === "object" ? json.video : {};
-    const video = textOf(given.file) ? path.join(dir, path.basename(given.file.trim())) : null;
+    const video = typeof given.file === "string" && given.file.trim() ? path.join(dir, path.basename(given.file.trim())) : null;
     const cues = each(json.steps, "step").map((s, i) => ({
       n: Number.isInteger(s.n) ? s.n : i + 1,
       time: timeOf(s.start),
       end: timeOf(s.end),
       label: textOf(s.label, s.action) || `step ${i + 1}`,
-      note: textOf(s.note) ? s.note.trim() : null,
+      note: textOf(s.note),
     }));
     const pages = Array.isArray(json.pages) ? each(json.pages, "page").map((p, i) => ({ n: i + 1, time: timeOf(p.start), end: timeOf(p.end), label: textOf(p.title, p.url) || `page ${i + 1}` })) : [];
     return check({
@@ -570,7 +575,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       n: Number.isInteger(c.index) ? c.index : i + 1,
       time: timeOf(c.start),
       end: timeOf(c.start) + (Number.isFinite(timeOf(c.seconds)) ? timeOf(c.seconds) : 0),
-      label: [c.kind, c.type].filter((x) => typeof x === "string" && x).join(" ") || `clip ${i + 1}`,
+      label: [textOf(c.kind), textOf(c.type)].filter(Boolean).join(" ") || `clip ${i + 1}`,
     }));
     // launch-film writes film.timeline.json next to film.mp4, and renders
     // every film at 25 frames a second, which the timeline does not state.
@@ -586,7 +591,7 @@ function readCues(value, { fps = null, ordered = true } = {}) {
       n: Number.isInteger(l.cue) ? l.cue : i + 1,
       time: timeOf(l.cueTime),
       label: textOf(l.label) || `cue ${i + 1}`,
-      text: textOf(l.text) ? l.text.trim() : null,
+      text: textOf(l.text),
     }));
     // Its video by name next to it, as a file of its own there (see
     // beside), else where it was from the fit's folder when that fit ran (a
@@ -701,12 +706,14 @@ const DIRECTION = /^(?:(?:long |short )?pause|beat|breath|breathes|inhales|exhal
 // spaces, where Markdown reads it as text; so a line of marks that never
 // close is read in time that grows with its length, not with its square.
 // Emphasis inside emphasis (**y al _cuadrado_**) goes in a pass of its own,
-// up to three deep.
+// up to three deep. The line is read as a screen shows it (see text's
+// wordsOf), so a mark, a tag or a direction with a character in it that no
+// screen shows is the one a reader of the script sees.
 const IMAGE = /!\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)/g;
 const LINK = /\[([^[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g;
 const EMPHASIS = /(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).|(?<=[\p{L}\p{N}])\1(?=[\p{L}\p{N}])|(?<=\s)\1(?=\s)){1,300}?)(?<=\S)\1(?![\p{L}\p{N}])/gu;
 function plainText(line) {
-  let text = line
+  let text = wordsOf(line)
     .replace(SSML, "\u0000")
     .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
     .replace(/\s*\u0000\s*/g, " ")
@@ -738,9 +745,9 @@ function uncomment(text) {
   }
 }
 
-// The script: a file, or the text itself when it holds a line break. One
-// line per cue; headings, comments, blank lines and front matter are not
-// lines. Returns [{ text, cue }] where cue is the [n] a line starts with.
+// The script: a file, or the text itself when it holds a line break, read
+// as a screen shows it (see text's wordsOf). One line per cue; headings,
+// comments, blank lines and front matter are not lines. Returns [{ text, cue }] where cue is the [n] a line starts with.
 // `text` false where the script came from the command line, which takes it
 // as a file alone, so no refusal offers the text there.
 function readScript(value, { text: asText = true } = {}) {
@@ -758,7 +765,7 @@ function readScript(value, { text: asText = true } = {}) {
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-  text = uncomment(text.replace(/^---\n[\s\S]*?\n---\n/, ""));
+  text = uncomment(wordsOf(text).replace(/^---\n[\s\S]*?\n---\n/, ""));
   const lines = [];
   let fence = false;
   for (const rawLine of text.split("\n")) {

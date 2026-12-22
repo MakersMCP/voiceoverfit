@@ -17,6 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
 const { formatOf } = require("./media");
+const { wordsOf } = require("./text");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
@@ -835,7 +836,10 @@ function fitAgainAt(dir) {
     } catch {
       read = null;
     }
-    if (!read || read.length !== lines.length || read.some((x, i) => x.text !== lines[i].text || x.cue !== (tagged ? lines[i].cue : null))) return null;
+    // The lines' words as they are read today, as a fit before 0.2.6 kept
+    // the characters no screen shows in them (see text's wordsOf).
+    const kept = (l) => wordsOf(l.text).replace(/\s+/g, " ").trim();
+    if (!read || read.length !== lines.length || read.some((x, i) => x.text !== kept(lines[i]) || x.cue !== (tagged ? lines[i].cue : null))) return null;
   }
   // The video, beside the fit's folder where it says that fit had it.
   let video;

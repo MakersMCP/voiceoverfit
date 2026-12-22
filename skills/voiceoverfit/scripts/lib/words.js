@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { ArgumentError, refuseLarge, readRegular } = require("./errors");
 const { whereItBreaks } = require("./json");
+const { wordsOf } = require("./text");
 
 const TEXT_KEYS = ["punctuated_word", "word", "text", "token"];
 const START_KEYS = ["start", "start_time", "startTime", "start_ms", "from", "begin"];
@@ -159,7 +160,12 @@ function languageOf(json) {
   const keys = ["language", "language_code", "languageCode", "detected_language", "lang"];
   const walk = (node, depth) => {
     if (!node || typeof node !== "object" || depth > 4) return null;
-    if (!Array.isArray(node)) for (const k of keys) if (typeof node[k] === "string" && LANGUAGE.test(node[k].trim())) return node[k].trim();
+    if (!Array.isArray(node)) {
+      for (const k of keys) {
+        const named = typeof node[k] === "string" ? wordsOf(node[k]).trim() : "";
+        if (LANGUAGE.test(named)) return named;
+      }
+    }
     for (const v of Array.isArray(node) ? node.slice(0, 3) : Object.values(node)) {
       const found = walk(v, depth + 1);
       if (found) return found;
@@ -235,8 +241,9 @@ function readWords(file, { fillers = false } = {}) {
     }
     if (keyed) words = words.map(({ ms: _, ...w }) => w);
   }
-  // The words themselves, each as it was read: a copy of each of 140,000
-  // would hold them twice.
+  // The words themselves, each as a screen shows it (see text's wordsOf):
+  // a copy of each of 140,000 would hold them twice.
+  for (const w of words) w.text = wordsOf(w.text).trim();
   words = words.filter((w) => w.text && !w.event && w.end >= w.start).sort((a, b) => a.start - b.start);
   if (!words.length) throw new ArgumentError(`${name} holds no words with times`);
   return { words, source, language, unit };

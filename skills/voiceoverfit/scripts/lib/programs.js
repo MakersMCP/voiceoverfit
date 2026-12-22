@@ -13,6 +13,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
 const { track, programEnv } = require("./children");
+const { acts } = require("./text");
 const { programPath, placesOf, folders: pathFolders, isBare } = require("./program");
 
 const WINDOWS = process.platform === "win32";
@@ -175,15 +176,16 @@ function ask(file, args, { limit = LIMIT, cap = 1 << 16, cwd = undefined, env = 
 }
 
 // A line a program printed, in quotes, as it printed it, with its control
-// characters written out, as \r or \x1b. A line longer than 200 characters
+// characters and those no screen shows written out, as \r, \x1b or \u200b
+// (see text's acts). A line longer than 200 characters
 // keeps its first 120 and its last 80, as its end most often says why.
 function quoted(line) {
   const chars = Array.from(String(line)).map((c) => {
     if (c === "\t") return "\\t";
     if (c === "\r") return "\\r";
-    if (!/[\p{Cc}\p{Cf}]/u.test(c)) return c;
+    if (!acts(c)) return c;
     const n = c.codePointAt(0);
-    return n < 0x100 ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
+    return n < 0x100 ? `\\x${n.toString(16).padStart(2, "0")}` : n > 0xffff ? `\\u{${n.toString(16)}}` : `\\u${n.toString(16).padStart(4, "0")}`;
   });
   const shown = chars.length > 200 ? [...chars.slice(0, 120), "...", ...chars.slice(-80)] : chars;
   return `"${shown.join("")}"`;

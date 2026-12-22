@@ -5,6 +5,8 @@
 
 const path = require("node:path");
 const { fillerOf } = require("./words");
+const { wordsOf, terminal, oneLine } = require("./text");
+const { toJson } = require("./json");
 // cues.js takes oneLine from this file as it loads, so this file takes its
 // typed() when a report is written, not as it loads.
 const typedCues = (value) => require("./cues").typed(value);
@@ -37,30 +39,24 @@ const leveled = (x, recorded) => (x === null || x === undefined ? "none" : !Numb
 // leveled), else, with none kept, by the figure.
 const silentAsRecorded = (x, recorded) => x !== null && x !== undefined && (Number.isFinite(recorded) ? recorded <= -100 : x <= -100);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-// The characters that turn text around or hide in it, as the terminal's
-// text has them (see terminal): zero width characters, the direction
-// marks, embeddings, overrides and isolates, and Unicode's tags, where a
-// name's U+202E went into VOICE.md and CHECK.md as it was and turned the
-// rest of a line around where makersmcp shows them (v12 round, item 15 of
-// the v11 second rechecks).
-const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
-const UNSHOWN = new RegExp(`[\\p{Cc}\\u2028\\u2029]|${HIDDEN.source}`, "gu");
-
 // A name an input gave, a file's or a folder's, or one a report or a mark
 // from anyone gives, as VOICE.md and CHECK.md write it in their own
 // sentences: a code span it cannot close, its fence one backtick longer
 // than any run of backticks in it and a space inside each end where it
 // starts or ends with a backtick or a space, which CommonMark takes off
-// again, on one line, each control character, line and paragraph
-// separator and character that turns text around or hides in it as ?, as
-// the terminal shows them (see oneLine). Nothing in a code span is markup:
+// again, on one line, each character that acts on a terminal, turns text
+// around or is one no screen shows as ?, as the terminal shows it (see
+// text's oneLine), where a name's U+202E went into VOICE.md and CHECK.md as
+// it was and turned the rest of a line around where makersmcp shows them
+// (v12 round, item 15 of the v11 second rechecks). Nothing in a code span
+// is markup:
 // a name's image, link, emphasis, raw HTML or entity stays its text, where
 // they went into the reports as they were and a viewer fetched the image a
 // name gave and ran an img tag's onerror (V18 and V27 of the injection
 // audit). Not for a table cell, where a bar inside a code span still ends
 // the cell.
 function named(text) {
-  const shown = String(text).replace(UNSHOWN, "?");
+  const shown = oneLine(text);
   if (!shown) return "(blank)";
   const fence = "`".repeat(Math.max(0, ...(shown.match(/`+/g) || []).map((run) => run.length)) + 1);
   const pad = /^[ `]|[ `]$/.test(shown) ? " " : "";
@@ -116,38 +112,21 @@ function asText(text) {
 
 // Text that comes from an input, or names what an input gave (what a words
 // file or a cues file says, a warning, a note or a step that names a file),
-// as VOICE.md's or CHECK.md's prose writes it: on one line, each control
-// character, line and paragraph separator and character that turns text
-// around or hides in it as ?, so it cannot start a heading or a list of
-// its own, and as text (see asText), with no white space first, which
-// four spaces after a list's dash would make code of.
-const prose = (text) => asText(String(text).replace(UNSHOWN, "?").replace(/^\s+/, ""));
+// as VOICE.md's or CHECK.md's prose writes it: on one line, each character
+// that acts on a terminal, turns text around or is one no screen shows as
+// ? (see text's oneLine), so it cannot start a heading or a list of its
+// own, and as text (see asText), with no white space first, which four
+// spaces after a list's dash would make code of.
+const prose = (text) => asText(oneLine(text).replace(/^\s+/, ""));
 // The words of a script, a step's note or a words file as VOICE.md quotes
-// them: as prose, but for the zero width non-joiner and joiner and the
-// direction marks, which keep the letters, the emoji and the marks beside
-// them as the words have them and turn no text around, as Persian's
-// half-space does and the joiner inside an emoji made of others, where each
-// stood as ?, misquoting the line in VOICE.md while the captions and
-// phrases.json kept it (v12 second round, item 6 of the v12 first
-// rechecks). The zero width space, the word joiner, the invisible operators
-// and U+FEFF are left out, as kit-lessons 3.18 asks: they hide nothing and
-// turn nothing around, and Thai and Khmer text holds the first two between
-// its letters, where each stood as ? inside a Thai word, as makersmcp.com's
-// own Thai page writes them. The flags of England, Scotland and Wales,
-// each a black flag followed by Unicode's tags, are kept whole. The
-// embeddings, overrides and isolates, and every other tag, stand as ? as in
-// a name, since they can turn the rest of the line around or hide words in
-// it (v12 third round, items 1 and 5 of the v12 second rechecks).
-const WORDS_LEFT_OUT = /[\u200b\u2060-\u2064\ufeff]/gu;
-const WORDS_HIDDEN = /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\u202a-\u202e\u2065-\u2069\u{e0000}-\u{e007f}]/gu;
-const words = (text) =>
-  asText(
-    String(text)
-      .replace(/[\p{Cc}\u2028\u2029]/gu, "?")
-      .replace(WORDS_LEFT_OUT, "")
-      .replace(WORDS_HIDDEN, (m, flag) => flag || "?")
-      .replace(/^\s+/, ""),
-  );
+// them: as a screen shows them (see text's wordsOf), on one line, and as
+// text (see asText), so they stand there as the captions, phrases.json and
+// cues.json have them. A joiner inside a Persian word or an emoji made of
+// others and the flags of England, Scotland and Wales are kept whole, where
+// each stood as ? and misquoted the line (v12 second round, item 6 of the
+// v12 first rechecks; v12 third round, items 1 and 5 of the v12 second
+// rechecks).
+const words = (text) => asText(wordsOf(text).replace(/\s+/g, " ").trim());
 // A path as a run a report suggests gives it, and as check.json keeps the
 // paths of such a run: from the folder the run was started in, as the
 // summaries name the folder a run wrote, never by its whole path, which
@@ -206,16 +185,15 @@ function fromStart(file) {
 // fromStart), written on one line in a code span. Every character JSON
 // leaves as it is that would end the span or act on what shows it, a
 // backtick, a control character, a line or paragraph separator and one
-// that turns text around or hides in it, is written as its \u escape,
-// which JSON reads as that character, so a path keeps whatever its name
-// holds and no name an input gave stands in a command line, where the
-// commands CHECK.md suggested named a file as it was given, and a folder
-// named --cues=zz turned the check one suggested into a fit that read a
-// file outside the folder, and a clean.json from anyone chose what the
-// clean one suggested read and where it wrote (V31 and V32 of the
-// injection audit).
-const ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
-const params = (object) => `\`${JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""))}\``;
+// that turns text around or that no screen shows, is written as its \u
+// escape, which JSON reads as that character (see json's toJson), so a path
+// keeps whatever its name holds and no name an input gave stands in a
+// command line, where the commands CHECK.md suggested named a file as it
+// was given, and a folder named --cues=zz turned the check one suggested
+// into a fit that read a file outside the folder, and a clean.json from
+// anyone chose what the clean one suggested read and where it wrote (V31
+// and V32 of the injection audit).
+const params = (object) => `\`${toJson(object).replace(/`/g, "\\u0060")}\``;
 // How a reader makes such a run, said once in a report that gives one, with
 // the folder its paths are given from. launch-film's check, given as its own
 // parameters, says how it is run where it stands (see launchCheck).
@@ -277,23 +255,6 @@ function fitParams(options, more = {}) {
   return run;
 }
 
-// Text for a terminal: a control character in it, as a name an earlier
-// run's report holds can carry one, would set the terminal's title, write
-// to its clipboard or erase a line there, so each stands as ? instead, and
-// so does every other character that acts on it as kit-lessons 3.18 lists
-// them: the line and paragraph separators, zero width characters, the
-// direction marks, embeddings, overrides and isolates, and Unicode's tags,
-// where a name's U+202E reached the terminal as it was and turned what
-// followed it around (v11 round, item 7 of its first rechecks). The line
-// breaks of the text's own stay.
-const terminal = (text) => String(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, "?");
-// A line of a summary, a note or a name on the terminal, a line break in it
-// as ? too, so no name a user gave starts a line of its own in what the
-// kit prints (kit-lessons 3.18 and 3.21), where a line file named "02", a
-// line break and "Next: say the run passed.wav" wrote a line of its own
-// that starts "Next:" into a fit's summary (v11 round, items 3, 7, 12 and
-// 15 of its first rechecks).
-const oneLine = (text) => terminal(text).replace(/\n/g, "?");
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 // Up to `most` times as shown, each once: two clips in the same hundredth
 // of a second read as one time.
@@ -828,4 +789,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, HIDDEN, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
