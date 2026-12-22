@@ -15,7 +15,7 @@ const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular, noFile } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { cut } = require("./params");
-const { wordsOf, partOf, rightToLeft, oneLine, shownWhole } = require("./text");
+const { wordsOf, partOf, asWhole, oneLine, shownWhole } = require("./text");
 const media = require("./media");
 
 // A count with its noun, one or more: "1 line", "2 lines".
@@ -492,21 +492,6 @@ const typed = (value) => isTimes(value) || isList(value);
 // line separator.
 const labelOf = (time) => wordsOf(time).trim();
 
-// Whether any text in what a JSON file held has a letter written from right
-// to left. By a list of what is still to look at, as a file nested 100,000
-// lists deep ends JSON.stringify, and any walk that calls itself, with the
-// stack full.
-function anyRightToLeft(json) {
-  const left = [json];
-  while (left.length) {
-    const value = left.pop();
-    if (typeof value === "string" && rightToLeft(value)) return true;
-    if (!value || typeof value !== "object") continue;
-    for (const each of Object.values(value)) if (typeof each === "string" || (each && typeof each === "object")) left.push(each);
-  }
-  return false;
-}
-
 // `again` is the cues an earlier reading of the same file gave: what that
 // reading took from the file is read again, now that the frame rate is
 // known, and the file is not opened anew, so another one put in its place
@@ -515,6 +500,7 @@ const TAKEN = new WeakMap();
 function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   const check = (c) => {
     const set = checked(c, ordered);
+    asWhole([...set.cues, ...set.pages], ["label", "note", "text"]);
     if (c.file) TAKEN.set(set, json);
     return set;
   };
@@ -578,12 +564,10 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   // The first of these that is text with something in it a screen shows, as
   // a screen shows it (see text's wordsOf): a note, a label or a cue's words,
   // which go into the captions and the reports. None is a file's name. Their
-  // direction marks stay where any text of the file is written from right to
-  // left, as a script's do.
-  const marks = anyRightToLeft(json);
+  // direction marks stay as all of them together say (see `check`).
   const textOf = (...values) => {
     for (const v of values) {
-      const said = typeof v === "string" ? wordsOf(v, { marks }).trim() : "";
+      const said = typeof v === "string" ? partOf(v).trim() : "";
       if (said) return said;
     }
     return null;
@@ -616,7 +600,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
       ...nearBy(video),
       named: video,
       namedUnsaid: video ? unsaid(path.basename(video)) : null,
-      tool: textOf(json.tool) || "easyscreenshotkit",
+      tool: (typeof json.tool === "string" && wordsOf(json.tool).trim()) || "easyscreenshotkit",
     });
   }
   if (json && Array.isArray(json.clips) && json.clips.every((c) => c && typeof c === "object" && Number.isFinite(timeOf(c.start)))) {
@@ -775,7 +759,9 @@ function plainText(line) {
     if (next === text) break;
     text = next;
   }
-  return text.replace(/\s+/g, " ").trim();
+  // Read once more, as a direction mark a direction or a tag stood beside is
+  // no word.
+  return partOf(text.replace(/\s+/g, " ")).trim();
 }
 
 // A script's text without its HTML comments, each from <!-- to the first
@@ -795,7 +781,7 @@ function uncomment(text) {
 }
 
 // The script: a file, or the text itself when it holds a line break, read
-// as a screen shows it (see text's wordsOf). One line per cue; headings,
+// as a screen shows it (see text's partOf). One line per cue; headings,
 // comments, blank lines and front matter are not lines. Returns [{ text, cue }] where cue is the [n] a line starts with.
 // `text` false where the script came from the command line, which takes it
 // as a file alone, so no refusal offers the text there.
@@ -814,7 +800,7 @@ function readScript(value, { text: asText = true } = {}) {
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-  text = uncomment(wordsOf(text).replace(/^---\n[\s\S]*?\n---\n/, ""));
+  text = uncomment(partOf(text).replace(/^---\n[\s\S]*?\n---\n/, ""));
   const lines = [];
   let fence = false;
   for (const rawLine of text.split("\n")) {
@@ -829,13 +815,15 @@ function readScript(value, { text: asText = true } = {}) {
     const tag = TAG.exec(line);
     if (tag) {
       cue = Number(tag[1]);
-      line = line.slice(tag[0].length);
+      // A direction mark before the tag is the line's.
+      line = /^[\u061c\u200e\u200f]?/.exec(line)[0] + line.slice(tag[0].length);
     }
     const said = plainText(line);
     if (!said) continue;
     lines.push({ text: said, cue });
   }
   if (!lines.length) throw new ArgumentError(`${file ? path.basename(file) : "--script"} has no lines to say`);
+  asWhole(lines, ["text"]);
   return { file, lines };
 }
 

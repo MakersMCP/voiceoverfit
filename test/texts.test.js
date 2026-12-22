@@ -500,6 +500,11 @@ test("words keep what a language needs of the characters no screen shows: a join
     "PDF\u200c\u0647\u0627",
     "\u00ab\u06a9\u062a\u0627\u0628\u00bb\u200c\u0647\u0627",
     "\u0647\u200d.\u0634",
+    // The same letter with its vowel sign, and a letter of Syriac with the two
+    // dots it shares with an "a" of German.
+    "\u0647\u064f\u200d. \u0710\u0308\u200c.",
+    // Names in Latin letters that go from right to left in a Hebrew line.
+    "\u05e7\u05e0\u05d5 Acme,\u200f Beta,\u200f Gamma",
     // A flag, a person at a computer and a heart on fire.
     "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f9d1}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f\u200d\u{1f525}",
     // Mongolian's vowel separator, after a letter and after its selector.
@@ -515,9 +520,11 @@ test("words keep what a language needs of the characters no screen shows: a join
     ["\u05e9\u05dc\u05d5\u05dd\u200f\u200e\u200f\u200e!", "\u05e9\u05dc\u05d5\u05dd\u200f!"],
     ["\u05e9\u05dc\u05d5\u05dd\u200f\u200b\u200e\u200f!", "\u05e9\u05dc\u05d5\u05dd\u200f!"],
     ["Acme\u200f\u200e says\u061c hi", "Acme says hi"],
-    // One between two letters or two digits turns nothing: a line of Latin
-    // letters with one Hebrew letter in it held a sentence of them.
+    // No more of them than letters written from right to left: a line of
+    // Latin letters with one Hebrew letter in it held a sentence of them.
     ["\u05d0 S\u200ea\u200fy i\u061ct 1\u200e2\u200f3", "\u05d0 Say it 123"],
+    ["\u05d0 Say\u200e it\u200f now\u061c.", "\u05d0 Say it now."],
+    ["\u05d0\u05d1\u05d2 Say\u200e it\u200f now\u061c.", "\u05d0\u05d1\u05d2 Say\u200e it\u200f now\u061c."],
     ["\u0645\u06cc\u200c\u200d\u200c\u062e", "\u0645\u06cc\u200c\u062e"],
     ["a\u200db\ufe0fc", "abc"],
     ["\u2764\ufe0f\ufe0e\ufe0f!", "\u2764\ufe0f!"],
@@ -530,6 +537,13 @@ test("words keep what a language needs of the characters no screen shows: a join
     ["\u043f\u0440\u0438\u200c\u0432\u200d\u0435\u0442", "\u043f\u0440\u0438\u0432\u0435\u0442"],
     ["\u03b1\u200d\u03b2 \u00e9\u200da 1\u200c2", "\u03b1\u03b2 \u00e9a 12"],
     ["ta\u3164\u200dke\u17b4\u200c", "take"],
+    // Nor beside what Latin, Greek or Chinese only shares with a script that
+    // needs one: the dots of an "a" and the tilde of an "n" as characters of
+    // their own, a macron below, the narrow space of French, an apostrophe
+    // letter and the Japanese comma.
+    ["a\u0308\u200cn\u0303\u200d e\u0331\u200d \u03b1\u0304\u200c", "a\u0308n\u0303 e\u0331 \u03b1\u0304"],
+    ["Oui\u202f\u200c! k\u02bc\u200do \u4e00\u3001\u200d\u4e8c\u3002\u200c", "Oui\u202f! k\u02bco \u4e00\u3001\u4e8c\u3002"],
+    ["don\u2019\ufe00t say \u201cso\u201d\ufe01", "don\u2019t say \u201cso\u201d"],
     ["\u{1f468}\u200d", "\u{1f468}"],
     // A control in a word is left out, and one that parts words is a space.
     ["dash\u0008board, re\u0002sume and de\u007flete\tnow\u2028here", "dashboard, resume and delete now here"],
@@ -552,6 +566,35 @@ test("words keep what a language needs of the characters no screen shows: a join
     }
     assert.ok(took.some((ms) => ms < 2000), `${JSON.stringify(unit)}: ${took.map(Math.round).join(", ")} ms`);
   }
+});
+
+test("the direction marks of a cues file's texts and of a script's lines stay only where those texts hold a letter written from right to left for each of them, not by Hebrew in a member nothing reads or in a comment, where one such letter let a sentence of marks through, and a line of Latin letters in a Hebrew script keeps its own, one before its tag too (kit-lessons 3.18)", () => {
+  const { readCues, readScript } = require("../skills/voiceoverfit/scripts/lib/cues");
+  const file = path.join(dir, "turned.json");
+  const unread = "\u05d0".repeat(40);
+  const said = "Say\u200e it\u200f now\u061c.";
+  const textsOf = (json) => {
+    fs.writeFileSync(file, JSON.stringify(json));
+    const set = readCues(file);
+    return [...set.cues, ...set.pages].flatMap((c) => [c.label, c.note, c.text]).filter(Boolean);
+  };
+  for (const [json, times] of [
+    [{ kind: "demo", about: unread, steps: [{ start: 0, label: said, note: said }], pages: [{ start: 0, title: said }] }, 3],
+    [{ about: unread, clips: [{ start: 0, kind: said }] }, 1],
+    [{ voiceoverfit: "0.2.5", kind: "fit", about: unread, lines: [{ cue: 1, cueTime: 0, label: said, text: said }] }, 2],
+    [{ about: unread, cues: [{ start: 0, label: said, text: said }] }, 2],
+  ])
+    assert.deepEqual(textsOf(json), Array(times).fill("Say it now."), Object.keys(json).join(" "));
+  assert.deepEqual(readScript(`<!-- ${unread} -->\n# ${unread}\n${said}\nTwo.`).lines.map((l) => l.text), ["Say it now.", "Two."]);
+  // In Hebrew: a line and a note of a name alone, one with a tag, and one of
+  // a direction that is not said, which is no line for the mark beside it.
+  const hebrew = "\u05e9\u05dc\u05d5\u05dd \u05dc\u05db\u05dd";
+  assert.deepEqual(readScript(`${hebrew}\n\u200fC++!\n\u200f[3] Acme ${hebrew}!\n\u200f[pause]\n`).lines, [
+    { text: hebrew, cue: null },
+    { text: "\u200fC++!", cue: null },
+    { text: `\u200fAcme ${hebrew}!`, cue: 3 },
+  ]);
+  assert.deepEqual(textsOf({ kind: "demo", steps: [{ start: 0, label: "One", note: hebrew }, { start: 4, label: "Two", note: "\u200fC++!" }] }), ["One", hebrew, "Two", "\u200fC++!"]);
 });
 
 test("a script in Persian, Arabic or Hebrew keeps, in cues.json, phrases.json and both caption files, the half-space after a digit, a Latin name or a closing mark and each direction mark its lines need, also in a phrase with no letter of its own script (kit-lessons 3.18)", () => {
