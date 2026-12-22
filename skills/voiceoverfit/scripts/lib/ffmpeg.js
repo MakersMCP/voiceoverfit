@@ -221,20 +221,24 @@ function namesOf(args) {
 }
 
 // ffmpeg and ffprobe are started with their colors on, which they else give
-// a terminal alone, and as in a terminal of 16 colors, as they write others
-// in another way (inColor): a line of a warning or an error then starts with
-// a color code, and the "[name @ 0x...] " before one has a color of its own
-// (OWN). No word of a file or of a name they print in a message can do that,
-// as their log writes the escape character of such a code as ?, and what
-// they list of a file has no color. Whatever the user's own setting of their
-// colors is, it is not theirs to read by: with AV_LOG_FORCE_COLOR set every
-// check and fit ended with "ffmpeg's ebur128 meter printed no measurement".
+// a terminal alone, and as in a terminal of 256 colors (inColor): a line of a
+// warning or an error then starts with two color codes, the one behind the
+// text and the text's own, and the "[name @ 0x...] " before one has two of
+// its own (OWN). No word of a file or of a name they print in a message can
+// do that, as their log writes the escape character of such a code as ?, and
+// what they list of a file has no color. A script in their place that says a
+// line of its own in a color, as many do, writes no such two codes: one that
+// did so and started ffmpeg without its colors had every measurement read as
+// missing. Whatever the user's own setting of their colors is, it is not
+// theirs to read by: with AV_LOG_FORCE_COLOR set every check and fit ended
+// with "ffmpeg's ebur128 meter printed no measurement".
 const COLOR = /\x1b\[[\d;]*m/g;
-const COLORED = /^(?:\x1b\[0m)?\x1b\[\d;3\dm/m;
-const OWN = /^(?:\x1b\[0m)?(?:(?:\x1b\[\d;3\dm\[[^\x1b\]]*\] \x1b\[0m)+|\x1b\[\d;3\dm(?!\[))/;
+const TWO = String.raw`\x1b\[48;5;\d+m\x1b\[38;5;\d+m`;
+const COLORED = new RegExp(String.raw`^(?:\x1b\[0m)?${TWO}`, "m");
+const OWN = new RegExp(String.raw`^(?:\x1b\[0m)?(?:(?:${TWO}\[[^\x1b\]]*\] \x1b\[0m)+|${TWO}(?!\[))`);
 function inColor(env) {
-  const colored = { ...env, AV_LOG_FORCE_COLOR: "1", TERM: "dumb" };
-  for (const name of ["AV_LOG_FORCE_NOCOLOR", "AV_LOG_FORCE_256COLOR", "NO_COLOR"]) delete colored[name];
+  const colored = { ...env, AV_LOG_FORCE_COLOR: "1", AV_LOG_FORCE_256COLOR: "1" };
+  for (const name of ["AV_LOG_FORCE_NOCOLOR", "NO_COLOR"]) delete colored[name];
   return colored;
 }
 // What they printed without its colors.
@@ -244,8 +248,8 @@ const plain = (text) => String(text || "").replace(COLOR, "");
 // tag can stand for none of them (D29 of the v12 decisions, kit-lessons
 // 2.11): every name the call gave them taken out, as given and as their
 // log writes it, a control character under a backspace or between a
-// carriage return and a space as ?, and then the lines that start with a
-// color of theirs alone, without it. Where nothing they printed has one, as
+// carriage return and a space as ?, and then the lines that start with
+// colors of theirs alone, without them. Where nothing they printed has them, as
 // from a program in ffmpeg's place that hands none on, the lines that start
 // at the line's start, as the tags an input's or an output's listing gives
 // stand indented under it, all but one whose own name holds a line's end. A
@@ -1542,10 +1546,11 @@ async function decodeAll(file, options = {}) {
 
 // The summary ffmpeg's ebur128 meter prints, read in its own lines alone:
 // the lines indented under the last line where the meter says "Summary:",
-// its name before that in a color of ffmpeg's (OWN), with the names of the
-// files the call read taken out first (see ownLines). The meter reads the run's own raw floats, or a pipe that
-// carries no tag of the file's (see soundFrom), so nothing it prints holds
-// a name or a tag (D29 of the v12 decisions), where the summary was read
+// its name before that in colors of ffmpeg's (OWN), with the names of the
+// files the call read taken out first (see ownLines). The meter reads the
+// run's own raw floats, or a pipe that carries no tag of the file's (see
+// soundFrom), so nothing it prints holds a name or a tag (D29 of the v12
+// decisions), where the summary was read
 // after the last "Integrated loudness:" anywhere, and a second "Summary:"
 // anywhere had the file measured again.
 const SUMMARY = /^\[Parsed_ebur128_\d+ @ (?:0x)?[0-9a-fA-F]+\] Summary:\s*$/;

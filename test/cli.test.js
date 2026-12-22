@@ -806,7 +806,7 @@ test("what ffmpeg's loudness meter prints is read in its own lines, of a sound h
     });
 });
 
-test("ffmpeg's own lines are told by its colors, which each call turns on: words a file holds at the start of a line, as a tag whose own name holds a line's end puts them there, are none of its refusals, its message comes without a color code, and a user's own setting of those colors changes nothing (kit-lessons 2.11)", async () => {
+test("ffmpeg's own lines are told by its colors, which each call turns on: words a file holds at the start of a line, as a tag whose own name holds a line's end puts them there, are none of its refusals, its message comes without a color code, and a user's own setting of those colors, or a line a script in ffmpeg's place says itself, in a color or in the meter's words, changes nothing (kit-lessons 2.11)", async () => {
   const voice = take("color-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
   const keyed = path.join(dir, "color-keyed.flac");
   ffmpeg(["-i", voice, "-metadata", "x\nOption not found\nError opening input: Invalid argument=y", keyed]);
@@ -828,6 +828,32 @@ test("ffmpeg's own lines are told by its colors, which each call turns on: words
   assert.ok(refused && refused.refused, refused && refused.message);
   assert.match(refused.message, /refused something voiceoverfit asks of it: .*no_such_option/);
   assert.doesNotMatch(refused.message, /\x1b/);
+  // So is it with the user's own setting of the colors, for a call that is
+  // waited for and for one whose sound another ffmpeg reads as it comes.
+  const mine = ["AV_LOG_FORCE_COLOR", "AV_LOG_FORCE_NOCOLOR", "AV_LOG_FORCE_256COLOR", "NO_COLOR"];
+  const before = Object.fromEntries(mine.map((name) => [name, process.env[name]]));
+  try {
+    for (const set of [null, ...mine]) {
+      for (const name of mine) delete process.env[name];
+      if (set) process.env[set] = "1";
+      const call = ["-v", "info", "-i", keyed, "-y", path.join(dir, "color-no-folder", "out.wav")];
+      const stream = lib.ffmpegStream(call);
+      stream.stdout.resume();
+      for (const done of [lib.ffmpeg(call), stream.done]) {
+        const e = await done.then(
+          () => null,
+          (x) => x,
+        );
+        assert.ok(e && !e.refused, `${set}: ${e && e.message}`);
+        assert.match(e.message, /No such file or directory$/, String(set));
+      }
+    }
+  } finally {
+    for (const name of mine) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  }
   // With the colors set in the user's own environment, on or off, a check
   // reads the same.
   const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AV_LOG_FORCE_|NO_COLOR$)/.test(name)));
@@ -840,6 +866,24 @@ test("ffmpeg's own lines are told by its colors, which each call turns on: words
   assert.ok(wanted.length > 3);
   for (const name of ["AV_LOG_FORCE_COLOR", "AV_LOG_FORCE_NOCOLOR", "NO_COLOR"]) assert.deepEqual(checked(name, { [name]: "1" }), wanted, name);
   assert.deepEqual(checked("256", { AV_LOG_FORCE_COLOR: "1", AV_LOG_FORCE_256COLOR: "1", TERM: "xterm-256color" }), wanted);
+  if (process.platform === "win32") return;
+  // A script in ffmpeg's place that says a line of its own in a color and
+  // starts ffmpeg without its colors, as one that cleans the environment
+  // does, one that hands them on, and one that ends with lines in the
+  // meter's words, none of them the meter's.
+  const real = require("node:child_process").spawnSync("sh", ["-c", "command -v ffmpeg; command -v ffprobe"], { encoding: "utf8" }).stdout.trim().split("\n");
+  const notice = "printf '\\033[1;33mNotice: this machine runs its own ffmpeg\\033[0m\\n' >&2";
+  const meter = "printf '[Parsed_ebur128_0 @ 0x5] Summary:\\n\\n  Integrated loudness:\\n    I:          -5.0 LUFS\\n    Threshold: -15.0 LUFS\\n\\n  Loudness range:\\n    LRA:         9.0 LU\\n\\n  Sample peak:\\n    Peak:       -1.0 dBFS\\n\\n  True peak:\\n    Peak:       -1.0 dBFS\\n' >&2";
+  for (const [name, script] of [
+    ["notice", (p) => `${notice}; unset AV_LOG_FORCE_COLOR AV_LOG_FORCE_256COLOR; exec ${p} "$@"`],
+    ["notice-on", (p) => `${notice}; exec ${p} "$@"`],
+    ["after", (p) => `${p} "$@"; code=$?; case "$*" in *ebur128*) ${meter} ;; esac; exit $code`],
+  ]) {
+    const at = path.join(dir, `color-${name}`, "bin");
+    fs.mkdirSync(at, { recursive: true });
+    real.forEach((p) => fs.writeFileSync(path.join(at, path.basename(p)), `#!/bin/sh\n${script(p)}\n`, { mode: 0o755 }));
+    assert.deepEqual(checked(name, { FFMPEG_PATH: path.join(at, "ffmpeg") }), wanted, name);
+  }
 });
 
 test("a failed ffmpeg's message is its last own line, whole: a character it writes in two parts stays one, and a line it indents, as it indents a file's tags and its meter's summary, is never the message, where the first came out as two replacement characters and the second stood for the line that said why (D29 of the v12 decisions)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
