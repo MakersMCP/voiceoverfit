@@ -1231,6 +1231,254 @@ test("a link put at the out folder's name while the run works is not gone throug
   assert.deepEqual(everything(elsewhere), before);
 });
 
+// The link rule goes by the folder the run was started in and by the ones the
+// files given are in, each found by its name at every look: moved away with a
+// link put at its name, what the link led to was taken for that folder, and a
+// run ended with exit 0 and its files in the place of an earlier run's there.
+test("a folder the link rule goes by, the one a run was started in or one a file given is in, that is moved away while the run works with a link put at its name, leads no file of the run's elsewhere, whenever that comes, and an out folder moved or replaced is told so", noLinks, async () => {
+  const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
+  const { tellFile, releaseAll, GIVEN } = require("../skills/voiceoverfit/scripts/lib/media");
+  const root = path.join(dir, "swapped-start");
+  const elsewhere = path.join(root, "elsewhere");
+  const voice = take("swapped-start.wav");
+  assert.equal(run(["check", voice, "--out", path.join(elsewhere, "out")]).status, 0);
+  const before = everything(elsewhere);
+  const was = process.cwd();
+  const fill = (out) => {
+    for (const name of ["CHECK.md", "wave.png"]) fs.writeFileSync(out.file(name), `new ${name}\n`);
+    return out;
+  };
+  let n = 0;
+  for (const from of ["start", "file"]) {
+    for (const there of [false, true]) {
+      for (const when of ["claim", "stage", "finish"]) {
+        const what = `${from}, the out folder ${there ? "there" : "not there"}, before ${when}`;
+        const at = path.join(root, `project-${++n}`);
+        fs.mkdirSync(there ? path.join(at, "out") : at, { recursive: true });
+        fs.copyFileSync(voice, path.join(at, "take.wav"));
+        const swap = () => {
+          fs.renameSync(at, `${at}-moved`);
+          fs.symlinkSync(elsewhere, at);
+        };
+        process.chdir(from === "start" ? at : root);
+        try {
+          process.cwd();
+          const file = from === "start" ? "take.wav" : path.join(at, "take.wav");
+          const folder = from === "start" ? "out" : path.join(at, "out");
+          await tellFile(file, GIVEN);
+          const files = { kind: "check", inputs: [file] };
+          const by = from === "start" ? "the folder voiceoverfit runs in" : `the folder ${file} is in`;
+          const other = there ? "another folder came in its place while the run worked" : `another folder came in the place of ${at} while the run worked`;
+          if (when === "claim") {
+            swap();
+            await assert.rejects(claim(folder, files), { message: `Cannot write to ${folder}: ${by} was moved or removed, or another came in its place, while the run worked`, exitCode: 2 }, what);
+          } else {
+            const plan = await claim(folder, files);
+            if (when === "stage") {
+              swap();
+              assert.throws(() => stage(plan), { message: `Cannot write to ${folder}: ${other}`, exitCode: 2 }, what);
+            } else {
+              const out = fill(stage(plan));
+              swap();
+              await assert.rejects(out.finish(), { message: `Could not move the new files into ${folder}: ${other}. None of them went in.`, exitCode: 2 }, what);
+              out.abort();
+            }
+          }
+        } finally {
+          process.chdir(was);
+          await releaseAll();
+        }
+        assert.deepEqual(everything(elsewhere), before, what);
+        // The run's hidden folder goes from the folder moved, where Linux
+        // reaches it through its descriptor.
+        if (process.platform === "linux") assert.deepEqual(fs.readdirSync(path.join(`${at}-moved`, there ? "out" : "")).filter((name) => name !== "take.wav"), [], what);
+      }
+    }
+  }
+  // The out folder itself, moved with nothing left at its name, and with
+  // another folder there.
+  for (const again of [false, true]) {
+    const folder = path.join(root, `gone-${again}`);
+    fs.mkdirSync(folder);
+    const out = fill(stage(await claim(folder, { kind: "check" })));
+    fs.renameSync(folder, `${folder}-moved`);
+    if (again) fs.mkdirSync(folder);
+    await assert.rejects(out.finish(), { message: `Could not move the new files into ${folder}: ${again ? "another folder came in its place" : "it was moved or removed"} while the run worked. None of them went in.`, exitCode: 2 });
+    out.abort();
+    assert.equal(fs.existsSync(folder), again);
+    if (process.platform === "linux") assert.deepEqual(fs.readdirSync(`${folder}-moved`), []);
+  }
+});
+
+// The whole run, swapped as its first ffprobe or ffmpeg starts, and by its own
+// messages.
+test("a whole run whose start folder is moved away with a link put at its name writes nothing behind the link and says why, the files of an earlier run there as they were", noLinks, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const root = path.join(dir, "swapped-run");
+  const elsewhere = path.join(root, "elsewhere");
+  const voice = take("swapped-run.wav");
+  assert.equal(run([voice, "--cues", "0", "--out", path.join(elsewhere, "out")]).status, 0);
+  const before = everything(elsewhere);
+  let n = 0;
+  for (const args of [["take.wav", "--cues", "0"], ["clean", "take.wav"], ["check", "take.wav"]]) {
+    for (const when of ["program", "folder"]) {
+      const at = path.join(root, `project-${++n}`);
+      fs.mkdirSync(at);
+      fs.copyFileSync(voice, path.join(at, "take.wav"));
+      const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "movestart.js"), CLI, ...args, "--out", "out"], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, MOVE_FROM: at, MOVE_TO: `${at}-moved`, MOVE_LINK: elsewhere, MOVE_AT: when } });
+      assert.equal(r.status, 2, `${args[0]}, ${when}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /^voiceoverfit: (Cannot write to out|Could not move the new files into out): (the folder voiceoverfit runs in was moved or removed, or another came in its place,|another folder came in the place of \S+project-\d+) while the run worked(\. None of them went in\.)?$/m);
+      assert.ok(fs.lstatSync(at).isSymbolicLink(), "the folder was moved");
+      assert.deepEqual(everything(elsewhere), before);
+      if (process.platform === "linux") assert.deepEqual(fs.readdirSync(`${at}-moved`), ["take.wav"]);
+    }
+  }
+});
+
+test("a link that changes places with the out folder right as the run makes a folder or moves a file there leads none of them elsewhere on Linux, where the run reaches the out folder by its descriptor", { skip: process.platform !== "linux" && "a folder is held by a descriptor on Linux alone" }, async () => {
+  const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
+  const root = path.join(dir, "flipped");
+  const elsewhere = path.join(root, "elsewhere");
+  assert.equal(run(["check", take("flipped.wav"), "--out", elsewhere]).status, 0);
+  const before = everything(elsewhere);
+  const mine = ["CHECK.md", "wave.png"];
+  let n = 0;
+  // `there` is what is at the out folder's name before: nothing, a folder, or
+  // an earlier run's.
+  for (const there of ["nothing", "a folder", "a run"]) {
+    for (const call of ["mkdirSync", "renameSync", "rmdirSync"]) {
+      const at = path.join(root, `way-${++n}`);
+      const folder = path.join(at, "out");
+      fs.mkdirSync(at);
+      if (there === "a folder") fs.mkdirSync(folder);
+      if (there === "a run") assert.equal(run(["check", take("flipped.wav"), "--out", folder]).status, 0);
+      // The folder at the out folder's name, or the one it is made in.
+      const held = there === "nothing" ? at : folder;
+      const real = fs[call];
+      let flipped = false;
+      fs[call] = function (...args) {
+        // The hidden folder as it is made, each file as it goes in, and the
+        // hidden folder as it goes.
+        if (!flipped && (call === "mkdirSync" || call === "rmdirSync" ? /^\.voiceoverfit-/.test(path.basename(String(args[0]))) : ["out", ...mine].includes(path.basename(String(args[1]))) && !String(args[1]).includes("/.old/"))) {
+          flipped = true;
+          renameSync(held, `${held}-moved`);
+          fs.symlinkSync(there === "nothing" ? root : elsewhere, held);
+        }
+        return real.apply(this, args);
+      };
+      const renameSync = call === "renameSync" ? real : fs.renameSync;
+      let out;
+      let said = null;
+      try {
+        out = stage(await claim(folder, { kind: "check" }));
+        for (const name of mine) fs.writeFileSync(out.file(name), `new ${name}\n`);
+        await out.finish();
+      } catch (err) {
+        said = err;
+        if (out) out.abort();
+      } finally {
+        fs[call] = real;
+      }
+      const what = `${there}, ${call}: ${said ? said.message : "it ended well"}`;
+      if (call === "rmdirSync" && there === "nothing") assert.equal(flipped, false, what);
+      else assert.ok(flipped, what);
+      assert.deepEqual(everything(elsewhere), before, what);
+      assert.deepEqual(fs.readdirSync(root).filter((name) => name === "out" || name.startsWith(".voiceoverfit-")), [], what);
+      const left = flipped ? `${held}-moved` : held;
+      const into = there === "nothing" ? path.join(left, "out") : left;
+      if (call === "mkdirSync") {
+        assert.equal(said && said.exitCode, 2, what);
+        assert.deepEqual(fs.readdirSync(left).filter((name) => name.startsWith(".voiceoverfit-")), [], what);
+      } else for (const name of mine) assert.equal(fs.readFileSync(path.join(into, name), "utf8"), `new ${name}\n`, what);
+    }
+  }
+});
+
+test("a run that stops takes away the folders it made for its out folder only while each is the one it made, so an empty folder behind a link put on the way stays", noLinks, async () => {
+  const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
+  const root = path.join(dir, "made-swapped");
+  for (const swapped of [false, true]) {
+    const at = path.join(root, String(swapped));
+    const elsewhere = path.join(at, "elsewhere");
+    fs.mkdirSync(path.join(elsewhere, "b"), { recursive: true });
+    const folder = path.join(at, "a", "b", "out");
+    const out = stage(await claim(folder, { kind: "check" }));
+    assert.ok(fs.statSync(path.join(at, "a", "b")).isDirectory());
+    if (swapped) {
+      fs.renameSync(path.join(at, "a"), path.join(at, "a-moved"));
+      fs.symlinkSync(elsewhere, path.join(at, "a"));
+    }
+    out.abort();
+    assert.deepEqual(fs.readdirSync(at).sort(), swapped ? ["a", "a-moved", "elsewhere"] : ["elsewhere"]);
+    assert.deepEqual(fs.readdirSync(elsewhere), ["b"]);
+  }
+});
+
+test("a run writes in a folder this user may write in and not read, which the system opens for nobody but one who may, as it did", { skip: process.platform === "win32" && "Windows keeps rights another way" }, () => {
+  const at = path.join(dir, "write-only");
+  const voice = take("write-only.wav");
+  fs.mkdirSync(at);
+  fs.chmodSync(at, 0o300);
+  try {
+    for (const lufs of ["-16", "-18"]) {
+      const r = run(["clean", voice, "--lufs", lufs, "--out", path.join(at, "vo")]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(read(path.join(at, "vo", "clean.json")).loudness.target, Number(lufs));
+    }
+  } finally {
+    fs.chmodSync(at, 0o700);
+  }
+  assert.deepEqual(fs.readdirSync(at), ["vo"]);
+});
+
+// Folders and files are reached through their descriptors on Linux, and a call
+// of the run's that fails there says so by a path no person knows.
+test("a run that fails in a folder it holds names no descriptor of its own, on stderr and in its JSON, but the folder by its path, and leaves none it made", { skip: process.platform !== "linux" && "a folder is held by a descriptor on Linux alone" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const voice = take("named-descriptor.wav");
+  const out = path.join(dir, "named-descriptor", "vo");
+  const full = path.join(dir, "full.js");
+  fs.writeFileSync(full, `const fs = require("node:fs");
+const { mkdirSync } = fs;
+fs.mkdirSync = function (name) {
+  if (/^\\.voiceoverfit-/.test(require("node:path").basename(String(name)))) throw Object.assign(new Error("ENOSPC: no space left on device, mkdir '" + name + "'"), { code: "ENOSPC" });
+  return mkdirSync.apply(this, arguments);
+};
+`);
+  const r = spawnSync(process.execPath, ["--require", full, CLI, "check", voice, "--out", out, "--json"], { cwd: dir, encoding: "utf8", timeout: 300000 });
+  assert.equal(r.status, 1, r.stderr);
+  const said = `ENOSPC: no space left on device, mkdir '${path.dirname(out)}/.voiceoverfit-`;
+  assert.ok(r.stderr.includes(`voiceoverfit: ${said}`), r.stderr);
+  assert.ok(JSON.parse(r.stdout).error.startsWith(said), r.stdout);
+  // The folder made for the out folder goes with the run.
+  assert.ok(!fs.existsSync(path.dirname(out)));
+});
+
+// A file not there yet has its folder all the same, and a run refused for a
+// link out of that folder was said to work by the dry run made before it.
+test("a dry run given a file that is not there yet refuses an out folder behind a link that leads out of that file's folder, as the run does once the file is there", noLinks, () => {
+  const root = path.join(dir, "not-yet");
+  const project = path.join(root, "project");
+  for (const each of ["project", "elsewhere", "started"]) fs.mkdirSync(path.join(root, each), { recursive: true });
+  fs.symlinkSync("../elsewhere", path.join(project, "out"));
+  const voice = path.join(project, "take.wav");
+  const out = path.join(project, "out", "vo");
+  const commands = [["check", voice], ["clean", voice], [voice, "--cues", "0"]];
+  const said = () =>
+    commands.map((args) => {
+      const r = run([...args, "--out", out, "--dry-run"], { cwd: path.join(root, "started") });
+      assert.equal(r.status, 2, `${args[0]}: ${r.stdout}${r.stderr}`);
+      return r.stderr.split("\n")[0];
+    });
+  const early = said();
+  fs.copyFileSync(take("not-yet.wav"), voice);
+  const line = `voiceoverfit: Cannot write to ${out}: ${path.join(project, "out")}, on its way, is a link that leads out of the folder ${voice} is in: give the folder by its real path as --out`;
+  assert.deepEqual(early, [line, line, line]);
+  assert.deepEqual(said(), early);
+});
+
 test("a link another user put on the way to the out folder is not gone through, where that user may write and the folder is not theirs", noLinks, () => {
   const { writable } = require("../skills/voiceoverfit/scripts/lib/out");
   const root = path.join(dir, "shared-way");
@@ -1540,10 +1788,12 @@ test("a file held open while the new files go in leaves the folder as it was", a
   for (const name of ["voice.wav", "mix.wav", "mix.mp4", "wave.png", "VOICE.md"]) fs.writeFileSync(work.file(name), `new ${name}`);
   fs.writeFileSync(work.file("cues.json"), JSON.stringify({ voiceoverfit: "0.1.0", kind: "fit", files: ["voice.wav"] }));
   // A player holds mix.mp4 open, as Windows refuses to rename such a file.
-  const held = path.join(folder, "mix.mp4");
+  // On Linux the run names it through the folder it holds.
+  const named = (at) => path.resolve(String(at).replace(/^\/proc\/self\/fd\/\d+/, (at) => fs.readlinkSync(at)));
+  const held = path.join(fs.realpathSync(folder), "mix.mp4");
   const rename = fs.renameSync;
   fs.renameSync = (from, to) => {
-    if (path.resolve(String(from)) === held || path.resolve(String(to)) === held) throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}'`), { code: "EBUSY" });
+    if (named(from) === held || named(to) === held) throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}'`), { code: "EBUSY" });
     return rename(from, to);
   };
   try {
@@ -1558,9 +1808,9 @@ test("a file held open while the new files go in leaves the folder as it was", a
   const again = out.stage(await out.claim(folder, { kind: "fit", writes: ["voice.wav", "cues.json", "wave.png", "VOICE.md"] }));
   for (const name of ["voice.wav", "wave.png", "VOICE.md"]) fs.writeFileSync(again.file(name), `new ${name}`);
   fs.writeFileSync(again.file("cues.json"), "{}");
-  const wave = path.join(folder, "wave.png");
+  const wave = path.join(fs.realpathSync(folder), "wave.png");
   fs.renameSync = (from, to) => {
-    if (path.resolve(String(to)) === wave && path.dirname(path.resolve(String(from))) === again.work) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    if (named(to) === wave && path.dirname(String(from)) === again.work) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
     return rename(from, to);
   };
   try {

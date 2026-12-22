@@ -26,6 +26,16 @@ const oneFile = (a, b) => a.dev === b.dev && a.ino === b.ino && (a.ino !== 0n ||
 // The same of a folder, whose size and times change with what is put in it.
 const oneFolder = (a, b) => a.dev === b.dev && a.ino === b.ino && (a.ino !== 0n || a.birthtimeNs === b.birthtimeNs);
 
+// A look at what a name leads to, of bigints: null where nothing is there, and
+// undefined where the system gives no look.
+function lookAt(at) {
+  try {
+    return fs.statSync(at, { bigint: true, throwIfNoEntry: false }) || null;
+  } catch (err) {
+    return err.code === "EACCES" || err.code === "EPERM" ? undefined : null;
+  }
+}
+
 // The path of the file open as `fd`, opened by the name `file`, as the disk
 // has it, byte for byte: read as text, a name that is no UTF-8 is no name
 // there, or another folder's. On Linux the system gives it for the
@@ -76,11 +86,16 @@ function away(full, place) {
 // file, was opened; and the place of each such folder.
 const LED = new Map();
 const PLACES = new Map();
+// By whole path too: the look at the folder a file, or a folder of line files,
+// was in as it was opened (see out's movedFrom).
+const HOMES = new Map();
+const homeOf = (file) => HOMES.get(path.resolve(String(file))) || null;
 // Keeps it for the file opened by the name `file` as `fd`, one of the line
 // files of `folder` where given. False where that folder's line files lie in
 // two folders, as when a link of its name turned between two opens.
 function keepLed(file, fd, folder = null) {
   const place = placeOf(file, fd);
+  for (const name of folder ? [file, folder] : [file]) HOMES.set(path.resolve(name), lookAt(path.dirname(path.resolve(name))));
   LED.set(path.resolve(file), away(path.resolve(file), place));
   if (!folder) return true;
   const full = path.resolve(folder);
@@ -111,6 +126,7 @@ function ledTo(file) {
 function forgetLed() {
   LED.clear();
   PLACES.clear();
+  HOMES.clear();
 }
 
-module.exports = { oneFile, oneFolder, keepLed, ledTo, forgetLed };
+module.exports = { oneFile, oneFolder, lookAt, keepLed, homeOf, ledTo, forgetLed };

@@ -332,6 +332,8 @@ function versionOf(program) {
 // ffmpeg that reads every other file called too old for voiceoverfit (v12
 // third round, item 2 of the v12 second rechecks).
 const UNMIXABLE = /Input channel layout '([^'\n]*)' is not supported/;
+// Its line on a stream that gives neither its channels nor their layout.
+const CHANNELLESS = /Neither number of channels nor channel layout specified/;
 
 // An ffmpeg that refused something voiceoverfit passes is older than it
 // needs, or built without it: said so, with its own words, read in its own
@@ -1020,6 +1022,12 @@ function readError(file, from, { given = false } = {}) {
   // name or tag: the file does not suit the run, as one with no sound.
   const unmixed = UNMIXABLE.exec(said);
   if (unmixed) return new ArgumentError(`Cannot read ${name}: ffmpeg will not mix its channels, laid out as ${unmixed[1].replace(/^\d+ channels \((.+)\)$/, "$1")}, down to the one or two channels voiceoverfit reads ("Input channel layout '${unmixed[1]}' is not supported"). Give the sound as mono, or as stereo with its channels as left and right.`);
+  // A stream whose channels nothing in it tells, as the first sound of a piece
+  // cut out of a video in the MPEG formats and shorter than one of its frames:
+  // ffmpeg can read none of it and says so in this line, before the closing one
+  // that REFUSED takes for an ffmpeg too old, where no newer one reads it
+  // either.
+  if (CHANNELLESS.test(said)) return new ArgumentError(`Cannot read ${name}: ffmpeg cannot tell how many channels its sound has, as in a piece of a recording too short to hold one whole frame of its sound. Give the whole recording, or a longer piece of it.`);
   if (REFUSED.test(said)) return null;
   // An ffmpeg kept to some formats (-format_whitelist), as a hosted
   // service's guard keeps its own, refuses the others with "Invalid

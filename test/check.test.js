@@ -2466,6 +2466,35 @@ test("a take of two channels laid out as SL and SR, or BL and BR, with no front 
   assert.equal(readError("/x/stem.wav", err("[af#0:0 @ 0x55] Error reinitializing filters!")), null);
 });
 
+// The sound of a piece cut out of an MPEG program stream and shorter than one
+// of its frames has no channels ffmpeg can tell, and the run said the ffmpeg
+// was too old, where a newer one reads no more of it.
+test("a piece of a recording too short to hold one whole frame of its sound is refused by check, clean and a fit as the piece's, exit code 2, and never as an ffmpeg too old", () => {
+  const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  const err = (said) => Object.assign(new Error("Invalid argument"), { said, pipeIn: false });
+  const said = "Cannot read piece.mpg: ffmpeg cannot tell how many channels its sound has, as in a piece of a recording too short to hold one whole frame of its sound. Give the whole recording, or a longer piece of it.";
+  for (const closing of ["[af#0:0 @ 0x55] Error initializing filters!", "Error reinitializing filters!\nFailed to inject frame into filter network: Invalid argument"]) {
+    const refused = readError("/x/piece.mpg", err(`[graph_-1_in_0:0 @ 0x76] Neither number of channels nor channel layout specified\n${closing}`));
+    assert.deepEqual([refused.message, refused.exitCode], [said, 2]);
+  }
+  // Pieces of a video of 6 s, from its end: whatever this ffmpeg makes of one,
+  // no run says that another ffmpeg is needed.
+  const voice = take("piece-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  const whole = path.join(dir, "piece-whole.mpg");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=6", "-i", voice, "-c:v", "mpeg2video", "-c:a", "mp2", "-b:a", "128k", "-shortest", whole]);
+  const bytes = fs.readFileSync(whole);
+  const seen = new Set();
+  for (const length of [1500, 3000, 6000, 12000, 20000, 40000]) {
+    const file = path.join(dir, `piece-${length}.mpg`);
+    fs.writeFileSync(file, bytes.subarray(bytes.length - length));
+    const r = run(["check", file, "--out", path.join(dir, `piece-out-${length}`)]);
+    assert.ok([0, 1, 2].includes(r.status), r.stderr);
+    assert.doesNotMatch(r.stderr, /refused something voiceoverfit asks of it|install a newer one/, `${length} bytes`);
+    seen.add(r.status);
+  }
+  assert.ok(seen.has(2), "a piece that cannot be read");
+});
+
 test("a take of two channels whose layout the WAV header the first of the meter's two ffmpegs writes cannot name, as LFE and FC in the order a MOV keeps them or FC and LFE2, and a video's sound so laid out, is checked at the loudness ffmpeg's meter reads in the file itself, its LFE left out, the layout ffprobe reads in the file named to the meter, where the second guessed a stereo layout for two channels and counted the LFE as a front channel, 1 dB over it, and check --lufs failed what a0b6d21 passed (v12 fourth round, items 0 and 6 of the v12 third rechecks)", () => {
   const { spawnSync } = require("node:child_process");
   // A voice-like tone that rises and falls on FC, with a copy at half its

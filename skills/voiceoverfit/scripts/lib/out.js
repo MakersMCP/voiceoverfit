@@ -29,7 +29,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, readRegular } = require("./errors");
-const { oneFolder } = require("./led");
+const { oneFolder, lookAt, homeOf } = require("./led");
 const { throughLink } = require("./links");
 const children = require("./children");
 const media = require("./media");
@@ -121,12 +121,15 @@ function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) 
 // that is there has to be one, and writable, and its disk has to take the
 // name of each folder still to be made in it (see pastDisk). A wrong --out
 // is a wrong argument. `files` are the ones the user gave (see linked).
+// Returns that nearest folder, held (see holdHome) from before the way to it
+// is judged, and looked at again after.
 function writable(dir, files = []) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
   const at = nearest(dir);
-  const link = linked(dir, files);
-  if (link) throw new ArgumentError(`Cannot write to ${dir}: ${link}`);
+  const home = holdHome(at);
+  const wrong = linked(dir, files) || movedFrom(dir, files) || turned(dir, home);
+  if (wrong) throw new ArgumentError(`Cannot write to ${dir}: ${wrong}`);
   const past = pastDisk(dir, { makes: true });
   if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
   if (noRoom(dir, OUT_ROOM)) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
@@ -138,6 +141,7 @@ function writable(dir, files = []) {
     throw new ArgumentError(`Cannot write to ${dir}: ${why}`);
   }
   if (fs.existsSync(path.resolve(dir)) && !fs.statSync(path.resolve(dir)).isDirectory()) throw new ArgumentError(`Cannot write to ${dir}: a file is in the way`);
+  return home;
 }
 
 // What is at a path itself, a link not followed; undefined when nothing is.
@@ -431,19 +435,22 @@ function musicOwner(folder) {
 // holding the main thread (see changedIn).
 async function claim(dir, { kind, music = false, inputs = [], writes = null, read = [] }) {
   const files = inputs.filter(Boolean).map(String);
-  writable(dir, files);
+  const home = writable(dir, files);
   claimed.add(String(dir));
   const names = (writes || NAMES[kind]).filter((n) => NAMES[kind].includes(n) && (n !== MUSIC || music));
   const target = path.resolve(dir);
   const readIds = new Set(read.filter(Boolean).map(identity).filter(Boolean));
   // `by` keeps which report listed each earlier name, which the move-in
   // names where that report no longer vouches for it (see stage's finish).
-  const plan = { kind, names, music, dir, target, files, earlier: new Set(), by: new Map(), readIds };
-  if (!fs.existsSync(target)) return plan;
+  // `home` is the folder the run writes in, held, or the nearest one to it that
+  // is there (see writable).
+  const plan = { kind, names, music, dir, target, files, home, earlier: new Set(), by: new Map(), readIds };
+  if (home.at !== target) return plan;
+  const held = reach(home, target);
   const where = (name) => path.join(dir, name);
   const family = familyOf(kind);
   for (const [file, of] of Object.entries(REPORTS)) {
-    const at = path.join(target, file);
+    const at = path.join(held, file);
     if (!fs.existsSync(at)) continue;
     const r = readJson(at);
     if (!r || !r.voiceoverfit || r.kind !== of) {
@@ -469,7 +476,7 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
   }
   // A music/ that is a link points outside this folder: nothing is written
   // through it, and a run without music leaves it as it is.
-  const musicAt = path.join(target, MUSIC);
+  const musicAt = path.join(held, MUSIC);
   const musicStat = lstat(musicAt);
   if (musicStat && musicStat.isSymbolicLink()) {
     if (music) throw new ArgumentError(`${where(MUSIC)} is a link to ${cut(fs.readlinkSync(musicAt))}, and this run puts musicfit's fit of the track in music/. voiceoverfit does not write through a link: give the run another folder with --out.`);
@@ -478,7 +485,7 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
   // A name this run writes as a file must not be a folder there, and music
   // must be a folder.
   for (const name of names) {
-    const at = path.join(target, name);
+    const at = path.join(held, name);
     if (!fs.existsSync(at)) continue;
     const isDir = fs.statSync(at).isDirectory();
     if (name === MUSIC ? !isDir : isDir) throw new ArgumentError(`${where(name)} is a ${isDir ? "folder" : "file"}, and this run writes its ${name === MUSIC ? "music folder" : name} there. Move it, or give the run another folder with --out.`);
@@ -496,7 +503,7 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
     const id = identity(input);
     if (!id) continue;
     for (const name of readIds.has(id) ? [] : touched) {
-      if (identity(path.join(target, name)) === id) throw new ArgumentError(`${input} is a file this run writes in ${dir} (${name}). Move it elsewhere first, or pick another folder with --out.`);
+      if (identity(path.join(held, name)) === id) throw new ArgumentError(`${input} is a file this run writes in ${dir} (${name}). Move it elsewhere first, or pick another folder with --out.`);
     }
     if (musicTouched && isInside(input, musicAt)) throw new ArgumentError(`${input} is in ${where(MUSIC)}, which this run ${music ? "fills with musicfit's fit of the track" : "empties of an earlier run's music"}. Move it elsewhere first, or pick another folder with --out.`);
   }
@@ -505,11 +512,11 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
   // it, has changed since: the user's now, not this run's to replace, where
   // a run replaced a mix.mp4 trimmed in place, or captions.srt corrected by
   // hand, with no word of it. Its report itself counts too.
-  const changed = await changedIn(target, family, { names, music, readIds });
+  const changed = await changedIn(held, family, { names, music, readIds });
   if (changed.length) throw new ArgumentError(changedSaid(dir, changed));
   // A file under a name this run writes that no earlier voiceoverfit run
   // wrote is the user's, or another tool's: it is not replaced.
-  const theirs = names.filter((n) => n !== MUSIC && !plan.earlier.has(n) && lstat(path.join(target, n)));
+  const theirs = names.filter((n) => n !== MUSIC && !plan.earlier.has(n) && lstat(path.join(held, n)));
   if (music && musicThere && !plan.earlier.has(MUSIC) && musicfitEntries(musicAt).length) theirs.push("musicfit's files in music/");
   const one = theirs.length === 1 && !theirs[0].startsWith("musicfit's");
   if (theirs.length) throw new ArgumentError(`${dir} holds ${and(theirs)}, which this run would write over, and no voiceoverfit report there lists ${one ? "it" : "them"}. Move ${one ? "it" : "them"}, or give the run a folder of its own with --out.`);
@@ -655,6 +662,8 @@ const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = fs.constants;
 // as a folder is judged, not as this file is loaded, as makersmcp and
 // MakersMCP-Api load it with voiceoverfit.js to judge a call, a load that
 // reads nothing of the machine.
+// Every look at a folder held is one of bigints, as those at files are (see led.js).
+const WHOLE = { bigint: true };
 const userId = () => (typeof process.getuid === "function" ? process.getuid() : null);
 
 // A folder opened as a descriptor without following a link, and what it is
@@ -679,6 +688,108 @@ const reach = (held, at) => (THROUGH && held.fd !== null ? `/proc/self/fd/${held
 function isHeldFolder(at, held) {
   const st = lstat(at, { bigint: true });
   return Boolean(st) && st.isDirectory() && !st.isSymbolicLink() && oneFolder(st, held.st);
+}
+
+// The folder a run writes in, or makes its folder in, held from the look that
+// judges the way to it (see writable) to the run's end, as { at, fd, st, place }:
+// its name, its descriptor, the look at it and its path on the disk then. A
+// name can lead elsewhere at every look: where the start folder was renamed
+// while a run worked and a link put at its name, the run wrote behind that link
+// and replaced an earlier run's files there, with exit 0, and where a link
+// changed places with the out folder again and again, part of a run's files
+// went by it. On Linux all the run makes, moves and removes there goes through
+// the descriptor, as with its hidden folder (see stage), and its name is held
+// against it first (see turned); elsewhere the name is looked at so alone. By
+// its name also where the system opens no folder, as Windows, or this user may
+// write in it and not read it. `planned` has the ones no run writes in yet,
+// which a dry run lets go of as it ends (see letPlansGo).
+const planned = new Set();
+function holdHome(at) {
+  let fd = null;
+  try {
+    if (process.platform !== "win32") fd = fs.openSync(at, O_RDONLY | O_DIRECTORY);
+  } catch {
+    // Reached by its name.
+  }
+  const st = fd === null ? lookAt(at) : fs.fstatSync(fd, WHOLE);
+  if (!st) throw Object.assign(new Error(`${at} is not there any more`), { code: "ENOENT" });
+  if (fd !== null) media.holdFolder(fd, at);
+  const home = { at, fd, st, place: placeOf(at) };
+  planned.add(home);
+  return home;
+}
+function letPlansGo() {
+  for (const home of planned) letHomeGo(home);
+  planned.clear();
+}
+// The folder of the name `name` in one held so, held too; null where none is
+// there, or a link.
+function holdIn(home, name) {
+  const by = path.join(reach(home, home.at), name);
+  const st = lstat(by, WHOLE);
+  if (!st || !st.isDirectory()) return null;
+  let fd = null;
+  try {
+    if (process.platform !== "win32") fd = fs.openSync(by, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  } catch (err) {
+    if (err.code !== "EACCES" && err.code !== "EPERM") return null;
+  }
+  const at = path.join(home.at, name);
+  if (fd !== null) media.holdFolder(fd, at);
+  return { at, fd, st: fd === null ? st : fs.fstatSync(fd, WHOLE), place: placeOf(at) };
+}
+function letHomeGo(home) {
+  if (home.fd === null) return;
+  media.letFolderGo(home.fd);
+  try {
+    fs.closeSync(home.fd);
+  } catch {
+    // Closed already.
+  }
+  home.fd = null;
+}
+const placeOf = (at) => {
+  try {
+    return fs.realpathSync.native(at);
+  } catch {
+    return null;
+  }
+};
+
+// Whether the name `at` leads to the folder that `was` is a look at. A disk
+// that gives a folder another number at every look, as some reached over a
+// network do, has its path there, `place`, compared, where one is given.
+function leadsTo(at, was, place = null) {
+  const now = lookAt(at);
+  if (now === undefined || (now && oneFolder(now, was))) return true;
+  const again = now && lookAt(at);
+  return Boolean(again) && !oneFolder(now, again) && (place === null || place === placeOf(at));
+}
+// Why the name of a folder held leads to it no longer, in words of a refusal
+// of `dir`, or null while it does.
+function turned(dir, home) {
+  if (leadsTo(home.at, home.st, home.place)) return null;
+  const name = named(dir, home.at);
+  if (!lookAt(home.at)) return `${name} was moved or removed while the run worked`;
+  return `another folder came in ${name === "it" ? "its place" : `the place of ${name}`} while the run worked`;
+}
+// The same of a folder `dir` is named by that the run knew before it judged the
+// way there: the one it was started in, or one a file it has opened was in
+// then. With a link put at the name of such a folder, what the link led to was
+// taken for that folder, and nothing by it led out of there.
+function movedFrom(dir, files) {
+  let start = null;
+  try {
+    start = process.cwd();
+  } catch {
+    // Gone: links.js has said so of a name from there.
+  }
+  const whole = path.resolve(start || "", dir);
+  const known = start === null ? [] : [[start, lookAt("."), "the folder voiceoverfit runs in"]];
+  for (const file of files) if (start !== null || path.isAbsolute(file)) known.push([path.dirname(path.resolve(start || "", file)), homeOf(file), `the folder ${file} is in`]);
+  const by = ([folder]) => whole === folder || whole.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  const gone = known.find((one) => one[1] && by(one) && !leadsTo(one[0], one[1]));
+  return gone ? `${gone[2]} was moved or removed, or another came in its place, while the run worked` : null;
 }
 
 // Everything inside a folder the run reaches at `dir`, removed entry by
@@ -785,10 +896,13 @@ function moveError(err, plan, kept) {
   if (err.gone) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${path.join(plan.dir, err.gone)} is no longer the voiceoverfit report it was when this run began. Give the run another folder with --out. ${after}`);
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
-  const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
+  const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${media.inWords(err.message)}`;
   // A link put at the folder's name, or on its way, while the run worked
   // (see linked), refused as before any work.
   if (err.link) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${err.link}. ${after}`);
+  // Another folder there, or none: the run held the one it was to write in
+  // (see holdHome), and none of its files went in either.
+  if (err.turned) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${err.turned}. None of them went in.`);
   // A file of the user's that came under a name the run writes is refused
   // so too: the folder no longer suits the run.
   if (err.came) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${why}. ${after}`);
@@ -919,37 +1033,36 @@ function tooLong(dir) {
   return `The folder this run would write in, ${cut(whole)}, is ${n} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have: give --out a folder whose whole path is at most ${OUT_MOST} bytes`;
 }
 
-function keepAside(work, held, stuck, mode = null) {
-  const at = reach(held, work);
-  const to = path.join(path.dirname(work), path.basename(work).replace(/^\.voiceoverfit-/, "voiceoverfit-kept-"));
-  if (mode !== null) {
-    try {
-      if (held.fd !== null) fs.fchmodSync(held.fd, mode);
-      else fs.chmodSync(work, mode);
-    } catch {
-      // It is kept all the same.
-    }
+function keepAside(home, name, held, stuck, mode) {
+  const by = path.join(reach(home, home.at), name);
+  const at = reach(held, by);
+  const as = name.replace(/^\.voiceoverfit-/, "voiceoverfit-kept-");
+  try {
+    if (held.fd !== null) fs.fchmodSync(held.fd, mode);
+    else fs.chmodSync(by, mode);
+  } catch {
+    // It is kept all the same.
   }
   try {
-    const listed = stuck.map((f) => `  ${path.relative(at, f)}`).join("\n");
+    const listed = stuck.map((f) => `  ${f.startsWith(at + path.sep) ? path.relative(at, f) : media.inWords(f)}`).join("\n");
     fs.writeFileSync(path.join(at, KEPT), `A voiceoverfit run could not put back what it had moved aside, and kept it here:\n${listed}\nMove these where they belong, then remove this folder. voiceoverfit leaves it alone.\n`);
   } catch {
     // The folder is kept all the same.
   }
   // Renamed by its name only while that name is still the folder held; else
   // it is kept where it went, which its descriptor says on Linux.
-  if (!isHeldFolder(work, held)) {
+  if (!isHeldFolder(by, held)) {
     try {
-      return THROUGH && held.fd !== null ? fs.readlinkSync(at) : work;
+      return THROUGH && held.fd !== null ? fs.readlinkSync(at) : path.join(home.at, name);
     } catch {
-      return work;
+      return path.join(home.at, name);
     }
   }
   try {
-    rename(work, to);
-    return to;
+    rename(by, path.join(reach(home, home.at), as));
+    return path.join(home.at, as);
   } catch {
-    return work;
+    return path.join(home.at, name);
   }
 }
 
@@ -1058,7 +1171,7 @@ function touched(folder) {
 // A folder a run kept on purpose, with what it could not put back, is left
 // alone and returned, for the summary to name.
 const STALE = 15 * 60 * 1000;
-function sweep(folder) {
+function sweep(folder, name = folder) {
   const kept = [];
   let entries = [];
   try {
@@ -1070,13 +1183,13 @@ function sweep(folder) {
     if (!e.isDirectory()) continue;
     const at = path.join(folder, e.name);
     if (KEPT_NAME.test(e.name)) {
-      kept.push(at);
+      kept.push(path.join(name, e.name));
       continue;
     }
     const m = /^\.voiceoverfit-(\d+)-[0-9a-f]{6}$/.exec(e.name);
     if (!m) continue;
     if (fs.existsSync(path.join(at, KEPT))) {
-      kept.push(at);
+      kept.push(path.join(name, e.name));
       continue;
     }
     const pid = Number(m[1]);
@@ -1152,20 +1265,67 @@ function removeStale(at) {
 // meanwhile: finish() stops there and leaves the folder as it was, as a
 // file held open does.
 function stage(plan) {
-  const { target } = plan;
-  const parent = path.dirname(target);
-  // A link put at the folder's name, or on its way, since claim looked: the
-  // run would write, sweep and remove files wherever it leads.
-  const link = linked(plan.dir, plan.files);
-  if (link) throw new ArgumentError(`Cannot write to ${plan.dir}: ${link}`);
-  const top = nearest(parent);
   const made = [];
-  for (let at = parent; at !== top; at = path.dirname(at)) made.unshift(at);
-  fs.mkdirSync(parent, { recursive: true });
-  const kept = [...sweep(parent), ...(fs.existsSync(target) ? sweep(target) : [])];
+  try {
+    return staged(plan, made);
+  } catch (err) {
+    // Nothing of the run's is in them yet.
+    removeMade(made);
+    throw err;
+  }
+}
+// The folders a run made for its out folder go with it, when nothing else is in
+// them, each while its name still is the folder the run made: with one above it
+// moved away and a link put there, an empty folder behind that link went.
+function removeMade(made) {
+  for (const folder of [...made].reverse()) {
+    if (!isHeldFolder(folder.at, folder)) break;
+    try {
+      fs.rmdirSync(folder.at);
+    } catch {
+      break;
+    }
+  }
+}
+function staged(plan, made) {
+  const { target } = plan;
+  // A link put at the folder's name, or on its way, since claim looked, or
+  // another folder: the run would write, sweep and remove files wherever that
+  // leads.
+  const wrong = linked(plan.dir, plan.files) || turned(plan.dir, plan.home);
+  if (wrong) throw new ArgumentError(`Cannot write to ${plan.dir}: ${wrong}`);
+  // The folder the hidden one goes in: the out folder where it is there, else
+  // the one it is to be made in, come to name by name from the one claim
+  // holds, each opened in the one held above it, and made there where it is
+  // not there yet, so nothing put at such a name leads the run elsewhere.
+  let { home } = plan;
+  planned.delete(home);
+  const names = path.relative(home.at, target).split(path.sep).filter(Boolean);
+  for (const [i, each] of names.entries()) {
+    const by = path.join(reach(home, home.at), each);
+    const last = i === names.length - 1;
+    if (last && !lstat(by)) break;
+    let fresh = false;
+    if (!last) {
+      try {
+        fs.mkdirSync(by);
+        fresh = true;
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+      }
+    }
+    const next = holdIn(home, each);
+    if (!next) throw new ArgumentError(`Cannot write to ${plan.dir}: something else came in the place of ${named(plan.dir, path.join(home.at, each))} while the run worked`);
+    letHomeGo(home);
+    home = next;
+    if (fresh) made.push(home);
+  }
+  const kept = [...(home.at === target ? sweep(path.dirname(target)) : []), ...sweep(reach(home, home.at), home.at)];
   const also = kept.length ? { kept } : {};
-  const home = fs.existsSync(target) ? target : parent;
-  const work = path.join(home, `.voiceoverfit-${process.pid}-${crypto.randomBytes(3).toString("hex")}`);
+  const name = `.voiceoverfit-${process.pid}-${crypto.randomBytes(3).toString("hex")}`;
+  // The hidden folder as a message names it, and as the run reaches that name.
+  const work = path.join(home.at, name);
+  const by = path.join(reach(home, home.at), name);
   // Made as mkdir makes a folder there, under its umask and its default ACL
   // (kit-lessons 3.11), that mode kept for the folder it becomes (see
   // finish); then the run's own while it works, as its .work is from the
@@ -1177,7 +1337,7 @@ function stage(plan) {
   // put in its place meanwhile is no folder of the run's to close, and a
   // name put in it before it closed is no name of the run's: either stops
   // the run.
-  fs.mkdirSync(work);
+  fs.mkdirSync(by);
   // Held from here on by a descriptor, opened without following a link, a
   // folder of this user's (S14 of the third review round): its name stands
   // in a folder other users may change, and another user moved it away
@@ -1193,29 +1353,23 @@ function stage(plan) {
   // is still the folder held (see finish and removeHeld).
   let held;
   try {
-    held = openFolder(work);
+    held = openFolder(by);
   } catch {
     throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
   }
-  const at = reach(held, work);
-  // The descriptor let go once the run is done with the folder: nothing
+  const at = reach(held, by);
+  // The descriptors let go once the run is done with the folder: nothing
   // reaches it through `at` after that.
+  let into = null;
   const letGo = () => {
-    if (held.fd === null) return;
-    media.letFolderGo(held.fd);
-    try {
-      fs.closeSync(held.fd);
-    } catch {
-      // Closed already.
-    }
-    held.fd = null;
+    for (const one of [held, home, into]) if (one) letHomeGo(one);
   };
   const own = userId();
   if (!held.folder || (own !== null && held.uid !== own)) {
     letGo();
     throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
   }
-  if (THROUGH && held.fd !== null) media.holdFolder(held.fd, work);
+  if (held.fd !== null) media.holdFolder(held.fd, work);
   const asMade = held.mode & 0o7777;
   // A file system that keeps no modes, as FAT or exFAT mounted without
   // "quiet", refuses the change with EPERM, where the run stopped with it:
@@ -1226,7 +1380,7 @@ function stage(plan) {
   const setMode = (mode) => {
     try {
       if (held.fd !== null) fs.fchmodSync(held.fd, mode);
-      else fs.chmodSync(work, mode);
+      else fs.chmodSync(by, mode);
     } catch (err) {
       if (!["EPERM", "EOPNOTSUPP", "ENOTSUP"].includes(err.code)) throw err;
     }
@@ -1248,7 +1402,7 @@ function stage(plan) {
   // step that reaches the folder by it: another folder there stops the run.
   const look = () => {
     if (THROUGH && held.fd !== null) return;
-    if (!isHeldFolder(work, held)) throw hiddenGone(plan, work);
+    if (!isHeldFolder(by, held)) throw hiddenGone(plan, work);
   };
   const gone = (dir) => {
     try {
@@ -1288,15 +1442,20 @@ function stage(plan) {
       return writeReport(at, name, result, names);
     },
     async finish(whose = null) {
+      // Every read of the user's files is done by now.
+      media.unchanged();
       look();
       // Emptied through the folder held, and left where a file in it is
       // still held open (on Windows): the next run in this place sweeps it.
       const tempGone = clearInside(temp) && gone(temp);
       // And one put there while the run worked, looked for again once the
       // files there have been read, right before the first is moved.
+      // So is the folder at the name held against the one the run writes in.
       const follows = () => {
         const to = linked(plan.dir, plan.files);
         if (to) throw moveError(Object.assign(new Error("link"), { link: to }), plan, null);
+        const other = turned(plan.dir, home);
+        if (other) throw moveError(Object.assign(new Error("turned"), { turned: other }), plan, null);
       };
       follows();
       // A folder the run makes is the work folder renamed, unless what it
@@ -1305,22 +1464,30 @@ function stage(plan) {
       // looked at against the folder held right before the rename, so
       // another folder under the name is never put in place (S14).
       let madeHere = false;
-      if (!fs.existsSync(target)) {
-        if (tempGone) {
-          fs.unlinkSync(path.join(at, MARK));
-          setMode(asMade);
-          if (!isHeldFolder(work, held)) {
-            setMode(0o700);
-            throw hiddenGone(plan, work);
+      const as = path.join(reach(home, home.at), path.basename(target));
+      if (home.at === target) into = home;
+      else {
+        if (!lstat(as)) {
+          if (tempGone) {
+            fs.unlinkSync(path.join(at, MARK));
+            setMode(asMade);
+            if (!isHeldFolder(by, held)) {
+              setMode(0o700);
+              throw hiddenGone(plan, work);
+            }
+            rename(by, as);
+            filledIn();
+            letGo();
+            return { removed: [], ...also };
           }
-          rename(work, target);
-          filledIn();
-          letGo();
-          return { removed: [], ...also };
+          fs.mkdirSync(as);
+          madeHere = true;
         }
-        fs.mkdirSync(target);
-        madeHere = true;
+        into = holdIn(home, path.basename(target));
+        if (!into) throw moveError(Object.assign(new Error("turned"), { turned: "something else came in its place while the run worked" }), plan, null);
       }
+      // The out folder as the run reaches it, by the folder it holds.
+      const there = reach(into, target);
       // A file an earlier run wrote that changed while this one worked, so
       // that it no longer holds what that run wrote, as the report there now
       // keeps it, the remove branch included, is the user's: the folder
@@ -1329,7 +1496,7 @@ function stage(plan) {
       // held to what it was then as it is moved aside.
       const seen = new Map();
       if (!madeHere) {
-        const changed = await changedIn(target, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen });
+        const changed = await changedIn(there, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen });
         // The link first: what is read through one put there meanwhile
         // is no file of the earlier run's, changed or not.
         follows();
@@ -1353,7 +1520,7 @@ function stage(plan) {
       // ended there while this one worked lists, whose files this run's
       // replace, as when the two run one after the other; each by the report
       // that lists it, claim's first.
-      const meanwhile = madeHere ? new Map() : listedIn(target, familyOf(plan.kind));
+      const meanwhile = madeHere ? new Map() : listedIn(there, familyOf(plan.kind));
       const earlier = new Set([...plan.earlier, ...meanwhile.keys()]);
       const listedBy = new Map([...meanwhile, ...plan.by]);
       // An earlier run's file, as the look above found it: moved aside or
@@ -1373,7 +1540,7 @@ function stage(plan) {
       };
       const removed = [];
       let emptied = null;
-      const replaces = whose && !madeHere ? earlierRun(target, whose) : null;
+      const replaces = whose && !madeHere ? earlierRun(there, whose) : null;
       // What came under a name this run writes while it worked and no
       // voiceoverfit report lists is the user's or another tool's, not this
       // run's to replace.
@@ -1382,19 +1549,19 @@ function stage(plan) {
         const coming = [];
         for (const name of [...new Set([...plan.names, ...earlier])]) {
           const from = path.join(at, name);
-          const to = path.join(target, name);
+          const to = path.join(there, name);
           const ours = earlier.has(name);
           const fresh = fs.existsSync(from);
-          const there = lstat(to);
+          const now = lstat(to);
           if (name === MUSIC) {
             // Never through a link, which points outside the folder.
-            if (there && there.isSymbolicLink()) {
+            if (now && now.isSymbolicLink()) {
               if (fresh) throw Object.assign(new Error("it is a link, and voiceoverfit does not write through one"), { file: MUSIC });
               continue;
             }
-            const into = Boolean(there) && there.isDirectory();
-            if (fresh && there && !into) throw came(MUSIC);
-            if (into && (fresh || ours)) {
+            const folder = Boolean(now) && now.isDirectory();
+            if (fresh && now && !folder) throw came(MUSIC);
+            if (folder && (fresh || ours)) {
               const entries = musicfitEntries(to);
               if (fresh && !ours && entries.length) throw came(MUSIC, "musicfit's files");
               const aside = path.join(old, MUSIC);
@@ -1408,12 +1575,12 @@ function stage(plan) {
                 emptied = to;
               }
             }
-            if (fresh) coming.push({ from, to, file: MUSIC, into });
+            if (fresh) coming.push({ from, to, file: MUSIC, into: folder });
             continue;
           }
-          if (there && fresh && !ours) throw came(name);
+          if (now && fresh && !ours) throw came(name);
           // A folder under a file's name is not this run's to move.
-          if (there && (fresh || ours) && !(there.isDirectory() && !there.isSymbolicLink())) {
+          if (now && (fresh || ours) && !(now.isDirectory() && !now.isSymbolicLink())) {
             still(name, to);
             move(to, path.join(old, name), name);
             if (!fresh) removed.push(name);
@@ -1437,11 +1604,11 @@ function stage(plan) {
         let keptAt = null;
         if (stuck.length) {
           state.keep = true;
-          keptAt = keepAside(work, held, stuck, asMade);
+          keptAt = keepAside(home, name, held, stuck, asMade);
         }
         if (madeHere) {
           try {
-            fs.rmdirSync(target);
+            fs.rmdirSync(as);
           } catch {
             // Something is in it: it stays.
           }
@@ -1472,14 +1639,7 @@ function stage(plan) {
       }
       removeHeld(work, held);
       letGo();
-      // Folders made for this run alone go too, when nothing else is in them.
-      for (const folder of [...made].reverse()) {
-        try {
-          fs.rmdirSync(folder);
-        } catch {
-          break;
-        }
-      }
+      removeMade(made);
     },
   };
   live.add(state);
@@ -1487,4 +1647,4 @@ function stage(plan) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk, noRoom };
+module.exports = { slug, nearest, writable, identity, isInside, claim, letPlansGo, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk, noRoom };

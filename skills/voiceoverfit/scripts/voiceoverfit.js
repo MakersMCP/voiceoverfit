@@ -619,13 +619,14 @@ function addresses(o) {
 // refused now. With a file missing, what can be told without it is.
 // The dry run lets go of every file it held to tell it (see media's
 // tellFile `hold`), a video a document names and a folder's line files,
-// before it returns, where they stayed held to the process's end (W8 of
-// the whole review).
+// and the folder it judged (see out's holdHome), before it returns, where
+// they stayed held to the process's end (W8 of the whole review).
 async function dryRun(o) {
   try {
     return await planDry(o);
   } finally {
     await require("./lib/media").releaseAll();
+    require("./lib/out").letPlansGo();
   }
 }
 
@@ -714,7 +715,7 @@ async function planDry(o) {
       notes.push(...p.links);
     } else {
       out = o.out || require("./lib/voice-check").checkDir(path.resolve(o.inputs[0]));
-      plan = await claim(out, { kind: "check", inputs: [] });
+      plan = await claim(out, { kind: "check", inputs: inputs.map((i) => i.path) });
     }
     writes = ["CHECK.md", "check.json", "wave.png"];
   } else if (o.command === "clean") {
@@ -729,7 +730,7 @@ async function planDry(o) {
       // run whatever the take is (see maxSeconds).
       require("./lib/voice-clean").maxSeconds();
       out = o.out || require("./lib/out").defaultDir(`voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`, "clean");
-      plan = await claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+      plan = await claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.map((i) => i.path) });
       writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
       undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
     }
@@ -773,7 +774,7 @@ async function planDry(o) {
       notes.push(require("./lib/voice-fit").missingVideoNote(cueSet, missingNamed, Boolean(o.music)));
     }
     // The folder as the run would find it, refused now as it would be then.
-    plan = await claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.filter((i) => i.exists).map((i) => i.path) });
+    plan = await claim(out, { kind: "fit", music: Boolean(o.music), writes: names, inputs: inputs.map((i) => i.path) });
   }
   // The settings the run goes by, each only where it applies: typed cues
   // (a cues file is an input), how far the video's own sound or the music
@@ -1143,7 +1144,7 @@ async function main() {
     // the message says so. The process ends once the words are written, as
     // a reader that reads slowly gets all of them (an exit here cut stdout
     // at 64 KiB).
-    const message = removedWords(err.message, form);
+    const message = removedWords(require("./lib/media").inWords(err.message), form);
     if (options.json) process.stdout.write(toJson({ ok: false, error: message }) + "\n");
     process.stderr.write(`${stated(err, message)}\n`);
     // A program the run started that is still going is stopped now, as the

@@ -878,7 +878,7 @@ test("a link, or a file with more than one name, under the video name a steps.js
   assert.equal(read(path.join(at, "given", "cues.json")).video, "mix.mp4");
 });
 
-test("a dry run lets go of every file it held to tell it, the video a steps.json names and a folder's line files, before it returns (W8 of the whole review)", () => {
+test("a dry run lets go of every file it held to tell it, the video a steps.json names and a folder's line files, and the folder it would write in, before it returns (W8 of the whole review)", () => {
   const { CLI } = require("./helpers");
   const at = path.join(dir, "dry-held");
   const lines = path.join(at, "lines");
@@ -890,7 +890,7 @@ test("a dry run lets go of every file it held to tell it, the video a steps.json
   const steps = path.join(at, "steps.json");
   fs.writeFileSync(steps, JSON.stringify({ kind: "demo", tool: "easyscreenshotkit", video: { file: "demo.mp4", duration: 9, fps: 25 }, steps: [{ n: 1, start: 0, end: 4, label: "one" }, { n: 2, start: 4.5, end: 9, label: "two" }] }));
   const held = path.join(at, "held.json");
-  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "heldatexit.js"), CLI, lines, "--cues", steps, "--dry-run"], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HELD_PATHS: JSON.stringify([video, one, two]), HELD_TO: held } });
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "heldatexit.js"), CLI, lines, "--cues", steps, "--dry-run"], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, HELD_PATHS: JSON.stringify([fs.realpathSync(dir), video, one, two]), HELD_TO: held } });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.includes("demo.mp4"), r.stdout);
   assert.deepEqual(JSON.parse(fs.readFileSync(held, "utf8")), []);
@@ -997,6 +997,66 @@ test("a recording, a track, a video and line files given by their names are read
   both("fit", [voice, "--cues", "0,4.5", "--length", "10"], voice, secret, (out) => stream(path.join(out, "voice.wav"), "0:a:0"));
   both("video", [voice, "--cues", "0,4.5", "--video", video], video, secretFilm, (out) => ["0:v:0", "0:a:0"].map((which) => stream(path.join(out, "mix.mp4"), which)));
   both("lines", [voice, second, "--cues", "0,9", "--length", "18"], second, secret, (out) => stream(path.join(out, "voice.wav"), "0:a:0"));
+});
+
+// A recording written over in place is the file the run holds open, with other
+// bytes in it: the first reads were of one recording and the later ones of the
+// other, and the run ended with exit 0 and a sound that was neither's.
+test("a recording, a line file, a track, a video or music written over in place while the run works stops the run, whenever that comes before its files go in, with the out folder as it was, and one whose rights change or that gets a second name does not", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "written-over");
+  fs.mkdirSync(at, { recursive: true });
+  const first = take("take.wav", { seconds: 5, spans: [[0.3, 2.1], [2.8, 4.6]], noise: 0.002, at });
+  const second = take("second.wav", { seconds: 5, spans: [[0.3, 2.3], [3, 4.5]], noise: 0.002, at, seed: 23 });
+  const other = take("other.wav", { seconds: 5, spans: [[0.3, 4.5]], at, seed: 41 });
+  const film = privateVideo(path.join(at, "film.mp4"));
+  const blue = path.join(at, "blue.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=25:duration=9", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=9", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", blue]);
+  let n = 0;
+  const go = (args, to, from, moment, before = []) => {
+    // The run works on a copy of the file it is to be written over.
+    const folder = path.join(at, `run-${++n}`);
+    fs.mkdirSync(folder);
+    const file = path.join(folder, path.basename(to));
+    fs.copyFileSync(to, file);
+    const mark = path.join(folder, "mark");
+    const out = path.join(folder, "out");
+    const r = spawnSync(process.execPath, [...before, "--require", path.join(__dirname, "fixtures", "rewrite.js"), CLI, ...args.map((a) => (a === to ? file : a)), "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE, REWRITE_TO: file, REWRITE_AT: String(moment), REWRITE_MARK: mark, ...(from ? { REWRITE_FROM: from } : { REWRITE_FROM: "" }) } });
+    const what = `${args.map((a) => path.basename(a)).join(" ")}, ${moment}: ${r.stdout}${r.stderr}`;
+    assert.ok(fs.existsSync(mark), `not changed: ${what}`);
+    if (!from) return assert.equal(r.status, 0, what);
+    assert.equal(r.status, 2, what);
+    assert.ok(r.stderr.includes(`voiceoverfit: Cannot read ${path.basename(file)}: it changed while the run worked. Run it again once nothing writes to it\n`), what);
+    assert.deepEqual(fs.readdirSync(folder).sort(), ["mark", path.basename(file)].sort(), what);
+  };
+  const fit = ["--cues", "0,2.5", "--length", "6"];
+  go(["clean", first], first, other, 2);
+  go(["check", first], first, other, "last");
+  go([first, ...fit], first, other, 2);
+  go([first, ...fit], first, other, "last");
+  go([first, second, "--cues", "0,5", "--length", "10"], second, other, "last");
+  go([first, "--cues", "0,2.5", "--video", film], film, blue, "last");
+  go([first, ...fit, "--music", second], second, other, "last");
+  go(["clean", first], first, null, 2);
+  // Where a file is opened by its name each time.
+  const mac = ["--require", path.join(__dirname, "fixtures", "darwin.js")];
+  go(["clean", first], first, other, "last", mac);
+  go([first, ...fit], first, other, 2, mac);
+  go(["clean", first], first, null, 2, mac);
+  // A folder's line file, read by its name off Linux.
+  for (const before of [[], mac]) {
+    const lines = path.join(at, `lines-${before.length}`);
+    fs.mkdirSync(lines);
+    fs.copyFileSync(first, path.join(lines, "01.wav"));
+    fs.copyFileSync(second, path.join(lines, "02.wav"));
+    const mark = path.join(at, `lines-${before.length}-mark`);
+    const out = path.join(at, `lines-${before.length}-out`);
+    const r = spawnSync(process.execPath, [...before, "--require", path.join(__dirname, "fixtures", "rewrite.js"), CLI, lines, "--cues", "0,5", "--length", "10", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, REWRITE_TO: path.join(lines, "02.wav"), REWRITE_FROM: other, REWRITE_AT: "last", REWRITE_MARK: mark } });
+    assert.ok(fs.existsSync(mark));
+    assert.equal(r.status, 2, r.stderr);
+    assert.ok(r.stderr.includes("voiceoverfit: Cannot read 02.wav: it changed while the run worked. Run it again once nothing writes to it\n"), r.stderr);
+    assert.ok(!fs.existsSync(out));
+  }
 });
 
 test("on macOS and Windows, where a file given by its name is opened by that name, another file that came in its place is refused, and a link the user gave works as long as it leads to the file it led to (kit-lessons 3.23)", () => {

@@ -683,6 +683,7 @@ async function tellFile(file, how = {}) {
       const entry = { handle, fd: handle.fd, file: path.resolve(file), st: now };
       HELD.set(path.resolve(file), entry);
       BY_FD.set(handle.fd, entry);
+      SHOWN.set(handle.fd, file);
       handle = null;
     }
     return told;
@@ -722,6 +723,9 @@ const HELD = new Map();
 // stage), each by its descriptor with the name it was made under.
 const BY_FD = new Map();
 const FOLDERS = new Map();
+// The names of both by descriptor, also once they are let go, as a failed
+// run's words are given after that (see inWords).
+const SHOWN = new Map();
 const THROUGH = process.platform === "linux";
 // How a file the user gives by its name is opened, a take, a track, a video
 // or music: held for the run, and off Linux, where its name is opened by
@@ -765,8 +769,14 @@ function shownAs(name) {
 }
 // A folder the run holds by its descriptor (see out's stage), for the
 // children that reach it so and the messages that name it; and let go.
-const holdFolder = (fd, name) => FOLDERS.set(fd, name);
+const holdFolder = (fd, name) => {
+  FOLDERS.set(fd, name);
+  SHOWN.set(fd, name);
+};
 const letFolderGo = (fd) => FOLDERS.delete(fd);
+// The system's words on a failed call, with the name of each file and folder
+// the run held for the descriptor it was reached through.
+const inWords = (text) => String(text).replace(/\/proc\/self\/fd\/(\d+)/g, (whole, n) => SHOWN.get(Number(n)) || whole);
 // Lets a held file go, as when it turned out not to be the one vouched for.
 async function release(file) {
   const held = HELD.get(path.resolve(file));
@@ -831,6 +841,7 @@ function toldOf(file) {
   // is read through its descriptor; elsewhere its name is looked at first.
   if (kept && HELD.has(full)) {
     if (!THROUGH) stillHeld(file, full, kept);
+    unwritten(HELD.get(full));
     return kept;
   }
   if (kept) {
@@ -845,17 +856,41 @@ function toldOf(file) {
     // refused, as a link there is, where a line file swapped for another
     // recording between two reads was told again and laid as its line, the
     // run ending with exit 0 (D18 of the third review round). So is another
-    // file at a name the user gave, looked at where a link there leads. The
-    // same file changed in place is told again.
+    // file at a name the user gave, looked at where a link there leads, and
+    // the same one written over (see unwritten).
     if (!kept.follow || kept.given) {
       const st = lookedAt(full, kept);
       if (st && !st.isSymbolicLink() && !oneFile(st, kept.st)) throw new ArgumentError(`Cannot read ${file}: ${OTHER}`);
+      if (st && !st.isSymbolicLink() && written(st, kept.st)) throw refuseWritten(file);
     }
   }
   tell(file, kept ? { follow: kept.follow, given: kept.given, oneName: kept.oneName, refuse: kept.refuse } : {});
   return TOLD.get(full);
 }
 const OTHER = "another file came in its place while the run worked";
+const WRITTEN = "it changed while the run worked. Run it again once nothing writes to it";
+// Stops the run at a file it holds that was written over in place since it was
+// told, as by `cp new.wav take.wav` or a tool that renders to the same name:
+// what was read before that is of one recording and what comes after of
+// another, and the run ended with exit 0 and a sound that was neither's. Its
+// size and the time it was written tell that; another name for it, or other
+// rights, change neither.
+const written = (now, was) => now.size !== was.size || now.mtimeNs !== was.mtimeNs;
+const refuseWritten = (file) => new ArgumentError(`Cannot read ${path.basename(file)}: ${WRITTEN}`);
+function unwritten({ fd, file, st }) {
+  if (written(fs.fstatSync(fd, WHOLE), st)) throw refuseWritten(file);
+}
+// The same of every file the user gave, once all of them are read, before the
+// run's files go in (see out's finish): those it holds, and off Linux a
+// folder's line files, which it reads by their names.
+function unchanged() {
+  for (const held of HELD.values()) unwritten(held);
+  for (const [full, kept] of TOLD) {
+    if (HELD.has(full) || (kept.follow && !kept.given)) continue;
+    const st = lookedAt(full, kept);
+    if (st && oneFile(st, kept.st) && written(st, kept.st)) throw refuseWritten(full);
+  }
+}
 // What stands at a file's name now: where a link there leads, for one that
 // was told so, else the link itself. Null for nothing there.
 function lookedAt(full, kept) {
@@ -891,4 +926,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, isHeld, heldHandle, inputName, passed, shownAs, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, unchanged, isHeld, heldHandle, inputName, passed, shownAs, inWords, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
