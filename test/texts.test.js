@@ -1246,7 +1246,7 @@ test("README says musicfit is given its options as one JSON object on its stdin 
   const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
   const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
   const report = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report-fit.js"), "utf8");
-  assert.ok(readme.includes("so no value you give stands on a command line as you gave it, where other users of the machine can read it and a shell would act on it. The ffprobe and ffmpeg it runs take files by their paths, so the absolute paths of your files can stand on their command lines, and so can numbers the kit works out itself, as the time it reads a sound until (`-t 8.013708`),"));
+  assert.ok(readme.includes("so no value you give stands on a command line as you gave it, where other users of the machine can read it and a shell would act on it. On Linux the ffprobe and ffmpeg it runs reach your files and the output folder through descriptors it holds, so no path of yours stands on their command lines; on macOS and Windows they take both by their names, so the absolute paths of your files and the output folder's path can stand there. Numbers the kit works out itself, as the time it reads a sound until (`-t 8.013708`), can stand there on every system."));
   // That number is one the kit works out: the time it reads a sound until.
   assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "ffmpeg.js"), "utf8").includes('...(until !== null ? ["-t", Number(until).toFixed(6)] : [])'));
   assert.ok(readme.includes("musicfit is given its options the same way, as one JSON object on its stdin with `--params -` alone on its command line, and works on the run's copies in a folder of its own in the system's temp folder, so neither its command line nor those of the ffmpeg it runs hold your files' paths or the output folder's."));
@@ -1256,5 +1256,46 @@ test("README says musicfit is given its options as one JSON object on its stdin 
   for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE], ["report-fit.js", report]]) {
     assert.doesNotMatch(text, /until musicfit takes its options|numbers musicfit is given|but for the numbers/, name);
     assert.doesNotMatch(text, /`?--(?:voice|lufs|length|duck|hit|fps|out) [^`\s]*`? (?:to|for) musicfit|musicfit[^.]*with `?--voice voice\.wav/, name);
+  }
+});
+
+test("README and SKILL.md tell which links a run writes through as lib/out.js holds it, SKILL.md in the words of its refusals, and which files a run holds open", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("A run writes to no folder through a link a project or an archive could have brought: an output folder that is a link itself is refused before any work, in the dry run too, and so is one whose path goes, straight or by another link, through a link in the folder voiceoverfit runs in that leads out of it, or through one another user of the computer made in a folder that is not theirs, and the way out is to give the folder itself as `--out`. So is one below a link voiceoverfit cannot follow to its end. A link that stays in the folder voiceoverfit runs in, and any other link of yours or of the system's on the way to it, is gone through."));
+  assert.ok(skill.includes("and when the folder is a link itself, or its path goes, straight or by another link, through a link that leads out of the folder the run starts in, through one another user of the computer made in a folder that is not theirs, or through one that cannot be followed to its end."));
+  assert.ok(skill.includes("\"keeps each open from the look that tells it to the end of the run\" means there are more line files, in the folder or given one by one, than the process may have open beside what the run's work needs:"));
+  assert.ok(skill.includes("\"writes to no folder through one\", \"on its way, is a link\" or \"on its way, leads through a link\" means the run's folder, the `--out` or without one the folder the run names itself, is a link or its path goes through one, so the files would land where that link leads: give another folder as `--out`, or the folder it leads to once the user says that is the one they mean. For a link it \"cannot follow to its end\" only another folder helps."));
+  // The words SKILL.md quotes are those of the run's refusals.
+  const { writable } = require("../skills/voiceoverfit/scripts/lib/out");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(dir, "links-told-")));
+  const project = path.join(root, "project");
+  for (const each of ["project", "elsewhere"]) fs.mkdirSync(path.join(root, each));
+  fs.symlinkSync("../elsewhere", path.join(project, "out"));
+  fs.symlinkSync("project/out", path.join(root, "way"));
+  // Links in a row, more than a system follows.
+  fs.mkdirSync(path.join(project, "real"));
+  fs.symlinkSync("real", path.join(project, "l0"));
+  for (let i = 1; i <= 41; i++) fs.symlinkSync(`l${i - 1}`, path.join(project, `l${i}`));
+  const was = process.cwd();
+  process.chdir(project);
+  try {
+    const said = (out) => {
+      try {
+        writable(out);
+      } catch (err) {
+        return err.message;
+      }
+      return null;
+    };
+    for (const [out, words] of [["out", "writes to no folder through one"], [path.join("out", "vo"), "on its way, is a link"], [path.join("..", "way", "vo"), "on its way, leads through a link"]]) {
+      assert.ok(skill.includes(`"${words}"`), words);
+      assert.ok(said(out).includes(words), `${out}: ${said(out)}`);
+    }
+    assert.ok(skill.includes('"cannot follow to its end"'));
+    assert.equal(said(path.join("l39", "vo")), null);
+    assert.ok(said(path.join("l41", "vo")) !== null);
+  } finally {
+    process.chdir(was);
   }
 });

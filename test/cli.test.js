@@ -1014,9 +1014,8 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   }
 });
 
-// The system goes on from a link by the few letters of its target, so it
-// follows one through folders whose whole path is longer than it takes or
-// gives back: such a link was taken for none, and a run wrote where it led.
+// The system follows a link by its target alone, where a whole path can be
+// longer than it takes: a link whose end cannot be told is refused.
 test("a link that leads out of the start folder by folders whose whole path is longer than the system takes is refused as one that cannot be followed, by an --out below it and by one below a link that leads through it", { skip: process.platform !== "linux" && "made by the paths of descriptors" }, () => {
   const root = path.join(dir, "deep-links");
   const project = path.join(root, "project");

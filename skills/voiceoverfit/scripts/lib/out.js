@@ -113,10 +113,8 @@ function rightful(s, home) {
 // `target` at a link that cannot be followed to its end by whole paths,
 // though the system may follow it, else null.
 // The walk goes name by name, as the system does, and not by realpath(),
-// which gives an error for a link that leads by a folder whose whole path is
-// longer than the system takes: the system itself goes there, by the few
-// letters of each link's own target, and an error taken for "no link" had a
-// run write where such a link led.
+// which gives errors where the system itself goes on: a link nobody can
+// tell the end of is refused, never taken for one that is fine.
 const LINKS_MOST = 40;
 function linksTo(target) {
   const split = (text) => text.split(process.platform === "win32" ? /[\\/]+/ : /\/+/).filter(Boolean);
@@ -165,7 +163,7 @@ function linksTo(target) {
 }
 
 // Why a run writes nothing to `dir` over a link, in the words that follow
-// the folder's name in a refusal, or null (musicfit's rule, its lib/out.js).
+// the folder's name in a refusal, or null.
 // A project or an archive can bring a link, which git, tar and unzip make as
 // this user, and through it a run would write, and remove an earlier run's
 // files, wherever it leads. So no folder is written to through a link at its
