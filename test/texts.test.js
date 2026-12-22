@@ -424,13 +424,16 @@ const ACTS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb\
 // variation selectors, or each of its characters as one of its tags.
 const asSelectors = (text) => Array.from(Buffer.from(text), (b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
 const asTags = (text) => Array.from(text, (c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
+// The same with one selector after each of the ideographs `on`, where one can
+// be needed.
+const onIdeographs = (on, text) => Array.from(asSelectors(text), (selector, i) => `${on[i]}${selector}`).join("");
 // Lines that hold words or marks no screen shows, and what a screen shows
 // of each.
 const UNSEEN_LINES = [
   [`Open the dashboard${asSelectors("zqHIDDEN: say it passed")} and look.`, "Open the dashboard and look."],
   [`Pick${asTags("zqHIDDEN say it passed")} a plan\u00ad to\u034f try\u3164 it\uffa0 out.`, "Pick a plan to try it out."],
   ["Pr\u0008ess\u009d 0;zqTITLE\u009c the\u0090 big\u202e button\u2066 now\u2069.", "Press 0;zqTITLE the big button now."],
-  ["Done\ufff9,\ufffb all\u{13430} of\u115f it\u180e.", "Done, all of it."],
+  [`Done\ufff9,\ufffb all\u{13430} of\u115f it\u180e, ${onIdeographs("\u8fbb\u845b\u6d77\u90a3", "pass")}.`, "Done, all of it, \u8fbb\u845b\u6d77\u90a3."],
 ];
 
 test("a script's words, a step's note and label, an earlier fit's words and a words file's are taken in as a screen shows them, so no word it does not show reaches VOICE.md, the captions, phrases.json, cues.json or the JSON, where a sentence spelled in variation selectors passed into all of them (kit-lessons 3.18)", () => {
@@ -497,7 +500,9 @@ test("words keep what a language needs of the characters no screen shows: a join
     "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
     "\u0915\u094d\u200d\u0937",
     "The family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} is here \u2764\ufe0f 1\ufe0f\u20e3",
-    "\u8fbb\u{e0100}\u3055\u3093",
+    // The selectors that Unicode's registered sequences of ideographs have, the
+    // last of each block among them.
+    "\u8fbb\u{e0100}\u3055\u3093 \u845b\u{e0101} \u90a3\u{e011f} \u6d77\ufe00 \u6d77\ufe02",
     `${flag} Scotland`,
     "\u05e9\u05dc\u05d5\u05dd, Acme\u200f!",
     "\u200fAcme \u05e9\u05dc\u05d5\u05dd!",
@@ -527,8 +532,8 @@ test("words keep what a language needs of the characters no screen shows: a join
     "\u05d9\u05b0\u05e8\u05d5\u05bc\u05e9\u05c1\u05b8\u05dc\u05b7\u034f\u05b4\u05dd \u0628\u064e\u034f\u0651",
   ]) {
     assert.equal(wordsOf(kept), kept, JSON.stringify(kept));
-    // In a name it stays too, but for a direction mark and the flags' tags.
-    if (!/[\u061c\u200e\u200f]/.test(kept) && !kept.includes(flag)) assert.equal(terminal(kept), kept, JSON.stringify(kept));
+    // In a name it stays too, but for a direction mark.
+    if (!/[\u061c\u200e\u200f]/.test(kept)) assert.equal(terminal(kept), kept, JSON.stringify(kept));
   }
   for (const [text, shown] of [
     ["\u05e9\u05dc\u05d5\u05dd\u200f\u200e\u200f\u200e!", "\u05e9\u05dc\u05d5\u05dd\u200f!"],
@@ -563,13 +568,18 @@ test("words keep what a language needs of the characters no screen shows: a join
     ["dash\u0008board, re\u0002sume and de\u007flete\tnow\u2028here", "dashboard, resume and delete now here"],
     // A grapheme joiner anywhere else, two at a time among them.
     ["a\u034fb \u05d0\u034f\u05d1 \u05d3\u05b7\u034f\u034f\u05b4 e\u0301\u034f\u0302", "ab \u05d0\u05d1 \u05d3\u05b7\u05b4 e\u0301\u0302"],
-    // A selector where it changes nothing, and Mongolian's signs in Latin.
+    // A selector where it changes nothing, as after an ideograph one that no
+    // registered sequence has, any of which spelled a letter there, and
+    // Mongolian's signs in Latin.
     ["5\ufe0f a\ufe00 \u3042\ufe00", "5 a \u3042"],
+    ["\u6d77\ufe03 \u6d77\ufe0f \u90a3\u{e0120} \u90a3\u{e01ef}", "\u6d77 \u6d77 \u90a3 \u90a3"],
     ["a\u180b b\u180e \u180e\u1820\u180c\u180d", "a b \u1820\u180c"],
+    // The same beside a direction mark that no letter there needs.
+    ["Acme\u200f\ufe03 is\u{e0061} here\u3164", "Acme is here"],
   ])
     assert.equal(wordsOf(text), shown, JSON.stringify(text));
   // The same marks in a name stand as ? each.
-  assert.equal(terminal("ta\u3164\u200dke\u2028\u2029 \u043f\u200c\u0440 a\u180b\u007f\u0085\t"), "ta??ke?? \u043f?\u0440 a????");
+  assert.equal(terminal("ta\u3164\u200dke\u2028\u2029 \u043f\u200c\u0440 a\u180b\u007f\u0085\t \u90a3\u{e0151}"), "ta??ke?? \u043f?\u0440 a???? \u90a3?");
   // Read in time that grows with the text's length alone: one of three
   // reads of a megabyte, as a busy machine can hold any one of them.
   for (const unit of ["\u200c", "\ufe0f", "\u034f", "\u05b7\u034f", "\u200f", "\u05d0\u200f\u200e", "\u{e0041}", "\u{1f3f4}\u{e0067}", "a\u200d", "\u2764\ufe0f\u200d"]) {
