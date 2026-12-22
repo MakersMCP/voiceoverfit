@@ -961,14 +961,19 @@ const stated = (err, message = String(err && err.message !== undefined ? err.mes
 // before any work, a dry run too, with a --params-once file left: in one
 // taken away since, the dry run said a run would work, and the run ended in
 // the system's words, "uv_cwd", once its work was done.
-function startFolder() {
+function lostFolder() {
   try {
     process.cwd();
+    return null;
   } catch (err) {
-    if (err.code === "ENOENT") throw new ArgumentError("The folder voiceoverfit was started in is not there any more: run it from one that is there");
-    if (["ENOBUFS", "ERANGE", "ENAMETOOLONG"].includes(err.code)) throw new ArgumentError("The folder voiceoverfit was started in has a path longer than the system takes: run it from a folder nearer the root");
-    throw new ArgumentError(`The system does not give the path of the folder voiceoverfit was started in (${err.code}): run it from another folder`);
+    if (err.code === "ENOENT") return new ArgumentError("The folder voiceoverfit was started in is not there any more: run it from one that is there");
+    if (["ENOBUFS", "ERANGE", "ENAMETOOLONG"].includes(err.code)) return new ArgumentError("The folder voiceoverfit was started in has a path longer than the system takes: run it from a folder nearer the root");
+    return new ArgumentError(`The system does not give the path of the folder voiceoverfit was started in (${err.code}): run it from another folder`);
   }
+}
+function startFolder() {
+  const lost = lostFolder();
+  if (lost) throw lost;
 }
 
 // The checks of the world the options call for before any work, made once
@@ -1023,7 +1028,10 @@ async function main() {
       taken = true;
     } else options = parse(argv);
     if (!options.help && !options.version) looked(options);
-  } catch (err) {
+  } catch (failed) {
+    // A file of parameters named from the folder the run was started in went
+    // with that folder, and the run says that of the two.
+    const err = (failed.missing && !path.isAbsolute(form.value) && lostFolder()) || failed;
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure. The usage of the flags follows on
     // stderr after a run made with flags, for the person who typed them, and

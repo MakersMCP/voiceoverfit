@@ -366,14 +366,14 @@ function onPathPlaces(spec, value) {
 }
 
 // The program a run uses, found and asked its version before any work, as
-// { file, stdout, place }: the whole path its variable gives, as it is, or
-// the first program by the name it gives in PATH's absolute folders that
-// the system would start, a relative path in it refused; with the variable
-// unset, the first of the places before PATH that is there, else the first
-// in PATH's absolute folders. It is taken only when it exits with 0 and its
-// answer is one `spec` takes; otherwise the run stops before any work, with
-// what is wrong with it, what the system said or what it printed (see
-// unusable()), and when there is none, with `spec.none`.
+// { file, stdout, place }: the whole path its variable gives, as
+// path.resolve leaves it, or the first program by the name it gives in PATH's
+// absolute folders that the system would start, a relative path in it
+// refused; with the variable unset, the first of the places before PATH that
+// is there, else the first in PATH's absolute folders. It is taken only when
+// it exits with 0 and its answer is one `spec` takes; otherwise the run stops
+// before any work, with what is wrong with it, what the system said or what
+// it printed (see unusable()), and when there is none, with `spec.none`.
 async function find(spec, limit = LIMIT) {
   const value = process.env[spec.variable] || "";
   const through = async (places, options) => {

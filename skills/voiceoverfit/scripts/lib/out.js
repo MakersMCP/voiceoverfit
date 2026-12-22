@@ -110,7 +110,7 @@ function writable(dir) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
   const at = nearest(dir);
-  const past = pastDisk(dir);
+  const past = pastDisk(dir, { makes: true });
   if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
   if (noRoom(dir, OUT_ROOM)) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
   try {
@@ -832,15 +832,12 @@ function askedOf(at) {
   }
 }
 
-// The nearest name that is there on the way up from the whole path `file`,
-// or null where that is a link that leads nowhere, or a drive that is not
-// there, which whatever looks at the path next says. Each name after it is
-// asked for right under it, as the system stops at the first that is not
-// there.
+// The nearest name that is there on the way up from the whole path `file`, a
+// link that leads nowhere among them, or the root.
 function thereFrom(file) {
   let at = file;
   while (askedOf(at) !== "there" && path.dirname(at) !== at) at = path.dirname(at);
-  return fs.existsSync(at) ? at : null;
+  return at;
 }
 
 // Whether the system takes no path as long as `file`, or `room` bytes longer
@@ -850,7 +847,6 @@ function thereFrom(file) {
 function noRoom(file, room = 0) {
   const whole = path.resolve(String(file));
   const at = thereFrom(whole);
-  if (at === null) return false;
   const rest = bytesOf(whole) + room - bytesOf(at);
   return askedOf(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`) === "ENAMETOOLONG";
 }
@@ -858,14 +854,20 @@ function noRoom(file, room = 0) {
 // Why the path `file` can be no file's or folder's on the disk it is on or
 // would be made on, in words that follow "it", or null: the whole path is
 // longer than the system takes, asked first, or a name in it than its disk
-// takes. Without this a voice of such a name was said not to be there, and
-// an --out of one was said fine by the dry run and failed once the run's
-// work was done.
-function pastDisk(file) {
+// takes. Each name is asked for right under the nearest folder that is
+// there, as the system stops at the first that is not. Of a path the run
+// makes (`makes`), each name still to be made is, as all of them come on that
+// folder's disk; of any other, the first alone, as a folder that is not there
+// can be a disk's that is not mounted, which may take a name that this one
+// does not: such a file is one that is not there. Without this a voice of
+// such a name was said not to be there, and an --out of one was said fine by
+// the dry run and failed once the run's work was done.
+function pastDisk(file, { makes = false } = {}) {
   const whole = path.resolve(String(file));
   if (noRoom(whole)) return `is ${bytesOf(whole)} bytes as a whole path, longer than the system takes`;
   const at = thereFrom(whole);
-  const name = at === null ? undefined : namesIn(whole.slice(at.length)).find((each) => askedOf(path.join(at, each)) === "ENAMETOOLONG");
+  const names = fs.existsSync(at) ? namesIn(whole.slice(at.length)) : [];
+  const name = (makes ? names : names.slice(0, 1)).find((each) => askedOf(path.join(at, each)) === "ENAMETOOLONG");
   return name === undefined ? null : `holds a name of ${bytesOf(name)} bytes, longer than its disk takes`;
 }
 
