@@ -1460,13 +1460,13 @@ test("README says musicfit is given its options as one JSON object on its stdin 
   }
 });
 
-test("README and SKILL.md tell which links a run writes through as lib/out.js holds it, SKILL.md in the words of its refusals, and which files a run holds open", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
+test("README and SKILL.md tell which links a run writes through as lib/links.js holds it, SKILL.md in the words of its refusals, and which files a run holds open", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
   const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(readme.includes("A run writes to no folder through a link a project or an archive could have brought: an output folder that is a link itself is refused before any work, in the dry run too, and so is one whose path goes, straight or by another link, through a link in the folder voiceoverfit runs in that leads out of it, or through one another user of the computer made in a folder that is not theirs, and the way out is to give the folder itself as `--out`. So is one below a link voiceoverfit cannot follow to its end. A link that stays in the folder voiceoverfit runs in, and any other link of yours or of the system's on the way to it, is gone through."));
-  assert.ok(skill.includes("and when the folder is a link itself, or its path goes, straight or by another link, through a link that leads out of the folder the run starts in, through one another user of the computer made in a folder that is not theirs, or through one that cannot be followed to its end."));
+  assert.ok(readme.includes("A run writes to no folder through a link a project or an archive could have brought: an output folder that is a link itself is refused before any work, in the dry run too, and so is one whose path goes, straight or by another link, through a link that leads out of the folder voiceoverfit runs in or out of the folder a file you gave is in, or through one another user of the computer made in a folder that is not theirs. A link of your own counts there too, such as `~/data` on another disk with the take in your home folder. What helps is the folder by its real path as `--out`. One below a link voiceoverfit cannot follow to its end is refused as well, and there only another folder helps. A link that stays in those folders, and any other of yours or of the system's on the way, is gone through."));
+  assert.ok(skill.includes("and when the folder is a link itself, or its path goes, straight or by another link, through a link that leads out of the folder the run starts in or out of the folder a file it was given is in, through one another user of the computer made in a folder that is not theirs, or through one that cannot be followed to its end."));
   assert.ok(skill.includes("\"keeps each open from the look that tells it to the end of the run\" means there are more line files, in the folder or given one by one, than the process may have open beside what the run's work needs:"));
-  assert.ok(skill.includes("\"writes to no folder through one\", \"on its way, is a link\" or \"on its way, leads through a link\" means the run's folder, the `--out` or without one the folder the run names itself, is a link or its path goes through one, so the files would land where that link leads: give another folder as `--out`, or the folder it leads to once the user says that is the one they mean. For a link it \"cannot follow to its end\" only another folder helps."));
+  assert.ok(skill.includes("\"writes to no folder that is one\", \"on its way, is a link\" or \"on its way, leads through a link\" means the run's folder, the `--out` or without one the folder the run names itself, is a link or its path goes through one, so the files would land where that link leads. The link may have come with the project: look where it leads, and give that folder by its real path as `--out` only where it is the place the user means, else ask the user or give another folder. Leave the link itself where it is. For a link it \"cannot follow to its end\" only another folder helps."));
   // The words SKILL.md quotes are those of the run's refusals.
   const { writable } = require("../skills/voiceoverfit/scripts/lib/out");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(dir, "links-told-")));
@@ -1489,7 +1489,7 @@ test("README and SKILL.md tell which links a run writes through as lib/out.js ho
       }
       return null;
     };
-    for (const [out, words] of [["out", "writes to no folder through one"], [path.join("out", "vo"), "on its way, is a link"], [path.join("..", "way", "vo"), "on its way, leads through a link"]]) {
+    for (const [out, words] of [["out", "writes to no folder that is one"], [path.join("out", "vo"), "on its way, is a link"], [path.join("..", "way", "vo"), "on its way, leads through a link"]]) {
       assert.ok(skill.includes(`"${words}"`), words);
       assert.ok(said(out).includes(words), `${out}: ${said(out)}`);
     }

@@ -1012,7 +1012,7 @@ async function planning(inputs, options) {
   // The cues file is read whole by now, so an earlier fit's cues.json in
   // the folder this fit writes to (a new take on that fit's cues) is one it
   // may write over.
-  const folderPlan = await claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [...files, folder, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
+  const folderPlan = await claim(dir, { kind: "fit", music: Boolean(options.music), writes, inputs: [folder, ...files, scriptFile, cueSet.file, videoFile, options.music, options.words], read: [cueSet.file] });
   // The job: the voice and the cues, where they are from the folder, or the
   // cue times typed in. An earlier fit there of another job, or a clean, is
   // replaced, and the summary says whose.
