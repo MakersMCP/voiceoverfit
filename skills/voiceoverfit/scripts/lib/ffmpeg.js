@@ -220,13 +220,36 @@ function namesOf(args) {
   return args.filter((a, i) => typeof a === "string" && a && !PIPE_NAME.test(a) && (args[i - 1] === "-i" || (i === args.length - 1 && /[\\/]/.test(a))));
 }
 
+// ffmpeg and ffprobe are started with their colors on, which they else give
+// a terminal alone, and as in a terminal of 16 colors, as they write others
+// in another way (inColor): a line of a warning or an error then starts with
+// a color code, and the "[name @ 0x...] " before one has a color of its own
+// (OWN). No word of a file or of a name they print in a message can do that,
+// as their log writes the escape character of such a code as ?, and what
+// they list of a file has no color. Whatever the user's own setting of their
+// colors is, it is not theirs to read by: with AV_LOG_FORCE_COLOR set every
+// check and fit ended with "ffmpeg's ebur128 meter printed no measurement".
+const COLOR = /\x1b\[[\d;]*m/g;
+const COLORED = /^(?:\x1b\[0m)?\x1b\[\d;3\dm/m;
+const OWN = /^(?:\x1b\[0m)?(?:(?:\x1b\[\d;3\dm\[[^\x1b\]]*\] \x1b\[0m)+|\x1b\[\d;3\dm(?!\[))/;
+function inColor(env) {
+  const colored = { ...env, AV_LOG_FORCE_COLOR: "1", TERM: "dumb" };
+  for (const name of ["AV_LOG_FORCE_NOCOLOR", "AV_LOG_FORCE_256COLOR", "NO_COLOR"]) delete colored[name];
+  return colored;
+}
+// What they printed without its colors.
+const plain = (text) => String(text || "").replace(COLOR, "");
+
 // ffmpeg's and ffprobe's own lines in what they printed, where a name or a
 // tag can stand for none of them (D29 of the v12 decisions, kit-lessons
 // 2.11): every name the call gave them taken out, as given and as their
 // log writes it, a control character under a backspace or between a
-// carriage return and a space as ?, and then the lines that start at the
-// line's start alone, as the tags an input's or an output's listing gives
-// stand indented under it. A name stands as a mark (NAMED) where it was,
+// carriage return and a space as ?, and then the lines that start with a
+// color of theirs alone, without it. Where nothing they printed has one, as
+// from a program in ffmpeg's place that hands none on, the lines that start
+// at the line's start, as the tags an input's or an output's listing gives
+// stand indented under it, all but one whose own name holds a line's end. A
+// name stands as a mark (NAMED) where it was,
 // for a message to give it back (see shown). The calls whose lines are
 // read by their words print no listing of an input's tags (-v error), and
 // a meter reads a pipe that carries none (see soundFrom). It was read by
@@ -244,10 +267,12 @@ function ownLines(text, names = []) {
   });
   forms.sort((a, b) => b[0].length - a[0].length);
   for (const [f, k] of forms) said = said.split(f).join(`\u0000${k}\u0000`);
+  const own = COLORED.test(said) ? OWN : /^(?!\s)/;
   return said
     .split("\n")
-    .map((l) => l.replace(/\r+$/, ""))
-    .filter((l) => l.trim() && !/^\s/.test(l));
+    .filter((l) => own.test(l))
+    .map((l) => plain(l).replace(/\r+$/, ""))
+    .filter((l) => l.trim());
 }
 // Those lines with every name taken out, as their words are read.
 const ownWords = (lines) => lines.map((l) => l.replace(NAMED, "")).join("\n");
@@ -382,7 +407,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: programEnv() }));
+      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
     } catch (err) {
       reject(startError(program, err, missing));
       return;
@@ -472,7 +497,7 @@ function ffprobeCall(args, options = {}) {
 // `done` then fails with `stopped` set. `input`, a stream, is piped into it.
 function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
-  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: programEnv() }));
+  const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
   // With no file descriptor left Node makes no pipes, and says why a moment
   // later: the stream ends at once, and `done` fails with that.
   if (!child.stdout || !child.stderr) {
@@ -1509,8 +1534,8 @@ async function decodeAll(file, options = {}) {
 
 // The summary ffmpeg's ebur128 meter prints, read in its own lines alone:
 // the lines indented under the last line where the meter says "Summary:",
-// with the names of the files the call read taken out first (see
-// ownLines). The meter reads the run's own raw floats, or a pipe that
+// its name before that in a color of ffmpeg's (OWN), with the names of the
+// files the call read taken out first (see ownLines). The meter reads the run's own raw floats, or a pipe that
 // carries no tag of the file's (see soundFrom), so nothing it prints holds
 // a name or a tag (D29 of the v12 decisions), where the summary was read
 // after the last "Integrated loudness:" anywhere, and a second "Summary:"
@@ -1519,10 +1544,11 @@ const SUMMARY = /^\[Parsed_ebur128_\d+ @ (?:0x)?[0-9a-fA-F]+\] Summary:\s*$/;
 function summaryOf(stderr, names = []) {
   let said = String(stderr || "");
   for (const n of [...names].filter((x) => typeof x === "string" && x).sort((a, b) => b.length - a.length)) said = said.split(n).join("").split(n.replace(/[\x00-\x07\x0e-\x1f]/g, "?")).join("");
-  const lines = said.split("\n").map((l) => l.replace(/\r+$/, ""));
-  const at = lines.map((l, i) => (SUMMARY.test(l) ? i : -1)).filter((i) => i >= 0);
+  const own = COLORED.test(said) ? OWN : /^/;
+  const lines = said.split("\n").map((l) => ({ own: own.test(l), text: plain(l).replace(/\r+$/, "") }));
+  const at = lines.map((l, i) => (l.own && SUMMARY.test(l.text) ? i : -1)).filter((i) => i >= 0);
   const block = [];
-  for (let i = at.length ? at[at.length - 1] + 1 : lines.length; i < lines.length && (!lines[i].trim() || /^\s/.test(lines[i])); i++) block.push(lines[i]);
+  for (let i = at.length ? at[at.length - 1] + 1 : lines.length; i < lines.length && (!lines[i].text.trim() || /^\s/.test(lines[i].text)); i++) block.push(lines[i].text);
   return block.join("\n");
 }
 

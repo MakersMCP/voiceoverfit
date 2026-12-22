@@ -806,6 +806,42 @@ test("what ffmpeg's loudness meter prints is read in its own lines, of a sound h
     });
 });
 
+test("ffmpeg's own lines are told by its colors, which each call turns on: words a file holds at the start of a line, as a tag whose own name holds a line's end puts them there, are none of its refusals, its message comes without a color code, and a user's own setting of those colors changes nothing (kit-lessons 2.11)", async () => {
+  const voice = take("color-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
+  const keyed = path.join(dir, "color-keyed.flac");
+  ffmpeg(["-i", voice, "-metadata", "x\nOption not found\nError opening input: Invalid argument=y", keyed]);
+  const lib = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
+  // A call that lists the file it reads, tags and all, and fails for a
+  // reason of its own.
+  const err = await lib.ffmpeg(["-v", "info", "-i", keyed, "-y", path.join(dir, "color-no-folder", "out.wav")]).then(
+    () => null,
+    (e) => e,
+  );
+  assert.ok(err && !err.refused, err && err.message);
+  assert.match(err.message, /No such file or directory$/);
+  assert.doesNotMatch(err.said, /Option not found|Invalid argument=|\x1b/i);
+  // A refusal of ffmpeg's own is still told.
+  const refused = await lib.ffmpeg(["-v", "info", "-i", keyed, "-no_such_option", "1", "-f", "null", "-"]).then(
+    () => null,
+    (e) => e,
+  );
+  assert.ok(refused && refused.refused, refused && refused.message);
+  assert.match(refused.message, /refused something voiceoverfit asks of it: .*no_such_option/);
+  assert.doesNotMatch(refused.message, /\x1b/);
+  // With the colors set in the user's own environment, on or off, a check
+  // reads the same.
+  const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AV_LOG_FORCE_|NO_COLOR$)/.test(name)));
+  const checked = (name, env) => {
+    const r = run(["check", voice, "--json", "--out", path.join(dir, `color-${name}`)], { env: { ...plain, ...env } });
+    assert.ok(r.status === 0 || r.status === 1, `${name}: ${r.stderr}`);
+    return JSON.parse(r.stdout).checks;
+  };
+  const wanted = checked("none", {});
+  assert.ok(wanted.length > 3);
+  for (const name of ["AV_LOG_FORCE_COLOR", "AV_LOG_FORCE_NOCOLOR", "NO_COLOR"]) assert.deepEqual(checked(name, { [name]: "1" }), wanted, name);
+  assert.deepEqual(checked("256", { AV_LOG_FORCE_COLOR: "1", AV_LOG_FORCE_256COLOR: "1", TERM: "xterm-256color" }), wanted);
+});
+
 test("a failed ffmpeg's message is its last own line, whole: a character it writes in two parts stays one, and a line it indents, as it indents a file's tags and its meter's summary, is never the message, where the first came out as two replacement characters and the second stood for the line that said why (D29 of the v12 decisions)", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
   const voice = take("d29-last-voice.wav", { seconds: 4, spans: [[0.5, 3.5]], noise: 0.002 });
   // An ffmpeg whose meter measures and then fails, writing a line of its
