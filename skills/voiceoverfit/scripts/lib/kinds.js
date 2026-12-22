@@ -662,13 +662,19 @@ const STREAMS = [
   { id: "dts", test: (b) => DTS.some((sync) => bytes(b, 0, sync)) },
 ];
 
-// An SVG, by its text: its own element, which a declaration, a comment and a
-// document type may come before, and not that of a manifest which holds one.
+// An SVG, by its text: its first element, past the declarations, the comments
+// and the document type that may come before it, which can hold any words, an
+// "<svg " or an "<MPD" too. An SVG in a page or in a manifest makes no drawing
+// of the file.
 const DRAWING = { id: "svg", format: "svg_pipe" };
+const BEFORE = /\s+|<\?[^]*?\?>|<!--[^]*?-->|<!DOCTYPE(?:[^"'[>]|"[^"]*"|'[^']*')*(?:\[(?:[^"'\]<]|"[^"]*"|'[^']*'|<!--(?:(?!-->)[^])*-->|<(?!!--))*\]\s*)?>/iy;
 function drawing(text) {
-  if (!/^(?:\xef\xbb\xbf)?\s*<(?:svg[\s>]|\?xml|!--|!DOCTYPE)/i.test(text)) return false;
-  const first = /<(?:svg[\s>]|MPD|CompositionPlaylist)/i.exec(text);
-  return Boolean(first) && /^<svg/i.test(first[0]);
+  let at = text.startsWith("\xef\xbb\xbf") ? 3 : 0;
+  for (;;) {
+    BEFORE.lastIndex = at;
+    if (!BEFORE.test(text)) return /^<svg[\s>]/i.test(text.slice(at, at + 5));
+    at = BEFORE.lastIndex;
+  }
 }
 
 // Every row, by its id, with the -f that names its demuxer.

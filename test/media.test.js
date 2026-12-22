@@ -19,16 +19,17 @@ const seven = (n) => Buffer.from([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 1
 // with a cover of text in it, or 60 bytes of one and zero bytes after them.
 const tag = (length, size, zeros = false) => Buffer.concat([Buffer.from("ID3\x04\0\0", "latin1"), size, Buffer.from("APIC"), Buffer.alloc(60, 0x61), Buffer.alloc(length - 64, zeros ? 0 : 0x61)]);
 
-test("an MP3 made with LAME, or an AAC, is read from its first frame, its samples those of its copy with nothing before it, after zero bytes, behind a tag that does not count the ones after it, behind one whose size is a plain number, filled up with zero bytes or with its own ten counted, behind one an empty tag follows, and after other bytes, where such an MP3 came 40 ms too long or was refused", async () => {
+const samples = async (file) => {
   const { probe, decodeAll } = lib("ffmpeg");
+  await probe(file);
+  const x = await decodeAll(file, { channels: 1 });
+  return Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+};
+
+test("an MP3 made with LAME, or an AAC, is read from its first frame, its samples those of its copy with nothing before it, after zero bytes, behind a tag that does not count the ones after it, behind one whose size is a plain number, filled up with zero bytes or with its own ten counted, behind one an empty tag follows, and after other bytes, where such an MP3 came 40 ms too long or was refused", async () => {
   const { tell, skipOf, startOf } = lib("media");
   const at = path.join(dir, "first-frame");
   fs.mkdirSync(at, { recursive: true });
-  const samples = async (file) => {
-    await probe(file);
-    const x = await decodeAll(file, { channels: 1 });
-    return Buffer.from(x.buffer, x.byteOffset, x.byteLength);
-  };
   const voice = take("first-frame-take.wav", { seconds: 4, spans: [[0.5, 1.6], [2.3, 3.4]], noise: 0.002 });
   const zeros = Buffer.alloc(500);
   const empty = Buffer.from("ID3\x03\0\0\0\0\0\0", "latin1");
@@ -57,5 +58,35 @@ test("an MP3 made with LAME, or an AAC, is read from its first frame, its sample
       const read = await samples(file);
       assert.ok(read.equals(plain), `${format} behind ${what}: ${read.length / 4} samples, ${plain.length / 4} without`);
     }
+  }
+});
+
+// kinds.js tells one by a row of its own, and a row that stands in no table of
+// the kit's is read as none: 0.2.7 read such a file as the MPEG-PS it holds.
+test("the file of a Video CD, whose sectors stand between the packets of its film, is read as that film, and so is one with no header of its own", async () => {
+  const { tell } = lib("media");
+  const at = path.join(dir, "video-cd");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("video-cd-take.wav", { seconds: 4, spans: [[0.5, 1.6], [2.3, 3.4]], noise: 0.002 });
+  const film = path.join(at, "disc.mpg");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=navy:s=352x288:r=25:d=4", "-i", voice, "-target", "pal-vcd", film]);
+  const ps = fs.readFileSync(film);
+  // Its sectors, 2352 bytes each, hold 2324 of the film's, `empty` ones first.
+  const sectors = (empty) => Buffer.concat(Array.from({ length: empty + Math.ceil(ps.length / 2324) }, (_, n) => {
+    const sector = Buffer.alloc(2352);
+    Buffer.from([0, ...Array(10).fill(0xff), 0, 0, 2, n % 75, 2, 1, 1, 0x62, 0x0f, 1, 1, 0x62, 0x0f]).copy(sector);
+    if (n >= empty) ps.copy(sector, 24, (n - empty) * 2324, (n - empty + 1) * 2324);
+    return sector;
+  }));
+  const riff = Buffer.from("RIFF\0\0\0\0CDXAfmt \x10\0\0\0\0\0\0\0\x11\x11XA\0\0\0\0\0\0data\0\0\0\0", "latin1");
+  const plain = await samples(film);
+  assert.ok(plain.length > 4 * 3.9 * 48000, String(plain.length));
+  for (const [name, body] of [["AVSEQ01.DAT", Buffer.concat([riff, sectors(30)])], ["track.bin", sectors(0)]]) {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, body);
+    const told = tell(file);
+    assert.deepEqual([told.format, told.name], ["mpeg", "MPEG-PS"], name);
+    const read = await samples(file);
+    assert.ok(read.equals(plain), `${name}: ${read.length / 4} samples, ${plain.length / 4} in the film`);
   }
 });

@@ -82,10 +82,11 @@ const TABLE = [
   { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac" },
 ];
 const ROWS = new Map(TABLE.map((row) => [row.format, row]));
-// Two more rows of kinds.js are read as one of these: a HEIF or an AVIF, whose
-// boxes are an MP4's, and an MPEG-PS that QuickTime wrapped in a MOV, in which
-// ffmpeg's MOV demuxer finds no sound.
-ROWS.set("heif", ROWS.get("mov")).set("mpeg_in_mov", ROWS.get("mpeg"));
+// Three more rows of kinds.js are read as one of these: a HEIF or an AVIF,
+// whose boxes are an MP4's, an MPEG-PS that QuickTime wrapped in a MOV, in which
+// ffmpeg's MOV demuxer finds no sound, and the file of a Video CD, whose sectors
+// hold an MPEG-PS.
+ROWS.set("heif", ROWS.get("mov")).set("mpeg_in_mov", ROWS.get("mpeg")).set("vcd", ROWS.get("mpeg"));
 // How far in, after its ID3v2 tags, the start of an MPEG-TS or an MPEG-PS may
 // lie, as in a broadcast recorded from its middle or behind a recorder's own
 // head. kinds.js tells one further in too, and a film that lies as it is in a

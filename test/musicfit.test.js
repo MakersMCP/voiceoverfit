@@ -135,7 +135,7 @@ test("a fit with music and a duck under a millionth, 1e-7, is placed: the musicf
   assert.deepEqual(started.map((a) => a.slice(1)), [["--version"], ["--params", "-"]]);
 });
 
-test("a track behind ID3 tags goes to musicfit as a copy from its first byte after all of them, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it, and a second tag of an MP3 that holds an SDP line never reaches musicfit's ffprobe, whose probe passes only the first (S12 of the second review round)", () => {
+test("a track behind ID3 tags goes to musicfit as a copy from its first byte after all of them, so a musicfit on ffmpeg 9, which reads no WAV behind such a tag, reads it, and an MP3 whose second tag holds an SDP line, which a probe that passes only the first tag takes it for, is refused before any work (S12 of the second review round)", () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("tagged-take.wav", { seconds: 8, spans: SPANS });
   const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
@@ -154,18 +154,24 @@ test("a track behind ID3 tags goes to musicfit as a copy from its first byte aft
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fitMd(out)[2]).sha, sha(fs.readFileSync(bare)));
   // An MP3, which voiceoverfit's own reads take behind its tags as it is,
-  // behind that tag and a second whose header holds no zero byte, so the
-  // text ffmpeg's SDP probe reads runs on into its body, which starts with
-  // such a line: the copy starts after both.
+  // behind that tag and a second: the copy starts after both. Where the second
+  // one's header holds no zero byte, the text ffmpeg's SDP probe reads behind
+  // the first runs on into its body, and one that starts with such a line is
+  // refused before any program opens it.
   const mp3 = path.join(dir, "tagged-bare.mp3");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=20", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0", mp3]);
   const sdp = Buffer.from("\nc=IN IP4 127.0.0.1\nm=audio 5004 RTP/AVP 14\n", "latin1");
   // Its size, 2^21 + 2^14 + 2^7 + 1, is the least with no zero among its four bytes.
-  const second = Buffer.concat([Buffer.from("ID3\x03\x01\x01\x01\x01\x01\x01", "latin1"), sdp, Buffer.alloc(0x204081 - sdp.length)]);
+  const second = (first) => Buffer.concat([Buffer.from("ID3\x03\x01\x01\x01\x01\x01\x01", "latin1"), first, Buffer.alloc(0x204081 - first.length)]);
   const twice = path.join(dir, "tagged-twice.mp3");
-  fs.writeFileSync(twice, Buffer.concat([tag, second, fs.readFileSync(mp3)]));
   const out2 = path.join(dir, "handover-tagged-twice");
-  const r2 = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", twice, "--out", out2, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
+  const fit = () => spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", twice, "--out", out2, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: musicfitEnv() });
+  fs.writeFileSync(twice, Buffer.concat([tag, second(sdp), fs.readFileSync(mp3)]));
+  const refused = fit();
+  assert.deepEqual([refused.status, refused.stdout, refused.stderr], [2, "", "voiceoverfit: Cannot read tagged-twice.mp3: it is an SDP description, a list of other files or streams for ffmpeg to open, and voiceoverfit reads media files: give the recording or the video itself\n"]);
+  assert.ok(!fs.existsSync(out2));
+  fs.writeFileSync(twice, Buffer.concat([tag, second(frame), fs.readFileSync(mp3)]));
+  const r2 = fit();
   assert.equal(r2.status, 0, r2.stderr);
   assert.equal(JSON.parse(fitMd(out2)[2]).sha, sha(fs.readFileSync(mp3)));
 });

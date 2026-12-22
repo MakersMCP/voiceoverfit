@@ -142,7 +142,9 @@ const HEADS = {
   tiff_pipe: [latin("II*\0\x08\0\0\0"), latin("MM\0*\0\0\0\x08")],
   ico: [Buffer.from([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 0x68, 4, 0, 0, 22, 0, 0, 0]), Buffer.from([0, 0, 1, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
   vcd: [latin("RIFF\0\0\0\0CDXAfmt ")],
-  svg: [latin("<svg xmlns='http://www.w3.org/2000/svg'/>"), latin(`\xef\xbb\xbf<?xml version="1.0"?>\n<!DOCTYPE svg>\n<!-- ${"a logo ".repeat(9000)}-->\n<svg width="1">`), latin("\n <SVG><text>&lt;MPD <MPD </text></SVG>")],
+  svg: [latin("<svg xmlns='http://www.w3.org/2000/svg'/>"), latin(`\xef\xbb\xbf<?xml version="1.0"?>\n<!DOCTYPE svg>\n<!-- ${"a logo ".repeat(9000)}-->\n<svg width="1">`), latin("\n <SVG><text>&lt;MPD <MPD </text></SVG>"),
+    // As Illustrator writes one, with entities of its own in the document type.
+    latin(`<?xml version="1.0"?>\n<!-- Generator: an <MPD> -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x>y" [\n<!-- it's ]> -->\n<!ENTITY ns "http://a.example/[1]>">\n]>\n<svg>`)],
   heif: ["avif", "avis", "heic", "heix", "mif1", "msf1"].map((brand) => box("ftyp", brand, "\0\0\0\0")),
   mpeg_in_mov: [wrapped(pack2)],
   // Boxes of a film and of a fragment of one, the first of a kind of its own,
@@ -274,7 +276,7 @@ const PLAYLIST = "#EXTM3U\n#EXTINF:6.0,\nseg.ts\n#EXT-X-ENDLIST\n";
 const LISTED = {
   hls: [PLAYLIST, "#EXTM3U"],
   ffconcat: ["ffconcat version 1.0\nfile x.wav\n"],
-  dash: ['<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"/>', "notes on a stream\n<mpd profiles='x'>\n", `<?xml version="1.0"?>\n<MPD><Title><svg/></Title></MPD>`],
+  dash: ['<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"/>', "notes on a stream\n<mpd profiles='x'>\n", `<?xml version="1.0"?>\n<MPD><Title><svg/></Title></MPD>`, `<?xml version="1.0"?>\n<!-- <svg > -->\n<MPD/>`, `<!DOCTYPE MPD [<!ENTITY a "<svg >">]>\n<MPD/>`],
   imf: ['<?xml version="1.0"?>\n<CompositionPlaylist xmlns="x">', "x <compositionplaylist>\n"],
   vobsub: ["# VobSub index file, v7 (do not modify this line!)\nid: en, index: 0\n"],
   // As it stands, with another line first, with a line feed and a carriage

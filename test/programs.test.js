@@ -783,7 +783,7 @@ function standInAt(folder, name, log) {
 // that started programs of its own with all below it, taskkill, for one such
 // program the run tracks. `platform` stands in for the system from the
 // start, as "win32", where it is given.
-const ANIMATED = Buffer.from("RIFF\x12\0\0\0WEBPANIM\x06\0\0\0\0\0\0\0\0\0", "latin1");
+const ANIMATED = Buffer.from(`RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\x02${"\0".repeat(9)}ANIM\x06\0\0\0${"\0".repeat(6)}`, "latin1");
 function startsFrom(start, env, { platform = null } = {}) {
   const moving = path.join(path.dirname(start), "moving.webp");
   fs.writeFileSync(moving, ANIMATED);
