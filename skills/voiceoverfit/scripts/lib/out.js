@@ -1088,11 +1088,15 @@ function keepAside(home, name, held, stuck, mode) {
   const by = path.join(reach(home, home.at), name);
   const at = reach(held, by);
   const as = name.replace(/^\.voiceoverfit-/, "voiceoverfit-kept-");
-  try {
-    if (held.fd !== null) fs.fchmodSync(held.fd, mode);
-    else fs.chmodSync(by, mode);
-  } catch {
-    // It is kept all the same.
+  for (const each of [mode, mode & 0o777]) {
+    try {
+      if (held.fd !== null) fs.fchmodSync(held.fd, each);
+      else fs.chmodSync(by, each);
+      break;
+    } catch {
+      // Without its setgid bit, where that may not be given (see staged), or
+      // kept as it is.
+    }
   }
   try {
     const listed = stuck.map((f) => `  ${f.startsWith(at + path.sep) ? path.relative(at, f) : media.inWords(f)}`).join("\n");
@@ -1377,18 +1381,20 @@ function staged(plan, made) {
   // The hidden folder as a message names it, and as the run reaches that name.
   const work = path.join(home.at, name);
   const by = path.join(reach(home, home.at), name);
-  // Made as mkdir makes a folder there, under its umask and its default ACL
-  // (kit-lessons 3.11), that mode kept for the folder it becomes (see
-  // finish); then the run's own while it works, as its .work is from the
-  // start: mode 0700, whatever the umask and the folder give, where in a
-  // setgid folder of a shared group with umask 0002 both came out group
-  // writable, and a member of that group renamed a DASH manifest over
-  // musicfit's copy of the track, which musicfit then read, a private
-  // recording with it (S11 of the round 2 review). Another user's folder
-  // put in its place meanwhile is no folder of the run's to close, and a
-  // name put in it before it closed is no name of the run's: either stops
-  // the run.
-  fs.mkdirSync(by);
+  // The run's own while it works, as its .work is: made with mode 0700,
+  // whatever the umask and the folder give, where in a setgid folder of a
+  // shared group with umask 0002 both came out group writable, and a member
+  // of that group renamed a DASH manifest over musicfit's copy of the track,
+  // which musicfit then read, a private recording with it (S11 of the round 2
+  // review). mkdir gives it that mode, not a change of mode after it, which
+  // takes the setgid bit of such a folder off: the files made in it were the
+  // user's own group's then, and out of reach of the folder's under umask
+  // 0007, and where nobody may give that bit back, as in a systemd service
+  // with RestrictSUIDSGID=yes, the output folder stayed shut to all but the
+  // user the run ran as. Another folder put in its place meanwhile is no
+  // folder of the run's, and a name in it is no name of the run's: either
+  // stops the run.
+  fs.mkdirSync(by, { mode: 0o700 });
   // Held from here on by a descriptor, opened without following a link, a
   // folder of this user's (S14 of the third review round): its name stands
   // in a folder other users may change, and another user moved it away
@@ -1421,7 +1427,6 @@ function staged(plan, made) {
     throw new Error(`Another folder came in the place of ${work} as it was made, so the run did not use it`);
   }
   if (held.fd !== null) media.holdFolder(held.fd, work);
-  const asMade = held.mode & 0o7777;
   // A file system that keeps no modes, as FAT or exFAT mounted without
   // "quiet", refuses the change with EPERM, where the run stopped with it:
   // there the folder is as private as that file system makes it, and a
@@ -1436,17 +1441,48 @@ function staged(plan, made) {
       if (!["EPERM", "EOPNOTSUPP", "ENOTSUP"].includes(err.code)) throw err;
     }
   };
-  setMode(0o700);
-  // A name put in it before it was the run's own stops the run, and the
-  // folder is left as it is: a folder that came in its place may be the
-  // person's own, which no removal of the run's may touch.
-  if (fs.readdirSync(at).length) {
+  // Any name in it stops the run, and the folder is left as it is, its mode
+  // with it: a folder that came in its place may be the person's own, which
+  // no removal of the run's may touch.
+  const empty = () => {
+    if (!fs.readdirSync(at).length) return;
     letGo();
     throw new Error(`Files were put in ${work} as it was made, so the run did not use it`);
+  };
+  empty();
+  // Open to others all the same, as a disk that gives every folder a mode of
+  // its own makes it, or as an empty folder of the person's put in its place
+  // is: shut as far as that disk lets it be, the bits beside the rights kept.
+  const shut = (held.mode & 0o7000) | 0o700;
+  if (held.mode & 0o077) {
+    setMode(shut);
+    empty();
   }
   // The mark that tells a later run's sweep this is a run's folder (see
   // removeStale), written once the folder is the run's own.
   fs.writeFileSync(path.join(at, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
+  // The mode mkdir gives a folder there under its umask and its default ACL
+  // (kit-lessons 3.11), as one made in the hidden folder shows it, which has
+  // that ACL and the setgid bit from the folder it stands in: the one the
+  // output folder is to have.
+  const asMade = (() => {
+    const one = path.join(at, ".made");
+    fs.mkdirSync(one);
+    const mode = fs.lstatSync(one).mode & 0o7777;
+    fs.rmdirSync(one);
+    return mode;
+  })();
+  // Gives the hidden folder that mode, as it is to become the output folder,
+  // and says whether it has it. A service that may give no setgid bit is
+  // answered EPERM, and for a user who is not in the folder's group the
+  // system leaves that bit out and says nothing: there it is shut again.
+  const opened = () => {
+    setMode(asMade);
+    const st = held.fd !== null ? fs.fstatSync(held.fd) : fs.lstatSync(by);
+    if ((st.mode & 0o7777) === asMade) return true;
+    setMode(shut);
+    return false;
+  };
   const temp = path.join(at, ".work");
   fs.mkdirSync(temp, { mode: 0o700 });
   // Off Linux the name is looked at against the folder held before each
@@ -1510,20 +1546,21 @@ function staged(plan, made) {
       };
       follows();
       // A folder the run makes is the work folder renamed, unless what it
-      // could not remove would go along: then the files go in one by one.
-      // Its mark goes, the mode mkdir gave it comes back, and its name is
-      // looked at against the folder held right before the rename, so
-      // another folder under the name is never put in place (S14).
+      // could not remove would go along, or it cannot be given the mode mkdir
+      // gives a folder there (see opened): then mkdir makes the folder, and
+      // the files go in one by one.
+      // Once it has that mode its mark goes, and its name is looked at
+      // against the folder held right before the rename, so another folder
+      // under the name is never put in place (S14).
       let madeHere = false;
       const as = path.join(reach(home, home.at), path.basename(target));
       if (home.at === target) into = home;
       else {
         if (!lstat(as)) {
-          if (tempGone) {
-            fs.unlinkSync(path.join(at, MARK));
-            setMode(asMade);
+          if (tempGone && opened()) {
+            fs.rmSync(path.join(at, MARK), { force: true });
             if (!isHeldFolder(by, held)) {
-              setMode(0o700);
+              setMode(shut);
               throw hiddenGone(plan, work);
             }
             rename(by, as);

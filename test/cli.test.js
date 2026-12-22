@@ -1947,20 +1947,30 @@ test("off Linux, where the run reaches its hidden folder by its name, a folder s
   assert.ok(!fs.existsSync(path.join(at, "vo")));
 });
 
-test("a name put in the run's hidden folder before the run makes it its own stops the run with exit 1, the output folder as it was, and the folder is left as it was found, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
+test("a name put in the run's hidden folder before the run makes it its own, or another folder with names in it put in its place, stops the run with exit 1, the output folder as it was, and the folder is left as it was found, its mode with it, since a folder that came in its place may be the person's own (R3N2 of the third review round)", () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
-  const at = path.join(dir, "planted-work");
-  fs.mkdirSync(at, { recursive: true });
-  const voice = take("planted-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
-  const out = path.join(at, "vo");
-  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "plantwork.js"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000 });
-  assert.equal(r.status, 1, r.stderr);
-  const left = fs.readdirSync(at).filter((n) => n.startsWith(".voiceoverfit-"));
-  assert.equal(left.length, 1, fs.readdirSync(at).join(", "));
-  assert.ok(r.stderr.includes(`Files were put in ${path.join(at, left[0])} as it was made, so the run did not use it`), r.stderr);
-  assert.ok(!fs.existsSync(out));
-  assert.deepEqual(fs.readdirSync(path.join(at, left[0])), ["planted.txt"]);
+  const fixture = (name) => ["--require", path.join(__dirname, "fixtures", `${name}.js`)];
+  for (const plant of ["file", "late", "folder"]) {
+    const at = path.join(dir, `planted-work-${plant}`);
+    fs.mkdirSync(at, { recursive: true });
+    const voice = take("planted-take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+    const mine = path.join(at, "mine");
+    fs.mkdirSync(mine);
+    fs.writeFileSync(path.join(mine, "planted.txt"), "the person's\n");
+    fs.chmodSync(mine, 0o755);
+    const out = path.join(at, "vo");
+    const r = spawnSync(process.execPath, [...(plant === "late" ? fixture("nomodes") : []), ...fixture("plantwork"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, PLANT: plant, PLANT_FOLDER: mine, CHMOD: "taken" } });
+    assert.equal(r.status, 1, `${plant}: ${r.stderr}`);
+    const left = fs.readdirSync(at).filter((n) => /^\.voiceoverfit-\d+-[0-9a-f]{6}$/.test(n));
+    assert.equal(left.length, 1, fs.readdirSync(at).join(", "));
+    assert.ok(r.stderr.includes(`Files were put in ${path.join(at, left[0])} as it was made, so the run did not use it`), r.stderr);
+    assert.ok(!fs.existsSync(out));
+    assert.deepEqual(fs.readdirSync(path.join(at, left[0])), ["planted.txt"]);
+    if (plant !== "folder") continue;
+    assert.equal((fs.statSync(path.join(at, left[0])).mode & 0o7777).toString(8), "755");
+    assert.equal(fs.readFileSync(path.join(at, left[0], "planted.txt"), "utf8"), "the person's\n");
+  }
 });
 
 test("on Windows the musicfit installed with voiceoverfit runs with this node, never through cmd.exe, and npm's musicfit.cmd on PATH is no musicfit the run takes (L8, V08)", () => {
@@ -2888,24 +2898,27 @@ test("the work folder of a run killed outright is removed by a later run, once i
   // A process number no run has any more.
   const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
   const old = Date.now() / 1000 - 3600;
-  const leave = (folder, name, age, mark = true) => {
+  const leave = (folder, name, age, mark = true, mode = 0o700) => {
     const at = path.join(folder, name);
     fs.mkdirSync(path.join(at, ".work"), { recursive: true });
     fs.writeFileSync(path.join(at, ".work", "voice.f32"), "raw");
     if (mark) fs.writeFileSync(path.join(at, ".voiceoverfit"), `voiceoverfit ${gone}\n`);
     // A run makes its folder 0700 before it marks it.
-    fs.chmodSync(at, 0o700);
+    fs.chmodSync(at, mode);
     if (age) for (const p of [path.join(at, ".work", "voice.f32"), path.join(at, ".work"), ...(mark ? [path.join(at, ".voiceoverfit")] : []), at]) fs.utimesSync(p, age, age);
     return at;
   };
   const dead = leave(parent, `.voiceoverfit-${gone}-abcdef`, old);
   const deadInside = leave(target, `.voiceoverfit-${gone}-abc123`, old);
+  // One made in a group's setgid folder has that bit beside its 0700.
+  const deadShared = leave(parent, `.voiceoverfit-${gone}-0c0d0e`, old, true, 0o2700);
   const fresh = leave(parent, `.voiceoverfit-${gone}-123456`, null);
   const alive = leave(parent, `.voiceoverfit-${process.pid}-fedcba`, old);
   const unmarked = leave(parent, `.voiceoverfit-${gone}-0a0b0c`, old, false);
   const r = run(["clean", voice, "--out", target]);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(dead) && !fs.existsSync(deadInside), "the killed run's folders are gone");
+  assert.ok(!fs.existsSync(deadShared), "and so is one with the setgid bit");
   assert.ok(fs.existsSync(path.join(unmarked, ".work", "voice.f32")), "a folder with no run's mark is left whole");
   assert.ok(fs.existsSync(fresh), "one changed lately may be a run this machine cannot see");
   assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
@@ -3314,6 +3327,7 @@ test("a run's work folder and its .work are its own while it works, mode 0700 wh
   const r = spawnSync(process.execPath, ["--require", umasked, CLI, voice, "--cues", "0,3", "--length", "8", "--music", track, "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), UMASK: "002", MODES_TO: modes } });
   assert.equal(r.status, 0, r.stderr);
   const seen = JSON.parse(fs.readFileSync(modes, "utf8"));
+  assert.equal(seen.made & 0o077, 0, `as it is made: ${(seen.made & 0o7777).toString(8)}`);
   assert.equal(seen.work & 0o077, 0, (seen.work & 0o7777).toString(8));
   assert.equal(seen.temp & 0o077, 0, (seen.temp & 0o7777).toString(8));
   // A folder made there as mkdir makes it, for the mode the run's own
@@ -3340,4 +3354,98 @@ test("a run's work folder and its .work are its own while it works, mode 0700 wh
   mkdirUnder("077", path.join(acl, "made-here"));
   assert.match(facl(path.join(acl, "vo")), /^user:nobody:r-x$/m);
   assert.equal(facl(path.join(acl, "vo")), facl(path.join(acl, "made-here")));
+});
+
+// A setgid folder of a group of this user's other than its own, where it has
+// one, writable to that group, for the files of a run in it: every file and
+// folder made in such a folder is that group's. `openTo(folder)` tells what in
+// a run's output folder is not, as names, with the folders that do not pass
+// the group on or have another mode than mkdir gives there under umask 0002.
+function groupFolder(name) {
+  const at = path.join(dir, name);
+  fs.mkdirSync(at, { recursive: true });
+  const own = process.getgid();
+  const group = process.getgroups().find((g) => g !== own) ?? (process.getuid() === 0 ? 1 : own);
+  fs.chownSync(at, process.getuid(), group);
+  fs.chmodSync(at, 0o2775);
+  assert.equal(fs.statSync(at).mode & 0o7777, 0o2775);
+  const notOpenTo = (folder) => {
+    const found = [];
+    const look = (each, as) => {
+      const st = fs.lstatSync(each);
+      if (st.gid !== group) found.push(`${as} is of group ${st.gid}`);
+      const mode = st.mode & 0o7777;
+      if (mode !== (st.isDirectory() ? 0o2775 : 0o664)) found.push(`${as} has mode ${mode.toString(8)}`);
+      if (st.isDirectory()) for (const e of fs.readdirSync(each)) look(path.join(each, e), `${as}/${e}`);
+    };
+    look(folder, path.basename(folder));
+    return found;
+  };
+  return { at, own: group === own, notOpenTo };
+}
+
+test("in a setgid folder of a shared group every file and folder a run writes is that group's, open to it as mkdir and the umask make them, also where a mode with the setgid bit is refused, as in a systemd service with RestrictSUIDSGID=yes, or given without that bit and without a word, as to a user who is not in the group: the run's own folder never has another mode than the 0700 it is made with, or its files go into one that mkdir makes", { skip: typeof process.getgroups !== "function" && "no groups here" }, (t) => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const umasked = path.join(__dirname, "fixtures", "umaskmodes.js");
+  const nosetgid = path.join(__dirname, "fixtures", "nosetgid.js");
+  for (const setgid of ["given", "refused", "dropped"]) {
+    const { at, own, notOpenTo } = groupFolder(`group-${setgid}`);
+    if (own) t.diagnostic("this user is in no group but its own: the files' group was not told from it");
+    const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 1127 });
+    const track = path.join(at, "track.wav");
+    ffmpeg(["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=20", track]);
+    const runs = [["chk", ["check", voice]], ["cln", ["clean", voice]], ["vo", [voice, "--cues", "0,3", "--length", "8", "--music", track]]];
+    for (const [name, args] of runs) {
+      const out = path.join(at, name);
+      // Into a folder the run makes, and again into the one that is there.
+      for (const time of ["new", "again"]) {
+        const modes = path.join(dir, "group-modes.json");
+        const r = spawnSync(process.execPath, ["--require", umasked, ...(setgid === "given" ? [] : ["--require", nosetgid]), CLI, ...args, "--out", out], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), UMASK: "002", SETGID: setgid, MODES_TO: modes } });
+        assert.equal(r.status, 0, `${setgid} ${name} ${time}: ${r.stderr}`);
+        // Shut also while the files go one by one into a folder mkdir made.
+        const old = JSON.parse(fs.readFileSync(modes, "utf8")).old;
+        assert.equal(old === undefined, setgid === "given" && time === "new", `${setgid} ${name} ${time}`);
+        if (old !== undefined) assert.equal((old & 0o777).toString(8), "700", `${setgid} ${name} ${time}`);
+        assert.ok(fs.readdirSync(out).length > 1);
+        assert.deepEqual(notOpenTo(out), [], `${setgid} ${name} ${time}`);
+      }
+    }
+    assert.deepEqual(fs.readdirSync(at).filter((n) => n.startsWith(".")), [], setgid);
+  }
+});
+
+test("on a disk that gives every folder a mode of its own, as a network share whose server forces those of new folders, the run shuts its hidden folder before it writes in it, and all it writes is still the folder's group's", { skip: typeof process.getgroups !== "function" && "no groups here" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const { at, notOpenTo } = groupFolder("group-forced");
+  const voice = take("take.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]] });
+  const fixture = (name) => ["--require", path.join(__dirname, "fixtures", `${name}.js`)];
+  const modes = path.join(at, "modes.json");
+  const r = spawnSync(process.execPath, [...fixture("nomodes"), ...fixture("umaskmodes"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", path.join(at, "vo")], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, UMASK: "002", CHMOD: "taken", MODES_TO: modes } });
+  assert.equal(r.status, 0, r.stderr);
+  const seen = JSON.parse(fs.readFileSync(modes, "utf8"));
+  assert.equal((seen.made & 0o777).toString(8), "775");
+  assert.equal((seen.work & 0o777).toString(8), "700");
+  assert.deepEqual(notOpenTo(path.join(at, "vo")), []);
+});
+
+test("a work folder kept with what a run could not put back is open to its group also where a mode with the setgid bit is refused, as in a systemd service with RestrictSUIDSGID=yes", { skip: typeof process.getgroups !== "function" && "no groups here" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { CLI } = require("./helpers");
+  const { at } = groupFolder("group-kept");
+  const voice = take("take.wav", { at });
+  const folder = path.join(at, "vo");
+  const fixture = (name) => ["--require", path.join(__dirname, "fixtures", `${name}.js`)];
+  const fit = (...preload) => spawnSync(process.execPath, [...fixture("umaskmodes"), ...fixture("nosetgid"), ...preload, CLI, voice, "--cues", "0,3,6,9", "--out", folder], { cwd: at, encoding: "utf8", timeout: 300000, env: { ...process.env, UMASK: "002", SETGID: "refused" } });
+  const first = fit();
+  assert.equal(first.status, 0, first.stderr);
+  const failed = fit(...fixture("failmove"));
+  assert.equal(failed.status, 1, failed.stderr);
+  const kept = /they are in (.+?), which no later run removes\./.exec(failed.stderr);
+  assert.ok(kept, failed.stderr);
+  const st = fs.statSync(kept[1]);
+  assert.equal((st.mode & 0o777).toString(8), "775");
+  assert.equal(st.gid, fs.statSync(at).gid);
+  assert.equal(fs.statSync(path.join(kept[1], ".old", "VOICE.md")).gid, st.gid);
 });

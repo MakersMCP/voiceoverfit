@@ -1,9 +1,13 @@
 "use strict";
 
-// Loaded with node --require before the command line in the tests: right
-// before the run makes its hidden folder its own (mode 0700), writes a file
-// into it, as another user could while mkdir's mode let them, so a test
-// sees the run stop rather than use the folder.
+// Loaded with node --require before the command line in the tests: puts
+// something in the run's hidden folder before the run has looked at it, so a
+// test sees the run stop rather than use the folder. With PLANT=file a file,
+// right after its mkdir, as another user could on a disk that gives every
+// folder a mode of its own; with PLANT=late the same right before the run
+// shuts the folder, where such a disk lets it; with PLANT=folder, the folder
+// PLANT_FOLDER put under its name, the person's own, as another user who may
+// change the folder both stand in could.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -13,21 +17,33 @@ let done = false;
 const plant = (at) => {
   if (done || !own.test(path.basename(at))) return;
   done = true;
-  fs.writeFileSync(path.join(at, "planted.txt"), "put in before the run made the folder its own\n");
+  if (process.env.PLANT === "folder") {
+    fs.renameSync(at, `${at}.moved`);
+    fs.renameSync(process.env.PLANT_FOLDER, at);
+  } else fs.writeFileSync(path.join(at, "planted.txt"), "put in before the run made the folder its own\n");
 };
-const fchmodSync = fs.fchmodSync;
-fs.fchmodSync = function (fd, mode) {
-  if (mode === 0o700) {
-    try {
-      plant(fs.readlinkSync(`/proc/self/fd/${fd}`));
-    } catch {
-      // Not a folder this machine names so.
+if (process.env.PLANT === "late") {
+  const fchmodSync = fs.fchmodSync;
+  fs.fchmodSync = function (fd, mode) {
+    if ((mode & 0o777) === 0o700) {
+      try {
+        plant(fs.readlinkSync(`/proc/self/fd/${fd}`));
+      } catch {
+        // Not a folder this machine names so.
+      }
     }
-  }
-  return fchmodSync.apply(this, arguments);
-};
-const chmodSync = fs.chmodSync;
-fs.chmodSync = function (at, mode) {
-  if (mode === 0o700) plant(String(at));
-  return chmodSync.apply(this, arguments);
-};
+    return fchmodSync.apply(this, arguments);
+  };
+  const chmodSync = fs.chmodSync;
+  fs.chmodSync = function (at, mode) {
+    if ((mode & 0o777) === 0o700) plant(String(at));
+    return chmodSync.apply(this, arguments);
+  };
+} else {
+  const mkdirSync = fs.mkdirSync;
+  fs.mkdirSync = function (at) {
+    const made = mkdirSync.apply(this, arguments);
+    plant(String(at));
+    return made;
+  };
+}
