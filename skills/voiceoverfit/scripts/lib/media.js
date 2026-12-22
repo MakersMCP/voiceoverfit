@@ -109,8 +109,9 @@ const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, 
 const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"]);
 
 // The lists of other files or streams, by the ids kinds.js has for them, as a
-// refusal calls each: a file a probe of ffmpeg's without -f would take for one
-// is refused whatever else it holds.
+// refusal calls each. A sound whose first bytes read as one of these too, as a
+// WAV with a manifest in its first chunk does to a probe of ffmpeg's, is read as
+// the sound it is, with -f, and nothing it names is opened.
 const LISTS = {
   hls: "an HLS playlist",
   ffconcat: "an ffconcat list",
