@@ -1010,11 +1010,11 @@ function startFolder() {
 }
 
 // The checks of the world the options call for before any work, made once
-// the parameters are taken (lib/params.js takeParams()), so that no name on
-// the disk but the file of parameters is looked at before a --params-once
-// file is gone: cues typed as times that are not all good are refused by
-// the time that is wrong, rather than as a file that is not there, unless a
-// file has that name. build() checks the options' forms alone.
+// the parameters are taken (lib/params.js takeParams()), so that no name the
+// options give is looked at on the disk before a --params-once file is gone:
+// cues typed as times that are not all good are refused by the time that is
+// wrong, rather than as a file that is not there, unless a file has that
+// name. build() checks the options' forms alone.
 function looked(o) {
   if (o.command === "fit" && nearTimes(o.cues) && !fs.existsSync(o.cues)) refuseTimes(o.cues, o.fps || 30);
 }
@@ -1048,8 +1048,10 @@ async function main() {
   try {
     // The parameters as one JSON object, read and taken before any other
     // work: a --params-once file goes once they are taken, before any name
-    // on the disk is looked at and before any program starts, and stays
-    // where the kit refuses them (lib/params.js takeParams()).
+    // they give is looked at on the disk and before any program starts, and
+    // stays where the kit refuses them (lib/params.js takeParams()). Before
+    // that only the file itself and the folders and links on its way are
+    // looked at, as it is taken through no link that leads elsewhere.
     form = paramsForm(argv, VALUED);
     if (form) {
       options = await takeParams(form, (object) => {

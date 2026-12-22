@@ -180,10 +180,11 @@ test("build refuses what a fit's plan refuses from the values alone, in its word
 });
 
 // The five calls makersmcp 0.2.9's judge listed as voiceoverfit's to fail
-// (its tests/kits.test.mjs, EXPECTED_TO_FAIL): voiceoverfit 0.2.3's dry run
-// refused them and its build() took them. Each is given as those tests give
-// it, with the cues they give a fit_voice call that names none, 0, and the
-// words 0.2.3's dry run gave it.
+// (EXPECTED_TO_FAIL, then in its tests/kits.test.mjs, from makersmcp 0.2.11
+// on tests/kits.mjs): voiceoverfit 0.2.3's dry run refused them and its
+// build() took them. Each is given as those tests give it, with the cues they
+// give a fit_voice call that names none, 0, and the words 0.2.3's dry run
+// gave it.
 const JUDGED = [
   [{ length: "30", video: "tiny.mp4" }, beside("tiny.mp4")],
   [{ length: "0f" }, "--length takes 1 second to 30 minutes, not 0f (0 s at 30 fps)"],

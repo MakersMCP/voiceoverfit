@@ -319,8 +319,8 @@ test("a --params-once file whose path goes through a link that leads out of the 
     assert.ok(!fs.existsSync(file), value);
   }
   const words = (...at) => fs.readFileSync(path.join(__dirname, "..", ...at), "utf8").replace(/\s+/g, " ");
-  assert.ok(words("README.md").includes("As it removes the file it takes, `--params-once` takes none through a link that leads out of the folder voiceoverfit runs in: a file whose path goes through such a link, straight or by another link, through one another user of the computer made in a folder that is not theirs, or through one voiceoverfit cannot follow to its end is refused with exit code 2 and left as it was. A link of your own counts there too, such as `~/data` on another disk. What helps is the file by its real path, for a link that cannot be followed a file that is not below it, or `--params`, which removes nothing and goes through such a link as the system does."));
-  assert.ok(words("skills", "voiceoverfit", "SKILL.md").includes('"is not read, as the flag removes the file it takes" means the file\'s path goes through a link that leads out of the folder voiceoverfit runs in, that another user made or that it cannot follow to its end: write the parameters to a new file in the folder you run it from, or give the file you wrote by its real path, and leave the link where it is.'));
+  assert.ok(words("README.md").includes("As it removes the file it takes, `--params-once` takes none through a link that leads out of the folder voiceoverfit runs in: a file whose path goes through such a link, straight or by another link, through one another user of the computer made in a folder that is not theirs, or through one voiceoverfit cannot follow to its end is refused with exit code 2 and left as it was, and so is one with a `..` after a link in its path, where it is another file than the path reads as. A link of your own counts there too, such as `~/data` on another disk. What helps is the file by its real path, for a link that cannot be followed a file that is not below it, or `--params`, which removes nothing and goes through such a link as the system does."));
+  assert.ok(words("skills", "voiceoverfit", "SKILL.md").includes('"is not read, as the flag removes the file it takes" means the file\'s path goes through a link that leads out of the folder voiceoverfit runs in, that another user put in a folder that is not theirs or that it cannot follow to its end, or has a `..` after a link, so it is another file than the path reads as: write the parameters to a new file in the folder you run it from, or give the file you wrote by its real path, and leave the link where it is.'));
 });
 
 test("a --params-once file that cannot be removed refuses the run with exit 2 before any work, and one swapped for another while it is opened, or between the read and the removal, is not read or not removed: the file there is left as it was, and the refusal says so", (t) => {
@@ -414,7 +414,7 @@ test("a refusal before any work is its one line on stderr after a run made with 
   }
 });
 
-test("a --params-once file whose parameters the kit takes is gone before the run looks at a voice, a cues file or any folder and before it starts its first program, ffmpeg asked its version first: a dry run, a clean, a check and a fit's dry run", () => {
+test("a --params-once file whose parameters the kit takes is gone before the run looks at a voice, a cues file or any folder but those on the file's way and before it starts its first program, ffmpeg asked its version first: a dry run, a clean, a check and a fit's dry run", () => {
   const voice = take("once-take.wav", { seconds: 6, spans: [[0.5, 2.5], [3.2, 5.5]] });
   const spawns = /^\S+ (spawn|spawnSync|execFile|execFileSync|exec|execSync|fork) /;
   for (const [name, params] of [
@@ -1286,13 +1286,13 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   ]) assert.ok(flat.includes(item), item);
   assert.ok(flat.indexOf("(g) ") < flat.indexOf("(h) "), "(g) before (h)");
   // The kit's own name and example, and nothing else of the kit's: the
-  // rest is the one file every kit has, reframekit 2367f18's with the words
-  // for a path too long.
+  // rest is the one file every kit has, with the look at the links on the way
+  // to a --params-once file.
   assert.match(source, /^const KIT = "voiceoverfit";$/m);
   assert.match(source, /^const HOW = 'give the parameters as one JSON object, like \{"voice": "take\.wav", "cues": "0,4\.5,9"\}';$/m);
   const rest = source.replace(/^const KIT = .*$/m, "const KIT = KIT;").replace(/^const HOW = .*$/m, "const HOW = HOW;");
   assert.doesNotMatch(rest, /voiceover|take\.wav|cues/i);
-  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "a485304146a30c8353c83553fa968687598c908350b99af399bb6c0432464bad");
+  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "17e99bc083c159bf4ee03bb84c3d54481eca0036f19a3c57ff2cfb4b4cfd4ed6");
   // The old API is gone from the kit.
   const main = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "voiceoverfit.js"), "utf8");
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
