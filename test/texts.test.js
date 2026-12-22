@@ -898,6 +898,40 @@ test("a clean.json's words file and folder go into the clean CHECK.md suggests o
   assert.ok(linked.made.settings && linked.made.settings.again === false, JSON.stringify(linked.made));
 });
 
+test("a text in any field of a clean.json or a fit's cues.json from anyone, sealed again, goes into nothing check reads of the track beside it, but the name of the take, which it takes as a name (kit-lessons 3.14)", () => {
+  const { sealOf } = require("../skills/voiceoverfit/scripts/lib/out");
+  const check = require("../skills/voiceoverfit/scripts/lib/voice-check");
+  const at = path.join(dir, "any-field");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { at, seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.2, 7.6]], seed: 3203, noise: 0.004 });
+  const made = [];
+  for (const [name, args, report] of [["cleaned", ["clean", voice], "clean.json"], ["fitted", [voice, "--cues", "0,4.4", "--length", "10"], "cues.json"], ["again", ["clean", path.join(at, "fitted", "voice.wav")], "clean.json"]]) {
+    const r = run([...args, "--out", path.join(at, name)]);
+    assert.equal(r.status, 0, r.stderr);
+    made.push([path.join(at, name, "voice.wav"), path.join(at, name, report)]);
+  }
+  const TEXT = "ZQ any sentence at all";
+  const leaves = (o, p = []) => (o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => leaves(v, [...p, k])) : [p]);
+  let tried = 0;
+  for (const [file, report] of made) {
+    const whole = read(report);
+    for (const where of leaves(whole).filter((p) => !["sums", "voiceoverfit", "kind"].includes(p[0]))) {
+      const r = JSON.parse(JSON.stringify(whole));
+      where.slice(0, -1).reduce((o, k) => o[k], r)[where.at(-1)] = TEXT;
+      r.sums[path.basename(report)] = sealOf(r, path.basename(report));
+      fs.writeFileSync(report, JSON.stringify(r));
+      const said = { madeBy: check.madeBy(file), timeline: check.timelineOf(file, null), madeOn: check.madeOn(file, null), fit: check.fitOf(file, null) };
+      // The take's name, as every name from outside, is a name and no more.
+      if (where.join(".") === "input" && said.madeBy) assert.equal(said.madeBy.source, TEXT);
+      if (said.madeBy) delete said.madeBy.source;
+      assert.ok(!JSON.stringify(said).includes("ZQ"), `${path.basename(report)} ${where.join(".")}: ${JSON.stringify(said)}`);
+      tried++;
+    }
+    fs.writeFileSync(report, JSON.stringify(whole));
+  }
+  assert.ok(tried > 150, String(tried));
+});
+
 test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", () => {
   const at = path.join(dir, "v32-names");
   fs.mkdirSync(at, { recursive: true });

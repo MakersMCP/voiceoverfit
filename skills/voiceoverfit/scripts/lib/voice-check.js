@@ -948,7 +948,10 @@ function cleanMade(c) {
   const down = c.denoise && Number(c.denoise.roomDown);
   const notched = Boolean(c.hum && Array.isArray(c.hum.notched) && c.hum.notched.length);
   const left = c.hum && Array.isArray(c.hum.notched) && !c.hum.notched.length && [50, 60].includes(c.hum.base) ? { base: c.hum.base, level: Number.isFinite(c.hum.before) ? c.hum.before : null } : null;
-  const where = c.room && typeof c.room.where === "string" ? c.room.where : null;
+  // Where that clean read the room, by its own four words alone: any text
+  // there went into check.json and the JSON output as it stood, where the
+  // same field of a fit's report was held to its words (kit-lessons 3.14).
+  const where = c.room && ["between", "edges", "ends", "lines"].includes(c.room.where) ? c.room.where : null;
   // The digital silence a fit read in its take or line files, which a
   // clean of the fit's track kept as its room (see voice-clean's byFit).
   const byFit = c.room && ["line files", "take"].includes(c.room.byFit) && Number.isFinite(c.room.cleanedTake) && c.room.cleanedTake <= -100 ? c.room.byFit : null;
