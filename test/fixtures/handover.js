@@ -14,6 +14,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { HANDOVER_DO: how, HANDOVER_TRACK: track, HANDOVER_TARGET: target } = process.env;
+// A path by the name of the folder it lies in, where the run gives it by a
+// descriptor it holds that folder by.
+const named = (file) => String(file).replace(/^\/proc\/self\/fd\/\d+(?=\/)/, (at) => fs.readlinkSync(at));
 let planted = false;
 const mkdtemp = fs.mkdtempSync;
 let swapped = false;
@@ -28,7 +31,7 @@ fs.mkdtempSync = function (prefix, ...rest) {
 };
 const real = fs.promises.open;
 fs.promises.open = async function (file, flags, ...rest) {
-  const at = path.resolve(String(file));
+  const at = path.resolve(named(file));
   if (how === "link" && !planted && /[\\/]voiceoverfit-music-[^\\/]+[\\/]music(\.|$)/.test(at)) {
     planted = true;
     fs.symlinkSync(target, at);

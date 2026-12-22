@@ -8,7 +8,8 @@
 // bounds (1 to 240, and 1 to 3600 s), as musicfit refuses a value of its
 // parameters; writes the same files and no others (a quiet 220 Hz tone as
 // the "music", the voice over it, and on FIT.md's second line the command
-// line it was given and the call it read), notes its process number in the
+// line it was given, the call it read and the folder it started in), notes
+// its process number in the
 // file FAKE_MUSICFIT_PIDS names, gives its version, and fails on
 // purpose when FAKE_MUSICFIT_FAIL is set: with "refuse", as musicfit 0.3.0
 // refuses a value of its parameters, and with "text", as it refuses the
@@ -95,7 +96,7 @@ setTimeout(() => {
   fs.writeFileSync(path.join(out, "cues.json"), JSON.stringify(cues));
   const came = fs.lstatSync(track);
   const sha = require("node:crypto").createHash("sha256").update(fs.readFileSync(track)).digest("hex");
-  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify({ argv, call })}\n${JSON.stringify({ name: path.basename(track), link: came.isSymbolicLink(), names: came.nlink, mode: came.mode & 0o777, sha })}\n`);
+  fs.writeFileSync(path.join(out, "FIT.md"), `# fake fit\n${JSON.stringify({ argv, call, cwd: process.cwd() })}\n${JSON.stringify({ name: path.basename(track), link: came.isSymbolicLink(), names: came.nlink, mode: came.mode & 0o777, sha })}\n`);
   fs.writeFileSync(path.join(out, "seams.png"), Buffer.alloc(0));
   // Once its files are written, one left as what a musicfit should not
   // leave: FAKE_MUSICFIT_LINK ("name:target") a link to target in that

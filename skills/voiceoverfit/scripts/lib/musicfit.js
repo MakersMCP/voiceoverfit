@@ -23,7 +23,7 @@ const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
 const { TABLE, READS, tell, tellFile, heldHandle, formatOf, startOf, readWhole, GIVEN } = require("./media");
-const { sweepScratch, MARK, PATH_MOST, pastDisk, noRoom } = require("./out");
+const { sweepScratch, holdOwn, MARK, PATH_MOST, pastDisk, noRoom } = require("./out");
 const { cut } = require("./params");
 const ownVersion = require("./version");
 
@@ -288,8 +288,9 @@ const ARGS = ["--params", "-"];
 // that keeps only the groups of the jobs still running (the hosted worker's
 // sweep) leaves it alone. A run that is stopped stops it, and what it
 // started under it, by their process numbers (see children.js). It starts
-// in `folder`, the run's own folder for it, never the one the run started
-// in, with `handed()`'s environment.
+// in `folder`, the run's own folder for it as the run reaches it (see
+// makeScratch), never the one the run started in, with `handed()`'s
+// environment.
 function start(cmd, folder) {
   return spawn(cmd[0], [...cmd.slice(1), ...ARGS], { cwd: folder, env: handed(), stdio: ["pipe", "pipe", "pipe"] });
 }
@@ -307,9 +308,9 @@ const handed = () => programs.handedEnv({ ...Object.fromEntries(TEMP_NAMES.filte
 
 // The call musicfit is given, one JSON object it reads on its stdin with
 // --params -, as musicfit 0.3.0 and newer take one: its members are
-// musicfit's options by their flags' names, each path one the kit chose in
-// musicfit's own folder, absolute (the copy of the track under the kit's
-// own name, the voice the run wrote and the folder musicfit writes), and
+// musicfit's options by their flags' names, each path a name the kit chose in
+// musicfit's own folder, which it starts in (the copy of the track under the
+// kit's own name, the voice the run wrote and the folder musicfit writes), and
 // each number one the kit parsed, as a JSON number. So no path, number or
 // text of the call stands on a command line, where every user of the
 // machine reads it in /proc, and a number reaches musicfit as that number:
@@ -487,8 +488,10 @@ const SCRATCH = new Set();
 let scratchHooked = false;
 
 // A folder of musicfit's own for one run of it, made with mkdtemp in the
-// system's temp folder, which is the run's alone (mode 0700, in a folder
-// with the sticky bit), for its copy of the track, the voice and the folder
+// system's temp folder, which is the run's alone (mode 0700) and held from
+// then on, as TMPDIR may name a folder without the sticky bit, where other
+// users may change its name (see out's holdOwn), for its copy of the track,
+// the voice and the folder
 // musicfit writes (S14 of the third review round): handed paths in the
 // run's hidden folder, which stands by its name in a folder other users may
 // change, musicfit read a link to a private recording in a folder another
@@ -501,47 +504,46 @@ let scratchHooked = false;
 // (see out's sweepScratch).
 function makeScratch() {
   sweepScratch(tempFolder(), "voiceoverfit-music-");
-  const at = fs.mkdtempSync(path.join(tempFolder(), `voiceoverfit-music-${process.pid}-`));
-  fs.writeFileSync(path.join(at, MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
-  SCRATCH.add(at);
+  const own = holdOwn(fs.mkdtempSync(path.join(tempFolder(), `voiceoverfit-music-${process.pid}-`)), "musicfit's folder");
+  SCRATCH.add(own);
+  fs.writeFileSync(own.at(MARK), `voiceoverfit ${process.pid}\n`, { flag: "wx" });
   if (!scratchHooked) {
     scratchHooked = true;
     process.on("exit", () => {
       for (const s of [...SCRATCH]) dropScratch(s);
     });
   }
-  return at;
+  return own;
 }
 
 // A folder of musicfit's own removed by what the run made in it and what
 // musicfit writes there (kit-lessons 1.47): the copies, musicfit's files in
 // its folder, then that folder and the folder itself, each only empty, so
 // whatever else is in it keeps it.
-function dropScratch(at) {
-  SCRATCH.delete(at);
+function dropScratch(own) {
+  SCRATCH.delete(own);
   const quietly = (fn) => {
     try {
       fn();
     } catch {
-      // Gone already, or kept by what else is in it.
+      // Gone already, kept by what else is in it, or another folder's by now
+      // (see out's holdOwn).
     }
   };
-  const into = path.join(at, "out");
-  for (const name of WRITES) quietly(() => fs.unlinkSync(path.join(into, name)));
-  quietly(() => fs.rmdirSync(into));
+  for (const name of WRITES) quietly(() => fs.unlinkSync(own.at("out", name)));
+  quietly(() => fs.rmdirSync(own.at("out")));
   let names = [];
-  quietly(() => (names = fs.readdirSync(at)));
-  for (const name of names) if (name === "voice.wav" || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(path.join(at, name)));
+  quietly(() => (names = fs.readdirSync(own.at())));
+  for (const name of names) if (name === "voice.wav" || /^music\.[^/]*$/.test(name)) quietly(() => fs.unlinkSync(own.at(name)));
   // The run's mark goes last, and only where nothing else is left: a folder
   // the run cannot empty, as where musicfit left a folder in a file's place
   // or, killed outright, its own work folder, keeps it, so a later run
   // sweeps it as a killed run's (see out's sweepScratch), where without
   // the mark it stayed for good (the lead's of the final verify).
   let left = [MARK];
-  quietly(() => (left = fs.readdirSync(at)));
-  if (left.some((name) => name !== MARK)) return;
-  quietly(() => fs.unlinkSync(path.join(at, MARK)));
-  quietly(() => fs.rmdirSync(at));
+  quietly(() => (left = fs.readdirSync(own.at())));
+  if (left.every((name) => name === MARK)) quietly(() => fs.unlinkSync(own.at(MARK)));
+  own.remove();
 }
 
 // Runs musicfit on the track with the voice; resolves the folder it wrote.
@@ -557,7 +559,8 @@ async function runMusicfit(track, { voice, length, lufs, fps, duck, hit, dir, lo
 async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir, look, log }) {
   const cmd = command();
   const format = formatOf(track);
-  const handed = await handOver(track, path.join(scratch, handedName(track, format)));
+  const called = handedName(track, format);
+  const handed = await handOver(track, scratch.at(called));
   // The file handed over is the one told, or the run stops: a track put in
   // the place of the one told before the hand over is not given to musicfit.
   let now = null;
@@ -569,19 +572,20 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
   if (now !== format) throw new Error(`The music ${path.basename(String(track))} changed while the run worked, so it was not given to musicfit`);
   // The voice the run wrote, copied in beside it from the run's folder.
   look();
-  const voiced = path.join(scratch, "voice.wav");
   try {
-    await copyOver(voice, voiced, { most: MOST("voice.wav"), mode: 0o600 });
+    await copyOver(voice, scratch.at("voice.wav"), { most: MOST("voice.wav"), mode: 0o600 });
   } catch (err) {
     throw new Error(`Could not copy voice.wav for musicfit (${whyNot(err)})${FULL[err.code] ? `. ${tempRoom()}` : ""}`);
   }
-  const into = path.join(scratch, "out");
-  const call = callOf({ track: handed, voice: voiced, out: into, length, lufs, fps, duck, hit });
+  // Named from the folder musicfit starts in, so a folder that comes under
+  // that folder's name as it starts is not what it reads and writes.
+  const call = callOf({ track: called, voice: "voice.wav", out: "out", length, lufs, fps, duck, hit });
   log(`Fitting the music with ${describe(cmd)}`);
+  scratch.still();
   await new Promise((resolve, reject) => {
     let child;
     try {
-      child = children.track(start(cmd, scratch), { tree: true });
+      child = children.track(start(cmd, scratch.by), { tree: true });
     } catch (err) {
       reject(new Error(`musicfit could not be started (${err.message}). ${HOW}`));
       return;
@@ -603,7 +607,14 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
     });
     child.on("error", (err) => reject(new Error(`musicfit could not be started (${err.code === "ENOENT" ? `${cmd[0]} was not found` : err.message}). ${HOW}`)));
     child.on("close", (code, signal) => {
-      if (code === 0 && fs.existsSync(path.join(into, "mix.wav"))) return resolve();
+      // musicfit goes by the folder's name once it has started: under another
+      // folder's, what it read and wrote is not the run's.
+      try {
+        scratch.still();
+      } catch (err) {
+        return reject(err);
+      }
+      if (code === 0 && fs.existsSync(path.join(scratch.by, "out", "mix.wav"))) return resolve();
       // Stopped from outside: what it said last is not why.
       const stopped = signalOf(code, signal);
       if (stopped) return reject(new Error(`musicfit was stopped (${stopped}) before it had fitted the music`));
@@ -617,13 +628,13 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
       reject(new Error(`musicfit failed: ${why}${full ? `. ${tempRoom()}` : ""}`));
     });
   });
-  // musicfit's files taken into the run's folder, through the folder the
+  // musicfit's files taken into the run's folder, from and to a folder the
   // run holds where it can (see out's stage), each a regular file of no
   // more than its MOST, opened without following a link.
   look();
   fs.mkdirSync(dir);
   for (const name of WRITES) {
-    const from = path.join(into, name);
+    const from = scratch.at("out", name);
     if (!fs.lstatSync(from, { throwIfNoEntry: false })) continue;
     try {
       await copyOver(from, path.join(dir, name), { most: MOST(name), mode: 0o666 });

@@ -9,9 +9,12 @@
 
 const fs = require("node:fs");
 
+// A path by the name of the folder it lies in, where the run gives it by a
+// descriptor it holds that folder by.
+const named = (file) => String(file).replace(/^\/proc\/self\/fd\/\d+(?=\/)/, (at) => fs.readlinkSync(at));
 const real = fs.promises.open;
 fs.promises.open = function (file, flags, ...rest) {
-  if (process.env.SWAP_MUSIC && typeof flags === "number" && flags & fs.constants.O_EXCL && /[\\/]voiceoverfit-music-[^\\/]+[\\/]music(\.|$)/.test(String(file))) {
+  if (process.env.SWAP_MUSIC && typeof flags === "number" && flags & fs.constants.O_EXCL && /[\\/]voiceoverfit-music-[^\\/]+[\\/]music(\.|$)/.test(named(file))) {
     const was = fs.statSync(process.env.SWAP_MUSIC);
     const list = "#EXTM3U\n#EXTINF:1,\nother.wav\n";
     fs.writeFileSync(process.env.SWAP_MUSIC, process.env.SWAP_QUIET ? list.padEnd(was.size, "\n") : list);

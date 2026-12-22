@@ -748,6 +748,57 @@ function letHomeGo(home) {
   }
   home.fd = null;
 }
+
+// A folder the run has just made for itself in one other users may change, as
+// musicfit's in a temp folder without the sticky bit, `what` in words, held
+// from here on as the hidden folder is (see staged). With its steps by the
+// name, another user's link or another folder of the person's put under that
+// name was written in and handed to musicfit, and the run's removal took the
+// voice.wav and the music files in it. `at(name)` is how the run reaches a
+// name in it: through the descriptor on Linux, elsewhere by its own name,
+// looked at first. `still()` stops the run where that name is no longer the
+// folder held: asked before and after the one step that goes by it anywhere, a
+// program working there. `remove()` takes the folder itself, where it is empty
+// and its name still its own, and lets it go.
+function holdOwn(folder, what) {
+  const other = () => new Error(`Another folder came in the place of ${folder} as it was made, so the run did not use it`);
+  let held;
+  try {
+    held = openFolder(folder);
+  } catch {
+    throw other();
+  }
+  const by = reach(held, folder);
+  const own = userId();
+  try {
+    if (!held.folder || (own !== null && held.uid !== own)) throw other();
+    if (fs.readdirSync(by).length) throw new Error(`Files were put in ${folder} as it was made, so the run did not use it`);
+  } catch (err) {
+    letHomeGo(held);
+    throw err;
+  }
+  if (held.fd !== null) media.holdFolder(held.fd, folder);
+  const still = () => {
+    if (!isHeldFolder(folder, held)) throw new ArgumentError(`The run stopped: ${folder}, ${what}, was moved, or another folder came in its place, while the run worked`);
+  };
+  return {
+    by,
+    still,
+    at(...names) {
+      if (by === folder) still();
+      return path.join(by, ...names);
+    },
+    remove() {
+      const name = by === folder ? folder : `${by}/../${path.basename(folder)}`;
+      try {
+        if (isHeldFolder(name, held)) fs.rmdirSync(name);
+      } catch {
+        // Kept by what else is in it.
+      }
+      letHomeGo(held);
+    },
+  };
+}
 const placeOf = (at) => {
   try {
     return fs.realpathSync.native(at);
@@ -1647,4 +1698,4 @@ function staged(plan, made) {
   return state;
 }
 
-module.exports = { slug, nearest, writable, identity, isInside, claim, letPlansGo, defaultDir, removes, stage, hook, sweep, sweepScratch, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk, noRoom };
+module.exports = { slug, nearest, writable, identity, isInside, claim, letPlansGo, defaultDir, removes, stage, hook, sweep, sweepScratch, holdOwn, MARK, jobOf, realOf, earlierRun, plainName, replacedBy, rename, sealOf, changedIn, NAMES, MUSIC, MUSICFIT, PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk, noRoom };
