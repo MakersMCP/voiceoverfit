@@ -555,10 +555,12 @@ function* telling(size) {
   let found = null;
   const row = ROWS.find((one) => (found = one.test(head, size - at)));
   if (row && !found.lead) return told(row, at, tags, 0);
-  // Before frames further in, which start later than the tag ends where a
-  // first frame of another kind, as LAME's, comes before them.
+  // Frames further in and frames right behind a tag whose size is a plain
+  // number can both be there: the ones that start first are the sound's start.
+  // Those further in start later where a first frame of another kind, as
+  // LAME's, comes before them, and that number can end on a later frame.
   const plain = yield* behindPlainTag(size);
-  if (plain) return told(plain.row, 0, 0, plain.lead);
+  if (plain && !(row && at + found.lead <= plain.lead)) return told(plain.row, 0, 0, plain.lead);
   if (row) return told(row, at, tags, found.lead);
   const seen = framesSeen(head, size - at);
   return seen ? { none: true, tag: at, ...seen } : null;

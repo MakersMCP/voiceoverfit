@@ -859,6 +859,17 @@ test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain numb
       }
     }
   }
+  // A tag whose size is written as the format has it, other bytes and then the
+  // sound, a later frame of which starts where that size, read as a plain
+  // number, ends: 384 (00 00 03 00) reads as 768. It is read from its first
+  // frame. LAME's own first frame, which is of another kind, is left out.
+  const lame = fs.readFileSync(made.mp3);
+  const frame = lame.indexOf(Buffer.from([0xff, 0xfb]), 4);
+  assert.ok(frame > 0 && lame[2 * frame] === 0xff && 384 % frame === 0, `a frame of ${frame} bytes`);
+  const right = tag(384, 0x300);
+  put(right, junk(frame), lame.subarray(frame));
+  assert.equal(tell(file).format, "mp3");
+  assert.equal(startOf(file), 10 + 384 + frame);
   // The header of a Matroska file with its type, the element 0x4282, made an
   // empty one of the same length.
   const mkv = fs.readFileSync(made.mkv);
