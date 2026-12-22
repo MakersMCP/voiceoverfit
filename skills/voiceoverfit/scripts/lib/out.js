@@ -110,12 +110,9 @@ function writable(dir) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
   const at = nearest(dir);
-  for (const name of namesIn(path.relative(at, path.resolve(dir)))) {
-    const past = pastDisk(path.join(at, name));
-    if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
-  }
-  const tight = noRoom(path.resolve(dir), OUT_ROOM);
-  if (tight) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
+  const past = pastDisk(dir);
+  if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
+  if (noRoom(dir, OUT_ROOM)) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
   try {
     if (!fs.statSync(at).isDirectory()) throw Object.assign(new Error(`${at} is a file`), { code: "ENOTDIR" });
     fs.accessSync(at, fs.constants.W_OK);
@@ -787,12 +784,12 @@ const KEPT_NAME = /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/;
 
 // ─── how long a path may be ────────────────────────────────────────────────
 // Linux takes no path of 4096 bytes, as PATH_MAX counts its end. How long a
-// name in one may be is for its disk to say: most of Linux's take 255 bytes,
-// eCryptfs 143, and NTFS, on any system, 255 letters as UTF-16 counts them,
-// so a folder named with 99 Japanese letters, 297 bytes, is one on a Windows
-// disk and can be none on ext4. No disk takes a name of more than 255 such
-// letters: build() refuses that by a value's form alone (longName), and the
-// disk is asked about any other name before any work (pastDisk).
+// name in one may be is for its disk to say: ext4 takes 255 bytes and NTFS,
+// on Linux too, 255 letters as UTF-16 counts them, so a folder named with 99
+// Japanese letters, 297 bytes, is one on a Windows disk and can be none on
+// ext4. build() refuses a name of more than 255 such letters by a value's
+// form alone (longName), and the disk is asked about any other before any
+// work (pastDisk).
 const PATH_MOST = 4095;
 const NAME_MOST = 255;
 const bytesOf = (text) => Buffer.byteLength(String(text));
@@ -819,40 +816,58 @@ const OUT_MOST = PATH_MOST - OUT_ROOM;
 const namesIn = (file) => String(file).split(process.platform === "win32" ? /[\\/]/ : "/").filter(Boolean);
 
 // The first name in a path of more than NAME_MOST characters, as UTF-16
-// counts them, two for an emoji, or null: no disk takes one, however it
-// counts.
+// counts them, two for an emoji, or null: neither disk takes one, as a name
+// has no more such letters than bytes.
 const longName = (file) => namesIn(file).find((name) => name.length > NAME_MOST) || null;
 
-// Why the path `file` can be no file's or folder's on the disk it would be
-// on, in words that follow "it", or null: a name in it is longer than that
-// disk takes, or, where none is longer than any disk takes, the path than
-// the system does, as macOS takes one of 1023 bytes. The system is asked,
-// and answers ENAMETOOLONG for such a path alone, with nothing made; a name
-// after one that is not there is not looked at. Without this a voice of such
-// a name was said not to be there, and an --out of one was said fine by the
-// dry run and failed once the run's work was done.
-const NAME_LEAST = 143;
-function pastDisk(file) {
-  const past = (at) => {
-    try {
-      fs.lstatSync(at, { throwIfNoEntry: false });
-      return false;
-    } catch (err) {
-      return err.code === "ENAMETOOLONG";
-    }
-  };
-  const whole = String(file);
-  if (!past(whole)) return null;
-  const names = [...whole.matchAll(process.platform === "win32" ? /[^\\/]+/g : /[^/]+/g)];
-  const first = names.find((m) => past(whole.slice(0, m.index + m[0].length)));
-  const name = first ? first[0] : "";
-  return bytesOf(name) > NAME_LEAST ? `holds a name of ${bytesOf(name)} bytes, longer than its disk takes` : `is ${bytesOf(whole)} bytes as a whole path, longer than the system takes`;
+// What the system answers when it is asked for what is at a path: "there",
+// or the error's code. A path longer than it takes and a name longer than
+// its disk takes are both ENAMETOOLONG, with nothing made.
+function askedOf(at) {
+  try {
+    fs.lstatSync(at);
+    return "there";
+  } catch (err) {
+    return err.code;
+  }
 }
 
-// Whether the system takes no path `room` bytes longer than the folder's: it
-// is asked for one, with a short name after the folder's, as macOS takes a
-// path of 1023 bytes and Linux one of 4095.
-const noRoom = (dir, room) => Boolean(pastDisk(path.join(dir, "r".repeat(room - 1))));
+// The nearest name that is there on the way up from the whole path `file`,
+// or null where that is a link that leads nowhere, or a drive that is not
+// there, which whatever looks at the path next says. Each name after it is
+// asked for right under it, as the system stops at the first that is not
+// there.
+function thereFrom(file) {
+  let at = file;
+  while (askedOf(at) !== "there" && path.dirname(at) !== at) at = path.dirname(at);
+  return fs.existsSync(at) ? at : null;
+}
+
+// Whether the system takes no path as long as `file`, or `room` bytes longer
+// for what a run makes in that folder: it is asked for one of that length,
+// but of names of one letter, so a long path is never blamed on a name in
+// it. Linux takes 4095 bytes and macOS 1023.
+function noRoom(file, room = 0) {
+  const whole = path.resolve(String(file));
+  const at = thereFrom(whole);
+  if (at === null) return false;
+  const rest = bytesOf(whole) + room - bytesOf(at);
+  return askedOf(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`) === "ENAMETOOLONG";
+}
+
+// Why the path `file` can be no file's or folder's on the disk it is on or
+// would be made on, in words that follow "it", or null: the whole path is
+// longer than the system takes, asked first, or a name in it than its disk
+// takes. Without this a voice of such a name was said not to be there, and
+// an --out of one was said fine by the dry run and failed once the run's
+// work was done.
+function pastDisk(file) {
+  const whole = path.resolve(String(file));
+  if (noRoom(whole)) return `is ${bytesOf(whole)} bytes as a whole path, longer than the system takes`;
+  const at = thereFrom(whole);
+  const name = at === null ? undefined : namesIn(whole.slice(at.length)).find((each) => askedOf(path.join(at, each)) === "ENAMETOOLONG");
+  return name === undefined ? null : `holds a name of ${bytesOf(name)} bytes, longer than its disk takes`;
+}
 
 // Why a run cannot write in the folder `dir`, its --out or the folder it
 // takes without one, or null: its path, made whole from the folder the run

@@ -235,9 +235,9 @@ const MAX_SECONDS = 30 * 60;
 const SCRIPT_MOST = 4 * 1048576;
 const CUES_TEXT_MOST = 1048576;
 // No file's path is longer, as Linux takes no path of 4096 bytes (PATH_MAX
-// counts its end), and no name in one is of more characters, on any disk: a
-// value past either names no file. An --out leaves room for the paths a run
-// makes in it (lib/out.js).
+// counts its end), and no name in one is of more characters, on ext4 or
+// NTFS: a value past either names no file. An --out leaves room for the
+// paths a run makes in it (lib/out.js).
 const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk } = require("./lib/out");
 const { cut, cutJson } = require("./lib/params");
 
@@ -385,10 +385,11 @@ function build(r) {
   const long = (value) => bytes(value) > PATH_MOST;
   // A name in a path of more than NAME_MOST characters names no file or
   // folder either; how long a shorter one may be is for its disk to say
-  // (see addresses()). An address, which often has a longer part, as a
-  // signed one does, is told there to be one.
+  // (see addresses()). An address given for a file, which often has a longer
+  // part, as a signed one does, is told there to be one; a folder named like
+  // an address is a folder like any other.
   const nameIn = (label, value, { kind = "file", says = "holds" } = {}) => {
-    const name = ADDRESS.test(String(value)) ? null : longName(value);
+    const name = kind === "file" && ADDRESS.test(String(value)) ? null : longName(value);
     if (name) throw new Error(`${label} ${says} a name of ${name.length} characters, longer than any ${kind}'s name (${NAME_MOST}): ${cut(name)}`);
   };
   // What --script and --cues take beside a file, said of a value that can
@@ -955,6 +956,21 @@ const asJson = (r) => toJson(r.folder && (r.folder.removed.length || r.folder.re
 // --params-once file after them (lib/params.js removedWords()).
 const stated = (err, message = String(err && err.message !== undefined ? err.message : err)) => (err && err.unusable && /^voiceoverfit /.test(message) ? oneLine(message) : `voiceoverfit: ${oneLine(message)}`);
 
+// Every name a run is given from the folder it was started in is made whole
+// from it, so a folder the system does not give the path of ends the run
+// before any work, a dry run too, with a --params-once file left: in one
+// taken away since, the dry run said a run would work, and the run ended in
+// the system's words, "uv_cwd", once its work was done.
+function startFolder() {
+  try {
+    process.cwd();
+  } catch (err) {
+    if (err.code === "ENOENT") throw new ArgumentError("The folder voiceoverfit was started in is not there any more: run it from one that is there");
+    if (["ENOBUFS", "ERANGE", "ENAMETOOLONG"].includes(err.code)) throw new ArgumentError("The folder voiceoverfit was started in has a path longer than the system takes: run it from a folder nearer the root");
+    throw new ArgumentError(`The system does not give the path of the folder voiceoverfit was started in (${err.code}): run it from another folder`);
+  }
+}
+
 // The checks of the world the options call for before any work, made once
 // the parameters are taken (lib/params.js takeParams()), so that no name on
 // the disk but the file of parameters is looked at before a --params-once
@@ -1000,7 +1016,9 @@ async function main() {
     if (form) {
       options = await takeParams(form, (object) => {
         json = object.json === true;
-        return build(readObject(object));
+        const built = build(readObject(object));
+        startFolder();
+        return built;
       });
       taken = true;
     } else options = parse(argv);
@@ -1028,6 +1046,7 @@ async function main() {
   // A signal from here on stops the programs the run starts, and says so.
   require("./lib/out").hook({ json: options.json });
   try {
+    startFolder();
     addresses(options);
     // Before any work, the ffmpeg and ffprobe the run uses are found and
     // asked their versions, and the musicfit --music runs is asked its

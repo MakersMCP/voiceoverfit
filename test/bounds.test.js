@@ -7,11 +7,12 @@
 // longest path a run makes in it or beside it stays within 4095 bytes. A
 // name in a path is its disk's to bound, 255 bytes on ext4 and 255 letters
 // as UTF-16 counts them on NTFS, so its form alone refuses one of more than
-// 255 letters, which no disk takes, and the disk is asked about the rest. A
+// 255 letters, which neither takes, and the disk is asked about the rest. A
 // value past a bound is refused as the parameters are taken where its form
 // tells it, with a --params-once file left, else before any work, in the dry
 // run too, and never as the system's ENAMETOOLONG, a wrong cause, or a dry
-// run that says fine for a run that then fails.
+// run that says fine for a run that then fails. So is a run started in a
+// folder the system does not give the path of.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -96,7 +97,7 @@ test("build refuses a path of 4096 bytes, past what the system takes, and takes 
   }
 });
 
-test("build refuses a path that holds a name of 256 characters, which no disk takes, and takes one of 255, however many bytes, of plain letters, é, Japanese letters and emoji, which are two characters each, for each path it takes, --out among them; an address, which often has a longer part, is told to be one", () => {
+test("build refuses a path that holds a name of 256 characters, which neither ext4 nor NTFS takes, and takes one of 255, however many bytes, of plain letters, é, Japanese letters and emoji, which are two characters each, for each path it takes, --out among them, one named like an address too, where 0.2.4 took it; an address given for a file, which often has a longer part, is told to be one", () => {
   for (const [n255, n256] of [["d".repeat(255), "d".repeat(256)], ["é".repeat(255), "é".repeat(256)], ["音".repeat(255), "音".repeat(256)], [`${"😀".repeat(127)}x`, "😀".repeat(128)]]) {
     assert.deepEqual([n255.length, n256.length], [255, 256]);
     const base = { voice: "take.wav", cues: "0,4" };
@@ -109,8 +110,10 @@ test("build refuses a path that holds a name of 256 characters, which no disk ta
       ok({ [key]: `/x/${n255}` });
       no({ [key]: `/x/${n256}` }, `--${key}`);
     }
-    ok({ out: `/x/${n255}` });
-    no({ out: `/x/${n256}/out` }, "--out");
+    for (const at of ["/x", "https://files.example.com"]) {
+      ok({ out: `${at}/${n255}` });
+      no({ out: `${at}/${n256}/out` }, "--out");
+    }
   }
   // A signed address, as a store gives one for a file.
   const address = `https://files.example.com/take.wav?signature=${"d".repeat(400)}`;
@@ -160,8 +163,10 @@ test("where the system takes shorter paths, as macOS takes one of 1023 bytes, it
   const music = take("short-music.wav", { seconds: 10, spans: [[0, 10]], seed: 5 });
   const [fits, far] = [pathOf(965, { make: false }), pathOf(966, { make: false })];
   const [t929, t930] = [folderOf(929), folderOf(930)];
-  const file = pathOf(1024);
-  fs.copyFileSync(voice, file);
+  // The second's last name is of 200 bytes, which its disk takes: the path
+  // is what the system does not, where 0.2.4 blamed that name.
+  const files = [pathOf(1024), pathOf(1024, { last: 200 })];
+  for (const file of files) fs.copyFileSync(voice, file);
   const outs = (folder) => [voice, "--cues", "0,3", "--out", folder];
   const temps = (tmp) => [[voice, "--cues", "0,3", "--length", "6", "--music", music, "--out", path.join(dir, "short-temp")], { ...process.env, TMPDIR: tmp, VOICEOVERFIT_MUSICFIT: MUSICFIT }];
   for (const extra of [["--dry-run"], []]) {
@@ -169,7 +174,9 @@ test("where the system takes shorter paths, as macOS takes one of 1023 bytes, it
     refused(as([...outs(far), ...extra]), `The folder this run would write in, ${cut(far)}, is 966 bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to 58 bytes longer, past what the system takes: give --out a folder with a shorter path`);
     const [args, env] = temps(t930);
     refused(as([...args, ...extra], env), `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(t930)}, which is 930 bytes, and it makes paths there up to 94 bytes longer, past what the system takes: set TMPDIR to a folder with a shorter path`);
-    refused(as(["check", file, "--out", path.join(dir, "short-file"), ...extra]), `Cannot read ${cut(file)}: it is 1024 bytes as a whole path, longer than the system takes`);
+    for (const file of files) refused(as(["check", file, "--out", path.join(dir, "short-file"), ...extra]), `Cannot read ${cut(file)}: it is 1024 bytes as a whole path, longer than the system takes`);
+    const past = pathOf(1024, { last: 200, make: false });
+    refused(as([...outs(past), ...extra]), `Cannot write to ${cut(past)}: it is 1024 bytes as a whole path, longer than the system takes`);
     assert.ok(!fs.existsSync(far) && !fs.existsSync(path.join(dir, "short-temp")) && !fs.existsSync(path.join(dir, "short-file")));
     // At the bound a run does its work.
     const taken = as([...outs(fits), ...extra]);
@@ -221,8 +228,10 @@ test("a name the disk takes not, 256 bytes in 192 letters or fewer on this one, 
     const words = "it holds a name of 256 bytes, longer than its disk takes";
     const file = path.join(dir, name);
     const cases = [{ voice: file }, { voice: [voice, file] }, { video: file }, { music: file }, { words: file }, { script: file }, { cues: file }].map((more) => [more, `Cannot read ${cut(file)}: ${words}`]);
-    // Under a folder that is there, and under one still to be made, which a
-    // look at the whole path would stop at.
+    // Under a folder that is there, and under one that is not, which a look
+    // at the whole path would stop at: 0.2.4 said such a voice was not there.
+    const under = path.join(dir, "not-yet", name, "take.wav");
+    cases.push([{ voice: under }, `Cannot read ${cut(under)}: ${words}`]);
     const made1 = path.join(dir, "not-yet", name, "out");
     cases.push([{ out: file }, `Cannot write to ${cut(file)}: ${words}`], [{ out: made1 }, `Cannot write to ${cut(made1)}: ${words}`]);
     for (const [more, said] of cases) {
@@ -400,4 +409,83 @@ test("the room an --out leaves counts every name a run makes there, and the temp
   const held = Math.max(...[...outputs, "video.mp4"].flatMap((n) => [n, `.old/${n}`]).map(bytes), bytes(".tmp/sound.m4a"), bytes("musicfit-kept.txt"));
   const room = 1 + bytes(`voiceoverfit-music-${"9".repeat(10)}-XXXXXX`) + 1 + bytes("out") + 1 + bytes(`.musicfit-part-${"9".repeat(10)}-ffffffff`) + 1 + held;
   assert.equal(room, 94);
+});
+
+// Every name a run is given from the folder it was started in is made whole
+// from it, which the system does not do for one taken away since, or for one
+// past 4095 bytes. Until 0.2.5 a dry run from the first said a run would
+// work, and the run ended with the system's "ENOENT: no such file or
+// directory, uv_cwd" once its work was done.
+const posix = process.platform === "win32" && "needs a folder the system gives no path of, as Linux and macOS have";
+const GONE = "The folder voiceoverfit was started in is not there any more: run it from one that is there";
+const DEEP = "The folder voiceoverfit was started in has a path longer than the system takes: run it from a folder nearer the root";
+
+// Each run is given whole paths, so only its start folder is wrong. `start`
+// runs a command line from that folder.
+function refusedFrom(start, said) {
+  const to = path.join(dir, `lost-${made++}`);
+  const calls = [{ command: "check", voice }, { command: "clean", voice }, { voice, cues: "0,3" }];
+  for (const call of calls) {
+    for (const extra of [{}, { "dry-run": true }, { json: true }]) {
+      const job = path.join(dir, `job-${made++}.json`);
+      const text = JSON.stringify({ ...call, ...extra, out: to });
+      fs.writeFileSync(job, text);
+      const once = start([CLI, "--params-once", job]);
+      const words = `${said}, and ${cut(job)} was left as it was`;
+      assert.deepEqual([once.status, once.stderr], [2, `voiceoverfit: ${words}\n`], text);
+      if (extra.json) assert.deepEqual(JSON.parse(once.stdout), { ok: false, error: words });
+      else assert.equal(once.stdout, "");
+      assert.equal(fs.readFileSync(job, "utf8"), text);
+    }
+  }
+  for (const extra of [[], ["--dry-run"]]) {
+    const typed = start([CLI, voice, "--cues", "0,3", "--out", to, ...extra]);
+    assert.deepEqual([typed.status, typed.stderr], [2, `voiceoverfit: ${said}\n`]);
+  }
+  assert.ok(!fs.existsSync(to));
+  // What needs no folder is given from there too, and what is wrong with the
+  // options themselves is told first.
+  assert.equal(start([CLI, "--version"]).status, 0);
+  assert.equal(start([CLI, "--help"]).status, 0);
+  assert.match(start([CLI, voice, "--cues", "0,3", "--lufs", "loud"]).stderr, /^voiceoverfit: --lufs /);
+}
+
+test("a run started in a folder taken away since is refused before any work in words that say so, whatever its paths, through --params-once, whose file is left as it was, and the flags, in a dry run and with --json too", { skip: posix }, () => {
+  refusedFrom((args) => {
+    const gone = fs.mkdtempSync(path.join(dir, "gone-"));
+    return spawnSync("sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, process.execPath, ...args], { encoding: "utf8", cwd: dir, timeout: 300000 });
+  }, GONE);
+});
+
+test("a run started in a folder whose own path is of 4096 bytes, or past it, is refused before any work in words that say so, and not that the folder is gone", { skip: posix || (process.platform !== "linux" && "the bound is Linux's") }, () => {
+  const root = path.join(dir, "past");
+  fs.mkdirSync(root);
+  // Made and entered one folder at a time, as no path names the last one, and
+  // removed by rm, which walks down the same way.
+  const here = process.cwd();
+  const into = (letters) => {
+    fs.mkdirSync("d".repeat(letters));
+    process.chdir("d".repeat(letters));
+  };
+  try {
+    process.chdir(root);
+    for (let rest = 4096 - bytes(process.cwd()); rest; ) {
+      const letters = rest <= 251 ? rest - 1 : rest < 260 ? 200 : 250;
+      into(letters);
+      rest -= letters + 1;
+    }
+    for (const more of [0, 250]) {
+      if (more) into(more);
+      refusedFrom((args) => spawnSync(process.execPath, args, { encoding: "utf8", timeout: 300000 }), DEEP);
+    }
+  } finally {
+    process.chdir(here);
+    spawnSync("rm", ["-rf", root]);
+  }
+});
+
+test("a run started in a folder whose path the system does not give, as macOS does not where the terminal may not look at the folder, is refused before any work in words that give the system's code", () => {
+  const shut = path.join(dir, "shut-cwd.js");
+  fs.writeFileSync(shut, 'process.cwd = () => { throw Object.assign(new Error("EPERM: operation not permitted, uv_cwd"), { code: "EPERM" }); };\n');
+  refusedFrom((args) => spawnSync(process.execPath, ["--require", shut, ...args], { encoding: "utf8", cwd: dir, timeout: 300000 }), "The system does not give the path of the folder voiceoverfit was started in (EPERM): run it from another folder");
 });
