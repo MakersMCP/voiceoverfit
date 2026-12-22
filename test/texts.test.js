@@ -515,6 +515,9 @@ test("words keep what a language needs of the characters no screen shows: a join
     ["\u05e9\u05dc\u05d5\u05dd\u200f\u200e\u200f\u200e!", "\u05e9\u05dc\u05d5\u05dd\u200f!"],
     ["\u05e9\u05dc\u05d5\u05dd\u200f\u200b\u200e\u200f!", "\u05e9\u05dc\u05d5\u05dd\u200f!"],
     ["Acme\u200f\u200e says\u061c hi", "Acme says hi"],
+    // One between two letters or two digits turns nothing: a line of Latin
+    // letters with one Hebrew letter in it held a sentence of them.
+    ["\u05d0 S\u200ea\u200fy i\u061ct 1\u200e2\u200f3", "\u05d0 Say it 123"],
     ["\u0645\u06cc\u200c\u200d\u200c\u062e", "\u0645\u06cc\u200c\u062e"],
     ["a\u200db\ufe0fc", "abc"],
     ["\u2764\ufe0f\ufe0e\ufe0f!", "\u2764\ufe0f!"],
@@ -692,7 +695,8 @@ test("a name in a file from anyone that holds a character no screen shows, or is
   fs.writeFileSync(path.join(older, "cues.json"), JSON.stringify({ voiceoverfit: "0.2.5", kind: "clean", input: hidden, job }));
   fs.renameSync(path.join(older, "cues.json"), path.join(older, "clean.json"));
   assert.deepEqual(earlierRun(older, { kind: "clean", job: {}, names: {} }), { clean: "another recording" });
-  assert.deepEqual([plainName(hidden), plainName("ta\u200bke.wav"), plainName("ta\u202eke.wav"), plainName(fine)], [null, null, null, fine]);
+  assert.deepEqual([plainName(hidden), plainName("ta\u200bke.wav"), plainName("ta\u202eke.wav"), plainName("\u200f\u200f\u200ftake.wav"), plainName("ta\u200fke.wav")], [null, null, null, null, null]);
+  assert.deepEqual([fine, "\u200f\u200f\u0635\u0648\u062a.wav"].map(plainName), [fine, "\u200f\u200f\u0635\u0648\u062a.wav"]);
   // Nor does a folder named after one hold a letter no screen shows.
   assert.deepEqual([slug("ta\u3164ke\u115f.wav"), slug("\uffa0\u200b.wav"), slug("\u0645\u06cc\u200c\u062e.wav")], ["take", "voice", "\u0645\u06cc-\u062e"]);
 });
@@ -713,9 +717,12 @@ test("the script in a run VOICE.md or CHECK.md gives is its words as a screen sh
   const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.deepEqual(runsOf(md), [asGiven({ command: "fit", voice: talk, cues, script: shown, video: talk, out })], md);
   // A fit's own words, which its cues.json kept as they were given before
-  // 0.2.6, and which can come from anyone.
+  // 0.2.6, and which can come from anyone. Its take has a name Windows in
+  // Arabic gives, which starts with two direction marks, and is found by it.
+  const marked = path.join(at, "\u200f\u200f\u0635\u0648\u062a.wav");
+  fs.copyFileSync(voice, marked);
   const own = path.join(at, "own");
-  assert.equal(run([voice, "--cues", cues, "--script", shown, "--length", "12", "--out", own]).status, 0);
+  assert.equal(run([marked, "--cues", cues, "--script", shown, "--length", "12", "--out", own]).status, 0);
   const file = path.join(own, "cues.json");
   const c = read(file);
   script.trim().split("\n").forEach((text, i) => (c.lines[i].text = text));
@@ -723,9 +730,9 @@ test("the script in a run VOICE.md or CHECK.md gives is its words as a screen sh
   fs.writeFileSync(file, JSON.stringify(c));
   const k = run(["check", path.join(own, "voice.wav"), "--lufs", "-14", "--out", path.join(at, "k"), "--json"]);
   assert.equal(k.status, 1, k.stderr);
-  const again = asGiven({ command: "fit", voice, cues, script: shown, length: 12, lufs: -14, out: own });
+  const again = asGiven({ command: "fit", voice: marked, cues, script: shown, length: 12, lufs: -14, out: own });
   assert.deepEqual(runsOf(fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8")).filter((x) => x.command === "fit"), [again]);
-  for (const text of [...textsIn(JSON.parse(k.stdout)), ...textsIn(read(path.join(at, "k", "check.json")))]) assert.doesNotMatch(text.replaceAll("\u0631\u200c\u062a", "").replaceAll("\n", ""), ACTS, JSON.stringify(text).slice(0, 300));
+  for (const text of [...textsIn(JSON.parse(k.stdout)), ...textsIn(read(path.join(at, "k", "check.json")))]) assert.doesNotMatch(text.replaceAll("\u0631\u200c\u062a", "").replaceAll("\u200f\u200f\u0635", "").replaceAll("\n", ""), ACTS, JSON.stringify(text).slice(0, 300));
 });
 
 // What a renderer reads as markup in a Markdown report: each line with its

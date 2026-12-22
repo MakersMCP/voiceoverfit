@@ -64,10 +64,11 @@ const unneeded = (chars) => new RegExp(`(?=[${chars}])(?!${MADE_FOR})[${chars}]`
 // more. Unicode's tags spell ASCII no screen shows, so they go, but for the
 // tag sequences of the flags of England, Scotland and Wales. A direction
 // mark (U+061C, U+200E, U+200F) stays, one at a time, only with `marks`, in
-// a text that holds a letter of a script written from right to left: a
-// caption there whose line starts with a Latin name, or ends in a mark after
-// one, is read in the wrong order without it, and players find a line's
-// direction by its first letter. The embeddings, overrides and isolates go
+// a text that holds a letter of a script written from right to left, and
+// never between two letters or two digits, where it turns nothing a reader
+// would miss: a caption there whose line starts with a Latin name, or ends in
+// a mark after one, is read in the wrong order without it, and players find a
+// line's direction by its first letter. The embeddings, overrides and isolates go
 // everywhere. A byte order mark is a space, as between two words.
 const RIGHT_TO_LEFT = /(?=\p{L})[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const rightToLeft = (text) => RIGHT_TO_LEFT.test(text);
@@ -83,7 +84,8 @@ function withoutHidden(text, marks) {
     .replace(marks ? IGNORED_BUT_MARKS : IGNORED, "")
     .replace(UNNEEDED, "")
     .replace(/([\u200c\u200d])[\u200c\u200d]+/g, "$1")
-    .replace(/([\u061c\u200e\u200f])[\u061c\u200e\u200f]+/g, "$1");
+    .replace(/([\u061c\u200e\u200f])[\u061c\u200e\u200f]+/g, "$1")
+    .replace(/(?<=[\p{L}\p{M}])[\u061c\u200e\u200f](?=[\p{L}\p{M}])|(?<=\p{N})[\u061c\u200e\u200f](?=\p{N})/gu, "");
 }
 
 // The words a document gave, as a screen shows them: a tab or a line of
@@ -116,8 +118,12 @@ const terminal = (text) => String(text).replace(UNSEEN, "?");
 // 3.21).
 const oneLine = (text) => terminal(text).replace(/\n/g, "?");
 // Whether a screen shows all of a name on one line, so the words a report
-// gives with it hold nothing more.
-const shownWhole = (name) => oneLine(name) === name;
+// gives with it hold nothing more, but for up to two direction marks at its
+// start, as Windows in Arabic and in Hebrew starts the names it gives.
+function shownWhole(name) {
+  const rest = String(name).replace(/^[\u061c\u200e\u200f]{1,2}/, "");
+  return oneLine(rest) === rest;
+}
 
 // JSON text with each of those characters JSON.stringify writes as it is,
 // all but C0, as its \u escape, as JSON's own rules allow, so every value

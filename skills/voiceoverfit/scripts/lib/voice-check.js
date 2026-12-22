@@ -396,7 +396,7 @@ function fitFromCues(fit, name) {
     // 60 Hz", see the fit's cleanSummary), each notched out of the files
     // it was found in (`base` both, in order).
     const humLines = fit.clean && Array.isArray(fit.clean.humLines) && fit.clean.humLines.every((n) => Number.isInteger(n) && n > 0) ? new Set(fit.clean.humLines) : null;
-    const unnotched = humLines ? fit.lines.filter((l) => l && l.source && Number.isInteger(l.n) && !humLines.has(l.n)).map((l) => ({ n: l.n, file: plainName(l.source.file) && sayable(l.source.file) ? l.source.file : null })) : [];
+    const unnotched = humLines ? fit.lines.filter((l) => l && l.source && Number.isInteger(l.n) && !humLines.has(l.n)).map((l) => ({ n: l.n, file: sayable(l.source.file) ? l.source.file : null })) : [];
     const said = fit.clean ? String(fit.clean.hum) : "";
     const base = /^(50|60) Hz$/.test(said) ? Number(said.slice(0, 2)) : said === "50 and 60 Hz" ? [50, 60] : null;
     const across = !h && base !== null ? { base, level: null, notched: true, ...(unnotched.length ? { unnotched } : {}) } : null;
@@ -414,7 +414,7 @@ function fitFromCues(fit, name) {
     // By a Set of lines and a Map of each name's lines, in time linear in
     // the lines and the names, as the hum's lines are read above.
     const owned = (l) => l && l.source && Number.isInteger(l.n);
-    const fileOf = (l) => (plainName(l.source.file) ? l.source.file : null);
+    const fileOf = (l) => (sayable(l.source.file) ? l.source.file : null);
     const byLines = Array.isArray(b.faint) && Array.isArray(b.faintLines) && b.faintLines.length === b.faint.length && b.faintLines.every((n) => Number.isInteger(n) && n > 0);
     const linesOf = new Map();
     for (const l of fit.lines) if (owned(l)) linesOf.set(l.source.file, [...(linesOf.get(l.source.file) || []).slice(0, 1), l]);
