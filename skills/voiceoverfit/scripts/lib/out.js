@@ -73,6 +73,14 @@ function slug(file, { hash = false } = {}) {
   return cut(60) || "voice";
 }
 
+const isLink = (at) => {
+  try {
+    return fs.lstatSync(at).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 // Where a link that leads nowhere points, or null when `at` is no link.
 function linkOf(at) {
   try {
@@ -97,36 +105,96 @@ function rightful(s, home) {
   return own === null || s.uid === own || s.uid === 0 || (Boolean(folder) && s.uid === folder.uid);
 }
 
+// Every link the system goes through on the way to the whole path `target`,
+// in its order, those a link leads through among them: `at`, the link
+// itself, in the folder `home`, and `to`, where it leads in the end, or null
+// where that is not reached; `by`, the part of `target` it was met at, and
+// `below`, whether another link's target led to it. `stuck` is the part of
+// `target` at a link that cannot be followed to its end by whole paths,
+// though the system may follow it, else null.
+// The walk goes name by name, as the system does, and not by realpath(),
+// which gives an error for a link that leads by a folder whose whole path is
+// longer than the system takes: the system itself goes there, by the few
+// letters of each link's own target, and an error taken for "no link" had a
+// run write where such a link led.
+const LINKS_MOST = 40;
+function linksTo(target) {
+  const split = (text) => text.split(process.platform === "win32" ? /[\\/]+/ : /\/+/).filter(Boolean);
+  const { root } = path.parse(target);
+  const met = [];
+  let at = root;
+  // What is still to walk, the next one last: a name, or the link whose
+  // target ends there.
+  const left = split(target.slice(root.length)).map((name, i, all) => ({ name, by: path.join(root, ...all.slice(0, i + 1)), below: false })).reverse();
+  while (left.length) {
+    const { name, by, below, ends } = left.pop();
+    if (ends) ends.to = at;
+    else if (name === "..") at = path.dirname(at);
+    else if (name !== ".") {
+      const next = path.join(at, name);
+      let s;
+      let to;
+      try {
+        s = lstat(next);
+        if (s && s.isSymbolicLink()) {
+          try {
+            to = fs.readlinkSync(next);
+          } catch {
+            to = fs.realpathSync.native(next);
+          }
+        }
+      } catch {
+        // The system may go on where a whole path is too long; what else it
+        // says of a name of `target` itself is for the checks after this.
+        if (below || (met.length && noRoom(next))) return { met, stuck: met.at(-1).by };
+        s = null;
+      }
+      // What is not there is still to be made, or a link's target that is not.
+      if (!s) return { met, stuck: below ? by : null };
+      if (to === undefined) at = next;
+      else {
+        if (met.length === LINKS_MOST) return { met, stuck: by };
+        const link = { at: next, home: at, to: null, by, below, stat: s };
+        met.push(link);
+        left.push({ ends: link }, ...split(to.slice(path.parse(to).root.length)).reverse().map((each) => ({ name: each, by, below: true })));
+        if (path.isAbsolute(to)) at = path.resolve(at, path.parse(to).root);
+      }
+    }
+  }
+  return { met, stuck: null };
+}
+
 // Why a run writes nothing to `dir` over a link, in the words that follow
 // the folder's name in a refusal, or null (musicfit's rule, its lib/out.js).
 // A project or an archive can bring a link, which git, tar and unzip make as
 // this user, and through it a run would write, and remove an earlier run's
 // files, wherever it leads. So no folder is written to through a link at its
 // own name, nor through one on its way that is in the folder voiceoverfit
-// runs in and leads out of it, nor through one another user put there. Any
-// other link on the way is the system's or the user's own, as /tmp is on a
-// Mac. One that leads nowhere is nearest()'s to name.
+// runs in and leads out of it, nor through one another user put there, nor
+// by a link of the user's that leads through one of these, nor by one whose
+// end cannot be told (see linksTo). Any other link on the way is the
+// system's or the user's own, as /tmp is on a Mac. One that leads nowhere is
+// nearest()'s to name.
 function throughLink(dir) {
   const target = path.resolve(dir);
+  if (isLink(target)) return "it is a link, and voiceoverfit writes to no folder through one: give the folder itself as --out";
   const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
-  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
-    let s;
-    let home;
-    let to;
+  // The path itself where the system gives no other: the start folder's, when
+  // it was moved since or lies below one this user may not look in.
+  const real = (at) => {
     try {
-      s = lstat(at);
-      if (!s || !s.isSymbolicLink()) continue;
-      if (at === target) return "it is a link, and voiceoverfit writes to no folder through one: give the folder itself as --out";
-      home = fs.realpathSync.native(path.dirname(at));
-      to = fs.realpathSync.native(at);
+      return fs.realpathSync.native(at);
     } catch {
-      continue;
+      return at;
     }
-    const here = fs.realpathSync.native(process.cwd());
-    if (within(home, here) && !within(to, here)) return `${named(dir, at)}, on its way, is a link that leads out of the folder voiceoverfit runs in: give the folder itself as --out`;
-    if (!rightful(s, home)) return `${named(dir, at)}, on its way, is a link another user made: give the folder itself as --out`;
+  };
+  const here = real(process.cwd());
+  const { met, stuck } = linksTo(target);
+  for (const { home, to, by, below, stat } of met) {
+    const why = to !== null && within(real(home), here) && !within(real(to), here) ? "leads out of the folder voiceoverfit runs in" : rightful(stat, home) ? null : "another user made";
+    if (why) return `${named(dir, by)}, on its way, ${below ? "leads through" : "is"} a link ${why === "another user made" ? why : `that ${why}`}: give the folder itself as --out`;
   }
-  return null;
+  return stuck === null ? null : `${named(dir, stuck)}, on its way, is a link voiceoverfit cannot follow to its end: give a folder that is not below it as --out`;
 }
 
 // The nearest folder that is there, walking up from `dir`. The root of a
@@ -761,22 +829,26 @@ function clearInside(dir, keep = null) {
 // name removed whatever stood there, as a private folder of the person's
 // that another user renamed onto it while the run worked (S14 of the third
 // review round). Where the folder is reached by its name, nothing is
-// removed once the name is another folder's. Whether it went.
+// removed once the name is another folder's. On Linux that name is asked
+// for in the folder it is in now, as the out folder can be moved while the
+// run works and takes it along: an empty one stayed there, with the run
+// saying the folder is as it was. Whether it went.
 // The run's mark goes last of all, and comes back where the folder stays,
 // so a later run's sweep still knows it for a run's (see removeStale).
 function removeHeld(at, held) {
   const through = THROUGH && held.fd !== null;
   if (!through && !isHeldFolder(at, held)) return false;
   const inside = through ? `/proc/self/fd/${held.fd}` : at;
+  const name = through ? `${inside}/../${path.basename(at)}` : at;
   if (!clearInside(inside, MARK)) return false;
   try {
     fs.unlinkSync(path.join(inside, MARK));
   } catch {
     // None there.
   }
-  if (isHeldFolder(at, held)) {
+  if (isHeldFolder(name, held)) {
     try {
-      fs.rmdirSync(at);
+      fs.rmdirSync(name);
       return true;
     } catch {
       // Held open (on Windows): left for a later run to sweep.

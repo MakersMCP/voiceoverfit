@@ -381,4 +381,35 @@ const launchCheck = (film, more = {}, at = dir) => {
   return `write ${params({ command: "check", film: fromStart(film, at), ...more })} to a new file and run \`npx -y ${LAUNCH_FILM} --params-once <that file>\` from the folder this run was started in`;
 };
 
-module.exports = { dir, CLI, run, runParams, paramsOf, fromStart, asGiven, launchCheck, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+// A link `name` in the folder `project` that leads to `to` by folders in each
+// other whose whole path is longer than the system takes, as an archive can
+// bring: the system follows it, by the few letters of each link's target.
+// Made by the folders' descriptors, so on Linux alone. Gives back what
+// removes the folders again, from the deepest up, as rm cannot name them.
+function deepLink(project, name, to) {
+  const each = "d".repeat(200);
+  const at = (fd) => `/proc/self/fd/${fd}`;
+  const held = [fs.openSync(project, "r")];
+  for (let i = 0; i < 24; i++) {
+    fs.mkdirSync(path.join(at(held[i]), each), { recursive: true });
+    held.push(fs.openSync(path.join(at(held[i]), each), "r"));
+  }
+  const down = Array(12).fill(each).join("/");
+  fs.symlinkSync(`${down}/${name}`, path.join(project, name));
+  fs.symlinkSync(`${down}/${name}`, path.join(at(held[12]), name));
+  fs.symlinkSync(to, path.join(at(held[24]), name));
+  return () => {
+    for (const fd of [held[24], held[12]]) fs.rmSync(path.join(at(fd), name), { force: true });
+    for (let i = 23; i >= 0; i--) {
+      try {
+        fs.rmdirSync(path.join(at(held[i]), each));
+      } catch (err) {
+        // Another such link's.
+        if (err.code !== "ENOTEMPTY") throw err;
+      }
+    }
+    for (const fd of held) fs.closeSync(fd);
+  };
+}
+
+module.exports = { deepLink, dir, CLI, run, runParams, paramsOf, fromStart, asGiven, launchCheck, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };

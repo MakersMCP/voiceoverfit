@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("../skills/voiceoverfit/scripts/voiceoverfit");
-const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE, asGiven, literal } = require("./helpers");
+const { dir, run, take, ffmpeg, read, plainDir, vouched, musicfitEnv, FAKE_PACKAGE, asGiven, literal, deepLink } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 // A run CHECK.md gives, as its parameters (see report's params), with the
 // test's whole paths in it given from the folder the run was started in,
@@ -980,6 +980,27 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
     assert.deepEqual(everything(elsewhere), before, name);
   }
   assert.deepEqual(fs.readdirSync(project).sort(), ["check", "inside", "out", "real", "voiceoverfit-clean-links-voice", "voiceoverfit-links-voice"]);
+  // A folder beside the start folder whose name starts with the start
+  // folder's is none in it; and past a link that stays, one that does not.
+  fs.mkdirSync(path.join(root, "project-2"));
+  fs.symlinkSync("../project-2", path.join(project, "second"));
+  fs.symlinkSync("../../elsewhere", path.join(project, "real", "on"));
+  // A link of the user's outside the start folder that leads through the
+  // project's own.
+  fs.symlinkSync("project/out", path.join(root, "way"));
+  const way = path.join("..", "way", "check");
+  for (const [out, why] of [
+    [path.join("second", "check"), `second, on its way, is ${leads}`],
+    [path.join("inside", "on", "check"), `${path.join("inside", "on")}, on its way, is ${leads}`],
+    [way, `${path.join("..", "way")}, on its way, leads through ${leads}`],
+    [path.join(root, "way", "check"), `${path.join(root, "way")}, on its way, leads through ${leads}`],
+  ]) {
+    const r = run(["check", file, "--out", out], { cwd: project });
+    assert.equal(r.status, 2, `${out}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(`voiceoverfit: Cannot write to ${out}: ${why}\n`), r.stderr);
+    assert.deepEqual(everything(elsewhere), before, out);
+    assert.deepEqual(fs.readdirSync(path.join(root, "project-2")), []);
+  }
   // The start folder reached by a link of the user's, and one that stays.
   fs.symlinkSync("project", path.join(root, "alias"));
   for (const [cwd, out, made] of [
@@ -993,6 +1014,51 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   }
 });
 
+// The system goes on from a link by the few letters of its target, so it
+// follows one through folders whose whole path is longer than it takes or
+// gives back: such a link was taken for none, and a run wrote where it led.
+test("a link that leads out of the start folder by folders whose whole path is longer than the system takes is refused as one that cannot be followed, by an --out below it and by one below a link that leads through it", { skip: process.platform !== "linux" && "made by the paths of descriptors" }, () => {
+  const root = path.join(dir, "deep-links");
+  const project = path.join(root, "project");
+  const elsewhere = path.join(root, "elsewhere");
+  for (const each of [project, elsewhere]) fs.mkdirSync(each, { recursive: true });
+  const away = deepLink(project, "audio", elsewhere);
+  fs.symlinkSync("project/audio", path.join(root, "way"));
+  try {
+    // The system follows it.
+    fs.writeFileSync(path.join(project, "audio", "seen"), "");
+    assert.deepEqual(fs.readdirSync(elsewhere), ["seen"]);
+    const file = take("deep-links.wav");
+    for (const [out, by] of [[path.join("audio", "vo"), "audio"], [path.join(project, "audio", "vo"), path.join(project, "audio")], [path.join("..", "way", "vo"), path.join("..", "way")]]) {
+      for (const args of [["check", file], ["check", file, "--dry-run"], ["clean", file], [file, "--cues", "0"]]) {
+        const r = run([...args, "--out", out], { cwd: project });
+        assert.equal(r.status, 2, `${args.join(" ")} --out ${out}: ${r.stderr}`);
+        assert.ok(r.stderr.includes(`voiceoverfit: Cannot write to ${out}: ${by}, on its way, is a link voiceoverfit cannot follow to its end: give a folder that is not below it as --out\n`), r.stderr);
+      }
+      assert.deepEqual(fs.readdirSync(elsewhere), ["seen"], out);
+    }
+  } finally {
+    away();
+  }
+});
+
+// The start folder is told by the path the system gives for it, and a run
+// whose start folder was moved once it had started ended in the system's
+// words over any link on the way to its out folder, as /tmp is on a Mac.
+test("a link of the user's on the way to an out folder given by its whole path is gone through also where the start folder was moved since the run started", noLinks, () => {
+  const { spawnSync } = require("node:child_process");
+  const root = path.join(dir, "moved-start");
+  for (const each of ["start", "real"]) fs.mkdirSync(path.join(root, each), { recursive: true });
+  fs.symlinkSync("real", path.join(root, "alias"));
+  const code = `process.cwd();
+require("node:fs").renameSync(${JSON.stringify(path.join(root, "start"))}, ${JSON.stringify(path.join(root, "moved"))});
+require(${JSON.stringify(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "out.js"))}).writable(${JSON.stringify(path.join(root, "alias", "vo"))});
+console.log("taken");`;
+  const r = spawnSync(process.execPath, ["-e", code], { cwd: path.join(root, "start"), encoding: "utf8" });
+  assert.equal(r.stderr, "");
+  assert.equal(r.stdout, "taken\n");
+});
+
 test("a link put at the out folder's name while the run works is not gone through: a run that has written nothing says so before it does, and one that has puts no file in place", noLinks, async () => {
   const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
   const root = path.join(dir, "came-link");
@@ -1002,7 +1068,7 @@ test("a link put at the out folder's name while the run works is not gone throug
   const folder = path.join(root, "out");
   const plan = await claim(folder, { kind: "check" });
   fs.symlinkSync(elsewhere, folder);
-  assert.throws(() => stage(plan), { message: `Cannot write to ${folder}: ${LINK_SAID}` });
+  assert.throws(() => stage(plan), { message: `Cannot write to ${folder}: ${LINK_SAID}`, exitCode: 2 });
   assert.deepEqual(everything(elsewhere), before);
   // Where the folder was not there, and where it was.
   for (const there of [false, true]) {
@@ -1012,10 +1078,54 @@ test("a link put at the out folder's name while the run works is not gone throug
     for (const name of ["CHECK.md", "wave.png"]) fs.writeFileSync(out.file(name), `new ${name}\n`);
     if (there) fs.renameSync(folder, `${folder}-moved`);
     fs.symlinkSync(elsewhere, folder);
-    await assert.rejects(out.finish(), { message: `Could not move the new files into ${folder}: ${LINK_SAID}. ${folder} is as it was.` });
+    await assert.rejects(out.finish(), { message: `Could not move the new files into ${folder}: ${LINK_SAID}. ${folder} is as it was.`, exitCode: 2 });
     out.abort();
     assert.deepEqual(everything(elsewhere), before);
   }
+  const made = async (at) => {
+    const out = stage(await claim(at, { kind: "check" }));
+    for (const name of ["CHECK.md", "wave.png"]) fs.writeFileSync(out.file(name), `new ${name}\n`);
+    return out;
+  };
+  // One that leads nowhere, which is no folder there to look into.
+  const nowhere = path.join(root, "nowhere");
+  const first = await made(nowhere);
+  fs.symlinkSync(path.join(root, "not-there"), nowhere);
+  await assert.rejects(first.finish(), { message: `Could not move the new files into ${nowhere}: ${LINK_SAID}. ${nowhere} is as it was.`, exitCode: 2 });
+  first.abort();
+  assert.deepEqual([fs.readlinkSync(nowhere), fs.existsSync(path.join(root, "not-there"))], [path.join(root, "not-there"), false]);
+  // One put there while finish() reads the earlier run's files, which it
+  // does without holding the main thread.
+  const reading = path.join(root, "reading");
+  assert.equal(run(["check", take("came-link.wav"), "--out", reading]).status, 0);
+  const second = await made(reading);
+  const ends = second.finish();
+  fs.renameSync(reading, `${reading}-moved`);
+  fs.symlinkSync(elsewhere, reading);
+  await assert.rejects(ends, { message: `Could not move the new files into ${reading}: ${LINK_SAID}. ${reading} is as it was.`, exitCode: 2 });
+  second.abort();
+  assert.deepEqual(everything(elsewhere), before);
+  // The run's hidden folder went along with the folder moved, and is
+  // removed there, by the folder it is held in: an empty one stayed.
+  const hidden = (at) => fs.readdirSync(at).filter((name) => name.startsWith(".voiceoverfit"));
+  if (process.platform === "linux") assert.deepEqual(hidden(`${reading}-moved`), []);
+  // A folder above the out folder, in the folder the run was started in.
+  const above = path.join(root, "above");
+  fs.mkdirSync(above);
+  const was = process.cwd();
+  process.chdir(above);
+  try {
+    fs.mkdirSync("sub");
+    const third = await made(path.join("sub", "vo"));
+    fs.renameSync("sub", "sub-moved");
+    fs.symlinkSync(elsewhere, "sub");
+    await assert.rejects(third.finish(), { message: `Could not move the new files into ${path.join("sub", "vo")}: sub, on its way, is a link that leads out of the folder voiceoverfit runs in: give the folder itself as --out. ${path.join("sub", "vo")} is as it was.`, exitCode: 2 });
+    third.abort();
+    if (process.platform === "linux") assert.deepEqual(fs.readdirSync("sub-moved"), []);
+  } finally {
+    process.chdir(was);
+  }
+  assert.deepEqual(everything(elsewhere), before);
 });
 
 test("a link another user put on the way to the out folder is not gone through, where that user may write and the folder is not theirs", noLinks, () => {
@@ -1084,6 +1194,10 @@ test("the last line of a summary, which an assistant follows, names the report a
   assert.equal(last(["clean", file]), "Read voiceoverfit-clean-take/VOICE.md for the numbers before and after.");
   assert.equal(last(["check", file]), "Read CHECK.md in check-take/ next to the file for every check.");
   assert.ok(fs.existsSync(path.join(at, "check-take", "CHECK.md")));
+  // From another folder, where the way to that folder is one of its names.
+  const from = run(["check", file], { cwd: dir });
+  assert.equal(from.status, 0, from.stderr);
+  assert.equal(from.stdout.trimEnd().split("\n").pop(), "Read CHECK.md in check-take/ next to the file for every check.");
 });
 
 test("an input is never overwritten by an output, by its own path or through a link", () => {
