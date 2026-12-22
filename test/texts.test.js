@@ -635,7 +635,7 @@ test("every run of launch-film that SKILL.md and the README give is the one VOIC
   // (note 4 of the scoped verify of 0.2.2).
   assert.ok(readme.includes("with npx they start with `npx voiceoverfit@<version>`, the version its `check.json` records as `voiceoverfit`,"), "README's CHECK.md commands");
   assert.equal((readme.match(/with npx they start with/g) || []).length, 1);
-  assert.ok(agent.includes("so neither the skill nor a plugin or extension install makes it work, even where the app puts musicfit beside its copy of this repository, as Claude Code does."), agent);
+  assert.ok(agent.includes("so neither the skill nor a plugin or extension install makes it work: Claude Code, as it installs the plugin, fetches the musicfit this repository's package-lock.json names and puts it beside its copy, and no run starts that one."), agent);
   assert.ok(agent.includes(`A fit with music runs through \`npx -y voiceoverfit@${version}\` instead, as SKILL.md gives it,`), agent);
   assert.doesNotMatch(agent, /@latest/, agent);
 });
