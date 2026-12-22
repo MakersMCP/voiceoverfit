@@ -414,7 +414,7 @@ function fitFromCues(fit, name) {
     // By a Set of lines and a Map of each name's lines, in time linear in
     // the lines and the names, as the hum's lines are read above.
     const owned = (l) => l && l.source && Number.isInteger(l.n);
-    const fileOf = (l) => (sayable(l.source.file) ? l.source.file : null);
+    const fileOf = (l) => plainName(l.source.file);
     const byLines = Array.isArray(b.faint) && Array.isArray(b.faintLines) && b.faintLines.length === b.faint.length && b.faintLines.every((n) => Number.isInteger(n) && n > 0);
     const linesOf = new Map();
     for (const l of fit.lines) if (owned(l)) linesOf.set(l.source.file, [...(linesOf.get(l.source.file) || []).slice(0, 1), l]);

@@ -1660,6 +1660,11 @@ test("a video's own sound of three channels laid out as 3.0, as a film keeps its
   assert.equal(read(path.join(fromCopy, "cues.json")).source.fromVideoBy, "sound");
 });
 
+// Whether a line of the logged ffmpeg reads the Matroska file `video`: on
+// Linux through the descriptor the run holds it by, with its name nowhere on
+// the line, and by that name elsewhere.
+const readsVideo = (line, video) => (process.platform === "linux" ? / -f matroska .*-i \/proc\/self\/fd\/\d+ /.test(line) && !line.includes(video) : line.includes(video));
+
 test("a video's own sound is read only as far as the timeline goes, and a long timeline is mixed in the work folder, each raw file going once the next is made from it", async () => {
   const voice = take("long-mix-take.wav", { seconds: 8, spans: SPANS });
   // A 12 s picture with 600 s of sound.
@@ -1674,7 +1679,7 @@ test("a video's own sound is read only as far as the timeline goes, and a long t
   // take in it) ten seconds past it: the ffmpeg that reads it from the file
   // for another to lay on the timeline, and that other one.
   const lines = fs.readFileSync(log, "utf8").split("\n");
-  const reads = lines.filter((l) => l.includes(longSound) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+  const reads = lines.filter((l) => readsVideo(l, longSound) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
   const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
   assert.ok(reads.length >= 3 && laid.length >= 2, lines.join("\n"));
   for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.0+ /, l);
@@ -1746,7 +1751,7 @@ test("a video's own sound of more than two channels has its channels' peaks read
     const r = run([voice, "--cues", "0,4", "--video", file, ...how, "--out", path.join(dir, `fit-${name}`)], { env: { ...process.env, FFMPEG_PATH: path.join(__dirname, "fixtures", "logged", "ffmpeg"), FFMPEG_LOG: log } });
     assert.equal(r.status, 0, r.stderr);
     const lines = fs.readFileSync(log, "utf8").split("\n");
-    const reads = lines.filter((l) => l.includes(file) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+    const reads = lines.filter((l) => readsVideo(l, file) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
     const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
     assert.ok(reads.length >= 3 && laid.length >= 2, lines.join("\n"));
     // The AAC's clock starts 0.128 s before its picture, at its priming.
@@ -1846,7 +1851,7 @@ test("a fit counts the samples that are not numbers in a video's own sound only 
   assert.equal(j.status, 2, j.stderr);
   assert.match(j.stderr, /nan-jump\.mkv holds 300 samples that are not numbers \(NaN or infinite\) up to the end of its picture at 12\.00 s, the first at 2\.00 s/);
   const lines = fs.readFileSync(log, "utf8").split("\n");
-  const reads = lines.filter((l) => l.includes(jump) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
+  const reads = lines.filter((l) => readsVideo(l, jump) && / -map 0:a:0 /.test(l) && / -f matroska pipe:1/.test(l));
   const laid = lines.filter((l) => / -f matroska -i pipe:0 /.test(l) && / -f f32le pipe:1/.test(l));
   assert.ok(reads.length >= 2 && laid.length >= 2, lines.join("\n"));
   for (const l of [...reads, ...laid]) assert.match(l, / -t (12|22)\.0+ /, l);
