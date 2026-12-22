@@ -22,7 +22,7 @@ const { spawn } = require("node:child_process");
 const children = require("./children");
 const programs = require("./programs");
 const { ArgumentError, readRegular, notFile } = require("./errors");
-const { TABLE, READS, tell, tellFile, heldHandle, formatOf, startOf, GIVEN } = require("./media");
+const { TABLE, READS, tell, tellFile, heldHandle, formatOf, startOf, readWhole, GIVEN } = require("./media");
 const { sweepScratch, MARK, PATH_MOST, pastDisk, noRoom } = require("./out");
 const { cut } = require("./params");
 const ownVersion = require("./version");
@@ -412,6 +412,7 @@ async function handOver(track, file) {
   } finally {
     if (to) await to.close();
   }
+  readWhole(track);
   return file;
 }
 

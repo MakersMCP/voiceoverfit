@@ -1036,7 +1036,9 @@ test("a recording, a line file, a track, a video or music written over in place 
   go([first, ...fit], first, other, "last");
   go([first, second, "--cues", "0,5", "--length", "10"], second, other, "last");
   go([first, "--cues", "0,2.5", "--video", film], film, blue, "last");
-  go([first, ...fit, "--music", second], second, other, "last");
+  // Music is read to its end as musicfit gets its copy: what comes after that
+  // is nothing to the run (see musicfit.test.js).
+  go([first, ...fit, "--music", second], second, other, 1);
   go(["clean", first], first, null, 2);
   // Where a file is opened by its name each time.
   const mac = ["--require", path.join(__dirname, "fixtures", "darwin.js")];

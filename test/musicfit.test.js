@@ -412,7 +412,7 @@ test("a fit with music in a temp folder TMPDIR gives from the folder the run sta
   for (const key of ["track", "voice", "out"]) assert.equal(path.dirname(path.dirname(call[key])), near, `${key}: ${call[key]}`);
 });
 
-test("the copy for musicfit is made from the file the run told, by the descriptor it holds it by, up to the size it had, into a new file: a named pipe, a folder or another track put in the track's place before the copy is not what musicfit is given, a track that grows while it is read is copied as it was, and a link put where the copy goes is not written through (S1, kit-lessons 3.23)", { skip: process.platform !== "linux" && "off Linux another file at the name stops the run" }, () => {
+test("the copy for musicfit is made from the file the run told, by the descriptor it holds it by, up to the size it had, into a new file: a named pipe, a folder or another track put in the track's place before the copy is not what musicfit is given, a track that grows while it is read is copied no further than it was and stops the run, and a link put where the copy goes is not written through (S1, kit-lessons 3.23)", { skip: process.platform !== "linux" && "off Linux another file at the name stops the run" }, () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("handover-take.wav", { seconds: 8, spans: SPANS });
   const sha = (buf) => require("node:crypto").createHash("sha256").update(buf).digest("hex");
@@ -437,13 +437,15 @@ test("the copy for musicfit is made from the file the run told, by the descripto
     assert.ok(!fs.existsSync(target), `${how}: the swap was made`);
     assert.equal(JSON.parse(fitMd(out)[2]).sha, was, how);
   }
+  // It gets a MiB more with each read, so a copy to its end would have none.
   const grows = made("handover-grow.wav");
-  const was = fs.readFileSync(grows);
   const out = path.join(dir, "handover-grow-out");
   const g = fit(grows, out, "grow", "");
   assert.equal(g.signal, null, "grow: held");
-  assert.equal(g.status, 0, g.stderr);
-  assert.equal(JSON.parse(fitMd(out)[2]).sha, sha(was));
+  assert.equal(g.status, 2, g.stderr);
+  assert.ok(g.stderr.includes("voiceoverfit: Cannot read handover-grow.wav: it changed while the run worked. Run it again once nothing writes to it\n"), g.stderr);
+  assert.doesNotMatch(g.stderr, /Fitting the music with/);
+  assert.ok(!fs.existsSync(out));
   const linked = made("handover-link.wav");
   const kept = path.join(dir, "handover-link-target.txt");
   fs.writeFileSync(kept, "the user's own file\n");
@@ -470,11 +472,20 @@ test("a track put in the place of the one told before it is handed over is not g
   const track = path.join(dir, "swapped-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
   const out = path.join(dir, "swapped-out");
-  const r = require("node:child_process").spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swap-music.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), SWAP_MUSIC: track } });
-  assert.equal(r.status, 1, r.stderr);
-  assert.ok(r.stderr.includes("voiceoverfit: The music swapped-track.wav changed while the run worked, so it was not given to musicfit"), r.stderr);
-  assert.doesNotMatch(r.stderr, /Fitting the music with/);
-  assert.equal(fs.existsSync(out), false);
+  const kept = path.join(dir, "swapped-kept.wav");
+  fs.copyFileSync(track, kept);
+  // Told by its size and time, and where both were kept, by the copy's own
+  // first bytes.
+  for (const [quiet, status, said] of [["", 2, "Cannot read swapped-track.wav: it changed while the run worked. Run it again once nothing writes to it"], ["1", 1, "The music swapped-track.wav changed while the run worked, so it was not given to musicfit"]]) {
+    fs.copyFileSync(kept, track);
+    // A whole second, which utimes gives back to the last digit.
+    fs.utimesSync(track, 1.7e9, 1.7e9);
+    const r = require("node:child_process").spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "swap-music.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), SWAP_MUSIC: track, SWAP_QUIET: quiet } });
+    assert.equal(r.status, status, r.stderr);
+    assert.ok(r.stderr.includes(`voiceoverfit: ${said}\n`), r.stderr);
+    assert.doesNotMatch(r.stderr, /Fitting the music with/);
+    assert.equal(fs.existsSync(out), false);
+  }
 });
 
 // Every 50 ms, each process this user may read: the canary in its command

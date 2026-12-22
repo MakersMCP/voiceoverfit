@@ -877,8 +877,16 @@ const WRITTEN = "it changed while the run worked. Run it again once nothing writ
 // rights, change neither.
 const written = (now, was) => now.size !== was.size || now.mtimeNs !== was.mtimeNs;
 const refuseWritten = (file) => new ArgumentError(`Cannot read ${path.basename(file)}: ${WRITTEN}`);
-function unwritten({ fd, file, st }) {
-  if (written(fs.fstatSync(fd, WHOLE), st)) throw refuseWritten(file);
+function unwritten({ fd, file, st, past }) {
+  if (!past && written(fs.fstatSync(fd, WHOLE), st)) throw refuseWritten(file);
+}
+// The same a last time of a file the run holds and reads no more, as the music
+// once musicfit has its copy: what is written to it after that is nothing to
+// the run.
+function readWhole(file) {
+  const held = HELD.get(path.resolve(file));
+  unwritten(held);
+  held.past = true;
 }
 // The same of every file the user gave, once all of them are read, before the
 // run's files go in (see out's finish): those it holds, and off Linux a
@@ -926,4 +934,4 @@ const skipOf = (file) => toldOf(file).skip;
 // pass by.
 const startOf = (file) => toldOf(file).start;
 
-module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, unchanged, isHeld, heldHandle, inputName, passed, shownAs, inWords, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
+module.exports = { tell, tellFile, wrote, toldOf, formatOf, skipOf, startOf, unchanged, readWhole, isHeld, heldHandle, inputName, passed, shownAs, inWords, holdFolder, letFolderGo, release, releaseAll, roomLeft, THROUGH, GIVEN, id3Length, READS, BEHIND_TAG, TABLE, LISTS, HEAD, LIST_MOST };
