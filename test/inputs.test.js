@@ -804,6 +804,76 @@ test("a file behind an ID3 tag is read with -skip_initial_bytes before -f in eve
   }
 });
 
+test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain number, as some taggers write it, is read whole from the tag's end on, its samples those of its copy with no tag, where one with a cover past 64 KiB was refused, and nothing else is told behind such a tag; and a Matroska file whose header gives no type is read as one, where it was refused, and one cut in its header is not (media-changes 1 and 4)", async () => {
+  const { probe, decodeAll } = lib("ffmpeg");
+  const { tell, startOf } = lib("media");
+  const at = path.join(dir, "plain-tag");
+  fs.mkdirSync(at, { recursive: true });
+  // Bytes no frame starts with, the same in every run.
+  const junk = (n) => {
+    let x = 0x9e3779b9;
+    return Buffer.from(Uint8Array.from({ length: n }, () => {
+      x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + 0x6d2b79f5;
+      return (x >>> 24) % 255;
+    }));
+  };
+  const tag = (length, size = length) => {
+    const head = Buffer.from("ID3\x04\0\0\0\0\0\0APIC", "latin1");
+    head.writeUInt32BE(size, 6);
+    return Buffer.concat([head, junk(length - 4)]);
+  };
+  const file = path.join(at, "it");
+  const put = (...parts) => fs.writeFileSync(file, Buffer.concat(parts));
+  const none = () => assert.throws(() => tell(file), /its first bytes are those of none of them|come before what reads as its first/);
+  const samples = async (name) => {
+    await probe(name);
+    const x = await decodeAll(name, { channels: 1 });
+    return Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+  };
+  const voice = take("plain-tag-take.wav", { seconds: 4, spans: [[0.5, 1.6], [2.3, 3.4]], noise: 0.002 });
+  const made = {};
+  for (const [ext, args] of [["mp3", ["-c:a", "libmp3lame", "-id3v2_version", "0", "-write_id3v1", "0"]], ["aac", ["-c:a", "aac"]], ["mkv", ["-c:a", "flac"]]]) {
+    made[ext] = path.join(at, `take.${ext}`);
+    ffmpeg(["-i", voice, ...args, made[ext]]);
+  }
+  // The size of the first has a byte past 127, which no size of seven bits
+  // has, and that of the second none, so it reads as one of 42,224 too. Both
+  // covers hold more than the 64 KiB in which such frames are looked for.
+  const [odd, even] = [0x249f4, 0x24970];
+  for (const ext of ["mp3", "aac"]) {
+    const bare = fs.readFileSync(made[ext]);
+    const plain = await samples(made[ext]);
+    assert.ok(plain.length > 4 * 3 * 48000, `${ext}: ${plain.length}`);
+    for (const length of [odd, even, 1000]) {
+      put(tag(length), bare);
+      assert.equal(tell(file).format, ext, `${ext} behind ${length}`);
+      assert.equal(startOf(file), 10 + length, `${ext} behind ${length}`);
+      assert.ok((await samples(file)).equals(plain), `${ext} behind ${length}: the samples differ from the copy's`);
+    }
+    // Sound that starts anywhere but at the tag's end, a tag as long as the
+    // file or longer, and another format behind such a tag are none.
+    for (const length of [odd, even]) {
+      for (const parts of [[tag(length), junk(20), bare], [tag(length)], [tag(length, length + bare.length + 9000), bare], [tag(length), fs.readFileSync(voice)]]) {
+        put(...parts);
+        none();
+      }
+    }
+  }
+  // The header of a Matroska file with its type, the element 0x4282, made an
+  // empty one of the same length.
+  const mkv = fs.readFileSync(made.mkv);
+  const type = mkv.indexOf(Buffer.from([0x42, 0x82, 0x88]));
+  assert.ok(type > 0 && type < 60);
+  const untyped = Buffer.from(mkv);
+  untyped.set([0xec, 0x89], type);
+  untyped.fill(0, type + 2, type + 11);
+  put(untyped);
+  assert.equal(tell(file).format, "matroska");
+  assert.ok((await samples(file)).equals(await samples(made.mkv)), "the samples of a Matroska file with no type");
+  put(mkv.subarray(0, type));
+  none();
+});
+
 test("a stream whose decoder an ffprobe or an ffmpeg kept to some codecs leaves out, as the hosted guard's do, is named as such, never as an unknown or damaged file, and the guard's whole list is not quoted", () => {
   const home = plainDir("codec-kept");
   const file = path.join(home, "s64.wav");

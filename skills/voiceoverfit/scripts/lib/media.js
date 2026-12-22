@@ -265,9 +265,10 @@ function movie(b) {
 }
 
 // Matroska and WebM: an EBML header whose document type, its element
-// 0x4282, is one of the two. Any other type is no file of theirs, though the
-// words stand elsewhere in its first bytes, and ffmpeg prints it as it stands
-// in the file.
+// 0x4282, is one of the two, or that is whole and gives none, which ffmpeg
+// reads as one too. Any other type is no file of theirs, though the words
+// stand elsewhere in its first bytes, and ffmpeg prints it as it stands in
+// the file.
 function matroska(b) {
   if (!bytes(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) return false;
   // A size of 1 to 8 bytes, whose first bit set says how many.
@@ -289,7 +290,7 @@ function matroska(b) {
     if (id === 2 && b[at] === 0x42 && b[at + 1] === 0x82) return ["matroska", "webm"].includes(b.toString("latin1", held.end, held.end + held.n).replace(/\0+$/, ""));
     at = held.end + held.n;
   }
-  return false;
+  return header.end + header.n <= b.length;
 }
 
 const ASF = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
@@ -510,6 +511,25 @@ function* textOf(at, head) {
   return Buffer.concat(parts).toString("latin1");
 }
 
+// A sound behind an ID3v2 tag whose size an old tagger wrote as a plain
+// number, where the format has seven bits in each of its four bytes: read as
+// those, the tag ends too early, in its cover, or is no tag at all, to ffmpeg
+// too. Told only where the frames of an MP3 or an AAC start right where that
+// number ends the tag, all of which every read then passes, as other bytes
+// before a stream (see framesAt): the row and that length, or null.
+function* behindPlainTag(size) {
+  const head = yield [0, 10];
+  if (head.length < 10 || !ascii(head, 0, "ID3")) return null;
+  const lead = 10 + head.readUInt32BE(6);
+  if (lead >= size) return null;
+  const b = yield [lead, HEAD];
+  for (const row of TABLE.filter((r) => FRAMES.includes(r.format))) {
+    const found = row.test(b, size - lead);
+    if (found && !found.lead) return { row, lead };
+  }
+  return null;
+}
+
 // What a file of `size` bytes is, by its first bytes: { format, name, said,
 // picture, copy, tag, tags, lead } (`tag`, the bytes of the `tags` ID3v2
 // tags before them, and `lead`, those after the tags before an MPEG audio
@@ -531,10 +551,15 @@ function* telling(size) {
   const text = yield* textOf(at, head);
   const list = LISTS.find((l) => l.test(text, head.toString("latin1")));
   if (list) return { list: list.name };
-  for (const row of ROWS) {
-    const found = row.test(head, size - at);
-    if (found) return { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags, lead: found.lead || 0 };
-  }
+  const told = (row, tag, count, lead) => ({ format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag, tags: count, lead });
+  let found = null;
+  const row = ROWS.find((one) => (found = one.test(head, size - at)));
+  if (row && !found.lead) return told(row, at, tags, 0);
+  // Before frames further in, which start later than the tag ends where a
+  // first frame of another kind, as LAME's, comes before them.
+  const plain = yield* behindPlainTag(size);
+  if (plain) return told(plain.row, 0, 0, plain.lead);
+  if (row) return told(row, at, tags, found.lead);
   const seen = framesSeen(head, size - at);
   return seen ? { none: true, tag: at, ...seen } : null;
 }
