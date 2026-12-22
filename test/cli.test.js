@@ -1273,11 +1273,16 @@ test("an input is never overwritten by an output, by its own path or through a l
   const r = run(["clean", file, "--out", folder]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /is a file this run writes/);
-  // The same folder through a link to it.
-  fs.symlinkSync(folder, path.join(dir, "same-link"));
-  const linked = run(["clean", file, "--out", path.join(dir, "same-link")]);
+  // The same folder through a link on its way, one a run goes through, and
+  // through a link to it, which no run writes through.
+  fs.symlinkSync(dir, path.join(dir, "same-way"));
+  const linked = run(["clean", file, "--out", path.join(dir, "same-way", "same")]);
   assert.equal(linked.status, 2, linked.stderr);
-  assert.match(linked.stderr, /is a file this run writes in .*same-link \(voice\.wav\)/);
+  assert.match(linked.stderr, /is a file this run writes in .*same-way\/same \(voice\.wav\)/);
+  fs.symlinkSync(folder, path.join(dir, "same-link"));
+  const itself = run(["clean", file, "--out", path.join(dir, "same-link")]);
+  assert.equal(itself.status, 2, itself.stderr);
+  assert.match(itself.stderr, /same-link: it is a link, /);
   // The input given through a link, into the folder it is in.
   fs.symlinkSync(file, path.join(dir, "alias.wav"));
   const alias = run(["clean", path.join(dir, "alias.wav"), "--out", folder]);
