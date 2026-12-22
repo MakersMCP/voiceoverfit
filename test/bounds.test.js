@@ -521,7 +521,13 @@ test("a run started in a folder whose path the system does not give, as macOS do
     fs.writeFileSync(shut, `process.cwd = () => { throw Object.assign(new Error("${code}: said by the system, uv_cwd"), { code: "${code}" }); };\n`);
     return (args) => spawnSync(process.execPath, ["--require", shut, ...args], { encoding: "utf8", cwd: dir, timeout: 300000 });
   };
-  refusedFrom(from("EPERM"), "The system does not give the path of the folder voiceoverfit was started in (EPERM): run it from another folder");
+  const said = "The system does not give the path of the folder voiceoverfit was started in (EPERM): run it from another folder";
+  refusedFrom(from("EPERM"), said);
+  // A file of parameters named from that folder is left there.
+  fs.writeFileSync(path.join(dir, "shut-job.json"), JSON.stringify({ command: "check", voice }));
+  const near = from("EPERM")([CLI, "--params-once", "shut-job.json"]);
+  assert.deepEqual([near.status, near.stderr], [2, `voiceoverfit: ${said}, and shut-job.json was left as it was\n`]);
+  assert.ok(fs.existsSync(path.join(dir, "shut-job.json")));
   for (const code of ["ENOBUFS", "ERANGE", "ENAMETOOLONG"]) {
     const r = from(code)([CLI, "check", voice, "--dry-run"]);
     assert.deepEqual([r.status, r.stderr], [2, `voiceoverfit: ${DEEP}\n`], code);

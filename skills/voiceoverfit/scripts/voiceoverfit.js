@@ -1035,7 +1035,7 @@ async function main() {
     });
   }
   const argv = process.argv.slice(2);
-  const { spellingAt, paramsForm, takeParams, removedWords } = require("./lib/params");
+  const { spellingAt, paramsForm, takeParams, removedWords, cut } = require("./lib/params");
   let options;
   let form = null;
   // Asked for JSON by --json before any --, or by json in the parameters.
@@ -1063,8 +1063,13 @@ async function main() {
     if (!options.help && !options.version) looked(options);
   } catch (failed) {
     // A file of parameters named from the folder the run was started in went
-    // with that folder, and the run says that of the two.
-    const err = (failed.missing && !path.isAbsolute(form.value) && lostFolder()) || failed;
+    // with that folder, or --params-once took none there, as no link on the way
+    // can be told where the system does not give that folder's path (`told`):
+    // the run says that of the two which keeps every run from working there.
+    // Of a file it has read, what lib/params.js says stands: Node goes on
+    // giving the path it once had, where the folder goes after that.
+    const lost = (failed.missing || failed.told) && !path.isAbsolute(form.value) && lostFolder();
+    const err = lost && failed.told ? new ArgumentError(`${lost.message}, and ${cut(form.value)} was left as it was`) : lost || failed;
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure. The usage of the flags follows on
     // stderr after a run made with flags, for the person who typed them, and
