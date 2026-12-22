@@ -667,7 +667,9 @@ function inputName(file) {
 // into the captions with no word of it (kit-lessons 3.2). Asked of the file
 // the run holds where it reads it through its descriptor. A link that leads
 // by a folder whose whole path is longer than the system gives back is one
-// too, with no `name`, where it was taken for none.
+// too, with no `name`, where it was taken for none. The paths are compared
+// as the disk has them, byte for byte, as a name that is no UTF-8 reads as
+// text that is no name there, or another folder's.
 function ledTo(file) {
   const full = path.resolve(String(file));
   try {
@@ -676,9 +678,9 @@ function ledTo(file) {
     return null;
   }
   try {
-    const real = fs.realpathSync(inputName(full));
-    const from = path.relative(fs.realpathSync(path.dirname(full)), real);
-    return from === ".." || from.startsWith(`..${path.sep}`) || path.isAbsolute(from) ? { name: path.basename(real) } : null;
+    const [to, from] = [inputName(full), path.dirname(full)].map((at) => fs.realpathSync.native(at, { encoding: "buffer" }));
+    const folder = from.toString("latin1").endsWith(path.sep) ? from : Buffer.concat([from, Buffer.from(path.sep)]);
+    return to.equals(from) || to.subarray(0, folder.length).equals(folder) ? null : { name: path.basename(to.toString()) };
   } catch (err) {
     // Gone since: nothing to say of it.
     return err.code === "ENOENT" ? null : { name: null };

@@ -1048,6 +1048,8 @@ test("a file given by its name that is a link out of its own folder is read, and
   const near = link("near.wav", "raw/own.wav");
   holds(["clean", near], [], "VOICE.md");
   holds(["check", near], [], "CHECK.md");
+  // One that leads to the very folder it is in stays in it.
+  assert.equal(require("../skills/voiceoverfit/scripts/lib/media").ledTo(link("here", ".")), null);
   // A folder of line files reached through a link.
   const lines = path.join(priv, "lines");
   fs.mkdirSync(lines);
@@ -1108,6 +1110,33 @@ test("a file given by its name that is a link out of its own folder by folders w
   } finally {
     for (const each of away) each();
   }
+});
+
+// A name on Linux is any bytes, and one that is no UTF-8 reads as text with a
+// U+FFFD in it: where a link led was asked by that text, which is no name
+// there, or another folder's.
+test("a file given by its name that is a link by a folder whose name is no UTF-8 text is said to be one, also where a folder of the name that text reads as stands beside it", { skip: process.platform !== "linux" && "made of names that are no UTF-8" }, () => {
+  const at = path.join(dir, "bytes-given");
+  const proj = path.join(at, "proj");
+  const priv = path.join(at, "private");
+  for (const each of [priv, path.join(proj, "in\ufffd")]) fs.mkdirSync(each, { recursive: true });
+  const bytes = (...parts) => Buffer.concat(parts.map((part) => (typeof part === "number" ? Buffer.from([part]) : Buffer.from(part))));
+  // The voice's folder has such a name, and none stands beside it.
+  fs.mkdirSync(bytes(`${at}/raw`, 0xff));
+  fs.copyFileSync(take("bytes-given.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002 }), bytes(`${at}/raw`, 0xff, "/diary.wav"));
+  fs.symlinkSync(bytes("../raw", 0xff, "/diary.wav"), path.join(proj, "take.wav"));
+  // The cues' is a link of such a name out of the folder, beside a plain
+  // folder in it that the text reads as.
+  fs.writeFileSync(path.join(priv, "times.json"), "[0, 4.5]");
+  fs.writeFileSync(path.join(proj, "in\ufffd", "times.json"), "[0, 5.5]");
+  fs.symlinkSync("../private", bytes(`${proj}/in`, 0xff));
+  fs.symlinkSync(bytes("in", 0xff, "/times.json"), path.join(proj, "cues.json"));
+  for (const more of [["--dry-run"], ["--out", path.join(at, "out")]]) {
+    const r = run([path.join(proj, "take.wav"), "--cues", path.join(proj, "cues.json"), ...more]);
+    assert.equal(r.status, 0, r.stderr);
+    for (const [name, to] of [["take.wav", "diary.wav"], ["cues.json", "times.json"]]) assert.equal(r.stdout.split(`${name} is a link to ${to} in another folder, and that file is the one read.`).length, 2, r.stdout);
+  }
+  assert.deepEqual(read(path.join(at, "out", "cues.json")).lines.map((l) => l.cueTime), [0, 4.5]);
 });
 
 test("a fit reads its cues file once: another file put in its place while the run works gives it no cue and no word (kit-lessons 3.23)", () => {
