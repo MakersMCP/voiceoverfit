@@ -2472,11 +2472,17 @@ test("a take of two channels laid out as SL and SR, or BL and BR, with no front 
 test("a piece of a recording too short to hold one whole frame of its sound is refused by check, clean and a fit as the piece's, exit code 2, and never as an ffmpeg too old", () => {
   const { readError } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
   const err = (said) => Object.assign(new Error("Invalid argument"), { said, pipeIn: false });
-  const said = "Cannot read piece.mpg: ffmpeg cannot tell how many channels its sound has, as in a piece of a recording too short to hold one whole frame of its sound. Give the whole recording, or a longer piece of it.";
+  const said = (what) => `Cannot read piece.mpg: ffmpeg cannot tell ${what}, as in a piece of a recording too short to hold one whole frame of its sound. Give the whole recording, or a longer piece of it.`;
   for (const closing of ["[af#0:0 @ 0x55] Error initializing filters!", "Error reinitializing filters!\nFailed to inject frame into filter network: Invalid argument"]) {
     const refused = readError("/x/piece.mpg", err(`[graph_-1_in_0:0 @ 0x76] Neither number of channels nor channel layout specified\n${closing}`));
-    assert.deepEqual([refused.message, refused.exitCode], [said, 2]);
+    assert.deepEqual([refused.message, refused.exitCode], [said("how many channels its sound has"), 2]);
   }
+  // What 4.4.2 and 6.1.1 say of the same piece. A time base that is a number
+  // is a call's own, and no fault of the file.
+  const older = (base) => err(`[abuffer @ 0x55] Value inf for parameter 'time_base' out of range [0 - 2.14748e+09]\n    Last message repeated 3 times\n[abuffer @ 0x55] Error setting option time_base to value ${base}.\n[graph_0_in_0_0 @ 0x55] Error applying options to the filter.\nError reinitializing filters!`);
+  const refused = readError("/x/piece.mpg", older("1/0"));
+  assert.deepEqual([refused.message, refused.exitCode], [said("the sample rate of its sound"), 2]);
+  assert.equal(readError("/x/piece.mpg", older("1/0123")), null);
   // Pieces of a video of 6 s, from its end: whatever this ffmpeg makes of one,
   // no run says that another ffmpeg is needed.
   const voice = take("piece-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
