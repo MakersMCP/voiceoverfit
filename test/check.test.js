@@ -712,7 +712,7 @@ test("two files of one name in a folder each get a check of their own, and a fit
   const second = run(["check", path.join(fit, "mix.mp4"), "--lufs", "-16"]);
   assert.equal(read(path.join(fit, "check-mix", "check.json")).file, "mix.wav");
   assert.equal(read(path.join(fit, "check-mix-mp4", "check.json")).file, "mix.mp4");
-  assert.match(second.stdout, /check-mix-mp4\/CHECK\.md/);
+  assert.match(second.stdout, /Read CHECK\.md in check-mix-mp4\/ next to the file/);
   // The dry run picks the same folder.
   assert.match(JSON.parse(run(["check", path.join(fit, "mix.mp4"), "--dry-run", "--json"]).stdout).out, /check-mix-mp4$/);
   // A folder given with --out that holds another file's check: replaced, and said so.
