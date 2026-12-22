@@ -1196,9 +1196,10 @@ test("a run started in a folder reached through a link, its files given by whole
   assert.equal(kit(["check", at("fit", "voice.wav"), "--lufs", "-14", "--out", at("k-voice")]).status, 1);
   assert.equal(kit(["check", at("fit", "mix.wav"), "--lufs", "-14", "--out", at("k-mix")]).status, 1);
   assert.equal(kit([at("talk.mp4"), "--cues", at("cues.list.json"), "--lufs", "-18", "--out", at("talk-fit")]).status, 0);
-  // A fit into the base folder itself, and a check of a take in the folder
-  // that is a link out of it.
-  assert.equal(kit([at("take.wav"), "--cues", at("cues.list.json"), "--video", at("film.mp4"), "--out", base]).status, 0);
+  // A fit into the base folder itself, named as . since a run writes to no
+  // folder through a link at its own name, and a check of a take in the
+  // folder that is a link out of it.
+  assert.equal(kit([at("take.wav"), "--cues", at("cues.list.json"), "--video", at("film.mp4"), "--out", "."]).status, 0);
   assert.equal(kit(["check", at("mix.wav"), "--lufs", "-14", "--out", at("k-here")]).status, 1);
   assert.equal(kit(["check", at("media", "take2.wav"), "--lufs", "-30", "--out", at("k-media")]).status, 1);
   const md = Object.fromEntries(["k-clean", "k-voice", "k-mix", "k-here", "k-media"].map((k) => [k, fs.readFileSync(at(k, "CHECK.md"), "utf8")]));

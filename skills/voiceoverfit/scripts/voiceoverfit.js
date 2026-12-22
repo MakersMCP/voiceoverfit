@@ -835,7 +835,14 @@ function folderLines(dir, folder, width = 8) {
   return lines;
 }
 
-function fitSummary({ dir, result: c, folder, hum = null }) {
+// The last line of a summary, which an assistant follows: it names the
+// report as the one in the out folder where the user named that folder with
+// --out (`given`), and no word of the folder's name, which is the user's and
+// could read as more to do; else as `own` names it, by the folder the run
+// named itself, of letters, digits and dashes alone (see out's slug).
+const readLine = (given, report, own, what) => `Read ${given ? `${report} in the out folder` : own} for ${what}.`;
+
+function fitSummary({ dir, result: c, folder, hum = null, given = false }) {
   const v = c.source.voice;
   const of = Array.isArray(v) ? `of ${v.length === 1 ? v[0] : `${v.length} line files`}` : `from ${v}/`;
   const on = c.source.cues === "--cues" ? "the cues given" : c.source.cues;
@@ -874,14 +881,14 @@ function fitSummary({ dir, result: c, folder, hum = null }) {
   for (const w of c.warnings) lines.push(at("Warning", w));
   for (const n of c.notes) lines.push(at("Note", n));
   lines.push(...folderLines(dir, folder, 9));
-  lines.push("", `Read ${dir}/VOICE.md for where each line landed.`);
+  lines.push("", readLine(given, "VOICE.md", `${dir}/VOICE.md`, "where each line landed"));
   return lines.map(oneLine).join("\n");
 }
 
 // `roomAfter`: check's reading of the voice.wav the clean wrote as the
 // clean read it, which clean.json keeps to the tenth, shown rounded once,
 // as check's row and VOICE.md show it (see cleanMarkdown).
-function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
+function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after, given = false }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
   // What made it that long: the cuts, and with --length the tempo, the
   // silence added and what was cut from its end.
@@ -926,16 +933,19 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after }) {
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${c.clipping.channels ? `, in ${require("./lib/report").channelsIn(c.clipping)}` : ""}; that cannot be undone here.`);
   lines.push(...folderLines(dir, folder));
-  lines.push("", `Read ${dir}/VOICE.md for the numbers before and after.`);
+  lines.push("", readLine(given, "VOICE.md", `${dir}/VOICE.md`, "the numbers before and after"));
   return lines.map(oneLine).join("\n");
 }
 
-function checkSummary({ dir, result: r, folder }) {
+// A check without --out writes next to the file it checked, or into the fit's
+// folder for one in its music/ (`beside`, see voice-check's checkDir), in a
+// folder whose place is the user's to name.
+function checkSummary({ dir, result: r, folder, given = false, beside = true }) {
   const lines = [`${r.pass ? "PASS" : "FAIL"} ${r.file}${r.warnings.length ? `, ${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}` : ""}`];
   for (const c of r.checks) if (c.status !== "pass") lines.push(`  ${c.status.padEnd(5)} ${c.name}: ${c.expected && c.status !== "info" ? `${String(c.found).replace(/\.$/, "")} (asked for ${c.expected})` : c.found}`);
   for (const n of r.notes || []) lines.push(`  note  ${n}`);
   lines.push(...folderLines(dir, folder));
-  lines.push("", `Read ${dir}/CHECK.md for every check.`);
+  lines.push("", readLine(given, "CHECK.md", `CHECK.md in ${path.basename(dir)}/ ${beside ? "next to the file" : "in the fit's folder"}`, "every check"));
   return lines.map(oneLine).join("\n");
 }
 
@@ -1075,7 +1085,7 @@ async function main() {
       const { checkVoice } = require("./lib/voice-check");
       const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : terminal(checkSummary({ dir: rel, result: r.result, folder: r.folder })) + "\n");
+      process.stdout.write(options.json ? asJson(r) : terminal(checkSummary({ dir: rel, result: r.result, folder: r.folder, given: options.out !== undefined, beside: path.dirname(r.dir) === path.dirname(path.resolve(options.inputs[0])) })) + "\n");
       if (!r.pass) process.exitCode = 1;
       return;
     }
@@ -1083,7 +1093,7 @@ async function main() {
       const { cleanVoice } = require("./lib/voice-clean");
       const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
-      process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder, roomAfter: r.roomAfter })) + "\n");
+      process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder, roomAfter: r.roomAfter, given: options.out !== undefined })) + "\n");
       return;
     }
     const { fitVoice } = require("./lib/voice-fit");
@@ -1109,7 +1119,7 @@ async function main() {
       log,
     });
     const rel = path.relative(process.cwd(), r.dir) || ".";
-    process.stdout.write(options.json ? asJson(r) : terminal(fitSummary({ dir: rel, result: r.result, folder: r.folder, hum: r.hum })) + "\n");
+    process.stdout.write(options.json ? asJson(r) : terminal(fitSummary({ dir: rel, result: r.result, folder: r.folder, hum: r.hum, given: options.out !== undefined })) + "\n");
   } catch (err) {
     // A --params-once file was removed once its parameters were taken, and
     // the message says so. The process ends once the words are written, as

@@ -12,7 +12,7 @@
 // wrote goes when this run does not write it again. Nothing else is
 // touched: music/ is only ever emptied of musicfit's own files, a folder is
 // never deleted with what is in it, and nothing is written through a
-// music/ that is a link. Before any work, a run is refused when a file it
+// music/ that is a link, nor through a link to the folder (throughLink). Before any work, a run is refused when a file it
 // writes is there already and no such report lists it (the user's own, or
 // another tool's), when a file an earlier run wrote that this one would
 // replace or remove no longer holds the size and hash that run's report
@@ -82,18 +82,63 @@ function linkOf(at) {
   }
 }
 
+// A folder on the way to `dir` as the refusals name it: "it" for `dir`
+// itself, and any other as the user named `dir`.
+const named = (dir, folder, p = path) => (folder === p.resolve(dir) ? "it" : p.isAbsolute(String(dir)) ? folder : p.relative(process.cwd(), folder) || folder);
+
+// Whether what `s`, an lstat, tells of was put in the folder `home` by one
+// whose place that is: this user, the system's own (root), or the user the
+// folder belongs to, as a service that lays out a folder for the next run.
+// Another user who may write in the folder, as in a shared one, is none of
+// these. Windows names no user of a file.
+function rightful(s, home) {
+  const own = userId();
+  const folder = fs.statSync(home, { throwIfNoEntry: false });
+  return own === null || s.uid === own || s.uid === 0 || (Boolean(folder) && s.uid === folder.uid);
+}
+
+// Why a run writes nothing to `dir` over a link, in the words that follow
+// the folder's name in a refusal, or null (musicfit's rule, its lib/out.js).
+// A project or an archive can bring a link, which git, tar and unzip make as
+// this user, and through it a run would write, and remove an earlier run's
+// files, wherever it leads. So no folder is written to through a link at its
+// own name, nor through one on its way that is in the folder voiceoverfit
+// runs in and leads out of it, nor through one another user put there. Any
+// other link on the way is the system's or the user's own, as /tmp is on a
+// Mac. One that leads nowhere is nearest()'s to name.
+function throughLink(dir) {
+  const target = path.resolve(dir);
+  const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
+    let s;
+    let home;
+    let to;
+    try {
+      s = lstat(at);
+      if (!s || !s.isSymbolicLink()) continue;
+      if (at === target) return "it is a link, and voiceoverfit writes to no folder through one: give the folder itself as --out";
+      home = fs.realpathSync.native(path.dirname(at));
+      to = fs.realpathSync.native(at);
+    } catch {
+      continue;
+    }
+    const here = fs.realpathSync.native(process.cwd());
+    if (within(home, here) && !within(to, here)) return `${named(dir, at)}, on its way, is a link that leads out of the folder voiceoverfit runs in: give the folder itself as --out`;
+    if (!rightful(s, home)) return `${named(dir, at)}, on its way, is a link another user made: give the folder itself as --out`;
+  }
+  return null;
+}
+
 // The nearest folder that is there, walking up from `dir`. The root of a
 // drive or share that is not there is its own parent, so the walk stops on
 // it instead of going round forever. A link on the way to what is not
 // there is no folder still to be made: the run could not make it at its
 // end, so it is refused now, the --out itself included.
 function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) {
-  const top = p.resolve(dir);
-  const named = (folder) => (folder === top ? "it" : p.isAbsolute(String(dir)) ? folder : p.relative(process.cwd(), folder) || folder);
-  let at = top;
+  let at = p.resolve(dir);
   while (!exists(at)) {
     const to = link(at);
-    if (to !== null) throw new ArgumentError(`Cannot write to ${dir}: ${named(at)} is a link to ${to}, which is not there`);
+    if (to !== null) throw new ArgumentError(`Cannot write to ${dir}: ${named(dir, at, p)} is a link to ${cut(to)}, which is not there`);
     const up = p.dirname(at);
     if (up === at) throw new ArgumentError(`Cannot write to ${dir}: ${at} is not there`);
     at = up;
@@ -103,7 +148,8 @@ function nearest(dir, { p = path, exists = fs.existsSync, link = linkOf } = {}) 
 
 // Whether the folder can be made and written, checked before any work: its
 // path, made whole, leaves room for every path a run makes in it (see
-// tooLong, and noRoom for what the system itself takes), the nearest folder
+// tooLong, and noRoom for what the system itself takes), no link leads to it
+// that voiceoverfit does not follow (see throughLink), the nearest folder
 // that is there has to be one, and writable, and its disk has to take the
 // name of each folder still to be made in it (see pastDisk). A wrong --out
 // is a wrong argument.
@@ -111,6 +157,8 @@ function writable(dir) {
   const long = tooLong(dir);
   if (long) throw new ArgumentError(long);
   const at = nearest(dir);
+  const link = throughLink(dir);
+  if (link) throw new ArgumentError(`Cannot write to ${dir}: ${link}`);
   const past = pastDisk(dir, { makes: true });
   if (past) throw new ArgumentError(`Cannot write to ${cut(dir)}: it ${past}`);
   if (noRoom(dir, OUT_ROOM)) throw new ArgumentError(`The folder this run would write in, ${cut(path.resolve(dir))}, is ${bytesOf(path.resolve(dir))} bytes as a whole path, and a run writes files in it, and beside it, whose paths are up to ${OUT_ROOM} bytes longer, past what the system takes: give --out a folder with a shorter path`);
@@ -455,7 +503,7 @@ async function claim(dir, { kind, music = false, inputs = [], writes = null, rea
   const musicAt = path.join(target, MUSIC);
   const musicStat = lstat(musicAt);
   if (musicStat && musicStat.isSymbolicLink()) {
-    if (music) throw new ArgumentError(`${where(MUSIC)} is a link to ${fs.readlinkSync(musicAt)}, and this run puts musicfit's fit of the track in music/. voiceoverfit does not write through a link: give the run another folder with --out.`);
+    if (music) throw new ArgumentError(`${where(MUSIC)} is a link to ${cut(fs.readlinkSync(musicAt))}, and this run puts musicfit's fit of the track in music/. voiceoverfit does not write through a link: give the run another folder with --out.`);
     plan.earlier.delete(MUSIC);
   }
   // A name this run writes as a file must not be a folder there, and music
@@ -763,6 +811,9 @@ function moveError(err, plan, kept) {
   const name = err.file ? path.join(plan.dir, err.file) : plan.dir;
   const held = ["EBUSY", "EPERM", "EACCES"].includes(err.code);
   const why = held ? `${name} is held open by another program, or may not be changed (${err.code})` : `${name}: ${err.message}`;
+  // A link put at the folder's name, or on its way, while the run worked
+  // (see throughLink), refused as before any work.
+  if (err.link) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${err.link}. ${after}`);
   // A file of the user's that came under a name the run writes is refused
   // so too: the folder no longer suits the run.
   if (err.came) return new ArgumentError(`Could not move the new files into ${plan.dir}: ${why}. ${after}`);
@@ -845,10 +896,14 @@ function thereFrom(file) {
 // Whether the system takes no path as long as `file`, or `room` bytes longer
 // for what a run makes in that folder: it is asked for one of that length,
 // but of names of one letter, so a long path is never blamed on a name in
-// it. Linux takes 4095 bytes and macOS 1023.
+// it. Linux takes 4095 bytes and macOS 1023. A path through a link that leads
+// nowhere is asked for beside that link, as the system follows the link to a
+// name of its own, which can be too long as well: `link/voice.wav` was then
+// said to be "50 bytes as a whole path, longer than the system takes".
 function noRoom(file, room = 0) {
   const whole = path.resolve(String(file));
-  const at = thereFrom(whole);
+  const there = thereFrom(whole);
+  const at = fs.existsSync(there) ? there : path.dirname(there);
   const rest = bytesOf(whole) + room - bytesOf(at);
   return askedOf(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`) === "ENAMETOOLONG";
 }
@@ -1121,6 +1176,10 @@ function removeStale(at) {
 function stage(plan) {
   const { target } = plan;
   const parent = path.dirname(target);
+  // A link put at the folder's name, or on its way, since claim looked: the
+  // run would write, sweep and remove files wherever it leads.
+  const link = throughLink(plan.dir);
+  if (link) throw new ArgumentError(`Cannot write to ${plan.dir}: ${link}`);
   const top = nearest(parent);
   const made = [];
   for (let at = parent; at !== top; at = path.dirname(at)) made.unshift(at);
@@ -1255,6 +1314,13 @@ function stage(plan) {
       // Emptied through the folder held, and left where a file in it is
       // still held open (on Windows): the next run in this place sweeps it.
       const tempGone = clearInside(temp) && gone(temp);
+      // And one put there while the run worked, looked for again once the
+      // files there have been read, right before the first is moved.
+      const follows = () => {
+        const to = throughLink(plan.dir);
+        if (to) throw moveError(Object.assign(new Error("link"), { link: to }), plan, null);
+      };
+      follows();
       // A folder the run makes is the work folder renamed, unless what it
       // could not remove would go along: then the files go in one by one.
       // Its mark goes, the mode mkdir gave it comes back, and its name is
@@ -1287,6 +1353,7 @@ function stage(plan) {
       if (!madeHere) {
         const changed = await changedIn(target, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen });
         if (changed.length) throw moveError(Object.assign(new Error("changed"), { changed }), plan, null);
+        follows();
       }
       // What the new files replace, and what an earlier run wrote that this
       // one does not, is moved aside first; then the new files go in. Any
