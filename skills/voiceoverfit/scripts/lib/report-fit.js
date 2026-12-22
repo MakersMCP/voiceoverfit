@@ -4,7 +4,7 @@
 // fit, for people and coding agents.
 
 const path = require("path");
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, launchCheck, scriptTooLong, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, launchCheck, scriptInWords, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -346,9 +346,9 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   lines.push("## Using it", "");
   // The fit again with that video as its video too, as its parameters
   // (see report's params), where it named the video in words to type.
-  // A script given as text past the bound goes in no run, and the fit
-  // again is said in words (see report's SCRIPT_MOST).
-  const run = again && !scriptTooLong(again) ? again : null;
+  // A script given as text that goes in no run has the fit again said in
+  // words (see report's scriptInWords).
+  const run = again && !scriptInWords(again) ? again : null;
   if (c.source.voiceIsVideo) lines.push(`- \`${c.mix ? "mix.wav" : "voice.wav"}\` follows the cues' timeline, not ${voiceName}'s: ${run ? `fit again with it as the video too, the fit ${params(run)},` : `fit again with ${voiceName} as the video too${again ? ", with the script and the cues this fit was given," : ""}`} before laying it under that video.${run ? ` ${RUNS}` : ""}`);
   else lines.push(`- Put \`${c.video ? "mix.mp4" : c.mix ? "mix.wav" : "voice.wav"}\` in the edit as it is: it is exactly as long as the ${c.source.videoFile ? "video" : "timeline"}.`);
   lines.push(`- \`cues.json\` has every line's start and end in seconds and in frames at ${c.fps} fps, its cue and how it was fitted${c.lines.some((l) => l.fit === "lost") ? `; a line whose fit is lost starts after the end of the ${c.source.videoFile ? "video" : "timeline"} and has no start or end there` : ""}.`);

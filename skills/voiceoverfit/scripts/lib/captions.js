@@ -92,8 +92,10 @@ const ABBREVIATIONS = new Set(["mr", "mrs", "ms", "dr", "prof", "st", "vs", "e.g
 // next (so 2.5, 10:30, acme.example and Node.js stay whole); after the CJK
 // marks, which take no space, it ends right there. Closing quotes and
 // brackets stay with the sentence they close, and the selector that says
-// where such a mark stands in its square with the mark.
-const ENDS = /(?<=[.!?;:\u2026]["'\u201d\u2019\u00bb)\]]*)\s+|(?<=[\u3002\uff01\uff1f\uff1b\uff1a][\ufe00\ufe01]?[\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"]*)(?![\ufe00\ufe01\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"\u3002\uff01\uff1f\uff1b\uff1a])\s*/gu;
+// where such a mark stands in its square with the mark. What comes next is
+// looked at first: the look back over the closing marks from each mark of a
+// long run of them took time that grew with its square, a minute for 200,000.
+const ENDS = /(?=\s)(?<=[.!?;:\u2026]["'\u201d\u2019\u00bb)\]]*)\s+|(?![\ufe00\ufe01\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"\u3002\uff01\uff1f\uff1b\uff1a])(?<=[\u3002\uff01\uff1f\uff1b\uff1a][\ufe00\ufe01]?[\u300d\u300f\uff09\u3011\u3009\u300b\u201d\u2019"]*)\s*/gu;
 
 function sentences(text) {
   const out = [];

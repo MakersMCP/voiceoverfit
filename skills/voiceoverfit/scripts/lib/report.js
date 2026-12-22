@@ -237,24 +237,25 @@ const launchCheck = (film, more = {}) => `write ${params({ command: "check", fil
 // CHECK.md gives may carry: such a script goes into the run whole, on its
 // one line, and one of 138 KB made a VOICE.md line of 138,559 characters,
 // a report SKILL.md has an assistant read first (W4 of the whole review).
-// Past it, the report says that run in words.
+// Past it, the report says that run in words, as it does where no text reads
+// as the script's lines (`script` null, see cues' scriptOf).
 const SCRIPT_MOST = 4096;
-const scriptTooLong = (run) => Boolean(run) && typeof run.script === "string" && /\n/.test(run.script) && run.script.length > SCRIPT_MOST;
+const scriptInWords = (run) => run.script === null || (typeof run.script === "string" && /\n/.test(run.script) && run.script.length > SCRIPT_MOST);
 
 // The parameters of a fit like the one `options` describe (as voiceoverfit's
 // command line or its --params give them), with `more` in place of what
 // they give: the voice, a cues file, a script file, the video, the music,
 // the words file and the folder (`more`'s video and out among them) given
 // from the folder the run was started in (see fromStart), the cues and the
-// script given as text kept as text, the script's as a screen shows them, as
-// the run reads them (see text's wordsOf), where a sentence no screen shows
-// stood in VOICE.md's run as escapes, and each other option only where it is
-// not its default.
+// script given as text kept as text, as a screen shows them (see text's
+// wordsOf), where a sentence no screen shows stood in VOICE.md's run as
+// escapes, and each other option only where it is not its default. `script`
+// given as text is the text of its lines, or null (see cues' scriptOf).
 function fitParams(options, more = {}) {
   const voice = (options.inputs || []).map(fromStart);
   const out = { voice: voice.length === 1 ? voice[0] : voice };
-  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : fromStart(options.cues);
-  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? wordsOf(options.script) : fromStart(options.script);
+  if (options.cues !== undefined) out.cues = typedCues(options.cues) ? wordsOf(options.cues).replace(/\s+/g, " ").trim() : fromStart(options.cues);
+  if (options.script !== undefined) out.script = options.script === null ? null : /\n/.test(String(options.script)) ? wordsOf(options.script) : fromStart(options.script);
   if (options.video !== undefined) out.video = fromStart(options.video);
   if (options.music !== undefined) out.music = fromStart(options.music);
   if (options.hit !== undefined) out.hit = options.hit;
@@ -808,4 +809,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptTooLong, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

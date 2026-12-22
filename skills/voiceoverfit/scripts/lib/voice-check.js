@@ -15,9 +15,9 @@ const { ArgumentError, readRegular } = require("./errors");
 const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset, settings, denoiseTrial, STEPS } = require("./clean");
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
-const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
+const { wholeSumOf, holdsSum, heldSum, readsAs, scriptOf, typed: typedCues, counts } = require("./cues");
 const { formatOf, releaseAll, GIVEN } = require("./media");
-const { wordsOf, shownWhole } = require("./text");
+const { partOf, asWhole, shownWhole } = require("./text");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, linkNotes, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
@@ -831,18 +831,12 @@ function fitAgainAt(dir) {
     // fit before 0.2.6 kept the characters it does not (see text's wordsOf)
     // and a cues.json can come from anyone: the run this gives held a
     // sentence no screen shows as escapes.
-    const texts = wordsOf(lines.map((l) => l.text.replace(/\s+/g, " ").trim()).join("\n")).split("\n").map((t) => t.replace(/ +/g, " ").trim());
-    script = s.script === "--script" ? `${texts.map((t, i) => (tagged ? `[${lines[i].cue}] ${t}` : t)).join("\n")}\n` : kind(s.script) === "file" ? path.join(at, s.script) : null;
+    const said = asWhole(lines.map((l) => ({ cue: l.cue, text: partOf(l.text.replace(/\s+/g, " ")).replace(/ +/g, " ").trim() })), "text");
     // Words typed in past the bound go in no run (see report's
     // SCRIPT_MOST): the fit again is said in words.
-    if (script && s.script === "--script" && script.length > SCRIPT_MOST) return null;
-    let read = null;
-    try {
-      read = script ? readScript(script).lines : null;
-    } catch {
-      read = null;
-    }
-    if (!read || read.length !== lines.length || read.some((x, i) => x.text !== texts[i] || x.cue !== (tagged ? lines[i].cue : null))) return null;
+    if (s.script === "--script") script = scriptOf(said, tagged);
+    else script = kind(s.script) === "file" && readsAs(path.join(at, s.script), said, tagged) ? path.join(at, s.script) : null;
+    if (script === null || (s.script === "--script" && script.length > SCRIPT_MOST)) return null;
   }
   // The video, beside the fit's folder where it says that fit had it.
   let video;

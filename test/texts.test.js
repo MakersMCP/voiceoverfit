@@ -134,6 +134,16 @@ test("a folder name cut from a file's name holds no half of a character (T16 of 
   assert.doesNotMatch(made[0], half, made[0]);
 });
 
+test("the folder a clean or a fit names after the folder of its file holds none of the letters no screen shows, as one named after the file holds none", () => {
+  const { cleanName } = require("../skills/voiceoverfit/scripts/lib/voice-clean");
+  const { defaultName } = require("../skills/voiceoverfit/scripts/lib/voice-fit");
+  const { slug } = require("../skills/voiceoverfit/scripts/lib/out");
+  const folder = "de\u115fmo\u3164\uffa0\u1160x";
+  assert.equal(cleanName(path.join(dir, folder, "voice.wav")), "demox-voice");
+  assert.equal(defaultName(path.join(dir, folder, "steps.json"), "steps", "take.wav"), "demox");
+  assert.equal(slug(`${folder}.wav`), "demox");
+});
+
 test("a check's own folder of a name cut short ends in a short hash of the whole name, so two names that part only past the cut keep folders of their own, with -2 after it where that is taken (kit-lessons 3.15)", () => {
   const at = path.join(dir, "v36-hash");
   fs.mkdirSync(at, { recursive: true });
@@ -511,6 +521,10 @@ test("words keep what a language needs of the characters no screen shows: a join
     "\u1820\u180e\u1820 \u182d\u180b\u180e\u1820 \u182d\u180f",
     // Where a mark of Chinese and Japanese stands in its square.
     "\u3001\ufe00\u3002\ufe01\uff01\ufe00",
+    // Joined letters of Rohingya and Yezidi, and the points of Hebrew and
+    // Arabic that a grapheme joiner keeps in their order.
+    "\u{10d00}\u200c\u{10d01} \u{10e80}\u200d\u{10e81}",
+    "\u05d9\u05b0\u05e8\u05d5\u05bc\u05e9\u05c1\u05b8\u05dc\u05b7\u034f\u05b4\u05dd \u0628\u064e\u034f\u0651",
   ]) {
     assert.equal(wordsOf(kept), kept, JSON.stringify(kept));
     // In a name it stays too, but for a direction mark and the flags' tags.
@@ -547,6 +561,8 @@ test("words keep what a language needs of the characters no screen shows: a join
     ["\u{1f468}\u200d", "\u{1f468}"],
     // A control in a word is left out, and one that parts words is a space.
     ["dash\u0008board, re\u0002sume and de\u007flete\tnow\u2028here", "dashboard, resume and delete now here"],
+    // A grapheme joiner anywhere else, two at a time among them.
+    ["a\u034fb \u05d0\u034f\u05d1 \u05d3\u05b7\u034f\u034f\u05b4 e\u0301\u034f\u0302", "ab \u05d0\u05d1 \u05d3\u05b7\u05b4 e\u0301\u0302"],
     // A selector where it changes nothing, and Mongolian's signs in Latin.
     ["5\ufe0f a\ufe00 \u3042\ufe00", "5 a \u3042"],
     ["a\u180b b\u180e \u180e\u1820\u180c\u180d", "a b \u1820\u180c"],
@@ -556,7 +572,7 @@ test("words keep what a language needs of the characters no screen shows: a join
   assert.equal(terminal("ta\u3164\u200dke\u2028\u2029 \u043f\u200c\u0440 a\u180b\u007f\u0085\t"), "ta??ke?? \u043f?\u0440 a????");
   // Read in time that grows with the text's length alone: one of three
   // reads of a megabyte, as a busy machine can hold any one of them.
-  for (const unit of ["\u200c", "\ufe0f", "\u200f", "\u05d0\u200f\u200e", "\u{e0041}", "\u{1f3f4}\u{e0067}", "a\u200d", "\u2764\ufe0f\u200d"]) {
+  for (const unit of ["\u200c", "\ufe0f", "\u034f", "\u05b7\u034f", "\u200f", "\u05d0\u200f\u200e", "\u{e0041}", "\u{1f3f4}\u{e0067}", "a\u200d", "\u2764\ufe0f\u200d"]) {
     const text = `\u05d0${unit.repeat(Math.floor(1048576 / unit.length))}`;
     const took = [];
     while (took.length < 3 && !took.some((ms) => ms < 2000)) {
@@ -568,24 +584,37 @@ test("words keep what a language needs of the characters no screen shows: a join
   }
 });
 
-test("the direction marks of a cues file's texts and of a script's lines stay only where those texts hold a letter written from right to left for each of them, not by Hebrew in a member nothing reads or in a comment, where one such letter let a sentence of marks through, and a line of Latin letters in a Hebrew script keeps its own, one before its tag too (kit-lessons 3.18)", () => {
-  const { readCues, readScript } = require("../skills/voiceoverfit/scripts/lib/cues");
+test("the direction marks of a fit's lines stay only where those lines as they go out hold a letter written from right to left for each of them, each line's label counted with the labels alone, not by Hebrew no line shows, as in an address, a tag, a direction, a comment, a page's title, a step merged into another or a member nothing reads, where such letters let a sentence of marks through, and a line of Latin letters in a Hebrew script keeps its own, one before its tag too (kit-lessons 3.18)", () => {
+  const { readCues, readScript, assign } = require("../skills/voiceoverfit/scripts/lib/cues");
   const file = path.join(dir, "turned.json");
   const unread = "\u05d0".repeat(40);
   const said = "Say\u200e it\u200f now\u061c.";
-  const textsOf = (json) => {
+  const plain = "Say it now.";
+  const linesOf = (json) => {
     fs.writeFileSync(file, JSON.stringify(json));
-    const set = readCues(file);
-    return [...set.cues, ...set.pages].flatMap((c) => [c.label, c.note, c.text]).filter(Boolean);
+    return assign(null, readCues(file)).lines.map((l) => [l.label, l.text]);
   };
-  for (const [json, times] of [
-    [{ kind: "demo", about: unread, steps: [{ start: 0, label: said, note: said }], pages: [{ start: 0, title: said }] }, 3],
-    [{ about: unread, clips: [{ start: 0, kind: said }] }, 1],
-    [{ voiceoverfit: "0.2.5", kind: "fit", about: unread, lines: [{ cue: 1, cueTime: 0, label: said, text: said }] }, 2],
-    [{ about: unread, cues: [{ start: 0, label: said, text: said }] }, 2],
-  ])
-    assert.deepEqual(textsOf(json), Array(times).fill("Say it now."), Object.keys(json).join(" "));
-  assert.deepEqual(readScript(`<!-- ${unread} -->\n# ${unread}\n${said}\nTwo.`).lines.map((l) => l.text), ["Say it now.", "Two."]);
+  const demo = (note, more = {}) => ({ kind: "demo", steps: [{ start: 0, label: said, note }], ...more });
+  for (const [where, json] of Object.entries({
+    "a member nothing reads": demo(said, { about: unread }),
+    "an image's address": demo(`${said} ![](${unread})`),
+    "a link's address": demo(`Say\u200e it\u200f [now](${unread})\u061c.`),
+    "a tag": demo(`${said} <mark name="${unread}"/>`),
+    "a direction": demo(`${said} [sfx ${unread}]`),
+    "a page's title": demo(said, { pages: [{ start: 0, title: unread }] }),
+    "a step merged into it": { kind: "demo", steps: [{ start: 0, label: said, note: said }, { start: 0.05, label: unread }] },
+    "a list of cues": { cues: [{ start: 0, label: said, text: `${said} ![](${unread})` }] },
+    "an earlier fit": { voiceoverfit: "0.2.5", kind: "fit", lines: [{ cue: 1, cueTime: 0, label: said, text: `${said} ![](${unread})` }] },
+  }))
+    assert.deepEqual(linesOf(json), [[plain, plain]], where);
+  // The labels where no line has words, with the same title.
+  assert.deepEqual(linesOf({ about: unread, clips: [{ start: 0, kind: said }] }), [[plain, null]]);
+  assert.deepEqual(linesOf({ kind: "demo", steps: [{ start: 0, label: said }], pages: [{ start: 0, title: unread }] }), [[plain, null]]);
+  // A label pays for its own marks and for no line's, and a line for no label's.
+  const own = `\u05d0\u05d1\u05d2 ${said}`;
+  assert.deepEqual(linesOf({ kind: "demo", steps: [{ start: 0, label: own, note: said }] }), [[own, plain]]);
+  assert.deepEqual(linesOf(demo(own)), [[plain, own]]);
+  assert.deepEqual(readScript(`<!-- ${unread} -->\n# ${unread}\n${said} ![](${unread})\nTwo. [sfx ${unread}]`).lines.map((l) => l.text), [plain, "Two."]);
   // In Hebrew: a line and a note of a name alone, one with a tag, and one of
   // a direction that is not said, which is no line for the mark beside it.
   const hebrew = "\u05e9\u05dc\u05d5\u05dd \u05dc\u05db\u05dd";
@@ -594,7 +623,30 @@ test("the direction marks of a cues file's texts and of a script's lines stay on
     { text: "\u200fC++!", cue: null },
     { text: `\u200fAcme ${hebrew}!`, cue: 3 },
   ]);
-  assert.deepEqual(textsOf({ kind: "demo", steps: [{ start: 0, label: "One", note: hebrew }, { start: 4, label: "Two", note: "\u200fC++!" }] }), ["One", hebrew, "Two", "\u200fC++!"]);
+  assert.deepEqual(linesOf({ kind: "demo", steps: [{ start: 0, label: "One", note: hebrew }, { start: 4, label: "Two", note: "\u200fC++!" }] }), [["One", hebrew], ["Two", "\u200fC++!"]]);
+});
+
+test("a long run of spaces in a script's line or a step's note, and one of closing marks after a sentence, are read in time that grows with their length, where 200,000 of them took over a minute", () => {
+  const { readCues, readScript, assign } = require("../skills/voiceoverfit/scripts/lib/cues");
+  const { build } = require("../skills/voiceoverfit/scripts/lib/captions");
+  const n = 60000;
+  const file = path.join(dir, "long-runs.json");
+  const spaces = " ".repeat(n);
+  fs.writeFileSync(file, JSON.stringify({ kind: "demo", steps: [{ start: 0, note: `One${spaces}two <break/>${spaces}, three.` }] }));
+  const phrases = (text) => build([{ n: 1, text, start: 0, end: 60, head: 0 }]).phrases;
+  // The processor's time, as a busy machine stretches the clock's.
+  for (const [what, read, told] of [
+    ["a script's line", () => readScript(`One${spaces}two <break/>${spaces}, three.\nFour.`).lines.map((l) => l.text), ["One two, three.", "Four."]],
+    ["a step's note", () => assign(null, readCues(file)).lines.map((l) => l.text), ["One two, three."]],
+    ...['"', "'", ")", "\u201d"].map((mark) => [`${mark} after a sentence`, () => phrases(`One.${mark.repeat(n)} Two.`).length > 1, true]),
+    ...["\u300d", '"', "\uff09"].map((mark) => [`${mark} after a sentence of Japanese`, () => phrases(`\u3042\u3002${mark.repeat(n)}\u3044\u3002`).length > 1, true]),
+    ...['"', "\u300d"].map((mark) => [`${mark} alone`, () => phrases(`One ${mark.repeat(n)} two.`).length > 0, true]),
+  ]) {
+    const from = process.cpuUsage();
+    assert.deepEqual(read(), told, what);
+    const { user, system } = process.cpuUsage(from);
+    assert.ok((user + system) / 1000 < 1500, `${what}: ${Math.round((user + system) / 1000)} ms`);
+  }
 });
 
 test("a script in Persian, Arabic or Hebrew keeps, in cues.json, phrases.json and both caption files, the half-space after a digit, a Latin name or a closing mark and each direction mark its lines need, also in a phrase with no letter of its own script (kit-lessons 3.18)", () => {
@@ -776,6 +828,47 @@ test("the script in a run VOICE.md or CHECK.md gives is its words as a screen sh
   const again = asGiven({ command: "fit", voice: marked, cues, script: shown, length: 12, lufs: -14, out: own });
   assert.deepEqual(runsOf(fs.readFileSync(path.join(at, "k", "CHECK.md"), "utf8")).filter((x) => x.command === "fit"), [again]);
   for (const text of [...textsIn(JSON.parse(k.stdout)), ...textsIn(read(path.join(at, "k", "check.json")))]) assert.doesNotMatch(text.replaceAll("\u0631\u200c\u062a", "").replaceAll("\u200f\u200f\u0635", "").replaceAll("\n", ""), ACTS, JSON.stringify(text).slice(0, 300));
+});
+
+test("the script in the fit again VOICE.md gives is the lines it gave, so that run reads them as they were, where the text as given, its front matter or a comment between line breaks of Windows or after a byte order mark, read as other lines once such characters were out of it, and one whose lines no text gives again is said in words; the times typed in stand there as a screen shows them (kit-lessons 3.18)", () => {
+  const { readScript, scriptOf } = require("../skills/voiceoverfit/scripts/lib/cues");
+  for (const [script, text] of [
+    ["---\r\ntitle: Demo\r\n---\r\nOne here.\r\nTwo here.\r\n", "One here.\nTwo here.\n"],
+    ["\ufeff---\ntitle: Demo\n---\nOne here.\nTwo here.\n", "One here.\nTwo here.\n"],
+    ["One here.\rTwo here.\n", "One here.\nTwo here.\n"],
+    ["<!-- \u200e a \u200e b \u200e c \u200e d \u200e e -->\n\u200fC++\u200f! \u05e9\u05dc\u05d5\u05dd.\nTwo.\n", "\u200fC++\u200f! \u05e9\u05dc\u05d5\u05dd.\nTwo.\n"],
+    ["# Demo\n[2] Two here.\n[1] **One** here.\n", "[2] Two here.\n[1] One here.\n"],
+    // A line that reads as a heading, and one whose first words read as a cue.
+    ["`# One`\nTwo.\n", null],
+    ["`[1]` One.\nTwo.\n", null],
+  ]) {
+    const { lines } = readScript(script);
+    const tagged = lines.some((l) => l.cue !== null);
+    assert.equal(scriptOf(lines, tagged), text, JSON.stringify(script));
+    if (text) assert.deepEqual(readScript(text).lines, lines, JSON.stringify(script));
+  }
+  const at = path.join(dir, "again-lines");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("talk.wav", { at, seconds: 6, spans: [[0.4, 2.7], [3.6, 5.6]], seed: 3189, noise: 0.002 });
+  const talk = path.join(at, "talk.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=6", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
+  const out = path.join(at, "fit");
+  const fit = (more) => runParams({ command: "fit", voice: talk, out, ...more });
+  const first = fit({ cues: "0,\u2028\ufeff\ufeff3.5", script: "\ufeff---\r\ntitle: Demo\r\n---\r\n<!-- \u200e \u200e \u200e -->\r\nOne here.\r\nTwo here.\r\n" });
+  assert.equal(first.status, 0, first.stderr);
+  const said = () => read(path.join(out, "cues.json")).lines.map((l) => l.text);
+  assert.deepEqual(said(), ["One here.", "Two here."]);
+  const runs = runsOf(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"));
+  assert.deepEqual(runs, [asGiven({ command: "fit", voice: talk, cues: "0, 3.5", script: "One here.\nTwo here.\n", video: talk, out })]);
+  // That run, made as the report says.
+  const again = runParams(runs[0]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(said(), ["One here.", "Two here."]);
+  const second = fit({ cues: "0,3.5", script: "`# One` here.\nTwo here.\n", out: path.join(at, "words") });
+  assert.equal(second.status, 0, second.stderr);
+  const md = fs.readFileSync(path.join(at, "words", "VOICE.md"), "utf8");
+  assert.deepEqual(runsOf(md), [], md);
+  assert.ok(md.includes("fit again with `talk.mp4` as the video too, with the script and the cues this fit was given, before laying it under that video."), md);
 });
 
 // What a renderer reads as markup in a Markdown report: each line with its

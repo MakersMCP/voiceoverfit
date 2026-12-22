@@ -500,7 +500,6 @@ const TAKEN = new WeakMap();
 function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   const check = (c) => {
     const set = checked(c, ordered);
-    asWhole([...set.cues, ...set.pages], ["label", "note", "text"]);
     if (c.file) TAKEN.set(set, json);
     return set;
   };
@@ -564,7 +563,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   // The first of these that is text with something in it a screen shows, as
   // a screen shows it (see text's wordsOf): a note, a label or a cue's words,
   // which go into the captions and the reports. None is a file's name. Their
-  // direction marks stay as all of them together say (see `check`).
+  // direction marks stay as the lines made of them say (see assign).
   const textOf = (...values) => {
     for (const v of values) {
       const said = typeof v === "string" ? partOf(v).trim() : "";
@@ -748,6 +747,9 @@ const EMPHASIS = /(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).|(?<=[\p{L}\p{
 function plainText(line) {
   let text = partOf(line)
     .replace(SSML, "\u0000")
+    // The spaces beside a tag are looked for from each of them, in time that
+    // grew with the square of a run of them: 200,000 took 80 s.
+    .replace(/\s+/g, " ")
     .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
     .replace(/\s*\u0000\s*/g, " ")
     .replace(IMAGE, "")
@@ -823,8 +825,29 @@ function readScript(value, { text: asText = true } = {}) {
     lines.push({ text: said, cue });
   }
   if (!lines.length) throw new ArgumentError(`${file ? path.basename(file) : "--script"} has no lines to say`);
-  asWhole(lines, ["text"]);
-  return { file, lines };
+  return { file, lines: asWhole(lines, "text") };
+}
+
+// Whether a script, a file or text, reads as these lines, each with the cue
+// it goes with where `tagged`.
+function readsAs(value, lines, tagged) {
+  let read;
+  try {
+    read = readScript(value).lines;
+  } catch {
+    return false;
+  }
+  return read.length === lines.length && read.every((l, i) => l.text === lines[i].text && l.cue === (tagged ? lines[i].cue : null));
+}
+
+// The lines of a script as text that reads as them again, for the fit a
+// report gives, or null where none does, as a line that starts with # is a
+// heading there. From the lines and not from the text as given, whose front
+// matter and comments, with the line breaks of Windows or a byte order
+// mark, read as other lines once such characters were out of it.
+function scriptOf(lines, tagged) {
+  const text = `${lines.map((l) => (tagged ? `[${l.cue}] ${l.text}` : l.text)).join("\n")}\n`;
+  return readsAs(text, lines, tagged) ? text : null;
 }
 
 // Which cue each line goes with. Tagged lines go with their cue and the
@@ -865,7 +888,11 @@ function assign(script, cues, { voices = null, names = null, orderKnown = null }
       lines = texted.map((c) => ({ text: plainText(c.text), cue: c.n }));
       from = "cues";
     }
+    if (lines) asWhole(lines, "text");
   }
+  // Each line's label is the source's own word for its cue, which only the
+  // JSON gives: it counts for its own direction marks and for no line's.
+  const placed = (out) => asWhole(out, "label");
   const byN = new Map(cues.cues.map((c) => [c.n, c]));
   const pick = (cueList) => cueList.map((c) => ({ cue: c.n, time: c.time, label: c.label, members: c.members || [c.n] }));
   if (lines && lines.some((l) => l.cue !== null)) {
@@ -884,13 +911,13 @@ function assign(script, cues, { voices = null, names = null, orderKnown = null }
       if ((!orderKnown || orderKnown(out[i - 1], out[i])) && out[i].time < out[i - 1].time) throw new ArgumentError(`Line ${i + 1} of the script goes with ${unit} ${out[i].cue}, which comes before ${unit} ${out[i - 1].cue} of the line above it`);
     }
     if (voices !== null && voices !== out.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")}${shown(voices)} for ${counted(out.length, "line", "lines")}; give one file per line, or one take to split`);
-    return { lines: out, from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
+    return { lines: placed(out), from, by: from === "notes" ? "notes" : from === "cues" ? "cue texts" : "tags" };
   }
   const count = lines ? lines.length : voices;
   if (count === null) {
     // One take, nothing to say how many lines: one line per moment.
     const moments = joined(cues.cues);
-    return { lines: pick(moments).map((p) => ({ ...p, text: null })), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
+    return { lines: placed(pick(moments).map((p) => ({ ...p, text: null }))), from: null, by: cues.kind === "steps" ? "moments" : "cues" };
   }
   if (lines && voices !== null && voices !== lines.length) throw new ArgumentError(`${counted(voices, "voice file", "voice files")}${shown(voices)} for ${counted(lines.length, "line", "lines")} in the ${from === "notes" ? "step notes" : "script"}; give one file per line, or one take to split`);
   const options = [];
@@ -918,8 +945,7 @@ function assign(script, cues, { voices = null, names = null, orderKnown = null }
     const fewer = options.some(([, list]) => list.length > count);
     throw new ArgumentError(`${counted(count, "voice file", "voice files")}${shown(count)}, and ${where} has ${said}. Give one file per ${unit}${fewer ? `, or a script of one line per file that starts each line with [n] to put it on ${unit} n` : ""}`);
   }
-  const placed = pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }));
-  return { lines: placed, from, by: fits[0] };
+  return { lines: placed(pick(fits[1]).map((p, i) => ({ ...p, text: lines ? lines[i].text : null }))), from, by: fits[0] };
 }
 
-module.exports = { typed, readCues, vouchVideo, handleSum, beside, besideWords, readScript, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };
+module.exports = { typed, readCues, vouchVideo, handleSum, beside, besideWords, readScript, readsAs, scriptOf, assign, parseTime, isTimes, joined, plainText, counts, sumOf, wholeSumOf, writtenSumOf, keptSumOf, holdsSum, heldSum, relative, TIMES, FPS_LOW, FPS_HIGH, SUM_MOST, ENDS };

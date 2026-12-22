@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
-const { readCues, vouchVideo, handleSum, besideWords, readScript, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
+const { readCues, vouchVideo, handleSum, besideWords, readScript, scriptOf, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
 const { place, lay, reach, measure, whole, trim, within, landed, fair, usable, quiet, widen, reachTimed, levelsOf, HEAD, TAIL } = require("./place");
 const { build, srt, vtt, wordTimes } = require("./captions");
@@ -31,6 +31,7 @@ const { tell, tellFile, heldHandle, inputName, releaseAll, roomLeft, THROUGH, GI
 const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { toJson } = require("./json");
+const { wordsOf } = require("./text");
 const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
 const version = require("./version");
 
@@ -1146,7 +1147,7 @@ function defaultName(cuesFile, kind, voice) {
   const theirs = cuesFile && (kind ? kind === "steps" || kind === "timeline" : /(^|[\\/])steps\.json$|\.timeline\.json$/i.test(String(cuesFile)));
   if (theirs) {
     const folder = path.basename(path.dirname(path.resolve(String(cuesFile)))).replace(/^(easyscreenshotkit|launch-film)-(?=.)/i, "");
-    const name = folder.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 60).replace(/[-.]+$/, "");
+    const name = wordsOf(folder).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 60).replace(/[-.]+$/, "");
     if (name) return name;
   }
   return slug(voice);
@@ -2268,8 +2269,9 @@ async function fitting(inputs, options) {
     // room check read at -58.53 dBFS read -58 here beside check's -59 (v11
     // round, item 2 of its first rechecks).
     // A voice that is a video given with no video: the fit again with it as
-    // its video too, into this folder (see report's fitParams).
-    const again = moving ? fitParams({ ...options, inputs: files }, { video: files[0], out: folderPlan.target }) : null;
+    // its video too, into this folder (see report's fitParams), a script
+    // given as text by the lines it gave.
+    const again = moving ? fitParams({ ...options, inputs: files, ...(script && !script.file ? { script: scriptOf(plan.lines, plan.by === "tags") } : {}) }, { video: files[0], out: folderPlan.target }) : null;
     fs.writeFileSync(out.file("VOICE.md"), fitMarkdown(result, { unread: Boolean(read.unread), roomDigital: read.digital, roomShown: read.room === null ? null : read.digital ? -120 : read.room, humShown: read.hum.found ? read.hum.level : null, again, folder: folderPlan.target }));
     // The picture: the take as given (or the line files one after another)
     // over the voice on the timeline.

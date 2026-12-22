@@ -17,6 +17,7 @@ const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
 const { mux } = require("./mux");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
+const { wordsOf } = require("./text");
 const { cleanMarkdown, edgeNote, streamsLine, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { releaseAll, GIVEN } = require("./media");
@@ -523,8 +524,7 @@ function cleanName(file) {
   if (!WRITTEN.has(path.basename(String(file)).toLowerCase()) && !fitAbove(String(file))) return own;
   const inMusic = Boolean(fitAbove(String(file)));
   const at = path.dirname(path.resolve(String(file)));
-  const folder = path
-    .basename(inMusic ? path.dirname(at) : at)
+  const folder = wordsOf(path.basename(inMusic ? path.dirname(at) : at))
     .replace(/^(voiceoverfit-clean|voiceoverfit|easyscreenshotkit|launch-film)-(?=.)/i, "")
     .normalize("NFC")
     .toLowerCase()

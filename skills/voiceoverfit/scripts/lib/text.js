@@ -46,9 +46,12 @@ const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]+/g;
 //    and 112 joiners behind such ones spelled a sentence. After Latin, Greek
 //    or Cyrillic letters, or two at a time, they show nothing.
 //  - The joiner between the parts of an emoji.
-const JOINING = ["Arabic", "Hebrew", "Syriac", "Thaana", "Nko", "Adlam", "Mandaic", "Mongolian", "Phags_Pa", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Chakma", "Meetei_Mayek", "Newa", "Tirhuta"].map((script) => `\\p{Script=${script}}`).join("");
+//  - The grapheme joiner between two points of Hebrew or two vowel signs of
+//    Arabic, which keeps them in the order they are written in.
+const JOINING = ["Arabic", "Hebrew", "Syriac", "Thaana", "Nko", "Adlam", "Mandaic", "Mongolian", "Phags_Pa", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Chakma", "Meetei_Mayek", "Newa", "Tirhuta", "Hanifi_Rohingya", "Yezidi"].map((script) => `\\p{Script=${script}}`).join("");
 const NEEDS_JOINER = `(?![${UNSHOWN}])[${JOINING}]`;
 const MONGOLIAN = String.raw`(?=\p{L})\p{Script=Mongolian}`;
+const POINT = String.raw`[\u0591-\u05c7\u064b-\u065f\u0670]`;
 const MADE_FOR = [
   String.raw`(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]`,
   String.raw`(?<=[#*0-9])\ufe0f(?=\u20e3)`,
@@ -61,6 +64,7 @@ const MADE_FOR = [
   String.raw`(?<=${NEEDS_JOINER}\p{M}{0,4})[\u200c\u200d]`,
   String.raw`(?<![\u200c\u200d])[\u200c\u200d](?=${NEEDS_JOINER})`,
   String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})`,
+  String.raw`(?<=${POINT})\u034f(?=${POINT})`,
 ].join("|");
 // Each character of `chars`, a pattern's class, that is not where it is
 // needed.
@@ -75,7 +79,7 @@ const unneeded = (chars) => new RegExp(`(?=[${chars}])(?!${MADE_FOR})[${chars}]`
 // and players find a line's direction by its first letter. The embeddings,
 // overrides and isolates go everywhere. A byte order mark is a space, as
 // between two words.
-const SELECTORS = String.raw`\u180b-\u180f\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}`;
+const SELECTORS = String.raw`\u034f\u180b-\u180f\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}`;
 const LATER = String.raw`${SELECTORS}\u{e0020}-\u{e007f}`;
 const IGNORED = new RegExp(`(?![${LATER}])[${UNSHOWN}]`, "gu");
 const IGNORED_BUT_MARKS = new RegExp(String.raw`(?![\u061c\u200e\u200f${LATER}])[${UNSHOWN}]`, "gu");
@@ -90,10 +94,10 @@ function withoutHidden(text, marks) {
     .replace(/([\u061c\u200e\u200f])[\u061c\u200e\u200f]+/g, "$1");
 }
 
-// Whether the direction marks of a document's texts stay: where the texts
-// hold, together, a letter written from right to left for each of the marks
-// at least. With one such letter enough, a script in English with one word
-// of Hebrew let a sentence of marks through, one or two to a space.
+// Whether the direction marks of texts that go out together stay: where the
+// texts hold, together, a letter written from right to left for each of the
+// marks at least. With one such letter enough, a script in English with one
+// word of Hebrew let a sentence of marks through, one or two to a space.
 const RIGHT_TO_LEFT = /(?=\p{L})[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/gu;
 const DIRECTION_MARKS = /[\u061c\u200e\u200f]+/g;
 function count(pattern, texts) {
@@ -123,14 +127,17 @@ function wordsOf(text, { marks } = {}) {
 }
 // A part of a text wordsOf has read as a whole, or of one asWhole is to.
 const partOf = (text) => wordsOf(text, { marks: true });
-// The texts that `items` hold under `keys`, all of one document, each read by
-// partOf: without their direction marks where all of them together say so.
-// Only the texts taken in count, as Hebrew in a member of a cues file that
-// nothing reads, or in a script's comment, let the marks of its notes stay.
-function asWhole(items, keys) {
-  const given = items.flatMap((item) => keys.filter((key) => typeof item[key] === "string").map((key) => ({ item, key })));
-  if (marksStay(given.map(({ item, key }) => item[key]))) return;
-  for (const { item, key } of given) item[key] = wordsOf(item[key], { marks: false }).replace(/ {2,}/g, " ").trim();
+// The texts `items` have under `key`, each read by partOf, without their
+// direction marks where all of them together say so. For the lines of a
+// plan as they go out, at the end of all that takes words out of them:
+// Hebrew that stands only where no line shows it, in a comment, a link's
+// address, a tag, a page's title or another member of a cues file, let a
+// sentence of marks through in a line of English.
+function asWhole(items, key) {
+  const given = items.filter((item) => typeof item[key] === "string");
+  if (marksStay(given.map((item) => item[key]))) return items;
+  for (const item of given) item[key] = wordsOf(item[key], { marks: false }).replace(/ {2,}/g, " ").trim();
+  return items;
 }
 
 // Text for the terminal and for a report's own sentences: each character
