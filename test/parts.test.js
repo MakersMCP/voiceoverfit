@@ -352,6 +352,7 @@ function musicfitPackage(folder) {
 }
 
 const TAKES = "it takes the folder of an installed musicfit package, or the skills/musicfit/scripts/musicfit.js in it";
+const NO_WHOLE = `, a path from no folder in particular, as the folder a program starts in would read it: give its whole path; ${TAKES}`;
 
 test("the musicfit to run is VOICEOVERFIT_MUSICFIT's package or its script, one argument, spaces and all, run with this node, through a link to the package too; another file in the package, a command and a missing file are told (L8, V08)", () => {
   const spaced = path.join(dir, "my tools", "musicfit");
@@ -366,11 +367,38 @@ test("the musicfit to run is VOICEOVERFIT_MUSICFIT's package or its script, one 
   const program = path.join(spaced, "musicfit");
   fs.writeFileSync(program, "");
   assert.throws(() => musicfitGiven(program), (err) => err.message === `VOICEOVERFIT_MUSICFIT ${program} is not the script of the musicfit package it lies in, ${script}; ${TAKES}`);
-  assert.throws(() => musicfitGiven("npx -y musicfit@0.1.2"), (err) => err.message === `VOICEOVERFIT_MUSICFIT npx -y musicfit@0.1.2: no such file or folder; ${TAKES}`);
+  assert.throws(() => musicfitGiven("npx -y musicfit@0.1.2"), (err) => err.message === `VOICEOVERFIT_MUSICFIT is npx -y musicfit@0.1.2${NO_WHOLE}`);
   assert.throws(() => musicfitGiven(path.join(dir, "nope", "musicfit.js")), /: no such file or folder; it takes/);
   // Mistyped in a folder with a space in its name, as home folders on
   // macOS and Windows often are: the file is not there, whatever its words.
   assert.throws(() => musicfitGiven(path.join(spaced, "musicfit-typo.js")), (err) => err.message === `VOICEOVERFIT_MUSICFIT ${path.join(spaced, "musicfit-typo.js")}: no such file or folder; ${TAKES}`);
+});
+
+// path.win32.resolve asks the process for the folder it runs in where a path
+// names no drive: a folder of Windows's stands in for it here.
+test("on Windows a VOICEOVERFIT_MUSICFIT from the root of a drive left unnamed is whole, on the drive of the folder the run started in, or on its share, as FFMPEG_PATH is, and one from a drive's current folder or a relative one is not", () => {
+  const { wholeOf } = require(path.join(lib, "musicfit"));
+  const { programPath } = require(path.join(lib, "program"));
+  const was = process.cwd;
+  const from = (cwd, value) => {
+    process.cwd = () => cwd;
+    try {
+      return wholeOf(value, path.win32);
+    } finally {
+      process.cwd = was;
+    }
+  };
+  for (const [cwd, value, whole] of [
+    ["D:\\work", "\\tools\\musicfit", "D:\\tools\\musicfit"],
+    ["D:\\work", "/tools/musicfit", "D:\\tools\\musicfit"],
+    ["\\\\host\\films\\a", "\\tools\\musicfit", "\\\\host\\films\\tools\\musicfit"],
+    ["D:\\work", "C:\\tools\\musicfit\\", "C:\\tools\\musicfit"],
+    ["D:\\work", "\\\\srv\\share\\musicfit", "\\\\srv\\share\\musicfit"],
+  ]) {
+    assert.equal(from(cwd, value), whole);
+    assert.equal(path.win32.normalize(programPath(value, { env: {}, platform: "win32", cwd }).file), whole);
+  }
+  for (const value of ["C:musicfit", "musicfit", ".\\musicfit", "..\\musicfit", "node C:\\musicfit.js"]) assert.equal(from("D:\\work", value), null, value);
 });
 
 test("the walk up to a folder that is there stops at a drive or share that is not", () => {
@@ -618,8 +646,8 @@ test("a VOICEOVERFIT_MUSICFIT command line, even one that runs musicfit's script
   const script = path.join(dir, "mf tools", "musicfit.js");
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.writeFileSync(script, "");
-  assert.throws(() => musicfitGiven(`node ${script}`), /: no such file or folder; it takes/);
-  assert.throws(() => musicfitGiven("node --no-warnings /opt/musicfit.js"), /: no such file or folder; it takes/);
+  assert.throws(() => musicfitGiven(`node ${script}`), (err) => err.message === `VOICEOVERFIT_MUSICFIT is node ${script}${NO_WHOLE}`);
+  assert.throws(() => musicfitGiven("node --no-warnings /opt/musicfit.js"), (err) => err.message === `VOICEOVERFIT_MUSICFIT is node --no-warnings /opt/musicfit.js${NO_WHOLE}`);
   // A script's own path, spaces and all, is one argument, and refused where
   // no musicfit package holds it.
   assert.throws(() => musicfitGiven(script), (err) => /^VOICEOVERFIT_MUSICFIT \S+ tools\/musicfit\.js lies in /.test(err.message) && err.message.endsWith(TAKES), String(script));

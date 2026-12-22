@@ -62,8 +62,10 @@ const handedEnv = (more = {}) => ({ ...programEnv(), ...more });
 
 // What keeps a relative path in a setting that names a program, as
 // FFMPEG_PATH, from being one: the folder it is read from would be the one
-// the program starts in (program.js programPath).
-const RELATIVE = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
+// the program starts in (program.js programPath). VOICEOVERFIT_MUSICFIT,
+// which takes no name on PATH, is refused in the same words (musicfit.js).
+const NOWHERE = "a path from no folder in particular, as the folder a program starts in would read it";
+const RELATIVE = `${NOWHERE}: give its whole path, or a name on PATH`;
 
 // The file a path goes through as if it were a folder, as notes.txt in
 // notes.txt/ffmpeg, or "".
@@ -396,4 +398,4 @@ async function find(spec, limit = LIMIT) {
   throw Object.assign(new Error(spec.none), REFUSED);
 }
 
-module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, handedEnv, firstLine, LIMIT, RELATIVE };
+module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, handedEnv, firstLine, LIMIT, NOWHERE, RELATIVE };

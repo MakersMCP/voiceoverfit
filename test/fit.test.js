@@ -1235,7 +1235,7 @@ test("VOICEOVERFIT_MUSICFIT takes an installed musicfit package's folder or the 
   };
   refused("/nope/dir/musicfit.js", `VOICEOVERFIT_MUSICFIT /nope/dir/musicfit.js: no such file or folder; ${takes}`, "env");
   // A command is no file: it is never split on its spaces and run.
-  refused(`node ${FAKE_MUSICFIT}`, `VOICEOVERFIT_MUSICFIT node ${FAKE_MUSICFIT}: no such file or folder; ${takes}`, "command");
+  refused(`node ${FAKE_MUSICFIT}`, `VOICEOVERFIT_MUSICFIT is node ${FAKE_MUSICFIT}, a path from no folder in particular, as the folder a program starts in would read it: give its whole path; ${takes}`, "command");
   // A script in no musicfit package, as the stand-in alone is, runs nothing.
   refused(FAKE_MUSICFIT, `VOICEOVERFIT_MUSICFIT ${FAKE_MUSICFIT} lies in ${fs.realpathSync(path.resolve(__dirname, ".."))}, which is no musicfit package: its package.json names "voiceoverfit"; ${takes}`, "lone");
   // A shell script, though its package names it as musicfit's script.
@@ -1254,6 +1254,37 @@ test("VOICEOVERFIT_MUSICFIT takes an installed musicfit package's folder or the 
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, new RegExp(`Fitting the music with node ${path.join(fs.realpathSync(spaced), "musicfit.js").replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\n`));
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
+  }
+});
+
+// Until 0.2.6 a relative path was read from the folder the run started in,
+// so a musicfit that came with files downloaded there ran, where 0.2.4
+// refused one in the other settings that name a program (programs.js).
+test("a VOICEOVERFIT_MUSICFIT that is no whole path, a command among them, is refused before any work, in the dry run too, and the musicfit it names in the folder the run starts in never runs; a whole path is read as path.resolve leaves it, one with a slash at its end or through a folder that is not there", () => {
+  const voice = take("relative-take.wav", { seconds: 8, spans: SPANS });
+  const track = path.join(dir, "relative-track.wav");
+  ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", track]);
+  const start = path.join(dir, "relative-start");
+  const mark = path.join(dir, "relative-ran");
+  const planted = path.join(dir, "relative-planted.js");
+  fs.writeFileSync(planted, `require("node:fs").writeFileSync(${JSON.stringify(mark)}, process.argv.join(" "));\nprocess.stdout.write("0.3.2\\n");\n`);
+  fakePackage(path.join(start, "musicfit"), { script: planted });
+  const fit = (value, out, more = []) => run([voice, "--cues", "0,4,8", "--music", track, "--out", out, ...more], { cwd: start, env: musicfitEnv(process.env, value) });
+  const none = path.join(dir, "relative-none");
+  for (const value of ["./musicfit", "musicfit", "musicfit/musicfit.js", "../relative-start/musicfit", `node ${path.join(start, "musicfit", "musicfit.js")}`]) {
+    for (const dry of [["--dry-run"], []]) {
+      const r = fit(value, none, dry);
+      assert.equal(r.status, 2, r.stderr);
+      assert.equal(r.stderr.split("\n")[0], `voiceoverfit: VOICEOVERFIT_MUSICFIT is ${value}, a path from no folder in particular, as the folder a program starts in would read it: give its whole path; it takes the folder of an installed musicfit package, or the skills/musicfit/scripts/musicfit.js in it`);
+      assert.ok(!fs.existsSync(mark), `${value} ran`);
+      assert.ok(!fs.existsSync(none));
+    }
+  }
+  const good = fakePackage(path.join(dir, "relative-good"));
+  for (const value of [`${good}/`, `${good}/musicfit.js/`, `${dir}/not-there/../relative-good`]) {
+    const r = fit(value, none, ["--dry-run"]);
+    assert.equal(r.status, 0, `${value}: ${r.stderr}`);
+    assert.ok(!fs.existsSync(none));
   }
 });
 
@@ -1388,7 +1419,7 @@ test("a musicfit older than 0.3.0 by the version its package.json gives, or by t
       const out = path.join(dir, `fit-${tree}`);
       const r = spawnSync(process.execPath, [kit, voice, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, ...dry], { cwd: dir, encoding: "utf8", timeout: 300000, env });
       assert.equal(r.status, 2, r.stderr);
-      assert.equal(r.stderr, `voiceoverfit: --music runs the musicfit installed with voiceoverfit, and ${tooOld(fs.realpathSync(installed), "0.2.3")}. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.\n`);
+      assert.equal(r.stderr, `voiceoverfit: --music runs the musicfit installed with voiceoverfit, and ${tooOld(fs.realpathSync(installed), "0.2.3")}. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the whole path of an installed musicfit package's folder.\n`);
       assert.ok(!fs.existsSync(out));
     }
   }
@@ -1436,7 +1467,7 @@ test("--music runs the musicfit installed with voiceoverfit only where voiceover
     assert.match(r.stderr, new RegExp(`Fitting the music with node \\S*${at.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\n`));
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   };
-  const NONE = `voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
+  const NONE = `voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the whole path of an installed musicfit package's folder.`;
   // SKILL.md tells an assistant what the refusal means by its words up to
   // the colon.
   const lead = NONE.slice("voiceoverfit: ".length, NONE.indexOf(":", "voiceoverfit: ".length));

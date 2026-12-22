@@ -38,7 +38,7 @@ const OWN = path.resolve(__dirname, "..", "..", "..", "..");
 // that release reads the parameters as this copy does, where npx with no
 // version could run an older copy it kept, or a release made since. Its
 // install names that version too (note 4 of the scoped verify of 0.2.2).
-const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit@${ownVersion}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the folder of an installed musicfit package.`;
+const HOW = `Run voiceoverfit from npm, with npx voiceoverfit@${ownVersion} or after npm install voiceoverfit@${ownVersion}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the whole path of an installed musicfit package's folder.`;
 
 // The oldest musicfit that takes the call voiceoverfit makes, one JSON
 // object on its stdin with --params - (see callOf), which musicfit 0.3.0
@@ -165,6 +165,16 @@ function installed() {
 
 const given = () => String(process.env.VOICEOVERFIT_MUSICFIT || "").trim();
 
+// The setting's own path as path.resolve leaves it, as FFMPEG_PATH and
+// FFPROBE_PATH are read (program.js programPath), or null for one that is
+// not whole, which is refused as theirs is. Until 0.2.6 it was read from
+// the folder the run started in, so ./musicfit, or musicfit alone, ran the
+// musicfit in that folder, which can hold files downloaded from anywhere.
+// On Windows a path from the root of a drive left unnamed is whole, on the
+// drive of the folder the run started in, and C:musicfit, from the folder
+// that drive is in, is not. `p` is path, or another system's in a test.
+const wholeOf = (raw, p = path) => (p.isAbsolute(raw) ? p.resolve(raw) : null);
+
 // The musicfit a run would start, { cmd, old }: cmd the command, [this
 // node, musicfit's script], and old(version) the refusal of that musicfit
 // as one older than NEEDS, in words that say where it was found; or a
@@ -174,18 +184,20 @@ const given = () => String(process.env.VOICEOVERFIT_MUSICFIT || "").trim();
 function found() {
   const raw = given();
   if (raw) {
+    const takes = "it takes the folder of an installed musicfit package, or the skills/musicfit/scripts/musicfit.js in it";
+    const at = wholeOf(raw);
+    if (!at) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT is ${raw}, ${programs.NOWHERE}: give its whole path; ${takes}`);
     let stat = null;
     try {
-      stat = fs.statSync(raw);
+      stat = fs.statSync(at);
     } catch {
       stat = null;
     }
-    const takes = "it takes the folder of an installed musicfit package, or the skills/musicfit/scripts/musicfit.js in it";
     if (!stat) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw}: no such file or folder; ${takes}`);
     // What is there and is no file nor folder, a named pipe say, is named
     // as what it is, as every other file a run reads by its name is.
     if (!stat.isDirectory() && !stat.isFile()) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} is ${notFile(stat)}, not a file`);
-    const p = stat.isDirectory() ? packageScript(raw) : scriptPackage(raw);
+    const p = stat.isDirectory() ? packageScript(at) : scriptPackage(at);
     if (p.why) throw new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} ${p.why}; ${takes}`);
     const old = (version) => new ArgumentError(`VOICEOVERFIT_MUSICFIT ${raw} ${tooOld(version)}: point it at a newer musicfit, or leave it unset to run the one installed with voiceoverfit`);
     if (older(p.version)) throw old(p.version);
@@ -670,4 +682,4 @@ async function musicfitReady(limit = programs.LIMIT) {
   throw Object.assign(new Error(`voiceoverfit needs musicfit for --music, and ${where} did not run as musicfit: ${programs.happened(r)}. ${HOW}`), programs.REFUSED);
 }
 
-module.exports = { runMusicfit, musicfitReady, command, describe, whence, handedName, failureOf, older };
+module.exports = { runMusicfit, musicfitReady, command, describe, whence, handedName, failureOf, older, wholeOf };
