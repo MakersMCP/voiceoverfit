@@ -1261,7 +1261,7 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
 });
 
-test("README and SKILL.md say of the parameters' text and of a .params- file what the code does: a list at its top is refused before the text is parsed, a text, a number, true, false or null once it is, and only a .params- file that no refusal named is safe to remove", () => {
+test("a list at the top of the parameters is refused before the text is parsed, and a text, a number, true, false or null right after it, as README says", () => {
   const { parsed } = require("../skills/voiceoverfit/scripts/lib/params");
   const { parse } = JSON;
   for (const [text, kind, asked] of [["[1]", "a list", 0], ['"a"', "a string", 1], ["5", "a number", 1], ["true", "a boolean", 1], ["false", "a boolean", 1], ["null", "null", 1]]) {
@@ -1276,14 +1276,6 @@ test("README and SKILL.md say of the parameters' text and of a .params- file wha
       JSON.parse = parse;
     }
     assert.equal(calls, asked, text);
-  }
-  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8");
-  assert.ok(readme.includes("before the text is parsed, a text that is not UTF-8, a list at its top, an object nested more than 8 levels deep"));
-  assert.ok(readme.includes("and, right after it is parsed, a text, a number, true, false or null at its top"));
-  for (const text of [readme, skill]) {
-    assert.match(text, /that no refusal named holds the parameters of a run killed in the instant of their removal/);
-    assert.match(text, /[Oo]ne that a refusal named can hold (?:another file|a file of the user's), put at that name in the instant of the removal/);
   }
 });
 
@@ -1382,10 +1374,10 @@ test("a refusal of the file of parameters or of its text, made before the object
   for (const words of [
     "which `--params-once` reads and, once voiceoverfit takes the parameters, removes before any other work (a file it refuses, as a take given there by mistake, stays as it was, and the refusal says so),",
     "`--params-once <file>` from a file it removes once it takes the parameters, before any other work, and leaves as it was when it refuses them, as the refusal then says wherever a file was there to leave,",
-    "as are, before the text is parsed, a text that is not UTF-8, anything but an object at its top, an object nested more than 8 levels deep, one of more than 64 members and one of more than 65,536 values in all, which no parameters reach;",
+    "as are, before the text is parsed, a text that is not UTF-8, a list at its top, an object nested more than 8 levels deep, one of more than 64 members and one of more than 65,536 values in all, which no parameters reach, and, right after it is parsed, a text, a number, true, false or null at its top;",
     "but a refusal of the file of parameters or of its text, made before the object is read, goes to stderr only, as its `json` is not read then.",
     "and a `--params-once` file that has a second name (a hard link), that is replaced or written anew while it is read, or that cannot be removed refuses the run, and is left as it was, or, where its name was taken again meanwhile, or on a disk without hard links (FAT, exFAT), where it cannot be linked back, beside it under the private name the refusal gives.",
-    "A file named `.<name>.params-` and 32 hex digits beside a file of parameters, `<name>` its name or the start of a long one, holds the parameters of a run killed in the instant of their removal, and is safe to remove;",
+    "A file named `.<name>.params-` and 32 hex digits beside a file of parameters, `<name>` its name or the start of a long one, that no refusal named holds the parameters of a run killed in the instant of their removal, and is safe to remove; one that a refusal named can hold another file, put at that name in the instant of the removal, so look at it first;",
     "\"has another name too\" means the file has a second name, a hard link elsewhere or, on NTFS, the short DOS name Windows gives a long name: write the parameters to a new file, or keep this one with `--params`.",
   ]) assert.ok(readme.includes(words), words);
   assert.doesNotMatch(readme, /removes before any other work, so|from a file it removes before any other work/);
@@ -1396,7 +1388,7 @@ test("a refusal of the file of parameters or of its text, made before the object
     '"is not JSON", "is not UTF-8 text", "holds a list", "is nested more than 8 levels deep", "holds more than 64 members" or "holds more than 65,536 values" means its text, to write again;',
     '"is a link", "belongs to another user", "has another name too", "changed while it was read" or "could not be removed" means the file itself',
     'Where a refusal of a `--params-once` run says the file "was left as it was" or "was removed", at its end or within it, that is what became of it; one that says neither, as "no such file" or "was taken away while it was read", found no file there to leave, and one that says what was at its name "was left under the name" of a hidden file beside it gives where that is: tell the user.',
-    "A file named `.<name>.params-` and 32 hex digits beside a parameters file (`<name>` its name, or the start of a long one) holds the parameters of a run killed in the instant of their removal: it is safe to remove.",
+    "A file named `.<name>.params-` and 32 hex digits beside a parameters file (`<name>` its name, or the start of a long one) that no refusal named holds the parameters of a run killed in the instant of their removal: it is safe to remove. One that a refusal named can hold a file of the user's, put at that name in the instant of the removal: never remove it, and tell the user where it is.",
     '"has another name too" means the parameters file has a second name, a hard link elsewhere or, on NTFS, its short DOS name: write the parameters to a new file.',
     "A file left that you did not write, as the user's take or a cues.json given there by mistake, is the user's: never remove it.",
   ]) assert.ok(skill.includes(words), words);
