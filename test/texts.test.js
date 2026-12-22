@@ -583,9 +583,10 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
   // The words that sent a reader into a folder, or told who may run it.
   const GOES = /run in this folder|, run in `|go into|you named yourself/;
-  // A fit's folder named as a shell would act on, over the video's own
-  // sound and over a video with no sound, whose mix holds the voice alone.
-  for (const [name, video] of [["proj$(echo INJECTED)", film], ["voice alone", silent]]) {
+  // A fit's folder named as a shell would act on, with a backtick that
+  // would end the object's code span, over the video's own sound and over a
+  // video with no sound, whose mix holds the voice alone.
+  for (const [name, video] of [["proj`$(echo INJECTED)", film], ["voice alone", silent]]) {
     const fit = path.join(at, name, "vo");
     const mix = path.join(fit, "mix.mp4");
     assert.equal(run([voice, "--cues", "0,3.5,7,10.5", "--video", video, "--out", fit]).status, 0);
@@ -600,7 +601,7 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
     // Of mix.mp4 beside its cues.json and of a copy away from it, known by
     // its mark alone, whose folder has such a name too: each the video that
     // was checked. The voice alone is checked as voice.wav would be.
-    const away = path.join(at, name, "copy $(echo AWAY).mp4");
+    const away = path.join(at, name, "copy `$(echo AWAY).mp4");
     fs.copyFileSync(mix, away);
     for (const [file, k] of [[mix, "k"], [away, "k-away"]]) {
       const out = path.join(at, `${k}-${video === film ? "film" : "silent"}`);
@@ -616,6 +617,9 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
 
 test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
   assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
+  // launch-film reads its parameters from a file since 0.4.0.
+  const [major, minor] = LAUNCH_FILM.split("@")[1].split(".").map(Number);
+  assert.ok(major > 0 || minor >= 4, LAUNCH_FILM);
   const root = path.join(__dirname, "..");
   const skill = fs.readFileSync(path.join(root, "skills", "voiceoverfit", "SKILL.md"), "utf8");
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");

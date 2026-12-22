@@ -358,7 +358,8 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   // launch-film's check of the finished video, by its path in `folder`, the
   // fit's own. Its lufs is said beside the check, which runs as it is given.
   // A mix left under the loudness asked for, over a quiet sound of the
-  // video's own, would fail it: no loudness is given then. launch-film's
+  // video's own, fails it where it is more than launch-film's 1 LU under:
+  // no loudness is given then. launch-film's
   // allow passes whatever its stretches hold, a black or a still picture
   // too (its check reads one list for all three), which its check without
   // it shows (v12 second round, item 20 of the v12 first rechecks), and the
@@ -383,7 +384,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   const overSound = c.video && gaps && !c.music && c.videoSound && !c.videoSound.left ? ` Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${gaps}"\`, where the table above has no line, ${passes}.` : "";
   const check = "- launch-film's check measures the finished video's sound and picture:";
   const film = path.join(folder, "mix.mp4");
-  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`${check} ${launchCheck(film)}. Leave its \`lufs\` out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film would fail it for that.${overSound}`);
+  if (c.video && c.loudness.mix && c.loudness.mix.quietVideoSound) lines.push(`${check} ${launchCheck(film)}. Leave its \`lufs\` out: mix.mp4 is under the ${c.loudness.target} LUFS asked for here on purpose, as said above, and launch-film fails a video more than 1 LU from the loudness it is given.${overSound}`);
   else if (c.video && voiceAlone(c) && gaps) lines.push(`${check} ${launchCheck(film, { allow: gaps })}. mix.mp4 holds the voice alone, silent from the video's start to the first line, between the lines and after the last, where the table above has them: launch-film warns of such stretches and fails a video they fill half of, and \`allow\` ${passes}. Add \`"lufs": ${c.loudness.target}\` to hold its sound to the loudness asked for here.`);
   else if (c.video) lines.push(`${check} ${launchCheck(film)}. Add \`"lufs": ${c.loudness.target}\` to hold its sound to the loudness asked for here.${overSound}`);
   lines.push("", "## What classic filters cannot remove", "", LIMITS, "");

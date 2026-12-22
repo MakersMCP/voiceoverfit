@@ -2493,13 +2493,13 @@ test("one line over a long, quiet sound of the video's own is as loud in the mix
   assert.doesNotMatch(r.stdout, /any louder and the peaks/);
   const voiceMd = fs.readFileSync(path.join(out, "VOICE.md"), "utf8");
   assert.match(voiceMd, /The mix is not lifted to make up for it, which would lift the voice past its loudness: the voice in it is at -16\.0 LUFS, as in voice\.wav\./);
-  // launch-film's check of mix.mp4 is given no loudness, which it would fail,
+  // launch-film's check of mix.mp4 is given no loudness, which it can fail,
   // and the stretches where no line was laid, for a sound of the video's
   // own that is silent there (v12 third round, item 6 of the v12 second
   // rechecks).
-  assert.ok(voiceMd.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(out, "mix.mp4"))}. Leave its \`lufs\` out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film would fail it for that.`), voiceMd);
+  assert.ok(voiceMd.includes(`\n- launch-film's check measures the finished video's sound and picture: ${launchCheck(path.join(out, "mix.mp4"))}. Leave its \`lufs\` out: mix.mp4 is under the -16 LUFS asked for here on purpose, as said above, and launch-film fails a video more than 1 LU from the loudness it is given.`), voiceMd);
   const allow = `0.00-${line.start.toFixed(2)},${line.end.toFixed(2)}-${c.length.toFixed(2)}`;
-  assert.ok(voiceMd.includes(`and launch-film would fail it for that. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${allow}"\`, where the table above has no line, passes them,`), voiceMd);
+  assert.ok(voiceMd.includes(`and launch-film fails a video more than 1 LU from the loudness it is given. Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: \`"allow": "${allow}"\`, where the table above has no line, passes them,`), voiceMd);
   assert.doesNotMatch(voiceMd, /"lufs"/);
   // A check of the mix says why it is under the loudness, and running the
   // fit again is no fix for it.

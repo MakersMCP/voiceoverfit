@@ -1812,9 +1812,12 @@ function checkMarkdown(r) {
     // musicfit's mix in a fit's music/; a copy known by its mark alone has
     // no folder of the fit's beside it. The finished video launch-film's
     // check measures is the file itself where it is a video, else the fit's
-    // mix.mp4 in that folder.
+    // mix.mp4 in that folder, where it is still there: launch-film refused
+    // the one CHECK.md of a mix.wav named after it was moved (the scoped
+    // verify of 0.2.6).
     const folder = m.report ? path.join(path.dirname(file), ...(m.above ? [".."] : [])) : null;
-    const film = cuesOnly ? null : r.audio.video ? file : folder ? path.join(folder, "mix.mp4") : null;
+    const beside = folder ? path.join(folder, "mix.mp4") : null;
+    const film = cuesOnly ? null : r.audio.video ? file : beside && fs.existsSync(beside) ? beside : null;
     // Over the video's own sound alone, which can be silent where the fit
     // laid no line, as a screen recording's muted track is, launch-film's
     // check fails the mix for that silence unless it is given the stretches
@@ -1830,16 +1833,20 @@ function checkMarkdown(r) {
     // fit's times that hold only while it is as the fit wrote it, which its
     // mark cannot tell (D26 of the v11 decisions), where such a copy trimmed
     // at its head was sent to them as surely as one beside its cues.json
-    // (v12 fifth round, items 9 and 17 of the v12 fourth rechecks).
-    const allowed = film && m === t && m.ownSound ? ", with the `allow` stretches the fit's VOICE.md gives where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence" : "";
-    const video = film ? `launch-film's check measures the finished video's sound and picture${allowed}: ${launchCheck(film)}` : null;
+    // (v12 fifth round, items 9 and 17 of the v12 fourth rechecks). Said
+    // after the check, which is given without them, as VOICE.md says it:
+    // said before it, as what the check comes with, they were in no object
+    // and launch-film failed the mix (the scoped verify of 0.2.6).
+    const allowed = Boolean(film && m === t && m.ownSound);
+    const video = film ? `launch-film's check measures the finished video's sound and picture: ${launchCheck(film)}` : null;
+    const add = allowed ? " Where the video's own sound is silent before the first line, between the lines or after the last, or so quiet there that launch-film calls it silence, launch-film warns of those stretches and fails a video they fill half of: add the `allow` the fit's VOICE.md gives for them." : "";
     const also = m.report
       ? `the check ${params({ command: "check", voice: fromStart(path.join(folder, "voice.wav")) })} checks the voice alone${video ? `, and ${video}` : ""}`
       : `check the fit's voice.wav for the voice alone${video ? `; ${video}` : ""}`;
     const until = allowed && !m.report ? " Those stretches are the fit's times, which hold only while this file is as the fit wrote it, and its mark cannot tell whether it was trimmed since." : "";
     // Changed since, it is off the fit's timeline, and still that mix.
     const on = m === t ? `, on ${cuesOnly ? "the timeline of its cues" : "the video's timeline"}` : `; ${sinceSaid}`;
-    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${until}`, "");
+    lines.push(`It is a fit's mix (${knownOf(m)}): the voice over ${bedSaid(m.bed)}${on}. Only its loudness, true peak and clipping are checked here, since the room, hum, esses and pauses of a mix are the music's or the video's as much as the voice's. ${also[0].toUpperCase()}${also.slice(1)}.${add}${until}`, "");
   }
   // No pause of a fit's track is held against it, between its lines or
   // inside one: a pause a line keeps is the take's own, where this sentence
