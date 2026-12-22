@@ -188,16 +188,33 @@ function framesSeen(b, rest) {
   return seen;
 }
 
-// MPEG-TS: five packets in a row, each starting with its sync byte, in
-// packets of 188 bytes, 192 (M2TS) or 204.
-function transport(b) {
+// MPEG-TS: five packets in a row, each starting with its sync byte and
+// saying that it holds something, in packets of 188 bytes, 192 (M2TS) or
+// 204, from the first packet on or, with `within`, from a place in the first
+// `within` bytes.
+function transport(b, within) {
   for (const size of [188, 192, 204]) {
-    for (let at = 0; at < size && at + 4 * size < b.length; at++) {
+    for (let at = 0; at < (within || size) && at + 4 * size + 3 < b.length; at++) {
       let n = 0;
-      while (n < 5 && b[at + n * size] === 0x47) n++;
+      while (n < 5 && b[at + n * size] === 0x47 && b[at + n * size + 3] & 0x30) n++;
       if (n === 5) return true;
     }
   }
+  return false;
+}
+
+// MPEG-PS: the length of the pack header, the system header or the packet
+// that starts at `at`, or 0 where none does.
+function programUnit(b, at) {
+  if (at + 14 > b.length || b[at] || b[at + 1] || b[at + 2] !== 1 || b[at + 3] < 0xba) return 0;
+  if (b[at + 3] !== 0xba) return 6 + b.readUInt16BE(at + 4);
+  if ((b[at + 4] & 0xc0) === 0x40) return 14 + (b[at + 13] & 7);
+  return (b[at + 4] & 0xf0) === 0x20 ? 12 : 0;
+}
+// Whether three of them follow one another from a place in the first SCAN
+// bytes, or fewer that end the file.
+function program(b, rest) {
+  for (let at = 0; at < SCAN && at < b.length; at++) if (chained(b, at, programUnit, rest)) return true;
   return false;
 }
 
@@ -211,11 +228,32 @@ function movie(b) {
   return size === 0 || size === 1 || size >= 8;
 }
 
-// Matroska and WebM: the EBML header, whose document type is one of the two.
+// Matroska and WebM: an EBML header whose document type, its element
+// 0x4282, is one of the two. Any other type is no file of theirs, though the
+// words stand elsewhere in its first bytes, and ffmpeg prints it as it stands
+// in the file.
 function matroska(b) {
   if (!bytes(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) return false;
-  const head = b.toString("latin1", 4, Math.min(b.length, 4096));
-  return head.includes("matroska") || head.includes("webm");
+  // A size of 1 to 8 bytes, whose first bit set says how many.
+  const size = (at) => {
+    const width = Math.clz32(b[at]) - 23;
+    if (at >= b.length || width > 8 || at + width > b.length) return null;
+    let n = b[at] & (0xff >> width);
+    for (let i = 1; i < width; i++) n = n * 256 + b[at + i];
+    return { n, end: at + width };
+  };
+  const header = size(4);
+  if (!header) return false;
+  const end = Math.min(b.length, header.end + header.n);
+  for (let at = header.end; at < end; ) {
+    // An element's id takes 1 to 4 bytes, by its first bit set too.
+    const id = Math.clz32(b[at]) - 23;
+    const held = id <= 4 ? size(at + id) : null;
+    if (!held) return false;
+    if (id === 2 && b[at] === 0x42 && b[at + 1] === 0x82) return ["matroska", "webm"].includes(b.toString("latin1", held.end, held.end + held.n).replace(/\0+$/, ""));
+    at = held.end + held.n;
+  }
+  return false;
 }
 
 const ASF = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
@@ -263,6 +301,7 @@ function listed(demuxer) {
 
 // MXF: the key of a header partition pack, which an MXF starts with.
 const MXF = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02];
+const MXF_KEY = Buffer.from(MXF);
 const riff = (b, form) => (ascii(b, 0, "RIFF") || ascii(b, 0, "RF64") || ascii(b, 0, "BW64")) && ascii(b, 8, form);
 
 // The formats voiceoverfit reads, each as the -f that names ffmpeg's demuxer
@@ -303,11 +342,20 @@ const TABLE = [
   { format: "webp_pipe", name: "WebP picture", said: "a WebP picture", copy: "webp", picture: true, test: (b) => ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP") },
   { format: "bmp_pipe", name: "BMP picture", said: "a BMP picture", copy: "bmp", picture: true, test: (b) => ascii(b, 0, "BM") && b.length >= 18 && b.readUInt32LE(6) === 0 && b.readUInt32LE(14) >= 12 && b.readUInt32LE(14) <= 255 },
   { format: "tiff_pipe", name: "TIFF picture", said: "a TIFF picture", copy: "tif", picture: true, test: (b) => bytes(b, 0, [0x49, 0x49, 0x2a, 0x00]) || bytes(b, 0, [0x4d, 0x4d, 0x00, 0x2a]) },
-  { format: "mpegts", name: "MPEG-TS", said: "an MPEG-TS", copy: "ts", test: transport },
+  { format: "mpegts", name: "MPEG-TS", said: "an MPEG-TS", copy: "ts", test: (b) => transport(b) },
   { format: "mpeg", name: "MPEG-PS", said: "an MPEG-PS", copy: "mpg", test: (b) => bytes(b, 0, [0x00, 0x00, 0x01, 0xba]) },
   { format: "mp3", name: "MP3", said: "an MP3", copy: "mp3", test: (b, rest) => framesAt(b, mpaFrame, mpaKind, rest) },
   { format: "aac", name: "AAC (ADTS)", said: "an AAC (ADTS)", copy: "aac", test: (b, rest) => framesAt(b, adtsFrame, adtsKind, rest) },
 ];
+// The formats of the table whose own start may lie up to SCAN bytes in, in a
+// file told as none of it by its first bytes: a broadcast recorded from its
+// middle, or cut, with a part of a packet or a recorder's own head first, and
+// an MXF with the run-in the format allows. ffmpeg's demuxers find that
+// start themselves, and voiceoverfit 0.1.1, which named no format, read such
+// files. Each is the row of the table by its other test, tried after all of
+// them.
+const later = (format, test) => ({ ...TABLE.find((row) => row.format === format), test });
+const LATER = [later("mpegts", (b) => transport(b, SCAN)), later("mpeg", program), later("mxf", (b) => b.subarray(0, SCAN + MXF.length).includes(MXF_KEY))];
 // The sound and video formats, in words, as a refusal names them.
 const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
 // The formats ffmpeg 9 reads behind an ID3v2 tag as they are. 4.4.2 and
@@ -418,7 +466,7 @@ function* telling(size) {
   const text = yield* textOf(at, head);
   const list = LISTS.find((l) => l.test(text));
   if (list) return { list: list.name };
-  for (const row of TABLE) {
+  for (const row of [...TABLE, ...LATER]) {
     const found = row.test(head, size - at);
     if (found) return { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags, lead: found.lead || 0 };
   }

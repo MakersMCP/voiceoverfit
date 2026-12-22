@@ -10,7 +10,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv } = require("./helpers");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 
@@ -405,8 +405,8 @@ test("a file of no format of the table is refused before any work, naming the fo
   assert.ok(fs.existsSync(path.join(at, "out-copy", "check.json")), back.stderr);
 });
 
-test("an MP3 or an ADTS AAC is told by frames from the first byte after its ID3 tags, zero bytes before them passed by, and an MPEG-PS with no pack header first, in which three chained frames turned up after other bytes, is refused as of no format of the table", () => {
-  const { tell, READS } = lib("media");
+test("an MP3 or an ADTS AAC is told by frames from the first byte after its ID3 tags, zero bytes before them passed by, and an MPEG-PS with no pack header first, in which three chained frames turned up after other bytes, is told as the MPEG-PS it is and not by those frames", () => {
+  const { tell } = lib("media");
   const at = path.join(dir, "frames");
   fs.mkdirSync(at, { recursive: true });
   const mp3 = path.join(at, "bare.mp3");
@@ -430,19 +430,92 @@ test("an MP3 or an ADTS AAC is told by frames from the first byte after its ID3 
   assert.ok(read.status === 0 || read.status === 1, read.stderr);
   assert.ok(fs.existsSync(path.join(at, "check-zeros", "check.json")), read.stderr);
   // An MPEG-PS whose first pack header is cut off so it starts with its
-  // system header holds no row of the table: as MP3 frames it was read as
-  // noise, or called damaged. Frames after other bytes are told only by a
-  // long run of them (see the next test).
+  // system header: as MP3 frames it was read as noise, or called damaged.
+  // Frames after other bytes are told only by a long run of them (see the
+  // next test), and its own units, one after another, tell it.
   const cut = fs.readFileSync(ps).subarray(12);
   assert.deepEqual([...cut.subarray(0, 4)], [0, 0, 1, 0xbb]);
-  for (const file of [write("nopack.mpg", cut)]) {
-    const said = `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`;
-    assert.throws(() => tell(file), (err) => err.message === said);
-    for (const dry of [[], ["--dry-run"]]) {
-      const r = run(["check", file, ...dry, "--out", path.join(at, "check-none")]);
-      assert.equal(r.status, 2, r.stderr);
-      assert.ok(r.stderr.includes(said), r.stderr);
+  assert.equal(tell(write("nopack.mpg", cut)).format, "mpeg");
+});
+
+test("a broadcast recorded from its middle, cut at a byte or behind a recorder's own head, and an MXF with a run-in, whose own start lies up to 64 KiB in, are told as what they are, and their sound is that of the whole file; where it lies further in, the file is refused as of no format of the table", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "late");
+  fs.mkdirSync(at, { recursive: true });
+  const make = (name, args) => {
+    const file = path.join(at, name);
+    ffmpeg([...moving(4), ...tone(4), ...args, "-shortest", file]);
+    return fs.readFileSync(file);
+  };
+  const ts = make("whole.ts", ["-c:v", "mpeg2video", "-c:a", "mp2", "-f", "mpegts"]);
+  const m2ts = make("whole.m2ts", ["-c:v", "mpeg2video", "-c:a", "mp2", "-f", "mpegts", "-mpegts_m2ts_mode", "1"]);
+  const ps = make("whole.mpg", ["-c:v", "mpeg2video", "-c:a", "mp2", "-f", "vob"]);
+  const mxf = make("whole.mxf", ["-c:v", "mpeg2video", "-c:a", "pcm_s16le", "-ar", "48000", "-f", "mxf"]);
+  // A recorder's head: text of its own, with no NUL byte in it.
+  const head = (length) => Buffer.from("recorded by a set-top box, chapter marks follow: 00:01:12 ".repeat(1200)).subarray(0, length);
+  const sound = (file, format) => execFileSync("ffmpeg", ["-v", "error", "-f", format, "-i", file, "-map", "0:a:0", "-f", "md5", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  for (const [name, format, whole] of [["ts", "mpegts", ts], ["m2ts", "mpegts", m2ts], ["mpg", "mpeg", ps], ["mxf", "mxf", mxf]]) {
+    const wanted = sound(path.join(at, `whole.${name}`), format);
+    for (const far of [300, 5000, 65000]) {
+      const file = path.join(at, `head${far}.${name}`);
+      fs.writeFileSync(file, Buffer.concat([head(far), whole]));
+      assert.equal(tell(file).format, format, `${name} behind ${far} bytes`);
+      assert.equal(sound(file, format), wanted, `${name} behind ${far} bytes`);
     }
+    // Past the first 64 KiB no format is looked for.
+    const far = path.join(at, `far.${name}`);
+    fs.writeFileSync(far, Buffer.concat([head(66000), whole]));
+    assert.throws(() => tell(far), (err) => err.message === `Cannot read far.${name}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`);
+  }
+  // Cut inside its first packets, as a recording started from the middle.
+  const cutTs = path.join(at, "cut.ts");
+  fs.writeFileSync(cutTs, ts.subarray(100));
+  assert.equal(tell(cutTs).format, "mpegts");
+  const cutPs = path.join(at, "cut.mpg");
+  fs.writeFileSync(cutPs, ps.subarray(1000));
+  assert.equal(tell(cutPs).format, "mpeg");
+  // The whole way through: a check of one of each reads it.
+  for (const file of ["head5000.ts", "head5000.mpg", "head5000.mxf", "cut.mpg"]) {
+    const out = path.join(at, `check-${file}`);
+    const r = run(["check", path.join(at, file), "--out", out]);
+    assert.ok(r.status === 0 || r.status === 1, `${file}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(out, "check.json")), `${file}: ${r.stderr}`);
+  }
+});
+
+test("a file with only some marks of a format is told as none of the table: a JPEG XL in its box, a DSF, bare or behind an ID3 tag, an EBML file of another type though the word matroska stands in it, and packets whose head says they hold nothing; and a playlist whose lines stand 188, 192 or 204 bytes apart is told as the list it is", () => {
+  const { tell, READS } = lib("media");
+  const at = path.join(dir, "marks");
+  fs.mkdirSync(at, { recursive: true });
+  const write = (name, ...parts) => {
+    const file = path.join(at, name);
+    fs.writeFileSync(file, Buffer.concat(parts.map((part) => Buffer.from(part))));
+    return file;
+  };
+  const none = (file) => assert.throws(() => tell(file), (err) => err.message === `Cannot read ${path.basename(file)}: voiceoverfit reads sound and video in ${READS}, and its first bytes are those of none of them`, path.basename(file));
+  // A JPEG XL's first box, then an ftyp of its own, as every such file has.
+  none(write("picture.jxl", [0, 0, 0, 12], "JXL ", [0x0d, 0x0a, 0x87, 0x0a], [0, 0, 0, 20], "ftypjxl ", [0, 0, 0, 0], "jxl ", Buffer.alloc(4000, 7)));
+  const dsf = Buffer.alloc(8000);
+  dsf.write("DSD ", 0, "latin1");
+  dsf.writeUInt32LE(28, 4);
+  dsf.write("fmt ", 28, "latin1");
+  none(write("take.dsf", dsf));
+  none(write("tagged.dsf", id3(), dsf));
+  // An EBML header of the type "private", with the word in another element.
+  const type = Buffer.concat([Buffer.from([0x42, 0x82, 0x87]), Buffer.from("private")]);
+  const other = Buffer.concat([Buffer.from([0xec, 0x88]), Buffer.from("matroska")]);
+  none(write("other.mkv", [0x1a, 0x45, 0xdf, 0xa3, 0x80 | (type.length + other.length)], type, other, Buffer.alloc(4000, 7)));
+  // A sync byte every 188 bytes, each packet's head saying it holds neither
+  // a field nor a payload.
+  const packet = Buffer.alloc(188, 0x20);
+  packet[0] = 0x47;
+  packet[3] = 0x00;
+  none(write("empty.ts", ...Array(400).fill(packet)));
+  // A playlist's lines may stand as far apart as an MPEG-TS's packets do.
+  for (const size of [188, 192, 204]) {
+    const line = (text) => `${text.padEnd(size - 1, "0")}\n`;
+    const list = write(`list${size}.ts`, line("#EXTM3U"), ...Array(400).fill(line("G/p/private.ts?")));
+    assert.throws(() => tell(list), (err) => err.message.startsWith(`Cannot read list${size}.ts: it is an HLS playlist`), `lines of ${size} bytes`);
   }
 });
 
