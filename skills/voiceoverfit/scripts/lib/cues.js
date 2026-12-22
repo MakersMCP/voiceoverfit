@@ -12,7 +12,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { ArgumentError, refuseLarge, readRegular } = require("./errors");
+const { ArgumentError, refuseLarge, readRegular, noFile } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { cut } = require("./params");
 const { wordsOf, oneLine } = require("./text");
@@ -78,8 +78,8 @@ function readJson(file, what) {
   try {
     text = readRegular(file, { most: 16 * 1048576 }).replace(/^﻿/, "");
   } catch (err) {
-    const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
-    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+    const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
+    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${noFile(err) ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   // Where it breaks, and none of what it holds (see json's whereItBreaks).
   try {
@@ -770,8 +770,8 @@ function readScript(value, { text: asText = true } = {}) {
     try {
       text = readRegular(file, { most: 4 * 1048576 });
     } catch (err) {
-      const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
-      throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${err.code === "ENOENT" ? `no such file${asText ? " (a script given as text needs a line break in it)" : ""}` : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+      const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
+      throw new (missing ? ArgumentError : Error)(`Cannot read ${value}: ${noFile(err) ? `no such file${asText ? " (a script given as text needs a line break in it)" : ""}` : err.code === "EISDIR" ? "it is a folder" : err.message}`);
     }
   }
   text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");

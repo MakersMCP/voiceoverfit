@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { ArgumentError, refuseLarge, readRegular } = require("./errors");
+const { ArgumentError, refuseLarge, readRegular, noFile } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { wordsOf } = require("./text");
 
@@ -202,8 +202,8 @@ function readWords(file, { fillers = false } = {}) {
   try {
     text = readRegular(file, { most: 64 * 1048576 }).replace(/^﻿/, "");
   } catch (err) {
-    const missing = err.code === "ENOENT" || err.code === "EISDIR" || err.code === "ENOTREG";
-    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
+    const missing = noFile(err) || err.code === "EISDIR" || err.code === "ENOTREG";
+    throw new (missing ? ArgumentError : Error)(`Cannot read ${file}: ${noFile(err) ? "no such file" : err.code === "EISDIR" ? "it is a folder" : err.message}`);
   }
   const name = path.basename(file);
   let words;

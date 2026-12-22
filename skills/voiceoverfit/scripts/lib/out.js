@@ -971,13 +971,16 @@ function thereFrom(file) {
 // it. Linux takes 4095 bytes and macOS 1023. A path through a link that leads
 // nowhere is asked for beside that link, as the system follows the link to a
 // name of its own, which can be too long as well: `link/voice.wav` was then
-// said to be "50 bytes as a whole path, longer than the system takes".
+// said to be "50 bytes as a whole path, longer than the system takes". The
+// first of those names is one that is not there, as a link of that one
+// letter can lead to such a name too.
 function noRoom(file, room = 0) {
   const whole = path.resolve(String(file));
   const there = thereFrom(whole);
   const at = fs.existsSync(there) ? there : path.dirname(there);
   const rest = bytesOf(whole) + room - bytesOf(at);
-  return askedOf(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`) === "ENAMETOOLONG";
+  const letter = [..."abcdefghijklmnopqrstuvwxyz"].find((each) => askedOf(path.join(at, each)) === "ENOENT") || "a";
+  return askedOf(`${at}${`${path.sep}${letter}`.repeat(rest >> 1)}${letter.repeat(rest % 2)}`) === "ENAMETOOLONG";
 }
 
 // Why the path `file` can be no file's or folder's on the disk it is on or

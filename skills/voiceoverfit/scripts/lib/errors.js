@@ -82,6 +82,12 @@ function readRegular(file, { most = 64 * 1048576 } = {}) {
   }
 }
 
+// Whether `err`, the system's own for a file given by its name, says that no
+// file is there: none by that name, a file where a folder would be, or a
+// link that leads to a name longer than its disk takes (a name of the user's
+// own that long is refused before, see out's pastDisk).
+const noFile = (err) => ["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes(err.code);
+
 // A report beside a track or in a folder, as JSON, or null where there is
 // none to read as a regular file (see readRegular).
 function readReport(file) {
@@ -92,4 +98,4 @@ function readReport(file) {
   }
 }
 
-module.exports = { ArgumentError, refuseLarge, readRegular, readReport, notFile };
+module.exports = { ArgumentError, refuseLarge, readRegular, readReport, notFile, noFile };

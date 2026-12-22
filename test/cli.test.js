@@ -1172,9 +1172,31 @@ test("a path through a link that leads to a name longer than its disk takes is t
   const r = run(["check", path.join("link", "voice.wav")], { cwd: at });
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /^voiceoverfit: Cannot read .*voice\.wav: no such file\n/);
-  const out = run(["check", take("long-link.wav"), "--out", path.join("link", "o")], { cwd: at });
+  const file = take("long-link.wav");
+  const out = run(["check", file, "--out", path.join("link", "o")], { cwd: at });
   assert.equal(out.status, 2, out.stderr);
   assert.ok(out.stderr.includes(`voiceoverfit: Cannot write to ${path.join("link", "o")}: link is a link to ${"n".repeat(100)}..., which is not there\n`), out.stderr);
+  // Every other file a run is given.
+  for (const [args, name] of [
+    [[file, "--cues", path.join("link", "cues.json")], "cues.json"],
+    [[file, "--cues", "0", "--script", path.join("link", "s.txt")], "s.txt"],
+    [["clean", file, "--words", path.join("link", "w.json")], "w.json"],
+    [[file, "--cues", "0", "--video", path.join("link", "v.mp4")], "v.mp4"],
+    [[file, "--cues", "0", "--music", path.join("link", "m.wav")], "m.wav"],
+  ]) {
+    const each = run(args, { cwd: at, env: { ...process.env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE } });
+    assert.equal(each.status, 2, `${name}: ${each.stderr}`);
+    assert.match(each.stderr, new RegExp(`^voiceoverfit: Cannot read .*${name.replace(".", "\\.")}: no such file\n`), name);
+  }
+  // A link of one letter, which the path that asks for a length was made of.
+  const letters = path.join(at, "letters");
+  fs.mkdirSync(letters);
+  for (const letter of ["a", "b"]) fs.symlinkSync(name, path.join(letters, letter));
+  const one = run(["check", path.join("a", "voice.wav")], { cwd: letters });
+  assert.equal(one.status, 2, one.stderr);
+  assert.match(one.stderr, /^voiceoverfit: Cannot read .*voice\.wav: no such file\n/);
+  const beside = run(["check", file, "--out", "vo"], { cwd: letters });
+  assert.equal(beside.status, 0, beside.stderr);
 });
 
 test("the last line of a summary, which an assistant follows, names the report as the one in the out folder where the user gave --out, and holds no word of that folder's name, nor of the folder a file checked without --out is in", () => {
