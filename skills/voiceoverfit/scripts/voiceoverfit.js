@@ -677,7 +677,9 @@ async function planDry(o) {
       stated = cueSet.length;
     }
     if (o.script && !/\n/.test(o.script)) add("script", o.script);
-    add("video", o.video || named || missingNamed);
+    // One found nowhere whose name is not said (see cues' namedUnsaid) is
+    // given in the note on it alone.
+    add("video", o.video || named || (cueSet && cueSet.namedUnsaid ? null : missingNamed));
     add("music", o.music);
     add("words", o.words);
     // The music is read as the run reads it, when it is there.

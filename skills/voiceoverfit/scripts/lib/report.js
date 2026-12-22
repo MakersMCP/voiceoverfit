@@ -5,7 +5,7 @@
 
 const path = require("node:path");
 const { fillerOf } = require("./words");
-const { wordsOf, terminal, oneLine } = require("./text");
+const { wordsOf, partOf, terminal, oneLine } = require("./text");
 const { toJson } = require("./json");
 // cues.js takes oneLine from this file as it loads, so this file takes its
 // typed() when a report is written, not as it loads.
@@ -136,14 +136,14 @@ function linkNotes(given) {
   });
 }
 // The words of a script, a step's note or a words file as VOICE.md quotes
-// them: as a screen shows them (see text's wordsOf), on one line, and as
+// them: as a screen shows them (see text's partOf), on one line, and as
 // text (see asText), so they stand there as the captions, phrases.json and
 // cues.json have them. A joiner inside a Persian word or an emoji made of
 // others and the flags of England, Scotland and Wales are kept whole, where
 // each stood as ? and misquoted the line (v12 second round, item 6 of the
 // v12 first rechecks; v12 third round, items 1 and 5 of the v12 second
 // rechecks).
-const words = (text) => asText(wordsOf(text).replace(/\s+/g, " ").trim());
+const words = (text) => asText(partOf(text).replace(/\s+/g, " ").trim());
 // A path as a run a report suggests gives it, and as check.json keeps the
 // paths of such a run: from the folder the run was started in, as the
 // summaries name the folder a run wrote, never by its whole path, which
@@ -246,13 +246,15 @@ const scriptTooLong = (run) => Boolean(run) && typeof run.script === "string" &&
 // they give: the voice, a cues file, a script file, the video, the music,
 // the words file and the folder (`more`'s video and out among them) given
 // from the folder the run was started in (see fromStart), the cues and the
-// script given as text kept as text, and each other option only where it
-// is not its default.
+// script given as text kept as text, the script's as a screen shows them, as
+// the run reads them (see text's wordsOf), where a sentence no screen shows
+// stood in VOICE.md's run as escapes, and each other option only where it is
+// not its default.
 function fitParams(options, more = {}) {
   const voice = (options.inputs || []).map(fromStart);
   const out = { voice: voice.length === 1 ? voice[0] : voice };
   if (options.cues !== undefined) out.cues = typedCues(options.cues) ? String(options.cues) : fromStart(options.cues);
-  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? String(options.script) : fromStart(options.script);
+  if (options.script !== undefined) out.script = /\n/.test(String(options.script)) ? wordsOf(options.script) : fromStart(options.script);
   if (options.video !== undefined) out.video = fromStart(options.video);
   if (options.music !== undefined) out.music = fromStart(options.music);
   if (options.hit !== undefined) out.hit = options.hit;

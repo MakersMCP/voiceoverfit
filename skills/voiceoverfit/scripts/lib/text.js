@@ -20,74 +20,104 @@
 // controls of Egyptian hieroglyphs.
 const UNSHOWN = String.raw`\ufff9-\ufffb\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}`;
 
-// C0 and C1 controls, but for the line break.
-const CONTROLS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]+/g;
+// The controls that part words and lines, and the two separators, which are
+// spaces here, and the other C0 and C1 controls, which are none.
+const SPACES = /[\t\v\f\r\u0085\u2028\u2029]+/g;
+const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]+/g;
 
-// Text without the characters no screen shows, but for those a language or
-// an emoji needs: easyfontkit 0.2.2's rule, with the direction marks kept
-// here. A byte order mark is a space, as between two words. Unicode's tags
-// spell ASCII no screen shows, so they go, but for the tag sequences of the
-// flags of England, Scotland and Wales. A variation selector stays only
-// right after a character it is made for: the text and emoji presentation
-// selectors after an emoji or a keycap's digit, # or *, the others after an
-// ideograph, which keeps one, as Japanese names need it, Mongolian's free
-// variation selectors after a Mongolian letter, and its vowel separator
-// between two. One after any other character, or a run of them, can carry
-// bytes no screen shows, and goes. The zero width joiner and non-joiner
-// stay, one at a time, after a letter outside ASCII, a mark such as a
-// virama, an emoji or an emoji's skin tone, as Persian, the scripts of
-// India and emoji need them. A direction mark (U+061C, U+200E, U+200F)
-// stays, one at a time, only in a text that holds a letter of a script
-// written from right to left: a caption there whose line starts with a
-// Latin name, or ends in a mark after one, is read in the wrong order
-// without it, and players find a line's direction by its first letter.
-// Every other default ignorable character goes, the embeddings, overrides
-// and isolates among them. Each text is cleaned as a whole, so one that
-// starts with a joiner or a selector loses it.
+// What a language or an emoji needs of the characters no screen shows, each
+// where it is needed, as the lookarounds of a pattern: anywhere else one can
+// carry bits no screen shows, a sentence of them in a line of letters.
+//  - The text and the emoji presentation selector after an emoji, and the
+//    emoji one after the digit, # or * of a keycap.
+//  - A variation selector after an ideograph, as Japanese names need it, the
+//    two of the punctuation of Chinese and Japanese and of quotes, and
+//    Myanmar's.
+//  - Mongolian's free variation selectors after one of its letters, and its
+//    vowel separator between two.
+//  - The zero width joiner and non-joiner beside a letter, a mark or a digit
+//    of a script that needs them, those written from right to left, those of
+//    India and South East Asia and Mongolian: Persian parts a word with one,
+//    after a digit or a Latin name too. After Latin, Greek or Cyrillic
+//    letters, or two at a time, they show nothing.
+//  - The joiner between the parts of an emoji.
+const JOINING = ["Arabic", "Hebrew", "Syriac", "Thaana", "Nko", "Adlam", "Mandaic", "Mongolian", "Phags_Pa", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Chakma", "Meetei_Mayek", "Newa", "Tirhuta"].map((script) => `\\p{Script_Extensions=${script}}`).join("");
+const NEEDS_JOINER = `(?![${UNSHOWN}])[${JOINING}]`;
+const MONGOLIAN = String.raw`(?=\p{L})\p{Script=Mongolian}`;
+const MADE_FOR = [
+  String.raw`(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]`,
+  String.raw`(?<=[#*0-9])\ufe0f(?=\u20e3)`,
+  String.raw`(?<=\p{Ideographic})[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]`,
+  String.raw`(?<=[\u2018\u2019\u201c\u201d\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1b\uff1f])[\ufe00\ufe01]`,
+  String.raw`(?<=(?=\p{L})\p{Script=Myanmar})\ufe00`,
+  String.raw`(?<=${MONGOLIAN})[\u180b-\u180d\u180f]`,
+  String.raw`(?<=${MONGOLIAN}[\u180b-\u180d\u180f]?)\u180e(?=${MONGOLIAN})`,
+  String.raw`(?<=${NEEDS_JOINER})[\u200c\u200d]`,
+  String.raw`(?<![\u200c\u200d])[\u200c\u200d](?=${NEEDS_JOINER})`,
+  String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})`,
+].join("|");
+// Each character of `chars`, a pattern's class, that is not where it is
+// needed.
+const unneeded = (chars) => new RegExp(`(?=[${chars}])(?!${MADE_FOR})[${chars}]`, "gu");
+
+// Text without the characters no screen shows, but for those above and two
+// more. Unicode's tags spell ASCII no screen shows, so they go, but for the
+// tag sequences of the flags of England, Scotland and Wales. A direction
+// mark (U+061C, U+200E, U+200F) stays, one at a time, only with `marks`, in
+// a text that holds a letter of a script written from right to left: a
+// caption there whose line starts with a Latin name, or ends in a mark after
+// one, is read in the wrong order without it, and players find a line's
+// direction by its first letter. The embeddings, overrides and isolates go
+// everywhere. A byte order mark is a space, as between two words.
 const RIGHT_TO_LEFT = /(?=\p{L})[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
-const LATER = String.raw`\u180b-\u180f\u200c\u200d\ufe00-\ufe0f\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}`;
+const rightToLeft = (text) => RIGHT_TO_LEFT.test(text);
+const SELECTORS = String.raw`\u180b-\u180f\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}`;
+const LATER = String.raw`${SELECTORS}\u{e0020}-\u{e007f}`;
 const IGNORED = new RegExp(`(?![${LATER}])[${UNSHOWN}]`, "gu");
 const IGNORED_BUT_MARKS = new RegExp(String.raw`(?![\u061c\u200e\u200f${LATER}])[${UNSHOWN}]`, "gu");
-function withoutHidden(text) {
-  return String(text)
+const UNNEEDED = unneeded(SELECTORS);
+function withoutHidden(text, marks) {
+  return text
     .replace(/\ufeff/g, " ")
     .replace(/(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f})|[\u{e0000}-\u{e007f}]/gu, (all, flag) => flag || "")
-    .replace(RIGHT_TO_LEFT.test(text) ? IGNORED_BUT_MARKS : IGNORED, "")
-    .replace(/(\p{Extended_Pictographic}|[#*0-9])([\ufe0e\ufe0f])|(\p{Ideographic})([\ufe00-\ufe0f\u{e0100}-\u{e01ef}])|[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, (all, emoji, presentation, ideograph, variant) => (emoji ? emoji + presentation : ideograph ? ideograph + variant : ""))
-    .replace(/((?=\p{L})\p{Script=Mongolian})([\u180b-\u180d\u180f])|((?=\p{L})\p{Script=Mongolian})\u180e(?=(?=\p{L})\p{Script=Mongolian})|[\u180b-\u180f]/gu, (all, letter, variant, before) => (letter ? letter + variant : before ? `${before}\u180e` : ""))
+    .replace(marks ? IGNORED_BUT_MARKS : IGNORED, "")
+    .replace(UNNEEDED, "")
     .replace(/([\u200c\u200d])[\u200c\u200d]+/g, "$1")
-    .replace(/(?<=[\u0000-\u007f])[\u200c\u200d]|(?<![\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]/gu, "")
     .replace(/([\u061c\u200e\u200f])[\u061c\u200e\u200f]+/g, "$1");
 }
 
-// The words a document gave, as a screen shows them: its control characters
-// as spaces and the characters no screen shows out, its line breaks kept. A
-// text of printable ASCII holds none, as most of the 140,000 words of a
-// long words file do not.
-function wordsOf(text) {
+// The words a document gave, as a screen shows them: a tab or a line of
+// another kind as a space, its other control characters and the characters
+// no screen shows out, its line breaks kept. `marks` says whether its
+// direction marks stay, for a part of a text that is read as a whole, as a
+// line of a script or a caption is: a line with no letter of its own written
+// from right to left lost the marks its script needs. Marks with nothing to
+// turn show nothing: a line of them alone is an empty one. A text of printable
+// ASCII holds none, as most of the 140,000 words of a long words file do not.
+function wordsOf(text, { marks = rightToLeft(String(text)) } = {}) {
   const said = String(text);
-  return /[^\n -~]/.test(said) ? withoutHidden(said.replace(CONTROLS, " ")) : said;
+  if (!/[^\n -~]/.test(said)) return said;
+  const kept = withoutHidden(said.replace(SPACES, " ").replace(CONTROLS, ""), marks);
+  return /[^\s\u061c\u200e\u200f]/.test(kept) ? kept : kept.replace(/[\u061c\u200e\u200f]/g, "");
 }
+// A part of a text wordsOf has read as a whole.
+const partOf = (text) => wordsOf(text, { marks: true });
 
 // Text for the terminal and for a report's own sentences: each character
 // that acts on a terminal or that no screen shows as ?, so a name sets no
 // title, writes to no clipboard and turns nothing around, the line breaks
-// of the text's own kept. A variation selector or a joiner right after a
-// character it is made for stays, one of them, as withoutHidden keeps it:
-// a folder can be named with an emoji or an ideograph that has one, or in
-// Persian.
-const MADE_FOR = [
-  String.raw`(?<=[\p{Extended_Pictographic}#*0-9])[\ufe0e\ufe0f]`,
-  String.raw`(?<=\p{Ideographic})[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]`,
-  String.raw`(?<=(?=\p{L})\p{Script=Mongolian})(?:[\u180b-\u180d\u180f]|\u180e(?=(?=\p{L})\p{Script=Mongolian}))`,
-  String.raw`(?<=(?![\0-\x7f])[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]`,
-].join("|");
-const UNSEEN = new RegExp(String.raw`(?!${MADE_FOR})[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029${UNSHOWN}]`, "gu");
+// of the text's own kept. One a language or an emoji needs stays where it is
+// needed: a folder can be named with an emoji or an ideograph that has one,
+// or in Persian.
+const UNSEEN = unneeded(String.raw`\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029${UNSHOWN}`);
 const terminal = (text) => String(text).replace(UNSEEN, "?");
 // The same on one line, a line break as ? too, so no name a user gave
 // starts a line of its own in what the kit prints (kit-lessons 3.18 and
 // 3.21).
 const oneLine = (text) => terminal(text).replace(/\n/g, "?");
+// Whether a screen shows all of a name on one line, so the words a report
+// gives with it hold nothing more.
+const shownWhole = (name) => oneLine(name) === name;
 
 // JSON text with each of those characters JSON.stringify writes as it is,
 // all but C0, as its \u escape, as JSON's own rules allow, so every value
@@ -99,4 +129,4 @@ const escaped = (json) => json.replace(RAW_IN_JSON, (c) => Array.from({ length: 
 const ACTS = new RegExp(String.raw`[\p{Cc}\p{Cf}\u2028\u2029${UNSHOWN}]`, "u");
 const acts = (char) => ACTS.test(char);
 
-module.exports = { wordsOf, terminal, oneLine, escaped, acts };
+module.exports = { wordsOf, partOf, rightToLeft, terminal, oneLine, shownWhole, escaped, acts };

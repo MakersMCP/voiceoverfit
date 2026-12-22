@@ -17,7 +17,7 @@ const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readScript, typed: typedCues, counts } = require("./cues");
 const { formatOf, releaseAll, GIVEN } = require("./media");
-const { wordsOf } = require("./text");
+const { wordsOf, shownWhole } = require("./text");
 const { checkWave } = require("./draw");
 const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, linkNotes, GAP_INTO, EDGE_READ } = require("./report");
 const version = require("./version");
@@ -100,7 +100,7 @@ function madeOn(file, info = null) {
     return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(under && !fit.music ? { ownSound: true } : {}), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
   }
   const clean = read("clean.json");
-  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: clean.input };
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: sayable(clean.input) ? clean.input : true };
   // The mark a run wrote on the file, which a copy keeps.
   const m = info && MARK.exec(info.comment || "");
   if (m) {
@@ -521,14 +521,15 @@ const edgeFilesSaid = (e, say = String) => (e.files ? (e.files.length === 1 ? `l
 
 // A file's name as clean writes it in clean.json, a plain name in the
 // clean.json's own folder, else null: clean.json may come from someone else,
-// and CHECK.md puts the name in a command. No folder, no control character,
-// none of the characters a Windows name cannot hold, no leading dash,
+// and CHECK.md puts the name in a command. No folder, no character that acts
+// on a terminal or that no screen shows (see text's shownWhole), none of the
+// characters a Windows name cannot hold, no leading dash,
 // which voiceoverfit would read as an option, and neither . nor .., which
 // name a folder, where a forged cues.json naming .. as its folder of line
 // files had CHECK.md suggest a fit of the folder above, into the fit's
 // own (S10 of the round 2 review).
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\"<>|?*\x00-\x1f\x7f]/.test(name) && !name.startsWith("-") ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\"<>|?*]/.test(name) && shownWhole(name) && !name.startsWith("-") ? name : null;
 }
 
 // The size and hash a run's report keeps of a file it wrote, by the file's
@@ -826,7 +827,12 @@ function fitAgainAt(dir) {
   if (![null, undefined, "the step notes", "the cues' text"].includes(s.script)) {
     const tagged = s.lines === "tags";
     if (typeof s.script !== "string" || !lines.every((l) => typeof l.text === "string" && l.text)) return null;
-    script = s.script === "--script" ? `${lines.map((l) => (tagged ? `[${l.cue}] ${l.text}` : l.text)).join("\n")}\n` : kind(s.script) === "file" ? path.join(at, s.script) : null;
+    // The lines' words as they are read today, as a screen shows them, as a
+    // fit before 0.2.6 kept the characters it does not (see text's wordsOf)
+    // and a cues.json can come from anyone: the run this gives held a
+    // sentence no screen shows as escapes.
+    const texts = wordsOf(lines.map((l) => l.text.replace(/\s+/g, " ").trim()).join("\n")).split("\n").map((t) => t.replace(/ +/g, " ").trim());
+    script = s.script === "--script" ? `${texts.map((t, i) => (tagged ? `[${lines[i].cue}] ${t}` : t)).join("\n")}\n` : kind(s.script) === "file" ? path.join(at, s.script) : null;
     // Words typed in past the bound go in no run (see report's
     // SCRIPT_MOST): the fit again is said in words.
     if (script && s.script === "--script" && script.length > SCRIPT_MOST) return null;
@@ -836,10 +842,7 @@ function fitAgainAt(dir) {
     } catch {
       read = null;
     }
-    // The lines' words as they are read today, as a fit before 0.2.6 kept
-    // the characters no screen shows in them (see text's wordsOf).
-    const kept = (l) => wordsOf(l.text).replace(/\s+/g, " ").trim();
-    if (!read || read.length !== lines.length || read.some((x, i) => x.text !== kept(lines[i]) || x.cue !== (tagged ? lines[i].cue : null))) return null;
+    if (!read || read.length !== lines.length || read.some((x, i) => x.text !== texts[i] || x.cue !== (tagged ? lines[i].cue : null))) return null;
   }
   // The video, beside the fit's folder where it says that fit had it.
   let video;

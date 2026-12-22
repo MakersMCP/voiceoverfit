@@ -15,7 +15,7 @@ const crypto = require("node:crypto");
 const { ArgumentError, refuseLarge, readRegular, noFile } = require("./errors");
 const { whereItBreaks } = require("./json");
 const { cut } = require("./params");
-const { wordsOf, oneLine } = require("./text");
+const { wordsOf, partOf, rightToLeft, oneLine, shownWhole } = require("./text");
 const media = require("./media");
 
 // A count with its noun, one or more: "1 line", "2 lines".
@@ -487,6 +487,11 @@ function isList(value) {
 // Cues typed in, as seconds or as a JSON list, rather than a file's name.
 const typed = (value) => isTimes(value) || isList(value);
 
+// The label of a cue given as its time alone: that time as it was given, as
+// a screen shows it, as a time can stand between a byte order mark and a
+// line separator.
+const labelOf = (time) => wordsOf(time).trim();
+
 // `again` is the cues an earlier reading of the same file gave: what that
 // reading took from the file is read again, now that the frame rate is
 // known, and the file is not opened anew, so another one put in its place
@@ -501,7 +506,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   let json;
   if (isTimes(value)) {
     const items = String(value).split(",").map((s) => s.trim());
-    const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: `${item}` }));
+    const cues = items.map((item, i) => ({ n: i + 1, time: parseTime("--cues", item, fps || 30), label: labelOf(item) }));
     return check({ kind: "seconds", file: null, cues, framesNeedFps: items.some((i) => /f$/i.test(i)) });
   }
   // A JSON list of seconds given as the value itself, like [0, 4.5, 9], where
@@ -520,7 +525,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
     if (!Array.isArray(list)) throw new ArgumentError(`--cues ${cut(text)} is no JSON list; ${WHAT}`);
     const cues = list.map((item, i) => {
       if (typeof item !== "number" && typeof item !== "string") throw new ArgumentError(`--cues: cue ${i + 1} is not a time`);
-      return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: String(item) };
+      return { n: i + 1, time: parseTime("--cues", item, fps || 30), label: labelOf(item) };
     });
     return check({ kind: "seconds", file: null, cues, framesNeedFps: list.some((i) => /f$/i.test(String(i))) });
   }
@@ -539,6 +544,11 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
     if (near === "link" || near === "names") return { video: null, namedRefused: besideWords(near, { where, name: path.basename(named), timeline }) };
     return { video: null };
   };
+  // Why the name of a video found nowhere is not said, in words that follow
+  // "a file whose name", or null where it is: a cues file may come from
+  // anyone, and that name went into the run's warnings, where 4,600
+  // characters no screen shows spelled a sentence of their own.
+  const unsaid = (name) => (name.length > 255 ? "is longer than a disk takes" : shownWhole(name) ? null : "holds characters no screen shows");
   // A time a cues file gives: a number of seconds, or text as --cues takes
   // it; anything else (null, true, an object) is no time.
   const timeOf = (v) => {
@@ -552,10 +562,13 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
   };
   // The first of these that is text with something in it a screen shows, as
   // a screen shows it (see text's wordsOf): a note, a label or a cue's words,
-  // which go into the captions and the reports. None is a file's name.
+  // which go into the captions and the reports. None is a file's name. Their
+  // direction marks stay where any text of the file is written from right to
+  // left, as a script's do.
+  const marks = rightToLeft(JSON.stringify(json));
   const textOf = (...values) => {
     for (const v of values) {
-      const said = typeof v === "string" ? wordsOf(v).trim() : "";
+      const said = typeof v === "string" ? wordsOf(v, { marks }).trim() : "";
       if (said) return said;
     }
     return null;
@@ -587,6 +600,7 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
       ...stated(given.fps),
       ...nearBy(video),
       named: video,
+      namedUnsaid: video ? unsaid(path.basename(video)) : null,
       tool: textOf(json.tool) || "easyscreenshotkit",
     });
   }
@@ -637,11 +651,11 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
     // That fit laid on the picture of an earlier fit's mix, and the video
     // that mix was of, where it is known (see voice-check's fitMix).
     const mixed = json.videoSound && typeof json.videoSound === "object" && json.videoSound.fitMix && typeof json.videoSound.fitMix === "object" ? json.videoSound.fitMix : null;
-    const mixVideo = mixed && typeof mixed.video === "string" && mixed.video.length <= 255 && /^[^/\\\p{Cc}\u2028\u2029`]+$/u.test(mixed.video) ? mixed.video : null;
+    const mixVideo = mixed && typeof mixed.video === "string" && mixed.video.length <= 255 && /^[^/\\`]+$/.test(mixed.video) && shownWhole(mixed.video) ? mixed.video : null;
     // Whether that fit wrote mix.mp4, which a fit in its folder replaces;
     // and, when the video is found nowhere, where that fit had it, and
     // whether another file is there now.
-    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), ...near, named, ...(at && !near.video ? { namedAt: source.videoAt } : {}), ...(vouch ? { vouch } : {}), ...(mixName ? { namedMix: true } : {}), ...(mixed ? { namedFitMix: { video: mixVideo } } : {}), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
+    return check({ kind: "seconds", file, cues, length: Number(json.length) || null, ...stated(json.fps), ...near, named, namedUnsaid: was ? unsaid(was) : null, ...(at && !near.video && shownWhole(source.videoAt) ? { namedAt: source.videoAt } : {}), ...(vouch ? { vouch } : {}), ...(mixName ? { namedMix: true } : {}), ...(mixed ? { namedFitMix: { video: mixVideo } } : {}), mixed: json.video === "mix.mp4", tool: "voiceoverfit" });
   }
   if (json && json.musicfit) throw new ArgumentError(`${path.basename(file)} is musicfit's cues.json, the music's beats and bars; ${WHAT}`);
   let list = null;
@@ -667,12 +681,12 @@ function readCues(value, { fps = null, ordered = true, again = null } = {}) {
     // A cue is a time, as a number of seconds or text as --cues takes it, or
     // an object with its own start (or time, or at), and a label or text.
     const cues = list.map((item, i) => {
-      if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: timeIn(where, i + 1, item, fps || 30), label: String(item) };
+      if (typeof item === "number" || typeof item === "string") return { n: i + 1, time: timeIn(where, i + 1, item, fps || 30), label: labelOf(item) };
       if (!item || typeof item !== "object" || Array.isArray(item)) throw new ArgumentError(`${where}: cue ${i + 1} is not a cue`);
       const own = (key) => (Object.hasOwn(item, key) ? item[key] : undefined);
       const at = [own("start"), own("time"), own("at")].find((v) => v !== undefined);
       const time = typeof at === "number" || typeof at === "string" ? timeIn(where, i + 1, at, fps || 30, "the start of ") : NaN;
-      return { n: i + 1, time, end: typeof own("end") === "number" ? own("end") : undefined, label: textOf(own("label"), own("text")) || (Number.isFinite(time) ? String(at) : `cue ${i + 1}`), text: textOf(own("text")) };
+      return { n: i + 1, time, end: typeof own("end") === "number" ? own("end") : undefined, label: textOf(own("label"), own("text")) || (Number.isFinite(time) ? labelOf(at) : `cue ${i + 1}`), text: textOf(own("text")) };
     });
     return check({ kind: "seconds", file, cues });
   }
@@ -708,7 +722,7 @@ function joined(cues) {
 
 // ─── the script ────────────────────────────────────────────────────────────
 
-const TAG = /^\[\s*(?:#|step\s+|scene\s+|clip\s+|cue\s+)?(\d{1,4})\s*\]\s*/i;
+const TAG = /^[\u061c\u200e\u200f]*\[\s*(?:#|step\s+|scene\s+|clip\s+|cue\s+)?(\d{1,4})\s*\]\s*/i;
 
 // SSML a text-to-speech script may carry: the tags go, the words inside stay.
 const SSML = /<\/?(?:speak|break|prosody|emphasis|say-as|phoneme|sub|voice|audio|mark|p|s|lang|w|par|seq|media|desc|amazon:[\w-]+|mstts:[\w-]+)(?:\s[^<>]*)?\/?>/gi;
@@ -727,13 +741,13 @@ const DIRECTION = /^(?:(?:long |short )?pause|beat|breath|breathes|inhales|exhal
 // close is read in time that grows with its length, not with its square.
 // Emphasis inside emphasis (**y al _cuadrado_**) goes in a pass of its own,
 // up to three deep. The line is read as a screen shows it (see text's
-// wordsOf), so a mark, a tag or a direction with a character in it that no
+// partOf), so a mark, a tag or a direction with a character in it that no
 // screen shows is the one a reader of the script sees.
 const IMAGE = /!\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)/g;
 const LINK = /\[([^[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g;
 const EMPHASIS = /(?<![\p{L}\p{N}])(\*\*|__|\*|_)(?=\S)((?:(?!\1).|(?<=[\p{L}\p{N}])\1(?=[\p{L}\p{N}])|(?<=\s)\1(?=\s)){1,300}?)(?<=\S)\1(?![\p{L}\p{N}])/gu;
 function plainText(line) {
-  let text = wordsOf(line)
+  let text = partOf(line)
     .replace(SSML, "\u0000")
     .replace(/\s*\u0000\s*(?=[,.;:!?])/g, "")
     .replace(/\s*\u0000\s*/g, " ")

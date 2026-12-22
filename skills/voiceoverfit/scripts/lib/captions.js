@@ -9,7 +9,7 @@
 // and marked so.
 
 const { weight, choose, byWords } = require("./split");
-const { wordsOf } = require("./text");
+const { partOf } = require("./text");
 
 const MAX_LINE = 42;
 const MAX_CAPTION = 2 * MAX_LINE;
@@ -305,13 +305,15 @@ function wordTimes(text, from, to) {
 }
 
 // A phrase as the captions and phrases.json show it: as a screen shows it
-// (see text's wordsOf), on one line, where a script's escapes and bidi
+// (see text's partOf), on one line, where a script's escapes and bidi
 // controls went into captions.srt and captions.vtt as they were and a
 // terminal showing the file took its title from them (V24 and V25 of the
-// injection audit). A fit's lines come here so already (see cues.js), and
-// this holds for any other caller. None of what goes counts in a phrase's
-// weight, which is its letters and digits, but for the Hangul fillers.
-const shown = (text) => wordsOf(text).replace(/\s+/g, " ").trim();
+// injection audit). A fit's lines come here so already (see cues.js), read
+// as whole texts, so a phrase with no letter written from right to left
+// keeps the direction marks its line needs, where "C++!" in an Arabic script
+// lost them. This holds for any other caller. None of what goes counts in a phrase's weight, which is its
+// letters and digits, but for the Hangul fillers.
+const shown = (text) => partOf(text).replace(/\s+/g, " ").trim();
 
 // Every phrase of every placed line, and the captions made from them. No
 // caption runs past `end`, the end of the timeline. A phrase is timed as

@@ -33,7 +33,7 @@ const children = require("./children");
 const media = require("./media");
 const { keptSumOf, heldSum } = require("./cues");
 const { toJson } = require("./json");
-const { oneLine } = require("./text");
+const { wordsOf, oneLine, shownWhole } = require("./text");
 const { cut } = require("./params");
 
 const MUSIC = "music";
@@ -54,8 +54,8 @@ const FOLDS = process.platform === "darwin" || process.platform === "win32";
 const fold = (name) => (FOLDS ? name.toLowerCase() : name);
 const and = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
-// A file's name as a folder name: its letters and digits in any script,
-// lower case, the rest as dashes, cut to 60 UTF-16 units, one fewer where
+// A file's name as a folder name: its letters and digits in any script that
+// a screen shows (see text's wordsOf), lower case, the rest as dashes, cut to 60 UTF-16 units, one fewer where
 // the cut would fall between the two halves of a character, where it left
 // the first half alone and the disk wrote U+FFFD in its place (T16 of the
 // round 1 review). With `hash`, a name cut short ends in a short hash of
@@ -64,7 +64,7 @@ const and = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -
 function slug(file, { hash = false } = {}) {
   const base = path.basename(String(file).replace(/[\\/]+$/, "")).replace(/\.[^.]+$/, "");
   // Letters of any script are kept; what a folder name cannot hold is not.
-  const cleaned = base
+  const cleaned = wordsOf(base)
     .normalize("NFC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
@@ -712,12 +712,14 @@ function earlierRun(dir, { kind, job, names }) {
 }
 
 // A plain name of a file, as a run writes one in its report, else null: no
-// folder, no control character, neither . nor .., which name a folder
-// (S10 of the round 2 review), and a length a disk takes. A report may
-// come from anyone, with a shared or downloaded project, and its names go
-// to the terminal.
+// folder, no character that acts on a terminal or that no screen shows (see
+// text's shownWhole), neither . nor .., which name a folder (S10 of the round
+// 2 review), and a length a disk takes. A report may come from anyone, with a
+// shared or downloaded project, and its names go to the terminal and into
+// sentences, where one spelled a sentence no screen shows, as escapes in the
+// JSON.
 function plainName(name) {
-  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && name !== "." && name !== ".." && !/[\/\\]/.test(name) && shownWhole(name) ? name : null;
 }
 
 // What a run found in its folder (see finish), with the earlier run of

@@ -2533,12 +2533,13 @@ function missingVideoNote(cueSet, video, music) {
   return `${which}: without it there is ${music ? "no mix.mp4, and mix.wav has the voice over the music alone" : "no mix.wav or mix.mp4"}. Give ${giveFor(cueSet)} with --video to have ${music ? "it" : "them"}.`;
 }
 
-// The video an earlier fit's cues.json names, in words: by its name, and
-// for an earlier fit's mix that fit laid its lines on the picture of, as
-// that (see cues' namedFitMix).
+// The video an earlier fit's cues.json names, in words: by its name, or
+// why it is not said (see cues' namedUnsaid), and for an earlier fit's mix
+// that fit laid its lines on the picture of, as that (see cues' namedFitMix).
 function namedVideo(cueSet, name) {
-  if (!cueSet.namedFitMix) return name;
-  return `${name}, an earlier fit's mix${cueSet.namedFitMix.video ? ` of ${cueSet.namedFitMix.video}` : ""},`;
+  const said = cueSet.namedUnsaid ? `a file whose name ${cueSet.namedUnsaid}` : name;
+  if (!cueSet.namedFitMix) return said;
+  return `${said}, an earlier fit's mix${cueSet.namedFitMix.video ? ` of ${cueSet.namedFitMix.video}` : ""},`;
 }
 
 // Where that video is not: next to the cues file, and where that fit had
