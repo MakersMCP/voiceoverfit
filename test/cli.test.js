@@ -139,6 +139,23 @@ test("publish.yml's tag check refuses a release whose tag differs from package.j
   assert.ok(n >= 12, `${n} fields moved`);
 });
 
+test("a job of test.yml or publish.yml that hangs ends after a time of its own, and so does a step that runs apt-get, where GitHub lets one go on for six hours; a push to a branch runs the tests on Node.js 22, the oldest voiceoverfit takes, and on 24, and a release's tag has publish.yml alone run them", () => {
+  const flow = (name) => fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name), "utf8");
+  const limits = {};
+  for (const name of ["test.yml", "publish.yml"]) {
+    for (const job of flow(name).split("\njobs:\n")[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1)) {
+      const limit = /^ {4}timeout-minutes: (\d+)$/m.exec(job);
+      limits[`${name} ${/^[\w-]+/.exec(job)[0]}`] = limit && Number(limit[1]);
+      for (const step of job.split(/^ {6}- /m).filter((s) => s.includes("apt-get install"))) assert.match(step, /^ {8}timeout-minutes: 10$/m, `${name}: ${step}`);
+    }
+  }
+  assert.deepEqual(limits, { "test.yml test": 120, "publish.yml test": 120, "publish.yml publish": 15 });
+  assert.match(flow("test.yml"), /^on:\n {2}push:\n {4}branches: \["\*\*"\]\n {2}pull_request:\n\njobs:$/m);
+  assert.match(flow("test.yml"), /^ {8}node: \[22, 24\]$/m);
+  assert.match(flow("test.yml"), /^ {10}node-version: \$\{\{ matrix\.node \}\}$/m);
+  assert.equal(require("../package.json").engines.node, ">=22");
+});
+
 test("the versions test reads a version wherever a manifest can carry one, a marketplace's metadata.version among them, in a plugin folder such as .cursor-plugin, in Copilot CLI's .plugin and .github/plugin and in Codex's .agents/plugins, so a version there that the list does not hold fails it (note 2 of the scoped verify of 0.2.2)", () => {
   const version = require("../package.json").version;
   assert.deepEqual(versionProblems(versionTree("versions-base")), []);

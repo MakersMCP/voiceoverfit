@@ -421,7 +421,7 @@ test("a program that prints a line of its own on its output before its version, 
   assert.ok(fs.existsSync(path.join(root, "err-check", "check.json")), r.stderr);
 });
 
-test("with no PATH at all a run looks for ffmpeg and ffprobe where the system does, in /usr/bin and /bin, and finds them there (the seventh fix round)", { skip: (!fs.existsSync("/usr/bin/ffmpeg") && "needs /usr/bin/ffmpeg") || (!linux && "the system's default path is Linux's here") }, () => {
+test("with no PATH at all a run looks for ffmpeg and ffprobe where the system does, in /usr/bin and /bin, and finds them there (the seventh fix round)", { skip: (ROLES.some((name) => !fs.existsSync(`/usr/bin/${name}`)) && "needs /usr/bin/ffmpeg and /usr/bin/ffprobe") || (!linux && "the system's default path is Linux's here") }, () => {
   const { PATH, ...none } = base;
   const saved = process.env.PATH;
   delete process.env.PATH;

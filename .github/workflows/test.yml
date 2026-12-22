@@ -1,25 +1,35 @@
 name: test
 
+# Every push to a branch, and no tag: a release's tag has publish.yml run the
+# same tests, and each tag's run here was a second copy of them.
 on:
   push:
+    branches: ["**"]
   pull_request:
 
 jobs:
   test:
     # Ubuntu 22.04's ffmpeg is 4.4, the oldest voiceoverfit works with,
     # Ubuntu 24.04's is 6.1, and ubuntu-latest is the newest Ubuntu GitHub
-    # runs.
+    # runs. Node.js 22 is the oldest it takes, and Node.js 24 removes folders
+    # in other ways.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+        node: [22, 24]
     runs-on: ${{ matrix.os }}
+    # Twice the longest run of late, 61 minutes: GitHub's own limit would let
+    # one that hangs go on for six hours.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
+      # It takes half a minute, and apt-get has hung for 26 minutes.
       - name: Install ffmpeg
+        timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
       # musicfit, voiceoverfit's one dependency: the tests run the musicfit
       # installed with voiceoverfit, as --music does.

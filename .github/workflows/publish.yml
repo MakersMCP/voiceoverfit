@@ -8,12 +8,17 @@ jobs:
   test:
     # The same tests as on every push, on Ubuntu 22.04's ffmpeg 4.4 (the
     # oldest voiceoverfit works with), on Ubuntu 24.04's 6.1 and on
-    # ubuntu-latest's; nothing is published unless all of them pass.
+    # ubuntu-latest's; nothing is published unless all of them pass. With
+    # Node.js 22 alone: a release waits about an hour for them, and the push
+    # of the same commit runs them with Node.js 24 too.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    # Twice the longest run of late, 61 minutes: GitHub's own limit would let
+    # one that hangs go on for six hours.
+    timeout-minutes: 120
 
     permissions:
       contents: read
@@ -27,7 +32,9 @@ jobs:
         with:
           node-version: '22'
 
+      # It takes half a minute, and apt-get has hung for 26 minutes.
       - name: Install ffmpeg
+        timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
 
       # musicfit, voiceoverfit's one dependency: the tests run the musicfit
@@ -41,6 +48,8 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
+    # It took 14 seconds for 0.2.7.
+    timeout-minutes: 15
 
     permissions:
       contents: read
