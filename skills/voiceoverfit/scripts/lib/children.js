@@ -17,15 +17,6 @@
 const { spawnSync } = require("node:child_process");
 const { findProgram, wholePath } = require("./program");
 
-// The path the system looks a program up in where PATH is not set at all,
-// as libuv's spawn and glibc's execvp do (_PATH_DEFPATH): a run with no
-// PATH still starts /usr/bin/ffmpeg.
-const DEFAULT_PATH = "/usr/bin:/bin";
-
-// The environment a program is looked up in by its name: the run's own, its
-// PATH the system's default path where it is not set at all.
-const lookEnv = () => (process.env.PATH === undefined && process.platform !== "win32" ? { ...process.env, PATH: DEFAULT_PATH } : process.env);
-
 // The environment every program a run starts is given, ffmpeg, ffprobe, ps,
 // taskkill and musicfit: the run's own, with PATH's absolute folders alone
 // on its PATH (program.js wholePath), so a program that starts another by
@@ -46,7 +37,7 @@ function track(child, { tree = false } = {}) {
 
 // Every process below `pid`, as ps lists them: its children, theirs, and so on.
 function descendants(pid) {
-  const ps = findProgram("ps", { env: lookEnv() });
+  const ps = findProgram("ps");
   if (!ps) return [];
   let listed = "";
   try {
@@ -78,7 +69,7 @@ function stopAll() {
     try {
       // On Windows taskkill stops it with all below it; where none is found,
       // the program itself is stopped below.
-      const taskkill = tree && child.pid && process.platform === "win32" ? findProgram("taskkill", { env: lookEnv() }) : null;
+      const taskkill = tree && child.pid && process.platform === "win32" ? findProgram("taskkill") : null;
       if (taskkill) spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, env: programEnv() });
       else if (tree && child.pid && process.platform !== "win32") {
         // Listed before any is stopped: a process whose parent ends goes to
@@ -105,4 +96,4 @@ function stopAll() {
   running.clear();
 }
 
-module.exports = { track, stopAll, descendants, lookEnv, programEnv, DEFAULT_PATH };
+module.exports = { track, stopAll, descendants, programEnv };

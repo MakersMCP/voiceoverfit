@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
-const { track, lookEnv, programEnv, DEFAULT_PATH } = require("./children");
+const { track, programEnv } = require("./children");
 const { programPath, placesOf, folders: pathFolders, isBare } = require("./program");
 
 const WINDOWS = process.platform === "win32";
@@ -48,11 +48,11 @@ function enterable(folder) {
 // folder can hold files downloaded from anywhere. Until 0.2.4 a relative
 // entry was taken from the folder the run started in, so a program put
 // there ran, and ps and taskkill were started by their bare names (see
-// children.js). With no PATH at all, the system's default path is looked in
-// (children.js lookEnv).
+// children.js). With no PATH at all, the system's own folders are looked in,
+// /usr/bin and /bin, so a run with none still starts /usr/bin/ffmpeg.
 
 // The folders of PATH a name is looked for in, in order: its absolute ones.
-const folders = () => pathFolders({ env: lookEnv() });
+const folders = () => pathFolders();
 
 // The environment a kit this run starts is given, as musicfit: the one every
 // program a run starts is given (children.js programEnv), PATH's absolute
@@ -354,20 +354,15 @@ async function walk(spec, places, limit, { alone = false } = {}) {
   return { passed };
 }
 
-// The places a program is looked for on PATH by a name: that name in each of
-// PATH's absolute folders, on Windows with the endings of PATHEXT the system
-// starts without a shell, .com and .exe. An ffmpeg.cmd or an ffmpeg.bat,
-// which Node starts through a shell alone, in a folder before ffmpeg.exe's
-// would stop a run whose FFMPEG_PATH is ffmpeg, where 0.2.3 found the .exe.
-// A name given with such an ending is looked for as it is, and a run says
-// what is wrong with what it finds.
-const places = (name) => placesOf(name, { env: lookEnv() }).filter((file) => process.platform !== "win32" || /\.(com|exe)$/i.test(file) || path.win32.basename(file) === name);
-
-// The places a program is looked for on PATH, by each of its names.
+// The places a program is looked for on PATH, by each of its names
+// (program.js placesOf): on Windows with .com and .exe after the name, the
+// files the system starts without a shell. A name given with another ending,
+// as ffmpeg.cmd, is looked for as it is too, and a run says what is wrong
+// with what it finds.
 function onPathPlaces(spec, value) {
   const names = value ? [value] : spec.names;
   const named = value ? { variable: spec.variable, value } : {};
-  return names.flatMap((name) => places(name).map((file) => ({ file, name, where: "on PATH", ...named })));
+  return names.flatMap((name) => placesOf(name).map((file) => ({ file, name, where: "on PATH", ...named })));
 }
 
 // The program a run uses, found and asked its version before any work, as
@@ -386,7 +381,7 @@ async function find(spec, limit = LIMIT) {
     return found ? { file: found.file, stdout, place: found } : { passed };
   };
   if (value && !bare(value)) {
-    const set = programPath(value, { env: lookEnv() });
+    const set = programPath(value);
     if (set.relative) throw Object.assign(new Error(`voiceoverfit needs ${spec.name}, and ${spec.variable} is ${value}, ${RELATIVE}. ${spec.advice.variable}`), REFUSED);
     return through([{ file: set.file, variable: spec.variable, value }], { alone: true });
   }
@@ -401,4 +396,4 @@ async function find(spec, limit = LIMIT) {
   throw Object.assign(new Error(spec.none), REFUSED);
 }
 
-module.exports = { REFUSED, exe, places, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, lookEnv, handedEnv, firstLine, LIMIT, DEFAULT_PATH, RELATIVE };
+module.exports = { REFUSED, exe, enterable, quoted, happened, unstartable, find, ask, startFailure, worded, folders, handedEnv, firstLine, LIMIT, RELATIVE };

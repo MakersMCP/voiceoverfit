@@ -11,7 +11,7 @@ const { spawn } = require("node:child_process");
 const { track, programEnv } = require("./children");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
-const { programPath, runnable, isBare } = require("./program");
+const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 
 const RATE = 48000;
@@ -104,10 +104,9 @@ const FFPROBE = {
     const named = process.env.FFMPEG_PATH;
     if (!named || isBare(named)) return [];
     // A whole path; a relative one ready() refuses with ffmpeg's.
-    const set = programPath(named, { env: programs.lookEnv() });
-    if (!set.file) return [];
-    const ffmpeg = path.resolve(set.file);
-    return [{ file: path.join(path.dirname(ffmpeg), programs.exe("ffprobe")), name: "ffprobe", where: `next to ${ffmpeg}`, next: true }];
+    const { file } = programPath(named);
+    if (!file) return [];
+    return [{ file: path.join(path.dirname(file), programs.exe("ffprobe")), name: "ffprobe", where: `next to ${file}`, next: true }];
   },
   none: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
   advice: {
@@ -126,7 +125,8 @@ const foundKey = () => {
   try {
     here = process.cwd();
   } catch {
-    // A folder taken away since: only PATH's relative entries read from it.
+    // A folder taken away since: only a folder of PATH's or a setting from
+    // the root of a drive left unnamed, on Windows, reads from it.
   }
   return JSON.stringify([process.env.FFMPEG_PATH, process.env.FFPROBE_PATH, process.env.PATH, here]);
 };
@@ -152,10 +152,10 @@ async function ready(limit = programs.LIMIT) {
 // gives one, the place the first of those folders would hold it, where
 // nothing is, so the call fails as for a program that is not there.
 function wholeOf(value, name) {
-  const set = isBare(value) ? {} : programPath(value, { env: programs.lookEnv() });
+  const set = isBare(value) ? {} : programPath(value);
   if (set.file) return set.file;
   const bare = set.relative ? name : String(value);
-  const places = programs.places(bare);
+  const places = placesOf(bare);
   return places.find((file) => runnable(file)) || places[0] || path.join(path.parse(process.execPath).root, bare);
 }
 

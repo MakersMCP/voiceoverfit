@@ -892,6 +892,24 @@ test("on Windows a bare name in FFMPEG_PATH or FFPROBE_PATH passes over a .bat, 
   assert.equal(startsFrom(p.start, { ...env, FFMPEG_PATH: "ffmpeg.cmd" }, { platform: "win32" }).ffmpeg, path.join(early, "ffmpeg.cmd"));
 });
 
+test("a whole path in FFMPEG_PATH or FFPROBE_PATH is read as path.resolve leaves it, with a slash or /. at its end, two slashes, /./ in it or a folder that is not there taken back by .., and a folder of PATH whose name ends in a backslash is looked in, as 0.2.3 had them and 0.2.4 did not", { skip: !posix && "the programs here are shell scripts" }, () => {
+  const p = startPlace();
+  const odd = path.join(p.at, "odd\\");
+  const [own, there] = [p.bin, odd].map((folder) => Object.fromEntries(ROLES.map((name) => [name, standInAt(folder, name, p.log)])));
+  const forms = (file) => [`${file}/`, `${file}/.`, `/${file}`, path.dirname(file) + "/./" + path.basename(file), `/none/..${file}`];
+  for (const [i, ffmpeg] of forms(own.ffmpeg).entries()) {
+    // The ffprobe is the one next to that ffmpeg, then the one its own
+    // setting names, written the same way.
+    for (const more of [{}, { FFPROBE_PATH: forms(there.ffprobe)[i] }]) {
+      const got = startsFrom(p.start, { PATH: "/none", HOME: p.at, FFMPEG_PATH: ffmpeg, ...more });
+      const ffprobe = more.FFPROBE_PATH ? there.ffprobe : own.ffprobe;
+      assert.deepEqual([got.refused, got.ffmpeg, got.ffprobe, got.early], [undefined, own.ffmpeg, ffprobe, [own.ffmpeg, ffprobe]], ffmpeg);
+    }
+  }
+  const got = startsFrom(p.start, { PATH: odd, HOME: p.at });
+  assert.deepEqual([got.refused, got.ffmpeg, got.ffprobe, got.early], [undefined, there.ffmpeg, there.ffprobe, [there.ffmpeg, there.ffprobe]]);
+});
+
 test("a relative path in FFMPEG_PATH or FFPROBE_PATH is refused before any work in the kit's words, as the folder a program starts in would read it, and nothing at it runs", { skip: !posix && "the programs here are shell scripts" }, () => {
   const p = startPlace();
   for (const name of ["ffmpeg", "ffprobe"]) for (const folder of [p.start, path.join(p.start, "bin")]) standInAt(folder, name, p.log);
