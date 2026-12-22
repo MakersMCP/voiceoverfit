@@ -503,6 +503,27 @@ test("a --params-once run that fails once it took its parameters says the file w
 // writes its measure as a diagnostic of its test.
 const REFUSAL_MS = 10000;
 
+// The kit given parameters it refuses with exit code 2, in a process of its
+// own with a heap of 256 MB, held to REFUSAL_MS of the thread's own time and
+// to 512 MB of memory in all, which it writes as a diagnostic of the test
+// `t`. A run over the time is made again, three at most, and one within it
+// is enough: a machine with more to do than processors can hold one run up,
+// but not a refusal that JSON.parse comes before, which is over it each
+// time. The memory is held in every run. Gives the run back.
+function refusedInTime(t, name, argv, options = {}, runs = 3) {
+  const log = path.join(dir, "refused-used.json");
+  fs.rmSync(log, { force: true });
+  const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", path.join(__dirname, "fixtures", "used.js"), CLI, ...argv], { cwd: dir, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", ...options, env: { ...process.env, USED_LOG: log } });
+  assert.equal(r.signal, null, `${name}\n${r.stderr.slice(0, 600)}`);
+  assert.equal(r.status, 2, `${name}\n${r.stderr.slice(0, 600)}`);
+  const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
+  t.diagnostic(`${name.slice(0, 60)}: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
+  assert.ok(rss < 512 * 1048576, `${name}: ${rss} bytes`);
+  if (ms >= REFUSAL_MS && runs > 1) return refusedInTime(t, name, argv, options, runs - 1);
+  assert.ok(ms < REFUSAL_MS, `${name}: ${ms} ms`);
+  return r;
+}
+
 test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused within 10 s of the thread's time and a heap of 256 MB, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", (t) => {
   const { outOfBounds, DEEPEST } = require("../skills/voiceoverfit/scripts/lib/params");
   assert.equal(DEEPEST, 8);
@@ -523,22 +544,13 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
     // A string with no end, which JSON.parse refuses.
     [`{"a": "${"[".repeat(20)}`, false],
   ]) assert.equal(outOfBounds(text), deep ? "nested" : null, text);
-  // Through the kit, in a process of its own with a heap of 256 MB.
-  const used = path.join(__dirname, "fixtures", "used.js");
-  const log = path.join(dir, "deep-used.json");
+  // Through the kit.
   for (const [text, said] of [
     [`{"voice": ${"[".repeat(30e6)}${"]".repeat(30e6)}}`, "What --params - read on stdin is nested more than 8 levels deep, deeper than any parameters go"],
     [JSON.stringify({ voice: `${"[".repeat(30e6)}${"]".repeat(30e6)}`, cues: "0,4" }), `A voice file's name is 60000000 bytes, longer than any file's path: ${"[".repeat(100)}...`],
   ]) {
-    fs.rmSync(log, { force: true });
-    const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", used, CLI, "--params", "-"], { cwd: dir, input: text, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
-    assert.equal(r.signal, null, said);
-    assert.equal(r.status, 2, `${said}\n${r.stderr.slice(0, 600)}`);
+    const r = refusedInTime(t, said, ["--params", "-"], { input: text });
     assert.equal(first(r.stderr), `voiceoverfit: ${said}`);
-    const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    t.diagnostic(`${said.slice(0, 50)}: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
-    assert.ok(ms < REFUSAL_MS, `${said}: ${ms} ms`);
-    assert.ok(rss < 512 * 1048576, `${said}: ${rss} bytes`);
   }
 });
 
@@ -552,22 +564,15 @@ test("an object of more than 64 members is refused before JSON.parse meets it, b
   // string or a name are not counted.
   assert.equal(outOfBounds(`[${Array.from({ length: 100 }, () => '{"a": 1}').join(", ")}]`), null);
   assert.equal(outOfBounds(`{"a": "${":".repeat(100)}", "b": {${Array.from({ length: 100 }, (_, i) => `"n${i}": 1`).join(", ")}}, "c\\":${":".repeat(100)}": 1}`), null);
-  // Through the kit, in a process of its own with a heap of 256 MB.
+  // Through the kit.
   const file = path.join(dir, "members.json");
   const parts = [];
   for (let i = 0; i < 5.2e6; i++) parts.push(`"${i.toString(36).padStart(5, "0")}":123`);
   fs.writeFileSync(file, `{${parts.join(",")}}`);
   parts.length = 0;
-  const log = path.join(dir, "members-used.json");
   try {
-    const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", path.join(__dirname, "fixtures", "used.js"), CLI, "--params", file], { cwd: dir, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
-    assert.equal(r.signal, null);
-    assert.equal(r.status, 2, r.stderr.slice(0, 600));
+    const r = refusedInTime(t, "5.2 million members", ["--params", file]);
     assert.equal(first(r.stderr), `voiceoverfit: --params ${asNamed(file)} holds more than 64 members, more than any parameters have`);
-    const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    t.diagnostic(`5.2 million members: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
-    assert.ok(ms < REFUSAL_MS, `${ms} ms`);
-    assert.ok(rss < 512 * 1048576, `${rss} bytes`);
   } finally {
     fs.rmSync(file, { force: true });
   }
@@ -1293,8 +1298,6 @@ test("anything but an object at the top of the parameters is refused at once, an
   assert.equal(outOfBounds(`{"a": [${Array(32768).fill("[1]").join(",")}]}`), "values");
   // A comma or a bracket in a string is none.
   assert.equal(outOfBounds(`{"a": "${",".repeat(70000)}", "b": "${"[{".repeat(40000)}"}`), null);
-  const used = path.join(__dirname, "fixtures", "used.js");
-  const log = path.join(dir, "shapes-used.json");
   const stdin = "What --params - read on stdin";
   const list = `holds a list, not one JSON object: ${HOW}`;
   const values = "holds more than 65,536 values, more than any parameters have";
@@ -1305,15 +1308,8 @@ test("anything but an object at the top of the parameters is refused at once, an
     ["a list of 30 million numbers", () => `[${"1,".repeat(30e6 - 1)}1]`, list],
     ["an object holding a list of 30 million numbers", () => `{"skip": [${"1,".repeat(30e6 - 1)}1]}`, values],
   ]) {
-    fs.rmSync(log, { force: true });
-    const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", used, CLI, "--params", "-"], { cwd: dir, input: make(), encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
-    assert.equal(r.signal, null, name);
-    assert.equal(r.status, 2, `${name}\n${r.stderr.slice(0, 600)}`);
+    const r = refusedInTime(t, name, ["--params", "-"], { input: make() });
     assert.equal(r.stderr, `voiceoverfit: ${stdin} ${words}\n`, name);
-    const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    t.diagnostic(`${name}: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
-    assert.ok(ms < REFUSAL_MS, `${name}: ${ms} ms`);
-    assert.ok(rss < 512 * 1048576, `${name}: ${rss} bytes`);
   }
   // The pass itself over 30 million escaped quotes, in this process. It
   // walks the string from its first backslash, where going from quote to
@@ -1324,11 +1320,16 @@ test("anything but an object at the top of the parameters is refused at once, an
   // for musicfit in infernevm:22.04 with four test files at once, 0.27 s
   // for reframekit on GitHub's ubuntu-22.04 runner).
   const quotes = `{"voice": "${'\\"'.repeat(30e6)}"}`;
-  const before = process.threadCpuUsage();
-  assert.equal(outOfBounds(quotes), null);
-  const spent = process.threadCpuUsage(before);
-  t.diagnostic(`the pass over 30 million escaped quotes: ${Math.round((spent.user + spent.system) / 1000)} ms of the thread`);
-  assert.ok((spent.user + spent.system) / 1000 < 3000, `the pass: ${(spent.user + spent.system) / 1000} ms`);
+  // In one of three runs, as a refusal above.
+  let took = Infinity;
+  for (let runs = 0; runs < 3 && took >= 3000; runs++) {
+    const before = process.threadCpuUsage();
+    assert.equal(outOfBounds(quotes), null);
+    const spent = process.threadCpuUsage(before);
+    took = (spent.user + spent.system) / 1000;
+    t.diagnostic(`the pass over 30 million escaped quotes: ${Math.round(took)} ms of the thread`);
+  }
+  assert.ok(took < 3000, `the pass: ${took} ms`);
   const { indexOf } = String.prototype;
   let calls = 0;
   String.prototype.indexOf = function (...args) {
@@ -1343,14 +1344,8 @@ test("anything but an object at the top of the parameters is refused at once, an
   assert.ok(calls < 10, `the pass called indexOf ${calls} times`);
   // 30 million escaped quotes in a string: passed over within the bound,
   // and the value then refused as the path it cannot be.
-  fs.rmSync(log, { force: true });
-  const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", used, CLI, "--params", "-"], { cwd: dir, input: `{"voice": "${'\\"'.repeat(30e6)}", "cues": "0,4"}`, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
-  assert.equal(r.status, 2, r.stderr.slice(0, 600));
+  const r = refusedInTime(t, "30 million escaped quotes refused", ["--params", "-"], { input: `{"voice": "${'\\"'.repeat(30e6)}", "cues": "0,4"}` });
   assert.equal(first(r.stderr), `voiceoverfit: A voice file's name is 30000000 bytes, longer than any file's path: ${'"'.repeat(100)}...`);
-  const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-  t.diagnostic(`30 million escaped quotes refused: ${Math.round(ms)} ms of the thread, ${Math.round(rss / 1048576)} MiB`);
-  assert.ok(ms < REFUSAL_MS, `escaped quotes: ${ms} ms`);
-  assert.ok(rss < 512 * 1048576, `escaped quotes: ${rss} bytes`);
 });
 
 test("what the system said of a file is told in words, never as a bare code, and a loop of links on a name's way is told from a link at the name", () => {
