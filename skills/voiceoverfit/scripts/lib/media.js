@@ -88,14 +88,15 @@ function adtsFrame(b, at) {
   return length >= 7 ? length : 0;
 }
 
-// Three frames one after another from `at`, or fewer that end the file.
-function chained(b, at, frame, rest) {
+// Three frames one after another from `at`, or fewer that end the file, not
+// less than `least`.
+function chained(b, at, frame, rest, least = 1) {
   let p = at;
   for (let n = 0; n < 3; n++) {
     const length = frame(b, p);
     if (!length) return false;
     p += length;
-    if (p === rest) return true;
+    if (p === rest) return n + 1 >= least;
   }
   return true;
 }
@@ -131,14 +132,15 @@ function runOf(b, at, frame, kind, rest) {
 // ffmpeg's demuxers read as they are ({ lead: 0 }); or, where other bytes
 // come first, as in a stream recorded from its middle, a file cut at a byte
 // or one with junk in front, where RUN frames of one kind follow one
-// another from a place within SCAN, or as many as end the file, with
+// another from a place within SCAN, or three or more that end the file, with
 // `lead` the bytes before the first frames of that kind (see firstOf),
 // which every read passes by (see verdict);
 // else null. Three chained frames after other bytes are no file of this
 // row: they turned up in a raw DV, in an MPEG-PS with no pack header first
 // and in a 24-bit AU, three or four of them, which were then read as MP3
 // noise or called damaged (O1), where a stream from its middle held
-// hundreds (O5 of the second review round).
+// hundreds (O5 of the second review round). One frame that ends the file is
+// none either: the last of an MPEG-TS's sound does.
 function framesAt(b, frame, kind, rest) {
   const end = Math.min(SCAN, b.length - 4);
   let p = 0;
@@ -147,7 +149,7 @@ function framesAt(b, frame, kind, rest) {
   for (let q = 0; q <= end; q++) {
     if (b[q] !== 0xff || !frame(b, q)) continue;
     const run = runOf(b, q, frame, kind, rest);
-    if (run.n >= RUN || run.whole) return { lead: firstOf(b, frame, kind, rest, kind(b, q), q) };
+    if (run.n >= RUN || (run.whole && run.n >= 3)) return { lead: firstOf(b, frame, kind, rest, kind(b, q), q) };
   }
   return null;
 }
@@ -191,30 +193,63 @@ function framesSeen(b, rest) {
 // MPEG-TS: five packets in a row, each starting with its sync byte and
 // saying that it holds something, in packets of 188 bytes, 192 (M2TS) or
 // 204, from the first packet on or, with `within`, from a place in the first
-// `within` bytes.
+// `within` bytes. They hold bytes no text has, which a list whose lines are
+// that long does not, and with `within` the packets of each stream in them
+// count on (see countOn).
+const CONTROL = Array.from({ length: 256 }, (_, x) => x < 9 || (x > 13 && x < 32) || x === 127);
 function transport(b, within) {
   for (const size of [188, 192, 204]) {
     for (let at = 0; at < (within || size) && at + 4 * size + 3 < b.length; at++) {
       let n = 0;
       while (n < 5 && b[at + n * size] === 0x47 && b[at + n * size + 3] & 0x30) n++;
-      if (n === 5) return true;
+      if (n === 5 && b.subarray(at, at + 5 * size).some((x) => CONTROL[x]) && (!within || countOn(b, at, size))) return true;
     }
   }
   return false;
 }
+// Whether the five packets from `at` count as an MPEG-TS's do: those of one
+// stream that hold a part of it are numbered one after another, 0 to 15, but
+// for one sent twice, and the empty ones (stream 0x1FFF) are not. Frames of
+// 192 bytes that hold the same, as an MP3 of silence at 64 kb/s and 48 kHz
+// has them, can have the sync byte at one place in each and do not count.
+function countOn(b, at, size) {
+  const last = new Map();
+  for (let p = at; p < at + 5 * size; p += size) {
+    const stream = b.readUInt16BE(p + 1) & 0x1fff;
+    if (stream === 0x1fff || !(b[p + 3] & 0x10)) continue;
+    const n = b[p + 3] & 15;
+    const was = last.get(stream);
+    if (was && n !== ((was.n + 1) & 15) && (n !== was.n || was.twice)) return false;
+    last.set(stream, { n, twice: Boolean(was) && n === was.n });
+  }
+  return true;
+}
 
 // MPEG-PS: the length of the pack header, the system header or the packet
-// that starts at `at`, or 0 where none does.
+// that starts at `at`, or 0 where none does: a pack header of MPEG-2 or of
+// MPEG-1 with the bits each has set in it, and a packet that holds
+// something, one of sound or of a picture with the bits its own head starts
+// with. Rows of a font's numbers read as packets of no length.
+const marked = (id) => id === 0xba || id === 0xbd || (id >= 0xc0 && id <= 0xef);
 function programUnit(b, at) {
   if (at + 14 > b.length || b[at] || b[at + 1] || b[at + 2] !== 1 || b[at + 3] < 0xba) return 0;
-  if (b[at + 3] !== 0xba) return 6 + b.readUInt16BE(at + 4);
-  if ((b[at + 4] & 0xc0) === 0x40) return 14 + (b[at + 13] & 7);
-  return (b[at + 4] & 0xf0) === 0x20 ? 12 : 0;
+  const id = b[at + 3];
+  const has = (n, bits, are = bits) => (b[at + n] & bits) === are;
+  if (id === 0xba) {
+    if (has(4, 0xc4, 0x44) && has(6, 4) && has(8, 4) && has(9, 1) && has(12, 3)) return 14 + (b[at + 13] & 7);
+    return has(4, 0xf1, 0x21) && has(6, 1) && has(8, 1) && has(9, 0x80) && has(11, 1) ? 12 : 0;
+  }
+  const length = b.readUInt16BE(at + 4);
+  if (!length || (marked(id) && !(has(6, 0xc0, 0x80) || has(6, 0xc0, 0x40) || has(6, 0xe0, 0x20) || b[at + 6] === 0xff || b[at + 6] === 0x0f))) return 0;
+  return 6 + length;
 }
 // Whether three of them follow one another from a place in the first SCAN
-// bytes, or fewer that end the file.
+// bytes, or two that end the file, the first a pack header or a packet of
+// sound or of a picture: a font's numbers read as three of the other kinds,
+// whose heads have no bits set. One alone does not count there: the last
+// packet of an MPEG-TS holds the end of such a one, and ends the file with it.
 function program(b, rest) {
-  for (let at = 0; at < SCAN && at < b.length; at++) if (chained(b, at, programUnit, rest)) return true;
+  for (let at = 0; at < SCAN && at + 3 < b.length; at++) if (marked(b[at + 3]) && chained(b, at, programUnit, rest, 2)) return true;
   return false;
 }
 
@@ -302,6 +337,20 @@ function listed(demuxer) {
 // MXF: the key of a header partition pack, which an MXF starts with.
 const MXF = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02];
 const MXF_KEY = Buffer.from(MXF);
+// Whether one starts within the first SCAN bytes or right after them, as the
+// format allows it: that key, its state (open or closed, complete or not), a
+// length and the version 1 after it, which a list of such keys does not have
+// there.
+function material(b) {
+  for (let at = b.indexOf(MXF_KEY); at >= 0 && at <= SCAN; at = b.indexOf(MXF_KEY, at + 1)) {
+    const value = at + 17 + (b[at + 16] & 0x80 ? b[at + 16] & 0x7f : 0);
+    if (b[at + 14] >= 1 && b[at + 14] <= 4 && b[at + 15] === 0 && value + 2 <= b.length && b.readUInt16BE(value) === 1) return true;
+  }
+  return false;
+}
+// A zip, a tar, a RAR or a 7z, or a disc's image: one can hold a film as it
+// is, in its first bytes, and is no recording.
+const packed = (b) => ascii(b, 0, "PK\x03\x04") || ascii(b, 0, "Rar!\x1a\x07") || bytes(b, 0, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) || ascii(b, 257, "ustar") || ascii(b, 32769, "CD001");
 const riff = (b, form) => (ascii(b, 0, "RIFF") || ascii(b, 0, "RF64") || ascii(b, 0, "BW64")) && ascii(b, 8, form);
 
 // The formats voiceoverfit reads, each as the -f that names ffmpeg's demuxer
@@ -353,9 +402,13 @@ const TABLE = [
 // an MXF with the run-in the format allows. ffmpeg's demuxers find that
 // start themselves, and voiceoverfit 0.1.1, which named no format, read such
 // files. Each is the row of the table by its other test, tried after all of
-// them.
-const later = (format, test) => ({ ...TABLE.find((row) => row.format === format), test });
-const LATER = [later("mpegts", (b) => transport(b, SCAN)), later("mpeg", program), later("mxf", (b) => b.subarray(0, SCAN + MXF.length).includes(MXF_KEY))];
+// them but the two streams told by their frames: a short MPEG-TS's last
+// frame of sound ends the file, and an MPEG-PS can be cut where one starts,
+// so either was told as an MP3 or an AAC, and most of its sound was lost.
+const later = (format, test) => ({ ...TABLE.find((row) => row.format === format), test: (b, rest) => !packed(b) && test(b, rest) });
+const LATER = [later("mpegts", (b) => transport(b, SCAN)), later("mpeg", program), later("mxf", material)];
+const FRAMES = ["mp3", "aac"];
+const ROWS = [...TABLE.filter((row) => !FRAMES.includes(row.format)), ...LATER, ...TABLE.filter((row) => FRAMES.includes(row.format))];
 // The sound and video formats, in words, as a refusal names them.
 const READS = "WAV (with RF64 and BW64), Wave64, AIFF, CAF, AU, FLAC, Ogg, MP3, AAC (ADTS), MP4, M4A, MOV and 3GP, Matroska and WebM, MXF, DV, ASF (WMA and WMV), MPEG-TS and M2TS, MPEG-PS, FLV, AVI or AMR";
 // The formats ffmpeg 9 reads behind an ID3v2 tag as they are. 4.4.2 and
@@ -377,17 +430,28 @@ const BEHIND_TAG = new Set(["mp3", "aac", "flac", "ogg", "mpegts", "mpeg", "w64"
 // it holds: #EXTM3U at its start, ffconcat version at its start, <MPD or
 // <CompositionPlaylist anywhere in any case, as av_stristr stops only at a
 // NUL, and a line that starts c=IN IP, as the SDP probe reads lines, a CR
-// after a line feed passed by. A text that only started v=0 was taken for
-// an SDP description, and one that started otherwise and held such a line
-// before MP3 frames was told as an MP3 and handed to musicfit, whose
+// after a line feed passed by. That probe stops only at a line that starts
+// with a NUL, so its lines are read past one that stands in a line, in the
+// first HEAD bytes (see descriptionIn). A text that only started v=0 was
+// taken for an SDP description, and one that started otherwise and held such
+// a line before MP3 frames was told as an MP3 and handed to musicfit, whose
 // ffmpeg read it as SDP. Decoded as latin1.
 const LISTS = [
   { name: "an HLS playlist", test: (t) => t.startsWith("#EXTM3U") },
   { name: "an ffconcat list", test: (t) => t.startsWith("ffconcat version") },
   { name: "a DASH manifest", test: (t) => /<MPD/i.test(t) },
   { name: "an IMF composition", test: (t) => /<CompositionPlaylist/i.test(t) },
-  { name: "an SDP description", test: (t) => /(?:^|\n\r?)c=IN IP/.test(t) },
+  { name: "an SDP description", test: (t, head) => descriptionIn(t) || descriptionIn(head) },
 ];
+function descriptionIn(t) {
+  for (let at = 0; at < t.length && t[at] !== "\0"; ) {
+    if (t.startsWith("c=IN IP", at)) return true;
+    const end = t.indexOf("\n", at);
+    if (end < 0) return false;
+    at = end + (t[end + 1] === "\r" ? 2 : 1);
+  }
+  return false;
+}
 
 // The reads that tell a file (see telling) are handed out as [at, length]
 // and their bytes taken back, so the one telling runs on a file open for
@@ -464,9 +528,9 @@ function* telling(size) {
   }
   const head = yield [at, HEAD];
   const text = yield* textOf(at, head);
-  const list = LISTS.find((l) => l.test(text));
+  const list = LISTS.find((l) => l.test(text, head.toString("latin1")));
   if (list) return { list: list.name };
-  for (const row of [...TABLE, ...LATER]) {
+  for (const row of ROWS) {
     const found = row.test(head, size - at);
     if (found) return { format: row.format, name: row.name, said: row.said, picture: Boolean(row.picture), copy: row.copy, tag: at, tags, lead: found.lead || 0 };
   }

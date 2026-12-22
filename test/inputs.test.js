@@ -483,7 +483,53 @@ test("a broadcast recorded from its middle, cut at a byte or behind a recorder's
   }
 });
 
-test("a file with only some marks of a format is told as none of the table: a JPEG XL in its box, a DSF, bare or behind an ID3 tag, an EBML file of another type though the word matroska stands in it, and packets whose head says they hold nothing; and a playlist whose lines stand 188, 192 or 204 bytes apart is told as the list it is", () => {
+// The last frame of a stream's sound ends a file, and the first ones start a
+// file cut there, so both were told by those frames alone: 0.35 s of a take
+// of 6 s was read, with exit code 0.
+test("a short MPEG-TS or MPEG-PS behind other bytes, or cut where a frame of its sound starts, is told as what it is, never as the MP3 or the AAC its frames are, and its sound is that of the whole file", () => {
+  const { tell } = lib("media");
+  const at = path.join(dir, "late-short");
+  fs.mkdirSync(at, { recursive: true });
+  const head = (length) => Buffer.from("recorded by a set-top box, chapter marks follow: 00:01:12 ".repeat(100)).subarray(0, length);
+  const write = (name, b) => {
+    fs.writeFileSync(path.join(at, name), b);
+    return path.join(at, name);
+  };
+  const wrong = [];
+  let forms = 0;
+  const sound = (s) => ["-f", "lavfi", "-i", `anoisesrc=d=${s}:c=pink:r=48000:a=0.3:seed=${s}`, "-ac", "1"];
+  for (const [ext, format, codecs] of [["ts", "mpegts", [["aac", "32k"], ["aac", "64k"], ["mp2", "64k"]]], ["mpg", "mpeg", [["mp2", "32k"], ["mp2", "64k"], ["mp2", "192k"]]]]) {
+    for (const [codec, rate] of codecs) {
+      for (const s of [1, 2, 3, 6]) {
+        const whole = path.join(at, `${codec}-${rate}-${s}.${ext}`);
+        ffmpeg([...sound(s), "-c:a", codec, "-b:a", rate, "-f", ext === "ts" ? "mpegts" : "vob", whole]);
+        const b = fs.readFileSync(whole);
+        // Its first frame of sound, past the first packet's head.
+        const frame = b.findIndex((x, i) => x === 0xff && (b[i + 1] & 0xf0) === 0xf0 && i > 20);
+        for (const [how, form] of [["300", Buffer.concat([head(300), b])], ["5000", Buffer.concat([head(5000), b])], ["cut", b.subarray(frame)]]) {
+          forms++;
+          let is;
+          try {
+            is = tell(write(`form.${ext}`, form)).format;
+          } catch (err) {
+            is = err.message;
+          }
+          if (is !== format) wrong.push(`${codec} ${rate} ${s} s ${how}: ${is}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual([forms, wrong], [72, []]);
+  // The whole way through.
+  const whole = fs.readFileSync(path.join(at, "aac-64k-6.ts"));
+  const behind = write("behind.ts", Buffer.concat([head(300), whole]));
+  const out = path.join(at, "check");
+  const r = run(["check", behind, "--out", out]);
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  assert.ok(Math.abs(read(path.join(out, "check.json")).audio.seconds - 6) < 0.1, r.stdout);
+});
+
+test("a file with only some marks of a format is told as none of the table: a JPEG XL in its box, a DSF, bare or behind an ID3 tag, an EBML file of another type though the word matroska stands in it, packets whose head says they hold nothing, a text whose lines stand as far apart as an MPEG-TS's packets, its fourth letters counting up, a font's numbers that read as an MPEG-PS's packets of no length, an MXF's key with no MXF behind it, and a zip or a tar that holds a film as it is; and a playlist whose lines stand 188, 192 or 204 bytes apart is told as the list it is", () => {
   const { tell, READS } = lib("media");
   const at = path.join(dir, "marks");
   fs.mkdirSync(at, { recursive: true });
@@ -516,7 +562,36 @@ test("a file with only some marks of a format is told as none of the table: a JP
     const line = (text) => `${text.padEnd(size - 1, "0")}\n`;
     const list = write(`list${size}.ts`, line("#EXTM3U"), ...Array(400).fill(line("G/p/private.ts?")));
     assert.throws(() => tell(list), (err) => err.message.startsWith(`Cannot read list${size}.ts: it is an HLS playlist`), `lines of ${size} bytes`);
+    // One without the first line that says so.
+    none(write(`plain${size}.ts`, line("my tapes"), ...Array(400).fill(line("G/p/private.ts?"))));
+    none(write(`count${size}.ts`, line("my tapes"), ...Array.from({ length: 400 }, (_, i) => line(`G/p${i % 10}.ts?`))));
+    none(write(`first${size}.ts`, ...Array.from({ length: 400 }, (_, i) => line(`G/p${i % 10}.ts?`))));
   }
+  // Rows of a font's numbers, each 6 bytes or 16, as two fonts have them.
+  for (const row of [[0, 0, 1, 0xfe, 0, 0], [0, 0, 1, 0xfb, 0, 0x0a, 2, 0x13, 0, 0x0a, 1, 0xf7, 0, 0, 2, 9]]) {
+    none(write("font.ttf", [0, 1, 0, 0, 0, 19], Buffer.alloc(3000, 7), ...Array(200).fill(row), Buffer.alloc(3000, 7)));
+  }
+  // The key an MXF starts with, in a list of such keys.
+  const key = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02];
+  none(write("magic", "MIME-Magic\0\n[50:application/mxf]\n>0=\0\x0e", key, "+257\n[50:application/x-more]\n", Buffer.alloc(4000, 0x37)));
+  // A film stored as it is in a zip or a tar, whose own head comes first.
+  const film = (name, format) => {
+    ffmpeg([...moving(2), ...tone(2), "-c:v", "mpeg2video", "-c:a", "mp2", "-shortest", "-f", format, path.join(at, name)]);
+    return fs.readFileSync(path.join(at, name));
+  };
+  const stored = film("film.ts", "mpegts");
+  const zip = Buffer.alloc(30);
+  zip.write("PK\x03\x04", 0, "latin1");
+  zip.writeUInt16LE(8, 26);
+  none(write("film.zip", zip, "film.mpg", film("film.mpg", "vob")));
+  const tar = Buffer.alloc(512);
+  tar.write("film.ts", 0, "latin1");
+  tar.write("ustar", 257, "latin1");
+  none(write("film.tar", tar, stored));
+  // An SDP description is one with a NUL in a line too, as ffmpeg reads its
+  // lines.
+  const sdp = write("call.ts", "v=0\0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\nt=0 0\nm=audio 50004 RTP/AVP 0\n", stored);
+  assert.throws(() => tell(sdp), (err) => err.message.startsWith("Cannot read call.ts: it is an SDP description"));
 });
 
 test("an MP3 or an ADTS AAC whose frames start after other bytes, as a stream recorded from its middle, a file cut at a byte or one with junk in front, is told when 32 or more frames of one kind follow one another from a place in its first 64 KiB, or run to its end, and read from that frame on with -skip_initial_bytes, its samples those of the stream from there; with fewer it is refused in words that name the bytes before its first frame, with the command that converts it (O5 of the second review round)", () => {
