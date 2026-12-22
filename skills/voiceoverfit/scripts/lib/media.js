@@ -659,23 +659,29 @@ function inputName(file) {
   const held = HELD.get(path.resolve(file));
   return held && THROUGH ? `/proc/self/fd/${held.fd}` : file;
 }
-// The name of the file or the folder a name the user gave led to, where
-// that name is a link that leads out of its own folder, else null. Such a
-// link is followed, as the user chose the name, and the run says so (see
-// report's linkNote): one that someone else left in a folder can lead to a
-// file its owner meant to keep to themselves, whose words went into the
-// captions with no word of it (kit-lessons 3.2). Asked of the file the run
-// holds where it reads it through its descriptor.
+// The name of the file or the folder a name the user gave led to, as
+// { name }, where that name is a link that leads out of its own folder, else
+// null. Such a link is followed, as the user chose the name, and the run
+// says so (see report's linkNotes): one that someone else left in a folder
+// can lead to a file its owner meant to keep to themselves, whose words went
+// into the captions with no word of it (kit-lessons 3.2). Asked of the file
+// the run holds where it reads it through its descriptor. A link that leads
+// by a folder whose whole path is longer than the system gives back is one
+// too, with no `name`, where it was taken for none.
 function ledTo(file) {
   const full = path.resolve(String(file));
   try {
     if (!fs.lstatSync(full).isSymbolicLink()) return null;
+  } catch {
+    return null;
+  }
+  try {
     const real = fs.realpathSync(inputName(full));
     const from = path.relative(fs.realpathSync(path.dirname(full)), real);
-    return from === ".." || from.startsWith(`..${path.sep}`) || path.isAbsolute(from) ? path.basename(real) : null;
-  } catch {
-    // Gone since, or on a system with no /proc: nothing to say of it.
-    return null;
+    return from === ".." || from.startsWith(`..${path.sep}`) || path.isAbsolute(from) ? { name: path.basename(real) } : null;
+  } catch (err) {
+    // Gone since: nothing to say of it.
+    return err.code === "ENOENT" ? null : { name: null };
   }
 }
 // The descriptor a name reaches through, /proc/self/fd/<n> or a name inside

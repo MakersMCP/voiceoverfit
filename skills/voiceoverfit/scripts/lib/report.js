@@ -132,7 +132,7 @@ function linkNotes(given) {
     seen.add(full);
     if (to === null) return [];
     const name = path.basename(full);
-    return [typeof g === "object" ? `${name} is a link to the folder ${to} elsewhere, and its line files are the ones read.` : `${name} is a link to ${to} in another folder, and that file is the one read.`];
+    return [typeof g === "object" ? `${name} is a link to ${to.name === null ? "a folder" : `the folder ${to.name}`} elsewhere, and its line files are the ones read.` : `${name} is a link to ${to.name === null ? "a file" : to.name} in another folder, and that file is the one read.`];
   });
 }
 // The words of a script, a step's note or a words file as VOICE.md quotes

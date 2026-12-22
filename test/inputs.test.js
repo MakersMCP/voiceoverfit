@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv } = require("./helpers");
+const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv, FAKE_PACKAGE, deepLink } = require("./helpers");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 
 const tone = (seconds = 2) => ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${seconds}`];
@@ -1053,7 +1053,61 @@ test("a file given by its name that is a link out of its own folder is read, and
   fs.mkdirSync(lines);
   take("01.wav", { seconds: 3, spans: [[0.3, 2.6]], at: lines });
   take("02.wav", { seconds: 3, spans: [[0.3, 2.6]], at: lines, seed: 9 });
-  holds([link("lines", "../private/lines"), "--cues", "0,4", "--length", "8"], ["lines is a link to the folder lines elsewhere, and its line files are the ones read."], "VOICE.md");
+  const folder = "lines is a link to the folder lines elsewhere, and its line files are the ones read.";
+  holds([link("lines", "../private/lines"), "--cues", "0,4", "--length", "8"], [folder], "VOICE.md");
+  // A dry run with a file missing says it of the ones that are there, where
+  // it said nothing of any: the files it is asked about are the user's to
+  // look at before the run reads them.
+  const gone = path.join(proj, "not-there");
+  const some = (args, says) => {
+    const r = run([...args, "--dry-run"], { env: { ...process.env, VOICEOVERFIT_MUSICFIT: FAKE_PACKAGE } });
+    assert.equal(r.status, 0, r.stderr);
+    for (const one of says) assert.equal(r.stdout.split(one).length, 2, `${one}\n${r.stdout}`);
+    assert.equal(r.stdout.split(" is a link to ").length - 1, says.length, r.stdout);
+  };
+  const at_ = (name) => path.join(proj, name);
+  some([voice, "--cues", at_("cues.json"), "--script", at_("script.txt"), "--words", at_("take.words.json"), "--video", at_("film.mp4"), "--music", `${gone}.wav`], [said("take.wav", "diary.wav"), said("cues.json", "times.json"), said("script.txt", "notes.txt"), said("film.mp4", "home.mp4"), said("take.words.json", "words.json")]);
+  some(["clean", voice, "--words", `${gone}.json`], [said("take.wav", "diary.wav")]);
+  some(["clean", `${gone}.wav`, "--words", at_("take.words.json")], [said("take.words.json", "words.json")]);
+  some([at_("lines"), "--cues", `${gone}.json`], [folder]);
+  some(["check", `${gone}.wav`], []);
+  // One below a link that leads to a name no disk takes is not there.
+  fs.symlinkSync("n".repeat(300), at_("long"));
+  some([path.join(at_("long"), "a.wav"), "--cues", at_("cues.json")], [said("cues.json", "times.json")]);
+});
+
+// The path the system gives a file's own is cut off past the length it takes,
+// and the name of the file a link led to was asked from there: a link that
+// goes by such folders was read with no word of it.
+test("a file given by its name that is a link out of its own folder by folders whose whole path is longer than the system takes is said to be one, without the name it led to", { skip: process.platform !== "linux" && "made by the paths of descriptors" }, () => {
+  const at = path.join(dir, "deep-given");
+  const priv = path.join(at, "private");
+  const proj = path.join(at, "proj");
+  for (const each of [proj, path.join(priv, "lines")]) fs.mkdirSync(each, { recursive: true });
+  const voice = take("take.wav", { seconds: 9, spans: [[0.5, 3.6], [4.3, 8.6]], noise: 0.002, at: proj });
+  fs.writeFileSync(path.join(priv, "notes.txt"), "The first line.\nThe second line.\n");
+  fs.writeFileSync(path.join(priv, "times.json"), "[0, 4.5]");
+  fs.writeFileSync(path.join(priv, "words.json"), JSON.stringify({ words: ["The", "first", "line.", "The", "second", "line."].map((word, i) => ({ word, start: (i < 3 ? 0.6 : 2.5) + i, end: (i < 3 ? 1.4 : 3.3) + i })) }));
+  for (const name of ["01.wav", "02.wav"]) take(name, { seconds: 3, spans: [[0.3, 2.6]], at: path.join(priv, "lines") });
+  const names = { "cues.json": "times.json", "script.txt": "notes.txt", "take.words.json": "words.json", lines: "lines" };
+  const away = [];
+  try {
+    for (const [name, to] of Object.entries(names)) away.unshift(deepLink(proj, name, path.join(priv, to)));
+    const said = (name) => `${name} is a link to a file in another folder, and that file is the one read.`;
+    for (const [args, says] of [
+      [[voice, "--cues", path.join(proj, "cues.json"), "--script", path.join(proj, "script.txt"), "--words", path.join(proj, "take.words.json")], ["cues.json", "script.txt", "take.words.json"].map(said)],
+      [[path.join(proj, "lines"), "--cues", "0,4", "--length", "8"], ["lines is a link to a folder elsewhere, and its line files are the ones read."]],
+    ]) {
+      for (const more of [["--dry-run"], ["--out", path.join(at, `out-${says.length}`)]]) {
+        const r = run([...args, ...more]);
+        assert.equal(r.status, 0, r.stderr);
+        for (const one of says) assert.equal(r.stdout.split(one).length, 2, `${one}\n${r.stdout}`);
+        assert.equal(r.stdout.split(" is a link to ").length - 1, says.length, r.stdout);
+      }
+    }
+  } finally {
+    for (const each of away) each();
+  }
 });
 
 test("a fit reads its cues file once: another file put in its place while the run works gives it no cue and no word (kit-lessons 3.23)", () => {

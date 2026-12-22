@@ -629,6 +629,21 @@ async function dryRun(o) {
   }
 }
 
+// The notes on each name the user gave that is a link out of its own folder,
+// for a dry run that cannot make the run's own plan, which has them, as a
+// file is missing (see report's linkNotes).
+const givenLinks = (o) => {
+  const text = (v) => (v && !/\n/.test(String(v)) ? v : null);
+  const folder = (p) => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  return require("./lib/report").linkNotes([...o.inputs.map((p) => (folder(p) ? { folder: p } : p)), o.cues && !typed(o.cues) ? o.cues : null, text(o.script), o.video, o.music, o.words]);
+};
+
 async function planDry(o) {
   const path = require("node:path");
   const { claim, removes } = require("./lib/out");
@@ -680,6 +695,7 @@ async function planDry(o) {
   if (inputs.some((i) => !i.exists)) require("./lib/voice-fit").tellThere(o.command === "fit" ? o.inputs : [], o.command === "fit" ? [{ path: video, how: !o.video && cueSet && cueSet.besideVideo ? { follow: false, oneName: true } : {} }, { path: o.music }] : [{ path: o.inputs[0] }]);
   if (video && o.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(video)} when a video is given or named by the cues file; leave out --length`);
   const missing = inputs.filter((i) => !i.exists && !(i.role === "video" && i.path === missingNamed)).map((i) => i.path);
+  if (missing.length) notes.push(...givenLinks(o));
   let out;
   let writes;
   // The folder as the run would find it: what it would replace there and
