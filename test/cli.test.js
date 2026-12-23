@@ -1791,6 +1791,72 @@ test("a music/ that is a link is never written through, with the music or withou
   assert.deepEqual(snapshot(), before);
 });
 
+// A FAT or an exFAT disk, as a memory card has, keeps no number of a file:
+// Linux gives it another once it has let the file go from its memory, and only
+// one that is open stays the same. Played here by a number that is another at
+// every look at a file of the folder that this process does not hold open. A run
+// into an earlier run's folder there ended, its work done, with "cues.json
+// changed since voiceoverfit wrote it" where the file was let go between the look
+// that found it as written and the move (0.2.7).
+test("a run into an earlier run's folder on a disk that numbers its files anew puts its files there, and still leaves one that changed in between", { skip: process.platform !== "linux" && "what a process holds open is read in /proc" }, async () => {
+  const out = require("../skills/voiceoverfit/scripts/lib/out");
+  const lstat = fs.lstatSync;
+  const rename = fs.renameSync;
+  const isOpen = (s) => fs.readdirSync("/proc/self/fd").some((fd) => {
+    try {
+      const o = fs.fstatSync(Number(fd));
+      return o.dev === s.dev && o.ino === s.ino;
+    } catch {
+      return false;
+    }
+  });
+  const files = ["voice.wav", "mix.mp4", "cues.json", "captions.srt", "wave.png", "VOICE.md"];
+  const writes = files.filter((name) => name !== "captions.srt");
+  for (const edited of [null, "VOICE.md", "cues.json"]) {
+    const folder = path.join(dir, `numbered-anew-${edited || "as-written"}`);
+    fs.mkdirSync(folder);
+    for (const name of files) fs.writeFileSync(path.join(folder, name), `old ${name}`);
+    fs.writeFileSync(path.join(folder, "cues.json"), vouched(folder, "cues.json", { voiceoverfit: "0.1.0", kind: "fit", files }));
+    const home = lstat(folder);
+    const inFolder = (at) => {
+      const up = fs.statSync(path.dirname(at), { throwIfNoEntry: false });
+      return Boolean(up) && up.dev === home.dev && up.ino === home.ino;
+    };
+    const were = files.map((name) => lstat(path.join(folder, name)));
+    const work = out.stage(await out.claim(folder, { kind: "fit", writes }));
+    for (const name of writes) fs.writeFileSync(work.file(name), name === "cues.json" ? "{}" : `new ${name}`);
+    let looks = 0;
+    let moved = 0;
+    fs.lstatSync = (at, options) => {
+      const s = lstat(at, options);
+      if (s && s.isFile() && typeof s.ino === "number" && inFolder(at) && !isOpen(s)) s.ino += (looks += 1);
+      return s;
+    };
+    // The user's editor saves over the file as the first one is moved aside.
+    fs.renameSync = (from, to) => {
+      if (!moved++ && edited) fs.writeFileSync(path.join(folder, edited), "edited");
+      return rename(from, to);
+    };
+    try {
+      if (edited) await assert.rejects(work.finish(), (err) => err.message.includes(`${path.join(folder, edited)} changed since voiceoverfit wrote it.`));
+      else assert.deepEqual((await work.finish()).removed, ["captions.srt"]);
+    } finally {
+      fs.lstatSync = lstat;
+      fs.renameSync = rename;
+      work.abort();
+    }
+    assert.ok(looks > 0, "no file of the folder was looked at while it was not open");
+    for (const name of files) {
+      const at = path.join(folder, name);
+      if (!edited) assert.equal(fs.existsSync(at) && fs.readFileSync(at, "utf8"), name === "captions.srt" ? false : name === "cues.json" ? "{}" : `new ${name}`, name);
+      else if (name === edited) assert.equal(fs.readFileSync(at, "utf8"), "edited");
+      else if (name !== "cues.json") assert.equal(fs.readFileSync(at, "utf8"), `old ${name}`);
+    }
+    assert.deepEqual(fs.readdirSync(folder).filter((name) => name.startsWith(".")), []);
+    for (const [i, s] of were.entries()) assert.ok(!isOpen(s), `the earlier run's ${files[i]} is still held open`);
+  }
+});
+
 test("a file held open while the new files go in leaves the folder as it was", async () => {
   const out = require("../skills/voiceoverfit/scripts/lib/out");
   const folder = path.join(dir, "held");

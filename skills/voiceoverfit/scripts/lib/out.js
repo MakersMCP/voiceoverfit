@@ -280,7 +280,7 @@ async function changedIn(target, family, { names, music = false, readIds = new S
     if (!there || (there.isDirectory() && !there.isSymbolicLink())) return;
     if (readIds.has(identity(at))) return;
     if (!there.isFile() || !(await heldSum(at, sum))) changed.push(name);
-    else if (seen) seen.set(name, statKey(at));
+    else if (seen) seen.set(name, keepFound(at));
   };
   for (const [file, of] of Object.entries(REPORTS)) {
     if (familyOf(of) !== family) continue;
@@ -310,7 +310,7 @@ async function changedIn(target, family, { names, music = false, readIds = new S
         // read whole.
         if (readIds.has(identity(at))) continue;
         if (!lstat(at).isFile() || sealOf(r, file) !== sum) changed.push(file);
-        else if (seen) seen.set(file, statKey(at));
+        else if (seen) seen.set(file, keepFound(at));
         continue;
       }
       if (name.startsWith(`${MUSIC}/`)) {
@@ -331,6 +331,34 @@ async function changedIn(target, family, { names, music = false, readIds = new S
 function statKey(at) {
   const s = lstat(at);
   return s ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}` : null;
+}
+
+// The same with the file held open until it is asked again (see asFound) or let
+// go. FAT and exFAT, as a memory card has, keep no number of a file and its
+// times by the hundredth or by two seconds: Linux gives it another number, and
+// the times the disk has, once it has let it go from its memory, which it does
+// with none that is open. Without it a run into an earlier run's folder there
+// could end, its work done, with "cues.json changed since voiceoverfit wrote
+// it" of a file nobody had touched. Windows has numbers of its own, and moves no
+// file that is open. One that cannot be opened has its numbers as they are.
+function keepFound(at) {
+  let fd = null;
+  try {
+    if (process.platform !== "win32") fd = fs.openSync(at, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+  } catch {
+    // Told by its numbers all the same.
+  }
+  return { key: statKey(at), fd };
+}
+function dropFound(found) {
+  if (found.fd !== null) fs.closeSync(found.fd);
+  found.fd = null;
+}
+// Let go before it is moved, as some network disks move no file held open.
+function asFound(at, found) {
+  const same = statKey(at) === found.key;
+  dropFound(found);
+  return same;
 }
 
 // Writes a run's report, cues.json, clean.json or check.json, into its work
@@ -1418,8 +1446,11 @@ function staged(plan, made) {
   // The descriptors let go once the run is done with the folder: nothing
   // reaches it through `at` after that.
   let into = null;
+  // An earlier run's files as finish() last looked at them, by name.
+  const found = new Map();
   const letGo = () => {
     for (const one of [held, home, into]) if (one) letHomeGo(one);
+    for (const one of found.values()) dropFound(one);
   };
   const own = userId();
   if (!held.folder || (own !== null && held.uid !== own)) {
@@ -1582,9 +1613,8 @@ function staged(plan, made) {
       // stays as it was. Looked at as claim looks before any work, without
       // holding the main thread, and each file the look found as written is
       // held to what it was then as it is moved aside.
-      const seen = new Map();
       if (!madeHere) {
-        const changed = await changedIn(there, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen });
+        const changed = await changedIn(there, familyOf(plan.kind), { names: plan.names, music: plan.music, readIds: plan.readIds, seen: found });
         // The link first: what is read through one put there meanwhile
         // is no file of the earlier run's, changed or not.
         follows();
@@ -1619,8 +1649,8 @@ function staged(plan, made) {
       // whole: where it was moved aside all the same, the user's edits
       // with it, and the run ended with exit 0 (D13).
       const still = (name, at) => {
-        if (seen.has(name)) {
-          if (statKey(at) !== seen.get(name)) throw Object.assign(new Error("changed"), { changed: [name] });
+        if (found.has(name)) {
+          if (!asFound(at, found.get(name))) throw Object.assign(new Error("changed"), { changed: [name] });
           return;
         }
         if (plan.readIds.has(identity(at))) return;
