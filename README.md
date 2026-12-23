@@ -290,6 +290,7 @@ Installed globally (`npm install -g voiceoverfit`), the command is `voiceoverfit
 - [easyscreenshotkit](https://github.com/MakersMCP/easyscreenshotkit) records a demo video of a site and writes the steps.json voiceoverfit places lines on.
 - [launch-film](https://github.com/MakersMCP/launch-film) turns a site into a short launch film, and checks a finished video.
 - [musicfit](https://github.com/MakersMCP/musicfit) fits a music track to a video cut and ducks it under the voice.
+- [easysfxkit](https://github.com/MakersMCP/easysfxkit) lays the sounds of clicks and keys on a finished demo video, at the moments of the same steps.json.
 - [MakersMCP](https://github.com/MakersMCP/makersmcp) brings those kits and others to your agent through one MCP server, also hosted at `https://mcp.makersmcp.com/v1`, where they run on makersmcp.com with nothing to install, voiceoverfit among them since makersmcp 0.2.6, and [makersmcp.com/setup](https://makersmcp.com/setup/) says how to add it.
 
 ## License
