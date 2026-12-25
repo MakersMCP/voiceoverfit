@@ -221,7 +221,7 @@ const RUNS = "Each run of voiceoverfit given here is written as its parameters, 
 // the release these words were written for (kit lessons 9.2; skills.sh's
 // audit failed the skill on such runs, E004). texts.test.js holds every run
 // of launch-film in SKILL.md and the README to this one.
-const LAUNCH_FILM = "launch-film@0.4.2";
+const LAUNCH_FILM = "launch-film@0.4.5";
 // That check, in the words easycaptionkit gives it in: launch-film's own
 // parameters, which it takes from a file since 0.4.0 as voiceoverfit does,
 // the film by its path from the folder the run was started in (see

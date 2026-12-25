@@ -1091,9 +1091,9 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
 
 test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
   assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
-  // launch-film reads its parameters from a file since 0.4.0.
-  const [major, minor] = LAUNCH_FILM.split("@")[1].split(".").map(Number);
-  assert.ok(major > 0 || minor >= 4, LAUNCH_FILM);
+  // launch-film reads its parameters from a file since 0.4.0, and 0.4.5 is the
+  // release that goes out with this one.
+  assert.ok(LAUNCH_FILM.split("@")[1].localeCompare("0.4.5", "en", { numeric: true }) >= 0, LAUNCH_FILM);
   const root = path.join(__dirname, "..");
   const skill = fs.readFileSync(path.join(root, "skills", "voiceoverfit", "SKILL.md"), "utf8");
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
