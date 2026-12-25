@@ -3007,6 +3007,35 @@ test("the work folder of a run killed outright is removed by a later run, once i
   assert.ok(fs.existsSync(alive), "a run still going keeps its folder");
 });
 
+// A process that has ended and that nobody took up, so its number still
+// answers, as in many a container: what the shell turns into never asks for
+// the child it started. Beside it one that runs.
+async function untaken(t) {
+  const keeper = require("node:child_process").spawn("/bin/sh", ["-c", "sleep 0 & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => keeper.kill("SIGKILL"));
+  const pid = Number(await new Promise((resolve) => keeper.stdout.once("data", resolve)));
+  const state = () => /\) (\S)/.exec(fs.readFileSync(`/proc/${pid}/stat`, "latin1"))[1];
+  for (const began = Date.now(); state() !== "Z"; await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() - began < 40_000, `the child is ${state()}`);
+  process.kill(pid, 0);
+  return { ended: pid, runs: keeper.pid };
+}
+
+test("the work folder of a run that was killed goes where no process takes it up, though its number still answers", { skip: process.platform !== "linux" && "reads /proc", timeout: 60_000 }, async (t) => {
+  const { ended, runs } = await untaken(t);
+  const voice = take("untaken-take.wav");
+  const target = path.join(dir, "untaken", "out");
+  const old = Date.now() / 1000 - 3600;
+  const hidden = [ended, runs].map((pid) => path.join(target, `.voiceoverfit-${pid}-abc123`));
+  for (const [n, at] of hidden.entries()) {
+    fs.mkdirSync(at, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(at, ".voiceoverfit"), `voiceoverfit ${[ended, runs][n]}\n`);
+    for (const p of [path.join(at, ".voiceoverfit"), at]) fs.utimesSync(p, old, old);
+  }
+  const r = run(["clean", voice, "--out", target]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(hidden.map((at) => fs.existsSync(at)), [false, true]);
+});
+
 test("a folder of the person's own that another user may write into, given the run's mark and renamed onto a killed run's hidden folder's name in a shared folder, is left whole by the sweep, which takes only a folder of mode 0700, as a run makes its own before it marks it, and no other user can give a folder that mode or write into one that has it (S15 of the fourth review round)", () => {
   const { spawnSync } = require("node:child_process");
   const at = path.join(dir, "sweep-shared");
