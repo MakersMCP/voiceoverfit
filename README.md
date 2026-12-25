@@ -156,7 +156,7 @@ Then ask as usual:
 
 > Clean up this recording for the podcast
 
-The skill carries its own script and needs no API key, and has your agent run it with `--params-once`, as above. A run installs nothing and fetches nothing. `--music` runs only a musicfit that npm installed with voiceoverfit as a package, or the one `VOICEOVERFIT_MUSICFIT` names, so neither the skill nor a plugin or extension install makes it work: Claude Code, as it installs the plugin, fetches the musicfit this repository's package-lock.json names and puts it beside its copy, and no run starts that one. A fit with music runs through `npx -y voiceoverfit@0.2.8` instead, as SKILL.md gives it, which installs musicfit with voiceoverfit.
+The skill carries its own script and needs no API key, and has your agent run it with `--params-once`, as above. A run installs nothing and fetches nothing. `--music` runs only a musicfit that npm installed with voiceoverfit as a package, or the one `VOICEOVERFIT_MUSICFIT` names, so neither the skill nor a plugin or extension install makes it work: Claude Code, as it installs the plugin, fetches the musicfit this repository's package-lock.json names and puts it beside its copy, and no run starts that one. A fit with music runs through `npx -y voiceoverfit@0.2.9` instead, as SKILL.md gives it, which installs musicfit with voiceoverfit.
 
 ## Use it from the command line
 
