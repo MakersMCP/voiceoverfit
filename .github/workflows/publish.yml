@@ -9,16 +9,18 @@ jobs:
     # The same tests as on every push, on Ubuntu 22.04's ffmpeg 4.4 (the
     # oldest voiceoverfit works with), on Ubuntu 24.04's 6.1 and on
     # ubuntu-latest's; nothing is published unless all of them pass. With
-    # Node.js 22 alone: a release waits about an hour for them, and the push
-    # of the same commit runs them with Node.js 24 too.
+    # Node.js 22 alone: a release waits for them, and the push of the same
+    # commit runs them with Node.js 24 too.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+        # Three jobs share the test files, every third one by name each.
+        part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
-    # Twice the longest run of late, 61 minutes: GitHub's own limit would let
-    # one that hangs go on for six hours.
-    timeout-minutes: 120
+    # GitHub's own limit would let a run that hangs go on for six hours. All
+    # the test files in one job took up to 63 minutes, and this one has a third.
+    timeout-minutes: 75
 
     permissions:
       contents: read
@@ -44,7 +46,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Test
-        run: npm test
+        run: node --test --test-shard=${{ matrix.part }}/3 "test/*.test.js"
 
   publish:
     needs: test

@@ -149,7 +149,14 @@ test("a job of test.yml or publish.yml that hangs ends after a time of its own, 
       for (const step of job.split(/^ {6}- /m).filter((s) => s.includes("apt-get install"))) assert.match(step, /^ {8}timeout-minutes: 30$/m, `${name}: ${step}`);
     }
   }
-  assert.deepEqual(limits, { "test.yml test": 120, "publish.yml test": 120, "publish.yml publish": 15 });
+  assert.deepEqual(limits, { "test.yml test": 75, "publish.yml test": 75, "publish.yml publish": 15 });
+  // A part of the test files no job runs would stay untested on every system, and nothing would say so.
+  for (const name of ["test.yml", "publish.yml"]) {
+    const share = /^ +(?:- )?run: (node --test) --test-shard=\$\{\{ matrix\.part \}\}\/3 (.*)$/m.exec(flow(name));
+    assert.ok(share, `${name} does not run a third of the test files in each job`);
+    assert.equal(`${share[1]} ${share[2]}`, require("../package.json").scripts.test);
+    assert.match(flow(name), /^ {8}part: \[1, 2, 3\]$/m, name);
+  }
   assert.match(flow("test.yml"), /^on:\n {2}push:\n {4}branches: \["\*\*"\]\n {2}pull_request:\n\njobs:$/m);
   assert.match(flow("test.yml"), /^ {8}node: \[22, 24\]$/m);
   assert.match(flow("test.yml"), /^ {10}node-version: \$\{\{ matrix\.node \}\}$/m);

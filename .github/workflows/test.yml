@@ -18,10 +18,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
         node: [22, 24]
+        # Three jobs share the test files, every third one by name each.
+        part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
-    # Twice the longest run of late, 61 minutes: GitHub's own limit would let
-    # one that hangs go on for six hours.
-    timeout-minutes: 120
+    # GitHub's own limit would let a run that hangs go on for six hours. All
+    # the test files in one job took up to 63 minutes, and this one has a third.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -36,4 +38,4 @@ jobs:
       # installed with voiceoverfit, as --music does.
       - name: Install the dependencies
         run: npm ci --ignore-scripts
-      - run: npm test
+      - run: node --test --test-shard=${{ matrix.part }}/3 "test/*.test.js"
