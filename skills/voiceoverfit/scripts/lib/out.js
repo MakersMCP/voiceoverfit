@@ -26,6 +26,7 @@
 // changed while this one worked, or whose report no longer vouches for it.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { ArgumentError, readRegular } = require("./errors");
@@ -1190,19 +1191,20 @@ function hook({ json = false } = {}) {
     }
     process.exit(code);
   };
-  const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
-  if (process.platform === "win32") signals.push(["SIGBREAK", 149]);
+  // Ctrl-C, what a supervisor sends, a closed terminal, Ctrl-\ and those of a
+  // supervisor, a timer or a limit on processor time; Ctrl-Break on Windows.
+  const signals = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU"];
   // A listener stays on each signal for the whole run, and a signal that
   // comes again while the stop is under way is passed over: with the first
   // one's listener gone, a second SIGTERM, as a supervisor that passes on
   // its group's signal sends one, found the default action and ended the
   // run in the middle of its stop, its work folder left behind.
   let stopping = false;
-  for (const [signal, code] of signals)
+  for (const signal of signals)
     process.on(signal, () => {
       if (stopping) return;
       stopping = true;
-      stop(code);
+      stop(128 + os.constants.signals[signal]);
     });
   // However else the process ends, no work folder is left behind.
   process.on("exit", () => {

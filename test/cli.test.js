@@ -2644,7 +2644,10 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
   const { CLI } = require("./helpers");
   const voice = take("signal-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
   const out = path.join(dir, "signal", "out");
-  for (const signal of ["SIGHUP", "SIGTERM"]) {
+  // Ctrl-\ and those of a supervisor, a timer or a limit on processor time
+  // ended the run at once, its work folder left behind.
+  const { signals } = require("node:os").constants;
+  for (const signal of ["SIGHUP", "SIGTERM", ...(process.platform === "win32" ? [] : ["SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU"])]) {
     // With --json no progress is printed: the signal goes once the work
     // folder is there, and the stop is said as a JSON line too.
     const json = signal === "SIGTERM";
@@ -2676,7 +2679,7 @@ test("a run stopped by a signal leaves no work folder and no ffmpeg behind", asy
         resolve(c);
       });
     });
-    assert.equal(code, signal === "SIGHUP" ? 129 : 143, said);
+    assert.equal(code, 128 + signals[signal], `${signal}: ${said}`);
     assert.ok(said.endsWith(`voiceoverfit: stopped, so ${out} is as it was\n`), `${signal}: ${said}`);
     assert.equal(printed, json ? `${JSON.stringify({ ok: false, error: `stopped, so ${out} is as it was` })}\n` : "", signal);
     assert.ok(!fs.existsSync(path.join(dir, "signal")), `${signal}: ${fs.existsSync(path.join(dir, "signal")) ? fs.readdirSync(path.join(dir, "signal")) : ""}`);
