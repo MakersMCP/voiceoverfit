@@ -2012,7 +2012,7 @@ test("check of a fit's voice.wav made of line files whose room the fit read at t
   assert.doesNotMatch(kf.md, /Ready|Go\?/);
   // With --no-clean, whose lines here hold pauses check reads the room in
   // itself: neither its row nor a fix says where the fit read the room, as
-  // CHECK.md, the README and SKILL.md promise that only of a clean, or a fit
+  // CHECK.md, the README and the skill promise that only of a clean, or a fit
   // that cleaned (the twentieth fix round, D1').
   const nc = path.join(dir, "fit-nearsil-asked-nc");
   assert.equal(run([files, "--cues", "0,22", "--length", "44", "--no-clean", "--out", nc]).status, 0);

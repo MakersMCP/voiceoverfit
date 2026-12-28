@@ -37,7 +37,7 @@ const VERSION_FIELDS = [
   [".codex-plugin/plugin.json", null, (text) => carried(JSON.parse(text))],
   ["gemini-extension.json", null, (text) => carried(JSON.parse(text))],
   ["skills/voiceoverfit/scripts/lib/version.js", 1, (text) => [...text.matchAll(/^module\.exports = "([^"]*)";$/gm)].map((m) => m[1])],
-  ["skills/voiceoverfit/SKILL.md", 2, (text) => [...text.matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1])],
+  ["skills/voiceoverfit/SKILL.md", 1, (text) => [...text.matchAll(/\bvoiceoverfit@([^\s`]+)/g)].map((m) => m[1])],
   // Its own usage lines keep @latest, and its plugin lines name the plugin
   // as voiceoverfit@voiceoverfit.
   ["README.md", 1, (text) => [...text.matchAll(/\bvoiceoverfit@(\d[^\s`]*)/g)].map((m) => m[1])],
@@ -136,7 +136,7 @@ test("publish.yml's tag check refuses a release whose tag differs from package.j
       assert.ok(r.stdout.includes(file === "package.json" ? "does not match package.json version 9.9.9" : `${file} `), `${file}: ${r.stdout}`);
     }
   }
-  assert.ok(n >= 12, `${n} fields moved`);
+  assert.ok(n >= 11, `${n} fields moved`);
 });
 
 test("a job of test.yml or publish.yml that hangs ends after a time of its own, and so does a step that runs apt-get, where GitHub lets one go on for six hours; a push to a branch runs the tests on Node.js 22, the oldest voiceoverfit takes, and on 24, and a release's tag has publish.yml alone run them", () => {
@@ -729,7 +729,7 @@ test("a message is printed after \"voiceoverfit: \" but for one about a program 
   assert.match(missing.stderr, /^voiceoverfit needs ffmpeg, and FFMPEG_PATH points to /);
   // --json's error gives every message with nothing before it, a missing
   // program's and one about a file alike, so the line on stderr tells
-  // them apart, as SKILL.md says, where it keyed both on the prefix (v12
+  // them apart, as the skill says, where it keyed both on the prefix (v12
   // fourth round, item 12 of the v12 third rechecks).
   const missingJson = run(["check", silent, "--json", "--out", path.join(dir, "named-needs-missing-json")], { env: { ...process.env, FFMPEG_PATH: path.join(dir, "no-such-ffmpeg") } });
   assert.equal(missingJson.status, 2, missingJson.stderr);

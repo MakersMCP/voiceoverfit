@@ -417,4 +417,14 @@ function deepLink(project, name, to, { inside = false } = {}) {
   };
 }
 
-module.exports = { deepLink, dir, CLI, run, runParams, paramsOf, fromStart, asGiven, launchCheck, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched };
+// The skill as an assistant has it: SKILL.md, which it reads whole before
+// its first run, and the files under references/ that SKILL.md sends it to,
+// each by its path from the skill's folder.
+const SKILL = path.join(__dirname, "..", "skills", "voiceoverfit");
+const skillFiles = () => ["SKILL.md", ...fs.readdirSync(path.join(SKILL, "references")).sort().map((name) => `references/${name}`)];
+// The text of all of them, for a test that asks what the skill says
+// somewhere. A test of what an assistant knows before its first run, as how
+// a run is called, reads SKILL.md alone.
+const skillText = () => skillFiles().map((file) => fs.readFileSync(path.join(SKILL, file), "utf8")).join("\n");
+
+module.exports = { deepLink, dir, CLI, run, runParams, paramsOf, fromStart, asGiven, launchCheck, FAKE_MUSICFIT, FAKE_PACKAGE, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, ffmpeg, ffmpegOneOf, take, probe, loud, loudOver, decode, rms, parseSrt, read, pngText, pngPixels, literal, words, plainDir, vouched, SKILL, skillFiles, skillText };

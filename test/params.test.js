@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { spawn, spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, paramsOf, take, musicfitEnv } = require("./helpers");
+const { dir, CLI, run, runParams, paramsOf, take, musicfitEnv, SKILL, skillText } = require("./helpers");
 const { LENGTHS, REFUSALS, EXPONENTS, BOUNDS, MISTYPED } = require("./cases");
 
 const first = (text) => String(text).split("\n")[0];
@@ -286,7 +286,7 @@ test("--params-once and --params read only a regular file of the user who runs t
   assert.ok(fs.existsSync(theirs));
 });
 
-test("a --params-once file whose path goes through a link that leads out of the folder the run starts in is refused with exit 2 before any work and left as it was, by its whole path and by a link that leads there too, as the README and SKILL.md say, where the run removed a file wherever a project's link led; --params reads it there, and --params-once takes it by its real path and below a link that stays in that folder", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
+test("a --params-once file whose path goes through a link that leads out of the folder the run starts in is refused with exit 2 before any work and left as it was, by its whole path and by a link that leads there too, as the README and the skill say, where the run removed a file wherever a project's link led; --params reads it there, and --params-once takes it by its real path and below a link that stays in that folder", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(dir, "params-led-")));
   const project = path.join(root, "project");
   const elsewhere = path.join(root, "elsewhere");
@@ -320,7 +320,7 @@ test("a --params-once file whose path goes through a link that leads out of the 
   }
   const words = (...at) => fs.readFileSync(path.join(__dirname, "..", ...at), "utf8").replace(/\s+/g, " ");
   assert.ok(words("README.md").includes("As it removes the file it takes, `--params-once` takes none through a link that leads out of the folder voiceoverfit runs in: a file whose path goes through such a link, straight or by another link, through one another user of the computer made in a folder that is not theirs, or through one voiceoverfit cannot follow to its end is refused with exit code 2 and left as it was, and so is one with a `..` after a link in its path, where it is another file than the path reads as. A link of your own counts there too, such as `~/data` on another disk. What helps is the file by its real path, for a link that cannot be followed a file that is not below it, or `--params`, which removes nothing and goes through such a link as the system does."));
-  assert.ok(words("skills", "voiceoverfit", "SKILL.md").includes('"is not read, as the flag removes the file it takes" means the file\'s path goes through a link that leads out of the folder voiceoverfit runs in, that another user put in a folder that is not theirs or that it cannot follow to its end, or has a `..` after a link, so it is another file than the path reads as: write the parameters to a new file in the folder you run it from, or give the file you wrote by its real path, and leave the link where it is.'));
+  assert.ok(skillText().replace(/\s+/g, " ").includes('"is not read, as the flag removes the file it takes" means the file\'s path goes through a link that leads out of the folder voiceoverfit runs in, that another user put in a folder that is not theirs or that it cannot follow to its end, or has a `..` after a link, so it is another file than the path reads as: write the parameters to a new file in the folder you run it from, or give the file you wrote by its real path, and leave the link where it is.'));
 });
 
 test("a --params-once file that cannot be removed refuses the run with exit 2 before any work, and one swapped for another while it is opened, or between the read and the removal, is not read or not removed: the file there is left as it was, and the refusal says so", (t) => {
@@ -1437,7 +1437,7 @@ test("what the system said of a file is told in words, never as a bare code, and
   assert.equal(why(Object.assign(new Error("x"), { code: "ELOOP" }), true), "its path goes round through links");
 });
 
-test("a refusal of the file of parameters or of its text, made before the object is read, goes to stderr only, json true or not, and the README, SKILL.md, the help and the reports tell when a --params-once file is removed and each refusal of the parameters as it is: what became of the file where one was there, and nothing where none was", () => {
+test("a refusal of the file of parameters or of its text, made before the object is read, goes to stderr only, json true or not, and the README, the skill, the help and the reports tell when a --params-once file is removed and each refusal of the parameters as it is: what became of the file where one was there, and nothing where none was", () => {
   for (const text of [`{"json": true, "voice": ${"[".repeat(9)}1${"]".repeat(9)}}`, `{"json": true, ${Array.from({ length: 65 }, (_, i) => `"m${i}": 1`).join(", ")}}`, '[{"json": true}]', '{"json": true,']) {
     const r = runParams(text);
     assert.equal(r.status, 2, r.stderr);
@@ -1458,10 +1458,15 @@ test("a refusal of the file of parameters or of its text, made before the object
     "\"has another name too\" means the file has a second name, a hard link elsewhere or, on NTFS, the short DOS name Windows gives a long name: write the parameters to a new file, or keep this one with `--params`.",
   ]) assert.ok(readme.includes(words), words);
   assert.doesNotMatch(readme, /removes before any other work, so|from a file it removes before any other work/);
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  // What becomes of the file SKILL.md tells before the first run; what a
+  // refusal of it means can stand in a file SKILL.md sends a reader to.
+  const called = fs.readFileSync(path.join(SKILL, "SKILL.md"), "utf8").replace(/\s+/g, " ");
   for (const words of [
     "voiceoverfit reads the file and removes it once it takes the parameters, before any other work, so write a new one for each run; a file it refuses stays as it was, and the refusal says so.",
     "which reads that file and removes it once it takes the parameters, before it starts, and leaves a file it refuses as it was.",
+  ]) assert.ok(called.includes(words), words);
+  const skill = skillText().replace(/\s+/g, " ");
+  for (const words of [
     '"is not JSON", "is not UTF-8 text", "holds a list", "is nested more than 8 levels deep", "holds more than 64 members" or "holds more than 65,536 values" means its text, to write again;',
     '"is a link", "belongs to another user", "has another name too", "changed while it was read" or "could not be removed" means the file itself',
     'Where a refusal of a `--params-once` run says the file "was left as it was" or "was removed", at its end or within it, that is what became of it; one that says neither, as "no such file" or "was taken away while it was read", found no file there to leave, and one that says what was at its name "was left under the name" of a hidden file beside it gives where that is: tell the user.',

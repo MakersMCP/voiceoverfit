@@ -216,7 +216,8 @@ function found() {
   // package npm installed, also where its app installed musicfit beside it,
   // as Claude Code does from package-lock.json, and a refusal that said
   // "none is" stood beside that musicfit (note 1 of the scoped verify of
-  // 0.2.2). SKILL.md quotes the words before the colon.
+  // 0.2.2). references/when-it-goes-wrong.md quotes the words before the
+  // colon.
   throw new ArgumentError(`--music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. ${HOW}`);
 }
 

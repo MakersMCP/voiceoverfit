@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawn } = require("node:child_process");
-const { dir, CLI, run, take, ffmpeg, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree } = require("./helpers");
+const { dir, CLI, run, take, ffmpeg, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, skillText } = require("./helpers");
 
 const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
 const fitMd = (out) => fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n");
@@ -792,7 +792,7 @@ test("a musicfit that closes its stdin unread, so the call voiceoverfit then wri
   assert.ok(!fs.existsSync(out));
 });
 
-test("a fit with music through an ffmpeg kept to formats without WAV stops in musicfit, which cannot read the copy of voice.wav it is given, and the message names that copy as SKILL.md tells it: \"musicfit failed: Cannot read voice.wav\", by its name in the folder musicfit starts in, where SKILL.md named the run's own work folder, .voiceoverfit-, which musicfit has not been given the voice in since S14 (the scoped verify of 0.2.3)", { skip: process.platform === "win32" && "the kept ffmpeg is a shell script" }, () => {
+test("a fit with music through an ffmpeg kept to formats without WAV stops in musicfit, which cannot read the copy of voice.wav it is given, and the message names that copy as the skill tells it: \"musicfit failed: Cannot read voice.wav\", by its name in the folder musicfit starts in, where the skill named the run's own work folder, .voiceoverfit-, which musicfit has not been given the voice in since S14 (the scoped verify of 0.2.3)", { skip: process.platform === "win32" && "the kept ffmpeg is a shell script" }, () => {
   const { spawnSync } = require("node:child_process");
   const real = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
   // An ffmpeg that opens no WAV given to it, as a hosted service's guard
@@ -812,9 +812,9 @@ test("a fit with music through an ffmpeg kept to formats without WAV stops in mu
   const m = /^voiceoverfit: musicfit failed: Cannot read (\S+): /.exec(line);
   assert.ok(m, line);
   // The copy the call gives musicfit, by its name in musicfit's own folder,
-  // which SKILL.md tells the line by.
+  // which the skill tells the line by.
   assert.equal(m[1], "voice.wav", line);
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const skill = skillText().replace(/\s+/g, " ");
   assert.ok(skill.includes(`"musicfit failed: Cannot read voice.wav", the copy of the fit's voice.wav that musicfit is given, means musicfit could not read the voice through that ffmpeg`));
   assert.doesNotMatch(skill, /voice\.wav in the run's own work folder/);
   assert.ok(!fs.existsSync(out));

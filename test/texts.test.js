@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, CLI, run, runParams, take, ffmpeg, read, vouched, musicfitEnv, fromStart, asGiven, launchCheck } = require("./helpers");
+const { dir, CLI, run, runParams, take, ffmpeg, read, vouched, musicfitEnv, fromStart, asGiven, launchCheck, SKILL, skillFiles, skillText } = require("./helpers");
 // The launch-film whose check VOICE.md and CHECK.md give.
 const { LAUNCH_FILM } = require("../skills/voiceoverfit/scripts/lib/report");
 
@@ -1089,7 +1089,7 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
   }
 });
 
-test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
+test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, which no file under references/ names, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
   assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
   // launch-film reads its parameters from a file since 0.4.0, and 0.6.1 is the
   // release out when this one was made.
@@ -1112,8 +1112,11 @@ test("every run of launch-film that SKILL.md and the README give is the one VOIC
   // voiceoverfit's own runs among them, which cli.test.js holds to the
   // package's version.
   const packages = [...skill.matchAll(/`npx (?:-y )?([^\s`]+)/g)].map((m) => m[1]);
-  assert.equal(packages.length, 4, packages.join(" "));
+  assert.equal(packages.length, 3, packages.join(" "));
   for (const name of packages) assert.match(name, /^[a-z0-9-]+@\d+\.\d+\.\d+$/, name);
+  // The files under references/ send a reader back to SKILL.md for such a run,
+  // so a release moves its version in one place.
+  for (const file of skillFiles().slice(1)) assert.doesNotMatch(fs.readFileSync(path.join(SKILL, file), "utf8"), /\b(?:voiceoverfit|launch-film|musicfit)@/, file);
   const files = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(folder, e.name)) : [path.join(folder, e.name)]));
   for (const file of files(path.join(root, "skills"))) {
     const text = fs.readFileSync(file, "utf8");
@@ -1591,35 +1594,35 @@ test("a run started in a folder reached through a link, its files given by whole
   }
 });
 
-test("README says musicfit is given its options as one JSON object on its stdin with --params - alone on its command line, as lib/musicfit.js starts it, SKILL.md tells its refusal of them in the words the run gives, and no text of the kit, README, SKILL.md, the help or VOICE.md's step, has musicfit given a value on its command line, a flag of musicfit's with its value among them", () => {
+test("README says musicfit is given its options as one JSON object on its stdin with --params - alone on its command line, as lib/musicfit.js starts it, the skill tells its refusal of them in the words the run gives, and no text of the kit, README, the skill's, the help or VOICE.md's step, has musicfit given a value on its command line, a flag of musicfit's with its value among them", () => {
   const code = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "musicfit.js"), "utf8");
   assert.match(code, /^const ARGS = \["--params", "-"\];$/m);
   assert.ok(code.includes("spawn(cmd[0], [...cmd.slice(1), ...ARGS], "));
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const skill = skillText().replace(/\s+/g, " ");
   const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
   const report = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "report-fit.js"), "utf8");
   assert.ok(readme.includes("so no value you give stands on a command line as you gave it, where other users of the machine can read it and a shell would act on it. On Linux the ffprobe and ffmpeg it runs reach your files and the output folder through descriptors it holds, so no path of yours stands on their command lines; on macOS and Windows they take both by their names, so the absolute paths of your files and the output folder's path can stand there. Numbers the kit works out itself, as the time it reads a sound until (`-t 8.013708`), can stand there on every system."));
   // That number is one the kit works out: the time it reads a sound until.
   assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "lib", "ffmpeg.js"), "utf8").includes('...(until !== null ? ["-t", Number(until).toFixed(6)] : [])'));
   assert.ok(readme.includes("musicfit is given its options the same way, as one JSON object on its stdin with `--params -` alone on its command line, and works on the run's copies in a folder of its own in the system's temp folder, so neither its command line nor those of the ffmpeg it runs hold your files' paths or the output folder's."));
-  // SKILL.md quotes the refusal's words up to its colon, as the run gives them.
+  // The skill quotes the refusal's words up to its colon, as the run gives them.
   assert.match(code, /`musicfit refused the options voiceoverfit gave it: \$\{why\}`/);
   assert.ok(skill.includes('"musicfit refused the options voiceoverfit gave it:" means'));
-  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE], ["report-fit.js", report]]) {
+  for (const [name, text] of [["README.md", readme], ["the skill", skill], ["the help", USAGE], ["report-fit.js", report]]) {
     assert.doesNotMatch(text, /until musicfit takes its options|numbers musicfit is given|but for the numbers/, name);
     assert.doesNotMatch(text, /`?--(?:voice|lufs|length|duck|hit|fps|out) [^`\s]*`? (?:to|for) musicfit|musicfit[^.]*with `?--voice voice\.wav/, name);
   }
 });
 
-test("README and SKILL.md tell which links a run writes through as lib/links.js holds it, SKILL.md in the words of its refusals, and which files a run holds open", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
+test("README and the skill tell which links a run writes through as lib/links.js holds it, the skill in the words of its refusals, and which files a run holds open", { skip: process.platform === "win32" && "a link takes rights on Windows" }, () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const skill = skillText().replace(/\s+/g, " ");
   assert.ok(readme.includes("A run writes to no folder through a link a project or an archive could have brought: an output folder that is a link itself is refused before any work, in the dry run too, and so is one whose path goes, straight or by another link, through a link that leads out of the folder voiceoverfit runs in or out of the folder a file you gave is in, or through one another user of the computer made in a folder that is not theirs. A link of your own counts there too, such as `~/data` on another disk with the take in your home folder. What helps is the folder by its real path as `--out`. One below a link voiceoverfit cannot follow to its end is refused as well, and there only another folder helps. A link that stays in those folders, and any other of yours or of the system's on the way, is gone through."));
   assert.ok(skill.includes("and when the folder is a link itself, or its path goes, straight or by another link, through a link that leads out of the folder the run starts in or out of the folder a file it was given is in, through one another user of the computer made in a folder that is not theirs, or through one that cannot be followed to its end."));
   assert.ok(skill.includes("\"keeps each open from the look that tells it to the end of the run\" means there are more line files, in the folder or given one by one, than the process may have open beside what the run's work needs:"));
   assert.ok(skill.includes("\"writes to no folder that is one\", \"on its way, is a link\" or \"on its way, leads through a link\" means the run's folder, the `--out` or without one the folder the run names itself, is a link or its path goes through one, so the files would land where that link leads. The link may have come with the project: look where it leads, and give that folder by its real path as `--out` only where it is the place the user means, else ask the user or give another folder. Leave the link itself where it is. For a link it \"cannot follow to its end\" only another folder helps."));
-  // The words SKILL.md quotes are those of the run's refusals.
+  // The words the skill quotes are those of the run's refusals.
   const { writable } = require("../skills/voiceoverfit/scripts/lib/out");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(dir, "links-told-")));
   const project = path.join(root, "project");
@@ -1666,7 +1669,7 @@ const NEVER_CUT = [
   [/as --words is|--words`? is refused (?:for|with) a video|--words`? [^.]{0,60}cut[^.]{0,20} out of step/i, "Refused for a video, as --words is: a cut would put its sound out of step with the picture"],
 ];
 
-test("no text of the kit, README, SKILL.md, the help or a line of its code, says that clean never cuts a video in time or refuses --words for one, and README, SKILL.md and the help each say what cuts one, that it is cut only where that is asked, and how the sound is left as recorded", () => {
+test("no text of the kit, README, SKILL.md or a file it sends a reader to, the help or a line of its code, says that clean never cuts a video in time or refuses --words for one, and README, SKILL.md and the help each say what cuts one, that it is cut only where that is asked, and how the sound is left as recorded", () => {
   const root = path.join(__dirname, "..", "skills", "voiceoverfit");
   const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
   const lib = path.join(root, "scripts", "lib");
@@ -1675,7 +1678,7 @@ test("no text of the kit, README, SKILL.md, the help or a line of its code, says
   // A sentence can be broken over lines, in the code behind a // each.
   const one = (text) => text.replace(/\s*\n\s*(?:\/\/ ?)?/g, " ").replace(/ {2,}/g, " ");
   const code = [path.join(root, "scripts", "voiceoverfit.js"), ...fs.readdirSync(lib).map((f) => path.join(lib, f))];
-  const texts = [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE], ...code.map((f) => [path.basename(f), fs.readFileSync(f, "utf8")])];
+  const texts = [["README.md", readme], ...skillFiles().map((f) => [f, fs.readFileSync(path.join(SKILL, f), "utf8")]), ["the help", USAGE], ...code.map((f) => [path.basename(f), fs.readFileSync(f, "utf8")])];
   for (const [untrue, was] of NEVER_CUT) {
     assert.match(was, untrue);
     for (const [name, text] of texts) assert.doesNotMatch(one(text), untrue, name);
@@ -1689,13 +1692,13 @@ test("no text of the kit, README, SKILL.md, the help or a line of its code, says
   }
 });
 
-test("README, SKILL.md and the help say of --cut, --keep and --length what a clean does: a fraction makes its own stretch exact, a kept one with none holds to the end of its last second, and the soft ends of the words go before the end of the take does", () => {
+test("README, the skill and the help say of --cut, --keep and --length what a clean does: a fraction makes its own stretch exact, a kept one with none holds to the end of its last second, and the soft ends of the words go before the end of the take does", () => {
   const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
   const one = (text) => text.replace(/`/g, "").replace(/\s+/g, " ");
   const readme = one(fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8"));
-  const skill = one(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8"));
+  const skill = one(skillText());
   const help = one(USAGE);
-  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", help]]) {
+  for (const [name, text] of [["README.md", readme], ["the skill", skill], ["the help", help]]) {
     assert.doesNotMatch(text, /makes (?:all of )?them exact|where a time has a fraction/, name);
     assert.match(text, /fraction in either (?:of its times|time)[^.]{0,20}\(?1:05\.0/, name);
     assert.match(text, /no fraction[^.]{0,60} to the end of its last second/, name);
@@ -1709,7 +1712,7 @@ test("README, SKILL.md and the help say of --cut, --keep and --length what a cle
   assert.ok(skill.includes("(--max-speed, 1 for none, up to 1.25)"));
   assert.match(skill, /--max-pause 10 takes out (?:those two|that) alone, but for pauses over 10 s/);
   assert.match(readme, /one over 60 frames a second at a whole part of it, as 60 for 120, one under 24 at a multiple, as 30 for 10; an odd side loses one row or column/);
-  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) {
+  for (const [name, text] of [["README.md", readme], ["the skill", skill]]) {
     assert.match(text, /the longest cuts (?:it|clean) made by itself/, name);
     // A cut video's sound carries a mark of its own.
     assert.doesNotMatch(text, /what a clean cut in time made(?: carries|,| of a fit's track)/, name);
@@ -1717,4 +1720,42 @@ test("README, SKILL.md and the help say of --cut, --keep and --length what a cle
   }
   assert.ok(readme.includes("or where it cut that video, the sound of its clean.mp4"));
   assert.match(readme, /clock starts again part way[^.]{0,260}ffmpeg -i in\.ts -c copy out\.mp4/);
+});
+
+// The most SKILL.md may hold, in bytes.
+const SKILL_BYTES = 20000;
+
+test("SKILL.md holds 20,000 bytes at most, as an assistant reads the whole of it before its first run, whatever it was asked; what is only looked up stands in the files under references/", () => {
+  const { size } = fs.statSync(path.join(SKILL, "SKILL.md"));
+  assert.ok(size <= SKILL_BYTES, `SKILL.md holds ${size} bytes`);
+});
+
+test("SKILL.md names every file under references/ by its path from the skill's folder, and every such path the skill names is a file there", () => {
+  const files = skillFiles().slice(1);
+  const named = (text) => [...new Set([...text.matchAll(/references\/[\w./-]*\w/g)].map((m) => m[0]))].sort();
+  assert.deepEqual(files, ["check", "clean", "fit", "when-it-goes-wrong"].map((name) => `references/${name}.md`));
+  assert.deepEqual(named(fs.readFileSync(path.join(SKILL, "SKILL.md"), "utf8")), files);
+  assert.deepEqual(named(skillText()), files);
+});
+
+test("each file under references/ begins with a sentence on what it is for and a list of what is in it, and when-it-goes-wrong.md's list has the first words of every message a line of it begins with, each as that line quotes it, and the words of messages another file tells, on a line that names that file", () => {
+  const texts = Object.fromEntries(skillFiles().slice(1).map((file) => [file, fs.readFileSync(path.join(SKILL, file), "utf8")]));
+  for (const [file, text] of Object.entries(texts)) assert.match(text, /^# [^\n]+\n\n[^\n#-][^\n]+\n\n(?:- [^\n]+\n){3,}\n## /, file);
+  const text = texts["references/when-it-goes-wrong.md"];
+  const quoted = (part) => [...part.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const list = text.slice(0, text.indexOf("\n## ")).split("\n").filter((line) => line.startsWith("- "));
+  const lines = text.slice(text.indexOf("\n## ")).split("\n").filter((line) => line.startsWith("- "));
+  const elsewhere = list.filter((line) => line.startsWith("- In another file: "));
+  assert.equal(elsewhere.length, 1);
+  const listed = list.filter((line) => line !== elsewhere[0]).flatMap(quoted);
+  const told = lines.flatMap(quoted);
+  assert.deepEqual(listed.filter((words) => !told.some((message) => message.startsWith(words))), [], "listed, and told in no line");
+  const first = lines.filter((line) => line.startsWith('- "')).map((line) => quoted(line)[0]);
+  assert.ok(first.length > 20, `${first.length} lines begin with a message`);
+  assert.deepEqual(first.filter((message) => !listed.some((words) => message.startsWith(words))), [], "told, and not listed");
+  // What stands before each file's path on that line is told in that file.
+  const parts = [...elsewhere[0].matchAll(/([^`]+)`(references\/[^`]+)`/g)];
+  assert.deepEqual(parts.map((m) => m[2]).sort(), ["check", "clean", "fit"].map((name) => `references/${name}.md`));
+  assert.ok(parts.flatMap((m) => quoted(m[1])).length > 0);
+  for (const [, words, file] of parts) for (const said of quoted(words)) assert.ok(texts[file].includes(said), `${file}: ${said}`);
 });

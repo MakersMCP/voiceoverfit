@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, FAKE_PACKAGE, launchCheck } = require("./helpers");
+const { dir, run, runParams, take, ffmpeg, ffmpegOneOf, probe, loud, loudOver, decode, rms, parseSrt, read, pngPixels, plainDir, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, FAKE_PACKAGE, launchCheck, skillText } = require("./helpers");
 // A warning or a note as VOICE.md writes it, as text (see report's prose).
 const { prose } = require("../skills/voiceoverfit/scripts/lib/report");
 // The kit's own version, which the run through npx it suggests names.
@@ -1468,10 +1468,10 @@ test("--music runs the musicfit installed with voiceoverfit only where voiceover
     assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   };
   const NONE = `voiceoverfit: --music runs a musicfit that npm installed with voiceoverfit as a package, or the one VOICEOVERFIT_MUSICFIT names, and this voiceoverfit has neither: a skill copied on its own, a plugin's or an extension's copy of voiceoverfit and a checkout are no package npm installed, so a musicfit beside one is not run. Run voiceoverfit from npm, with npx voiceoverfit@${version} or after npm install voiceoverfit@${version}, which installs musicfit with it, or set VOICEOVERFIT_MUSICFIT to the whole path of an installed musicfit package's folder.`;
-  // SKILL.md tells an assistant what the refusal means by its words up to
+  // The skill tells an assistant what the refusal means by its words up to
   // the colon.
   const lead = NONE.slice("voiceoverfit: ".length, NONE.indexOf(":", "voiceoverfit: ".length));
-  assert.ok(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8").includes(`"${lead}" means`), lead);
+  assert.ok(skillText().includes(`"${lead}" means`), lead);
   const none = (cli, name, options = {}) => {
     for (const dry of [[], ["--dry-run"]]) {
       const r = fit(cli, path.join(dir, name), dry, options);

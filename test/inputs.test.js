@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv, FAKE_PACKAGE, deepLink } = require("./helpers");
+const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv, FAKE_PACKAGE, deepLink, skillText } = require("./helpers");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 
 const tone = (seconds = 2) => ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${seconds}`];
@@ -397,7 +397,7 @@ test("a file of no format of the table is refused before any work, naming the fo
       assert.ok(r.stderr.includes(said), r.stderr);
     }
   }
-  // The way out the README and SKILL.md give, tried: converted, it reads.
+  // The way out the README and the skill give, tried: converted, it reads.
   const wav = path.join(at, "take-copy.wav");
   ffmpeg(["-i", nut, wav]);
   const back = run(["check", wav, "--out", path.join(at, "out-copy")]);
@@ -1532,9 +1532,8 @@ test("an ffprobe or an ffmpeg that is a script that starts the program and passe
     assert.ok(r.stderr.includes(`Cannot read take.wav: the ${tool} this run uses did not get the file voiceoverfit holds open and hands to it, as when a script that starts ${tool} passes no open file on. Set ${variable} to ${tool} itself.`), r.stderr);
     assert.ok(!fs.existsSync(out));
   }
-  // SKILL.md quotes it.
-  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8");
-  assert.ok(skill.includes('"did not get the file voiceoverfit holds open"'));
+  // The skill quotes it.
+  assert.ok(skillText().includes('"did not get the file voiceoverfit holds open"'));
 });
 
 test("where the system numbers files past what a double holds, as NTFS does, or numbers none, another file in a given file's place is refused on macOS and Windows all the same", () => {
