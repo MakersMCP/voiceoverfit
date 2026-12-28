@@ -11,6 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, ffmpeg, readSound, soundStream, floatReader, probe, readError, loudness, toStereo } = require("./ffmpeg");
+const { chunksOf } = require("./chunks");
 const { scan, highpass80, voiceBand, channelMap, speech, spansOf, briefMask, ownQuiet, whereHeard, silenceIn, takeRoom, levelIn, fitRoom, hum, humInBlocks, roomUnderHum, sibilance, clockOf, nearRoom, nearEdges, louderNear, HOP, STEP, STEP_UP, PAUSE_UNDER_VOICE } = require("./scan");
 const { powerSpectrum, percentile } = require("./dsp");
 const { Sink } = require("./raw");
@@ -39,13 +40,15 @@ const EDGE_SLACK = 0.1;
 // take, when known, and whether the fit found music or another sound under
 // the voice there. `roomAt` is where the clean that made the track read its
 // room, for a track a clean.json is next to, and `roomNear` the level it
-// read there (see takeRoom).
-async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false, madeRise = null } = {}) {
+// read there (see takeRoom). `as` is the name it goes by, and `silences`
+// where it has no sound (see scan), for what stays of a take once --cut's
+// stretches are out.
+async function analyse(file, { log = () => {}, info = null, fit = null, roomAt = null, roomNear = null, madeBed = null, madeQuiet = false, wasNear = false, madeRise = null, as = null, silences = null } = {}) {
   info = info || (await probe(file));
-  const name = path.basename(file);
+  const name = as || path.basename(file);
   if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
   log(`Reading ${name}`);
-  const s = await scan(file, info);
+  const s = await scan(file, info, { silences });
   const map = channelMap(s);
   // A fit's track has its room read in its lines' own steady pauses alone
   // (see fitRoom); any other has its digital silence left out of the room
@@ -797,11 +800,13 @@ function noPauseInLines(a) {
 const inLinePause = (a) => Boolean(a.lines) && Boolean(a.spoken) && pausedInLines(a.spoken.pauses, a.fit && a.fit.lines);
 
 // What to do to this take, and why, in words for the report. `fit` when
-// the take is a fit's, whose lines are cut out of it.
-function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
+// the take is a fit's, whose lines are cut out of it. `given` brings a time
+// of this reading to the one the words give: the take's, where stretches of
+// it were cut out before it was read.
+function settings(a, { skip = [], fit = false, lineFile = false, given = (t) => t } = {}) {
   const off = new Set(skip);
   const sp = a.speech;
-  const st = { pan: a.map.pan, layout: layoutOf(a.info), pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [] };
+  const st = { pan: a.map.pan, layout: layoutOf(a.info), pre: 0, highpass: false, notches: [], denoise: null, deess: null, compress: null, done: [], skipped: [], notes: [], given };
   // The voice is brought to about -20 dBFS first, so every later setting
   // means the same thing for a quiet take and a loud one.
   st.pre = Math.max(-30, Math.min(40, Math.round((-20 - sp.voice) * 10) / 10));
@@ -824,7 +829,7 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
       const only = st.notches.length > heard.length ? `, of which under the speech only ${heard.length === 1 ? `the one at ${heard[0]} Hz` : `those at ${heard.slice(0, -1).join(", ")} and ${heard[heard.length - 1]} Hz`} stood out` : "";
       const lines = st.notches.length === 1 ? (hz(st.notches[0]) === a.hum.base ? "" : ` (one line, at ${hz(st.notches[0])} Hz)`) : ` (${st.notches.length} lines from ${hz(st.notches[0])} to ${hz(st.notches[st.notches.length - 1])} Hz${only})`;
       // One heard in a part of the take alone (see humOverRoom, humInBlocks) says where.
-      const part = a.hum.part ? `, heard ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${a.hum.part.from.toFixed(2)} s to ${a.hum.part.to.toFixed(2)} s` : "";
+      const part = a.hum.part ? `, heard ${a.hum.part.words ? "under the speech" : "in the pauses"} from ${given(a.hum.part.from).toFixed(2)} s to ${given(a.hum.part.to, { end: true }).toFixed(2)} s` : "";
       st.done.push(`Notched out the ${a.hum.base} Hz hum${lines}${part}.`);
     }
   }
@@ -877,7 +882,7 @@ function settings(a, { skip = [], fit = false, lineFile = false } = {}) {
       // over the noise it learned; higher, it starts on the softest sounds.
       st.denoise = { nr, sample, floor: Math.max(-80, Math.min(-20, Math.round(a.noise + st.pre + 10))), step: st.done.length };
       // How far it took the room down is known once it ran (see denoised).
-      st.done.push(`Took the room noise down, learned from the quiet stretch at ${sample.from.toFixed(2)} s.`);
+      st.done.push(`Took the room noise down, learned from the quiet stretch at ${given(sample.from).toFixed(2)} s.`);
       // A room as loud as check fails may be music under the voice that
       // shows too few rests here to be told apart (see soundUnder).
       // Words said softer than such a room go down with it, as a reader can
@@ -1227,10 +1232,11 @@ const floorWith = (h, level) => (!Number.isFinite(h.noise) ? level : h.spans ? M
 // what it made none either. A fit of line files has no such row, and its
 // step gives the drop (see voice-fit's denoiseAcross).
 function denoised(st, drop, { edge = false, number = true } = {}) {
+  const given = st.given || ((t) => t);
   // One left out for leaving a loud room as it was (see cleanRun) says so.
   if (st.left && st.left.step !== undefined) {
     if (st.loud) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was, so it was left out.`;
-    const text = `Left out the noise reduction learned from the quiet stretch at ${st.left.sample.from.toFixed(2)} s, which left the room tone no quieter.`;
+    const text = `Left out the noise reduction learned from the quiet stretch at ${given(st.left.sample.from).toFixed(2)} s, which left the room tone no quieter.`;
     return st.done.map((s, i) => (i === st.left.step ? text : s));
   }
   if (!st.denoise || st.denoise.step === undefined) return st.done;
@@ -1239,7 +1245,7 @@ function denoised(st, drop, { edge = false, number = true } = {}) {
   // no softer word went down with it (`down`).
   if (st.loud && Number.isFinite(drop) && drop < 1) st.notes[st.loud.at] = `The room is loud, ${st.loud.dB} dB under the voice, and the noise reduction left it as it was.`;
   else if (st.loud) st.loud.down = true;
-  const at = `the quiet stretch at ${st.denoise.sample.from.toFixed(2)} s`;
+  const at = `the quiet stretch at ${given(st.denoise.sample.from).toFixed(2)} s`;
   const runs = st.denoise.passes > 1 ? `, running ${st.denoise.passes === 2 ? "twice" : `${st.denoise.passes} times`} over its own output (ffmpeg 4.4's denoiser takes out less in one run, and each run takes words said a few dB over the room further down)` : "";
   const text = drop === null || drop === undefined || !Number.isFinite(drop) ? null : drop >= 1 ? `Took the room noise down${number ? ` by ${Math.round(drop)} dB` : ""}${edge ? ` ${EDGE_DROP}` : ""}, learned from ${at}${runs}.` : `Ran noise reduction learned from ${at}, but the room tone is no quieter after it.`;
   return text ? st.done.map((s, i) => (i === st.denoise.step ? text : s)) : st.done;
@@ -1367,7 +1373,7 @@ async function run(a, st, { file = null } = {}) {
   const source = soundStream(a.file, { timeline: a.timeline }, (head) => ["-af", [head, pre].filter(Boolean).join(","), "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
   async function* feed() {
     for (const x of leads) yield x;
-    for await (const chunk of source.stdout) yield chunk;
+    yield* chunksOf(source.stdout);
     await source.done;
   }
   // As long as the take, known now: filled in one array, not joined from pieces.

@@ -16,7 +16,9 @@ process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 const CLI = path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit.js");
 
 // The options that take the word after them, as the kit's table has them.
-const VALUED = new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--out"]);
+const VALUED = new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--cut", "--keep", "--out"]);
+// Those that add to the ones of their name before them.
+const ADDED = new Set(["--cut", "--keep"]);
 const SWITCHES = new Set(["--json", "--dry-run", "--no-clean"]);
 
 // The parameters a command line gives, as the one JSON object --params
@@ -33,6 +35,7 @@ function paramsOf(args) {
     p.command = args[0];
     i = 1;
   }
+  const add = (name, value) => (p[name] = ADDED.has(`--${name}`) && p[name] ? [p[name], value].flat() : value);
   for (; i < args.length; i++) {
     const a = args[i];
     const eq = a.indexOf("=");
@@ -42,8 +45,8 @@ function paramsOf(args) {
     } else if (a === "-h" || a === "--help") p.help = true;
     else if (a === "-v" || a === "--version") p.version = true;
     else if (SWITCHES.has(a)) p[a.slice(2)] = true;
-    else if (a.startsWith("--") && eq > 0) p[a.slice(2, eq)] = a.slice(eq + 1);
-    else if (VALUED.has(a)) p[a.slice(2)] = args[++i] === undefined ? "" : args[i];
+    else if (a.startsWith("--") && eq > 0) add(a.slice(2, eq), a.slice(eq + 1));
+    else if (VALUED.has(a)) add(a.slice(2), args[++i] === undefined ? "" : args[i]);
     else if (a.startsWith("--")) p[a.slice(2)] = true;
     else voice.push(a);
   }

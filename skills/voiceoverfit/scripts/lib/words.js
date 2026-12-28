@@ -25,6 +25,17 @@ const FILLERS = new Set(["um", "umm", "uhm", "uh", "uhh", "erm", "er", "hmm", "h
 // tell an English take when the words file names no language.
 const ENGLISH = new Set(["the", "and", "of", "you", "that", "this", "it", "with", "are", "have", "be", "they", "what", "your", "can", "just", "not", "but", "if", "there", "here", "about", "our", "how", "when", "would", "could", "should", "which", "their", "from", "been", "has", "does", "then", "don't", "it's", "i'm", "that's", "let's", "we're", "you're"]);
 
+// The space, or the \u2581 of a sentence piece, that a model which times pieces
+// of words puts before the piece that begins a word, and the marks such a
+// model's list holds beside them, which are no words: whisper.cpp's [_BEG_]
+// and [_TT_150], and <|endoftext|>.
+const LED = /^[\s\u2581]/;
+const MARKS = /^(?:\[_[^\]]*\]|<\|.*\|>)$/;
+// The languages written without a space between two words, by the codes and
+// the names a model gives them, and their letters.
+const UNSPACED = /^(?:zh|zho|chi|cmn|yue|ja|jpn|th|tha|lo|lao|km|khm|my|mya|bur|chinese|mandarin|cantonese|japanese|thai|khmer|myanmar|burmese)(?:[-_].*)?$/i;
+const UNSPACED_LETTER = /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u;
+
 // The first of `keys` that `o` has a value for, or null: a name, not a pair
 // that would be thrown away again for each of 140,000 words.
 const keyOf = (o, keys) => {
@@ -53,7 +64,7 @@ function asWord(o) {
   if (o.type === "spacing") return null;
   // The word as readWords gives it, marked when its key says milliseconds,
   // and when it is an event (ElevenLabs' laughter), which is no word.
-  const w = { text: text.trim(), start, end };
+  const w = { text: text.trim().replace(/^\u2581+\s*/, ""), start, end };
   if (sk === "start_ms" || sk === "offsets") w.ms = true;
   if (o.type === "audio_event") w.event = true;
   return w;
@@ -69,22 +80,29 @@ const DEPTH = 12;
 // deeper than DEPTH is walked, so JSON nested deeper still holds no words.
 // Only what holds a list or an object is walked into, so the words of a
 // list of 140,000 are read once, not walked one by one as well.
-function collect(json) {
+function collect(json, language) {
   const groups = new Map();
   const walk = (node, at, depth = 0) => {
     if (depth > DEPTH) return;
     if (Array.isArray(node)) {
       const words = [];
+      // Whether each begins a word, by the space before it or as the first
+      // of its list (see wholeWords).
+      const begins = [];
       for (const item of node) {
         const w = asWord(item);
-        if (w) words.push(w);
+        if (!w) continue;
+        begins.push({ led: LED.test(item[keyOf(item, TEXT_KEYS)]), first: !words.length });
+        words.push(w);
       }
       if (words.length && words.length >= node.length / 2) {
         const g = groups.get(at);
         // One by one: spread into one call, a list of some 125,000 words
         // or more passes what a call takes.
-        if (g) for (const w of words) g.push(w);
-        else groups.set(at, words);
+        if (g) {
+          for (const w of words) g.words.push(w);
+          for (const b of begins) g.begins.push(b);
+        } else groups.set(at, { words, begins });
       }
       const inner = `${at}[*]`;
       for (const item of node) if (holds(item)) walk(item, inner, depth + 1);
@@ -101,14 +119,57 @@ function collect(json) {
   };
   walk(json, "$");
   let best = null;
-  for (const [at, words] of groups) {
+  for (const [at, { words, begins }] of groups) {
     // A list of sentences has spaces in nearly every entry; a list of words
     // does not. Words win over sentences of the same file.
     const spaced = words.filter((w) => /\s/.test(w.text)).length / words.length;
     const score = words.length * (spaced > 0.5 ? 0.2 : 1);
-    if (!best || score > best.score) best = { at, words, score };
+    if (!best || score > best.score) best = { at, words, begins, score };
   }
-  return best;
+  return best && { at: best.at, words: wholeWords(best, language) };
+}
+
+// Whole words out of a list that times pieces of them, as whisper.cpp's full
+// JSON times " trans" and "cription": one in which some entries begin with
+// a space and some do not. An entry without one goes on the word before it,
+// but for the first of its list, a segment's, unless most lists hold one
+// alone, a token to a segment (whisper.cpp -ml 1). In a list where none begins
+// with a space, or each does, every entry is a word, and so it is where one
+// begins with a stray space: a list shows that it holds pieces by a model's
+// marks, by the key it lies under (tokens), or by a space before most of what
+// has a letter or a digit. In a language written without spaces an entry
+// with one is a foreign word, and what comes after it none of its pieces.
+function wholeWords({ at, words, begins }, language) {
+  const said = words.map((w) => !MARKS.test(w.text));
+  const led = words.reduce((n, w, i) => n + (said[i] && begins[i].led ? 1 : 0), 0);
+  const all = said.reduce((n, yes) => n + (yes ? 1 : 0), 0);
+  const spoken = words.flatMap((w, i) => (said[i] && /[\p{L}\p{N}]/u.test(w.text) ? [i] : []));
+  const most = (is) => spoken.filter(is).length > spoken.length / 2;
+  const pieces = all < words.length || /\.tokens(?:\[\*\])*$/.test(at) || most((i) => begins[i].led);
+  const unspaced = UNSPACED.test(language || "") || most((i) => UNSPACED_LETTER.test(words[i].text));
+  if (!led || led === all || !pieces || unspaced) return all === words.length ? words : words.filter((w, i) => said[i]);
+  const lists = [];
+  words.forEach((w, i) => {
+    if (begins[i].first) lists.push(0);
+    if (said[i] && w.text) lists[lists.length - 1]++;
+  });
+  const apart = lists.filter((n) => n === 1).length > lists.length / 2;
+  const out = [];
+  // Kept over an entry with no letters of its own, a mark or a space alone:
+  // the one after it begins the word.
+  let begin = true;
+  words.forEach((w, i) => {
+    begin = begin || begins[i].led || (begins[i].first && !apart);
+    if (!said[i] || !w.text) return;
+    const last = out[out.length - 1];
+    if (begin || !last) out.push(w);
+    else {
+      last.text += w.text;
+      last.end = Math.max(last.end, w.end);
+    }
+    begin = false;
+  });
+  return out;
 }
 
 const clock = (text) => {
@@ -223,8 +284,8 @@ function readWords(file, { fillers = false } = {}) {
       throw new ArgumentError(`${name} is not JSON, SRT or VTT (read as JSON, ${whereItBreaks(text)})`);
     }
     language = languageOf(json);
-    const found = collect(json);
-    if (!found) throw new ArgumentError(`${name} holds no words with times: ${takes} is needed`);
+    const found = collect(json, language);
+    if (!found || !found.words.length) throw new ArgumentError(`${name} holds no words with times: ${takes} is needed`);
     words = found.words;
     source = found.at;
     const keyed = words[0].ms === true;

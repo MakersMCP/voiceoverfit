@@ -951,7 +951,7 @@ test("where the voice rises under 12 dB over the steady sound under it once clea
   assert.equal(shorter.fit.pauses, null);
   assert.equal(shorter.fit.tempo, 1.1);
   assert.ok(shorter.notes.some((x) => /; to fit the length, the tempo went up by 10 % and [\d.]+ s was cut from its end\.$/.test(x)), shorter.notes.join("\n"));
-  assert.ok(shorter.warnings.some((w) => /^It does not fit in 15 s: with its pauses kept, since none can be told from the sound under the words, and the tempo up by 10 %, it is [\d.]+ s\. Make the take shorter, or allow more with --max-speed \(up to 1\.25\)\.$/.test(w)), shorter.warnings.join("\n"));
+  assert.ok(shorter.warnings.some((w) => /^It does not fit in 15 s: with its pauses kept, since none can be told from the sound under the words, and the tempo up by 10 %, it is [\d.]+ s\. Take a stretch out with --cut, or allow more with --max-speed \(up to 1\.25\)\.$/.test(w)), shorter.warnings.join("\n"));
   // The longest pause after is the pauses kept at that tempo.
   assert.ok(Math.abs(shorter.pauses.longestAfter - n.pauses.longestBefore / 1.1) < 0.02, JSON.stringify(shorter.pauses));
 });
@@ -1977,21 +1977,21 @@ test("check of what clean made of a take whose room that clean read in the quiet
   assert.equal(between.row("room").found, "not measured: no pause between the words is long enough to hear the room in, and the stretches before the first word and after the last were not read as its room");
 });
 
-test("a video's sound whose room was read in the quiet stretch before its first word gives the way out for a sound that keeps the picture's timeline, trimmed with its picture or cleaned alone, in clean's note and VOICE.md, check of the video and check of what clean made of it (A67, the eighteenth fix round)", () => {
+test("a video's sound whose room was read in the quiet stretch before its first word gives the way out for a sound that goes with a picture, cut out with it or cleaned alone, in clean's note and VOICE.md, check of the video and check of what clean made of it (A67, the eighteenth fix round)", () => {
   const take = edgeTake("nearsil-screen");
   const video = path.join(dir, "nearsil-screen.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=20.5", "-i", take, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", video]);
-  const way = "Where that stretch is a recorder's near silence and not the room, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline";
+  const way = "Where that stretch is a recorder's near silence and not the room, cut it out of the video with clean's --cut, picture and sound together, or clean the video's sound alone with that stretch trimmed off.";
   const c = clean(video, "clean-nearsil-screen");
   assert.equal(c.room.where, "edges");
-  assert.ok(c.notes.includes(`The room tone was read in the quiet stretch before the first word or after the last. ${way}, and clean again, or clean the video's sound alone with that stretch trimmed off.`), JSON.stringify(c.notes));
-  assert.ok(fs.readFileSync(path.join(dir, "clean-nearsil-screen", "VOICE.md"), "utf8").includes(`${way}, and clean again, or clean the video's sound alone with that stretch trimmed off.`));
+  assert.ok(c.notes.includes(`The room tone was read in the quiet stretch before the first word or after the last. ${way}`), JSON.stringify(c.notes));
+  assert.ok(fs.readFileSync(path.join(dir, "clean-nearsil-screen", "VOICE.md"), "utf8").includes(`${way}`));
   assert.doesNotMatch(c.stdout, /trim it off and clean again/);
   const k = check(video, "check-nearsil-screen");
-  assert.ok(k.md.includes(`- The room tone was read in the quiet stretch before the first word or after the last. ${way}, and check again, or clean the video's sound alone with that stretch trimmed off.`), k.md);
+  assert.ok(k.md.includes(`- The room tone was read in the quiet stretch before the first word or after the last. ${way}`), k.md);
   const kc = check(path.join(dir, "clean-nearsil-screen", "clean.mp4"), "check-nearsil-screen-clean");
   assert.match(kc.row("room").found, /, where the clean that made it read the room of the video's sound$/);
-  assert.ok(kc.md.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${way}, and clean again, or clean the video's sound alone with that stretch trimmed off.`), kc.md);
+  assert.ok(kc.md.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${way}`), kc.md);
 });
 
 test("check of a fit's voice.wav made of line files whose room the fit read at their edges, their names with a ? in them, which check does not say, counts them as the fit's VOICE.md names them, with the way out off those files, in its fix, where it said nothing of where the fit read the room and gave the edge stretch's drop as the room's; with --no-clean, over lines that hold pauses check reads the room in, neither its row nor a fix says where the fit read it, as the README and CHECK.md now say (A67, the twentieth fix round)", () => {

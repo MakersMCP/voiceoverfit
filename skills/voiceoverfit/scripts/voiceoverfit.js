@@ -101,44 +101,70 @@ music, mix.wav and music/.
                       clean)
 
 Clean one recording (voiceoverfit clean <voice>), or a video's sound,
-which is put back under the picture as clean.mp4. A video's sound is never
-cut in time; the sound under a picture of one frame (a podcast's cover
-given to ffmpeg once, without -loop 1) is, as a recording's:
+which is put back under the picture as clean.mp4. A video is cut in time
+only where --max-pause, --words or --cut asks for it, picture and sound
+together, the picture then encoded anew; the sound under a picture of one
+frame (a podcast's cover given to ffmpeg once, without -loop 1) is cut as
+a recording's:
 
   --lufs <n>          loudness target in LUFS, -40 to -5 (default: -16)
   --max-pause <s>     pauses longer than this are cut to it, 0 to 10; 0
-                      keeps every pause and what comes before the first
-                      word and after the last, unless --length needs them
-                      shorter (default: 1). Music there that stands only a
-                      few dB over the room, as a soft bed does, reads as
-                      the room and is cut with it unless this is 0
-  --length <time>     make it this long, 1 second to 4 hours, like 30,
-                      1:05 or 1:30:00, and no more than a minute longer
-                      than the take, by the length its file states before
-                      any sound is read and by the length it decodes to
-                      once read: shorter pauses first, then a faster
-                      tempo (up to --max-speed), then silence added. A
-                      take that still does not fit is cut at the length,
-                      and the summary and VOICE.md warn how much is lost.
-                      Refused for a video, as --words is: a cut would put
-                      its sound out of step with the picture
-  --max-speed <n>     with --length: how much faster it may play, 1 to
-                      1.25 (default: 1.1)
+                      keeps every pause and what comes before the first word
+                      and after the last, unless --length needs them shorter
+                      (default: 1; for a video none, so no pause of one is
+                      cut unless this is given). Music there that stands
+                      only a few dB over the room, as a soft bed does, reads
+                      as the room and is cut with it unless this is 0. The
+                      soft end of a word beside a pause stays, unless a
+                      --length needs it, so a pause can stay a little
+                      longer than this
+  --cut <stretches>   stretches to take out, like 1:05-1:12 or 65-72.5,
+                      several with a comma between them, 1:05- to the end
+                      and -0:12 from the start; given twice, both count. An
+                      edge goes into the pause beside it, looked for up to a
+                      second away, or 0.1 s for a stretch with a fraction in
+                      either of its times (1:05.0 too); one with no pause
+                      that near stays, and VOICE.md names it, as it can go
+                      into a word
+  --keep <stretches>  stretches to leave whole, written as for --cut: clean
+                      cuts nothing in one by itself, no pause, no um or uh
+                      and neither end of the take, as for a silent part of a
+                      video that shows something. One with no fraction holds
+                      to the end of its last second. A --cut into one is
+                      refused
+  --length <time>     make it this long, 1 second to 4 hours, like 30, 1:05
+                      or 1:30:00, and no more than a minute longer than the
+                      take, by the length its file states before any sound
+                      is read and by the length it decodes to once read:
+                      shorter pauses first, the soft ends of the words beside
+                      them too where it would play over 3 % faster with them,
+                      or over --max-speed, then a faster tempo up to that,
+                      then silence added. Where that does not do, the take is
+                      cut at the length, and the summary and VOICE.md warn
+                      how much is lost. Refused for a video, whose picture
+                      cannot follow a faster tempo or silence added:
+                      --max-pause and --cut make one shorter
+  --max-speed <n>     with --length: how much faster it may play, 1 to 1.25
+                      (default: 1.1)
   --words <file>      word times that keep the fillers, as JSON with a start
                       and an end for each word: um, uh, er and the like are
-                      cut out at their edges, in an English take. An SRT or
-                      VTT times only its captions, so no filler is cut.
-                      Refused when its words run past the end of the take,
-                      or fall where it does not speak them, as most of
-                      another take's do, and as a take's own can where a
-                      filler they leave out, or a breath, sits in most of
-                      their pauses: clean such a take without --words.
-                      Another take's words whose pauses fall where this
-                      take pauses can get through, and their fillers are
-                      then cut out of this take's words: give its own
+                      cut out at their edges, in an English take, and
+                      clean-words.json has the words that stay, of any
+                      language, at their new times. An SRT or VTT times only
+                      its captions: no filler is cut and no clean-words.json
+                      written. Refused when its words run past the end of
+                      the take, or fall where it does not speak them, as
+                      most of another take's do, and as a take's own can
+                      where a filler they leave out, or a breath, sits in
+                      most of their pauses: clean such a take without
+                      --words. Another take's words whose pauses fall where
+                      this take pauses can get through, and their fillers
+                      are then cut out of this take's words: give its own
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
-                      unless --length needs it)
+                      unless --length needs it). With
+                      highpass,hum,denoise,deess,compress the sound stays as
+                      recorded but for its loudness
   --out <dir>         where to save (default: ./voiceoverfit-clean-<name>,
                       with the file's folder for voice.wav, mix.wav,
                       mix.mp4, clean.mp4, demo.mp4 and film.mp4, the names
@@ -171,9 +197,11 @@ as a regular file, not a link, owned by the user who runs voiceoverfit,
 which is not checked on Windows. Its members are command (fit, clean or
 check), voice (a path, or a list of paths) and each option by its flag's
 name without the two dashes, as {"voice": "take.wav", "cues": "0,4.5,9"},
-and skip takes its steps as text or as a list, as {"skip": ["denoise",
-"deess"]}. On the command line -- ends the options: every word after it
-is a voice file, also one whose name starts with a dash.
+skip takes its steps as text or as a list, as {"skip": ["denoise",
+"deess"]}, and cut and keep take their stretches as text or as a list,
+as {"cut": ["1:05-1:12", {"from": 130, "to": 133.5}]}. On the command
+line -- ends the options: every word after it is a voice file, also one
+whose name starts with a dash.
 
 Times are seconds unless they end in f (frames at --fps, in a fit) or
 are written as minutes like 1:05 or hours like 1:30:00. A file in WAV,
@@ -220,13 +248,16 @@ environment variables.`;
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js).
-const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
+const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
+// The options that add to the ones of their name before them, where another
+// option given twice keeps the last.
+const ADDED = new Set(["cut", "keep"]);
 const SWITCH_NAMES = ["json", "dry-run", "no-clean"];
 const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
 const SWITCHES = { "--json": "json", "--dry-run": "dryRun", "--no-clean": "noClean" };
 const ONLY = {
   fit: new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
-  clean: new Set(["--lufs", "--max-pause", "--length", "--max-speed", "--words", "--skip", "--out"]),
+  clean: new Set(["--lufs", "--max-pause", "--cut", "--keep", "--length", "--max-speed", "--words", "--skip", "--out"]),
   check: new Set(["--lufs", "--max-pause", "--out"]),
 };
 const MAX_SECONDS = 30 * 60;
@@ -240,6 +271,7 @@ const CUES_TEXT_MOST = 1048576;
 // paths a run makes in it (lib/out.js).
 const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk } = require("./lib/out");
 const { cut, cutJson } = require("./lib/params");
+const { readStretches, refuseBoth } = require("./lib/stretches");
 
 function parseFps(value) {
   const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
@@ -310,7 +342,8 @@ function readArgv(argv) {
     } else if (VALUED.has(name)) {
       const value = name !== arg ? arg.slice(eq + 1) : args[++i];
       if (value === undefined || value === "" || (name === arg && /^--[a-z]/.test(value))) throw new Error(`${name} needs a value`);
-      r.raw.set(name.slice(2), value);
+      const option = name.slice(2);
+      r.raw.set(option, ADDED.has(option) ? [...(r.raw.get(option) || []), value] : value);
       r.given.push(name);
     } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(arg)}`);
     else r.inputs.push(arg);
@@ -323,9 +356,10 @@ function readArgv(argv) {
 }
 
 // What each member of the parameters takes: the command, the voice, an
-// option's value, the steps --skip leaves out, or a switch. A Map, so
-// __proto__, constructor and toString are no members (kit lessons 3.5).
-const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_NAMES.map((n) => [n, n === "skip" ? "skip" : "valued"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
+// option's value, the steps --skip leaves out, the stretches of --cut and
+// --keep, or a switch. A Map, so __proto__, constructor and toString are no
+// members (kit lessons 3.5).
+const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_NAMES.map((n) => [n, n === "skip" ? "skip" : ADDED.has(n) ? "stretches" : "valued"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
@@ -354,6 +388,12 @@ function readObject(object) {
         r.switches.add(name);
         r.given.push(label);
       }
+    } else if (kind === "stretches") {
+      // What is in the list is read in build(), as the command line's texts are.
+      if (value === "" || (Array.isArray(value) && !value.length)) throw new Error(`${label} needs a value`);
+      if (typeof value !== "string" && !Array.isArray(value)) throw new Error(`${label} takes a text like 1:05-1:12 or a list of stretches, not ${shown(value)}`);
+      r.raw.set(name, Array.isArray(value) ? [...value] : [value]);
+      r.given.push(label);
     } else {
       const list = kind === "skip" && Array.isArray(value) && value.every((v) => typeof v === "string");
       if (value === "") throw new Error(`${label} needs a value`);
@@ -469,6 +509,9 @@ function build(r) {
     if (typeof options.length === "number" && !(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}, not ${cut(raw.length)}`);
   }
   if (raw.words !== undefined) options.words = raw.words;
+  if (raw.cut !== undefined) options.cut = readStretches("--cut", raw.cut);
+  if (raw.keep !== undefined) options.keep = readStretches("--keep", raw.keep);
+  if (options.cut && options.keep) refuseBoth(options.cut, options.keep);
 
   if (command === "fit") {
     if (!rest.length) throw new Error(`Give the voice: one take, one file per line, or a folder of line files, for example: ${example("voiceoverfit take.wav --cues steps.json", '{"voice": "take.wav", "cues": "steps.json"}')}`);
@@ -719,11 +762,15 @@ async function planDry(o) {
     }
     writes = ["CHECK.md", "check.json", "wave.png"];
   } else if (o.command === "clean") {
+    // The words that stay, which a run writes only where one went or moved.
+    const kept = "clean-words.json";
+    const keptWhen = `${kept} (when a cut or the tempo takes or moves a word)`;
+    if (o.words) undecided.push({ names: [kept], when: "no cut and no tempo takes or moves a word" });
     if (!missing.length) {
       const p = await require("./lib/voice-clean").planClean(o.inputs[0], o);
       out = p.dir;
-      writes = p.writes;
-      plan = p.plan;
+      writes = p.writes.map((n) => (n === kept ? keptWhen : n));
+      plan = { ...p.plan, names: p.plan.names.filter((n) => n !== kept) };
       notes.push(...p.links, ...replacesNote(p.replaces, p.dir));
     } else {
       // A VOICEOVERFIT_MAX_SECONDS that is no number of seconds refuses the
@@ -731,9 +778,11 @@ async function planDry(o) {
       require("./lib/voice-clean").maxSeconds();
       out = o.out || require("./lib/out").defaultDir(`voiceoverfit-clean-${require("./lib/voice-clean").cleanName(o.inputs[0])}`, "clean");
       plan = await claim(out, { kind: "clean", writes: ["voice.wav", "clean.json", "wave.png", "VOICE.md"], inputs: inputs.map((i) => i.path) });
-      writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)"];
+      writes = ["voice.wav", "clean.json", "wave.png", "VOICE.md", "clean.mp4 (when the recording is a video)", ...(o.words ? [keptWhen] : [])];
       undecided.push({ names: ["clean.mp4"], when: `${path.basename(o.inputs[0])} is no video` });
     }
+    const stretches = ["cut", "keep"].filter((k) => o[k]).map((k) => FLAGS[k]);
+    if (stretches.length) later.push(`${stretches.join(" and ")} against the length and the pauses of ${path.basename(o.inputs[0])}, once it is read`);
   } else if (!missing.length) {
     const p = await require("./lib/voice-fit").planFit(o.inputs, { ...o, cuesRead: cueSet });
     fitPlan = p;
@@ -790,9 +839,10 @@ async function planDry(o) {
     duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) && !fitPlan.ownVoice : video && o.videoSound !== "drop")),
     maxSpeed: () => o.command !== "clean" || o.length !== undefined,
   };
-  const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
+  const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "cut", "keep", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
   // A fit with --no-clean cleans nothing, so of --skip only pauses applies.
-  const value = (k) => (k === "skip" && o.noClean && Array.isArray(o.skip) ? o.skip.filter((s) => s === "pauses") : o[k]);
+  // Stretches are given as the text their option takes.
+  const value = (k) => (k === "skip" && o.noClean && Array.isArray(o.skip) ? o.skip.filter((s) => s === "pauses") : (k === "cut" || k === "keep") && o[k] ? o[k].text : o[k]);
   for (const k of keys) {
     const v = value(k);
     if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && (!applies[k] || applies[k]())) settings[k] = v;
@@ -813,7 +863,7 @@ function replacesNote(replaces, dir) {
 }
 
 // The settings as the flags that give them.
-const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause" };
+const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause", cut: "--cut", keep: "--keep" };
 
 // The names a fit writes, as the dry run lists them.
 function describe(names) {
@@ -909,17 +959,31 @@ function fitSummary({ dir, result: c, folder, hum = null, given = false }) {
 // as check's row and VOICE.md show it (see cleanMarkdown).
 function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after, given = false }) {
   const lines = [`Cleaned ${c.input} into ${dir}`];
-  // What made it that long: the cuts, and with --length the tempo, the
-  // silence added and what was cut from its end.
-  const how = [...(c.cuts.length ? [`${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"}`] : [])];
+  const { dbfs, otherHum, leveled, silentAsRecorded, roomChange, roomPartAfter, askedEdges, longestCuts, stretchesSaid, pictureHow, list, r2 } = require("./lib/report");
+  // What made it that long: the cuts and how much they took, and with
+  // --length the tempo, the silence added and what was cut from its end.
+  const how = [...(c.cuts.length ? [`${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"}, ${sec(c.pauses.removed)} out`] : [])];
   if (c.fit && c.fit.tempo > 1.0005) how.push(`${((c.fit.tempo - 1) * 100).toFixed(1)} % faster`);
   if (c.fit && c.fit.padded > 0.005) how.push(`${sec(c.fit.padded)} of silence added`);
   if (c.fit && c.fit.trimmed > 0.005) how.push(`${sec(c.fit.trimmed)} cut from its end`);
   lines.push(`  Length  ${sec(c.length.before)} to ${sec(c.length.after)}${how.length ? ` (${how.join(", ")})` : ""}`);
+  // What became of the stretches asked out (--cut): the edges that went to a
+  // pause, those that found none, and the stretches nothing was cut of.
+  const { moved, open } = askedEdges(c);
+  const edges = (n) => (n === 1 ? "1 edge" : `${n} edges`);
+  const whole = (c.asked || []).filter((s) => s.from === null).map((s) => s.asked);
+  const became = [...(moved.length ? [`${edges(moved.length)} moved to a pause`] : []), ...(open.length ? [`${edges(open.length)} found no pause, so listen there`] : []), ...(whole.length ? [`nothing was cut of ${stretchesSaid(whole)}`] : [])];
+  if (became.length) lines.push(`  Cuts    ${became.join("; ")} (VOICE.md has the times)`);
+  // What a silent part of a video shows goes with it.
+  const look = c.video && c.video.cut ? longestCuts(c) : [];
+  if (look.length) {
+    const { clock, onClock } = require("./lib/stretches");
+    const longest = look.slice(0, 3);
+    lines.push(`  Look    ${longest.length === c.cuts.length ? "what was cut" : longest.length === look.length ? "what clean cut out of the picture by itself" : look.length < c.cuts.length ? "the longest cuts clean made by itself" : "the longest cuts"}: ${list(longest.map((x) => `${onClock({ from: r2(x.from), to: r2(x.to) })} of ${c.input}, at ${clock(r2(x.at))} of clean.mp4`))}; what a silent part shows is gone too, and --keep holds one`);
+  }
   const est = c.loudness.estimated;
   if (est && c.loudness.after.integrated === null) lines.push(`  Level   too short for an integrated loudness; leveled by its power to about ${Math.round(est.after)} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
   else lines.push(`  Level   ${c.loudness.before.integrated} to ${c.loudness.after.integrated} LUFS, true peak ${c.loudness.after.truePeak} dBTP`);
-  const { dbfs, otherHum, leveled, silentAsRecorded, roomChange, roomPartAfter } = require("./lib/report");
   // Digital silence is no room heard (D17), and the fit's reading of a
   // take or line files this clean read nothing of (`byFit`) none of its
   // own, which VOICE.md and the note say: no line, where it gave that
@@ -943,11 +1007,12 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after, given 
   if (c.hum) lines.push(`  Hum     ${c.hum.base} Hz, ${!c.hum.notched.length ? "left in" : Number.isFinite(c.hum.after) ? `notched, ${otherHum(c.hum.afterBase, c.hum.base, true)}${dbfs(c.hum.after)} after` : c.hum.afterNotMeasured ? "notched, not measured after" : "notched out"}`);
   for (const s of c.steps) lines.push(`  Done    ${s}`);
   if (c.video) {
-    const how = c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`;
+    const how = pictureHow(c.video);
     const what = c.video.still ? `the still picture of ${c.input} over the clean sound, ${how}` : `its picture ${how}${c.video.ends !== undefined ? `, ending with the picture at ${sec(c.video.ends)}` : ""}`;
     const peak = c.video.over && Number.isFinite(c.video.truePeak) ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's and its AAC's true peak still ${c.video.truePeak.toFixed(1)} dBTP, over -1 dBTP` : c.video.lowered > 0 ? `, its sound ${c.video.lowered.toFixed(1)} dB lower than voice.wav's so its AAC keeps the true peak under -1 dBTP` : "";
     lines.push(`  Video   clean.mp4, ${what}${peak}`);
   }
+  if (c.words) lines.push(`  Words   ${c.words}, the words that stay at their times in voice.wav${c.video && c.video.cut ? ` and clean.mp4${c.video.ends !== undefined ? `, those past ${sec(c.video.ends)} in voice.wav alone` : ""}` : ""}`);
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
   if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${c.clipping.channels ? `, in ${require("./lib/report").channelsIn(c.clipping)}` : ""}; that cannot be undone here.`);
@@ -1117,7 +1182,7 @@ async function main() {
     }
     if (options.command === "clean") {
       const { cleanVoice } = require("./lib/voice-clean");
-      const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, skip: options.skip, out: options.out, log });
+      const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, cut: options.cut, keep: options.keep, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
       process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder, roomAfter: r.roomAfter, given: options.out !== undefined })) + "\n");
       return;

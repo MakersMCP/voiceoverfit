@@ -311,6 +311,8 @@ function corpus() {
     { voice: ["01.wav", "02.wav"], cues: "0, 1:05, 120f", script: "[1] One.\n[2] Two.", length: "1:30", fps: 24 },
     { voice: "take.wav", cues: "steps.json", words: "words.json", script: "One.\nTwo." },
     { command: "clean", voice: "take.wav", lufs: -20, "max-pause": 0, length: "1:30:00", "max-speed": 1.25, words: "words.json", skip: "pauses", out: "clean" },
+    { command: "clean", voice: "film.mp4", "max-pause": 0.6, words: "words.json", cut: ["1:05-1:12", { from: 130, to: "2:13.5" }], keep: [{ from: 140 }] },
+    { command: "clean", voice: "film.mp4", cut: [{ from: 1, until: 2 }] },
     { command: "check", voice: "voice.wav", lufs: -16, "max-pause": 0.15, out: "check" },
     { help: true },
     { version: true },

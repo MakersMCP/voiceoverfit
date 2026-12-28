@@ -258,8 +258,9 @@ function absentFrames(gaps, frames) {
 // timeline, so every time here is a time in the picture: where its sound
 // starts late or has a gap, the timeline has silence, and `absent` marks
 // those frames, which are not the room. Any other file is read from its
-// first sample.
-async function scan(file, info) {
+// first sample. `silences` are those gaps where they are known, of a sound
+// cut out of a video's (see voice-clean's withoutAsked).
+async function scan(file, info, { silences = null } = {}) {
   const timeline = clockOf(info);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
   const rate = info.audio.sampleRate;
@@ -354,7 +355,7 @@ async function scan(file, info) {
   // spreads one such sample over many.
   const broken = atOwn && (atOwn.bad.count || !bad.bad.count) ? atOwn.bad : bad.bad;
   if (broken.count) throw notNumbersError(name, broken);
-  const gaps = timeline !== false ? await soundGaps(file, info) : [];
+  const gaps = silences || (timeline !== false ? await soundGaps(file, info) : []);
   return {
     channels,
     samples,

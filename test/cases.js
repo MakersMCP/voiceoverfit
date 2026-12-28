@@ -21,7 +21,10 @@ const REFUSALS = [
   [["clean"], /Give one recording/],
   [["clean", "a.wav", "--cues", "0"], /Cannot read clean: no such file; voiceoverfit clean takes no --cues, so with --cues clean is taken for the voice/],
   [["clean", "a.wav", "--max-pause", "11"], /--max-pause takes 0 to 10/],
+  [["clean", "a.wav", "--cut", "1:05"], /--cut takes stretches like 1:05-1:12/],
+  [["clean", "a.wav", "--cut", "3-9", "--keep", "8-12"], /--cut 0:03-0:09 and --keep 0:08-0:12 both hold 0:08 to 0:09/],
   [["check", "a.wav", "--script", "s.md"], /--script is not an option of voiceoverfit check/],
+  [["check", "a.wav", "--cut", "1-2"], /--cut is not an option of voiceoverfit check/],
   [["take.wav", "--cues"], /--cues needs a value/],
 ];
 
@@ -32,7 +35,7 @@ const EXPONENTS = [[["a.wav", "--cues", "0,4", "--lead", "1e3"], /--lead takes 0
 // `no-voice.wav --cues <a cues file not there>`, a clean's and a check's.
 const BOUNDS = {
   fit: [["--lufs", "-40"], ["--lufs", "-5"], ["--lead", "0"], ["--lead", "2"], ["--gap", "0"], ["--gap", "2"], ["--max-speed", "1"], ["--max-speed", "1.25"], ["--duck", "0"], ["--duck", "40"], ["--fps", "1"], ["--fps", "240"]],
-  clean: [["--max-pause", "0"], ["--max-pause", "10"], ["--lufs", "-40"], ["--max-speed", "1.25"]],
+  clean: [["--max-pause", "0"], ["--max-pause", "10"], ["--lufs", "-40"], ["--max-speed", "1.25"], ["--cut", "0-1000000000"], ["--keep", "-0:00.001"]],
   check: [["--lufs", "-5"], ["--max-pause", "10"]],
 };
 

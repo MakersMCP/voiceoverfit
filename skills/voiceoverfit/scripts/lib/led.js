@@ -21,10 +21,12 @@ const GONE = Buffer.from(" (deleted)");
 // Whether two looks at a file, both of bigints, are of one file: by its disk
 // and its number there, which NTFS gives past what a double holds, so two
 // files whose numbers lie close read as one, and, on a disk that numbers no
-// file, by its size and its times too.
-const oneFile = (a, b) => a.dev === b.dev && a.ino === b.ino && (a.ino !== 0n || (a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.birthtimeNs === b.birthtimeNs));
+// file, by its size and its times too. A look by the name can give no disk (0),
+// as params.js's oneFile() says: there the number tells alone.
+const oneDisk = (a, b) => a.dev === b.dev || !a.dev || !b.dev;
+const oneFile = (a, b) => oneDisk(a, b) && a.ino === b.ino && (a.ino !== 0n || (a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.birthtimeNs === b.birthtimeNs));
 // The same of a folder, whose size and times change with what is put in it.
-const oneFolder = (a, b) => a.dev === b.dev && a.ino === b.ino && (a.ino !== 0n || a.birthtimeNs === b.birthtimeNs);
+const oneFolder = (a, b) => oneDisk(a, b) && a.ino === b.ino && (a.ino !== 0n || a.birthtimeNs === b.birthtimeNs);
 
 // A look at what a name leads to, of bigints: null where nothing is there, and
 // undefined where the system gives no look.

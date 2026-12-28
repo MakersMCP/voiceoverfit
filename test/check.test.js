@@ -132,7 +132,7 @@ test("a fit's voice.wav is checked as a track on the video's timeline, and check
   // A plain track's pause advice names the file.
   const plain = take("check-pausing.wav", { seconds: 14, spans: [[0.5, 3], [6, 9], [9.6, 12]] });
   run(["check", plain, "--out", path.join(dir, "check-pausing")]);
-  assert.ok(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8").includes(`the clean ${params({ command: "clean", voice: plain, "max-pause": 2 })} shortens every pause`));
+  assert.ok(fs.readFileSync(path.join(dir, "check-pausing", "CHECK.md"), "utf8").includes(`the clean ${params({ command: "clean", voice: plain, "max-pause": 2 })} shortens the pauses to that, but for the soft end of a word`));
 });
 
 test("the longest pause of a fit's voice.wav is called a gap between lines where the fit placed them only where no line, as the fit's cues.json and its mark give the lines, reaches more than a tenth of a second into it, and no pause in it, inside a line or between lines, is held to --max-pause, CHECK.md's opening saying so, where a pause of 3 s the take kept inside a line was called a gap the fit placed (the twentieth fix round) and CHECK.md opened saying its pauses were the gaps between lines (the twenty-first)", () => {
@@ -204,7 +204,7 @@ test("check says what clean would do with one live channel, and what it does wit
   assert.match(fs.readFileSync(path.join(dir, "check-inverted", "CHECK.md"), "utf8"), literal(`The clean ${params({ command: "clean", voice: inverted })} mixes the two with one turned over.`));
 });
 
-test("a video's own sound keeps its pauses, and every fix keeps the loudness the check was given", () => {
+test("a long pause in a video's own sound is not held against it, CHECK.md says what cuts one, and every fix keeps the loudness the check was given and cuts nothing", () => {
   const voice = take("check-video-voice.wav", { seconds: 14, spans: [[0.5, 3], [6.5, 9], [9.6, 12]], noise: 0.004 });
   const film = path.join(dir, "check-screen.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=14", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
@@ -212,8 +212,7 @@ test("a video's own sound keeps its pauses, and every fix keeps the loudness the
   const c = read(path.join(dir, "check-screen", "check.json"));
   assert.equal(c.checks.find((x) => x.key === "pause").status, "info", r.stdout);
   const md = fs.readFileSync(path.join(dir, "check-screen", "CHECK.md"), "utf8");
-  assert.match(md, /It is a video's own sound, so its pauses keep the video's timing/);
-  assert.doesNotMatch(md, /--max-pause/);
+  assert.match(md, /It is a video's own sound, so its pauses go with the picture and are not held against it, and no clean given here shortens it\. `voiceoverfit clean` cuts pauses out of picture and sound together where it is given `--max-pause`\./);
   // Every clean the fixes give keeps the loudness of -20, and none cuts.
   const commands = runsOf(md).filter((x) => x.command === "clean");
   assert.ok(commands.length >= 1, md);
@@ -599,7 +598,7 @@ test("CHECK.md's runs work as given: each names the file by its path, a name wit
   const cm = fs.readFileSync(path.join(dir, "check-typed-cleaned", "CHECK.md"), "utf8");
   assert.ok(cm.includes("`voice.wav` is what `voiceoverfit clean` made of `es take.wav` (the clean.json next to it says so). A clean of `es take.wav` here has the settings that clean had, and puts what it makes in place of what that clean made."), cm);
   assert.ok(cm.includes(`Set the loudness with the clean ${params({ command: "clean", voice: path.join(cleaned, "voice.wav"), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -20 })}, which changes only its level`), cm);
-  assert.ok(cm.includes(`the clean ${params({ command: "clean", voice: spaced, "max-pause": 0.5, skip: "deess", lufs: -20, out: cleaned })} shortens every pause to that`), cm);
+  assert.ok(cm.includes(`the clean ${params({ command: "clean", voice: spaced, "max-pause": 0.5, skip: "deess", lufs: -20, out: cleaned })} shortens the pauses to that, but for the soft end of a word`), cm);
   // One that wrote into a folder elsewhere names no plain folder beside the
   // take: its take is not cleaned again, and the checked file's own clean
   // is given.
@@ -759,7 +758,7 @@ test("what clean made of a still picture over a recording is checked and cleaned
     const md = fs.readFileSync(path.join(where, "CHECK.md"), "utf8");
     assert.doesNotMatch(md, /It is the cleaned sound of a video|a pause in the video's own sound|is a video's sound/, name);
     assert.match(md, new RegExp(`\`${name.replace(".", "\\.")}\` is what \`voiceoverfit clean\` made of \`still-podcast\\.mp4\` \\(the clean\\.json next to it says so\\)`), name);
-    assert.ok(md.includes(`the clean ${params({ command: "clean", voice: podcast, "max-pause": 0.5, lufs: -14, out })} shortens every pause`), `${name}: ${md}`);
+    assert.ok(md.includes(`the clean ${params({ command: "clean", voice: podcast, "max-pause": 0.5, lufs: -14, out })} shortens the pauses to that, but for the soft end of a word`), `${name}: ${md}`);
     // Its level alone, which keeps its pauses: a still is cut as a recording.
     assert.ok(md.includes(`Set the loudness with the clean ${params({ command: "clean", voice: path.join(out, name), "max-pause": 0, skip: "highpass,hum,denoise,deess,compress", lufs: -14 })}, which changes only its level`), `${name}: ${md}`);
   }
@@ -799,7 +798,7 @@ test("a fit's mix.mp4 with nothing under the voice gets the loudness fix that ch
   const md = fs.readFileSync(path.join(dir, "check-bare-mix", "CHECK.md"), "utf8");
   const fix = /or the clean `(\{"command":[^`]+\})`, which changes only its level and keeps its timing/.exec(md);
   assert.ok(fix, md);
-  // clean cuts nothing from a video's sound, so no max-pause is needed.
+  // clean cuts nothing of a video given none, so no max-pause is needed.
   assert.deepEqual(JSON.parse(fix[1]), asGiven({ command: "clean", voice: path.join(fit, "mix.mp4"), skip: "highpass,hum,denoise,deess,compress", lufs: -12 }));
   const leveled = runGiven(JSON.parse(fix[1]), { out: path.join(dir, "bare-mix-leveled") });
   assert.equal(leveled.status, 0, leveled.stderr);
@@ -1381,16 +1380,15 @@ test("a fit's mix.wav and mix.mp4 of the voice alone, changed since the fit wrot
       assert.notEqual(b.c.checks.find((x) => x.key === "pause").status, "info", name);
       assert.match(b.md, /It has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell, so it is read as a take\./);
     } else {
-      // A video all the same: its pauses keep the video's timing, and no
-      // fix cuts them, as clean cuts nothing from a video's sound, where
-      // its pauses were held to --max-pause and its fix a clean that left
-      // them as they were (v7 round 2).
+      // A video all the same: its pauses go with the picture, and no fix
+      // cuts them, where its pauses were held to --max-pause and its fix a
+      // clean that left them as they were (v7 round 2).
       assert.deepEqual(b.c.timeline, { by: "video", report: null });
       const pause = b.c.checks.find((x) => x.key === "pause");
       assert.equal(pause.status, "info", JSON.stringify(pause));
       assert.match(pause.found, /a pause in the video's own sound, which keeps the video's timing/);
-      assert.match(b.md, /It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything\.\s+It has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell, so it is read as any video's own sound is, not by that report\./);
-      assert.doesNotMatch(b.md, /--max-pause/);
+      assert.match(b.md, /It is a video's own sound, so its pauses go with the picture and are not held against it, and no clean given here shortens it\. `voiceoverfit clean` cuts pauses out of picture and sound together where it is given `--max-pause`\.\s+It has changed since voiceoverfit wrote it, as the size and hash its cues\.json keeps tell, so it is read as any video's own sound is, not by that report\./);
+      assert.ok(runsOf(b.md).every((command) => command["max-pause"] === undefined), b.md);
     }
     // Trimmed, it still holds that fit's voice: as a fit's video it is a
     // fit's mix, refused where the mix would keep its sound, as written.
@@ -2133,7 +2131,7 @@ test("the runs CHECK.md gives for what clean made keep what that clean was given
   fs.writeFileSync(path.join(project, "stt", "words.json"), said);
   const cleaned = path.join(project, "audio", "clean");
   assert.equal(run(["clean", path.join("takes", "episode-noisy.wav"), "--length", "16", "--max-pause", "0.8", "--skip", "denoise", "--words", path.join("stt", "words.json"), "--out", path.join("audio", "clean")], { cwd: project }).status, 0);
-  assert.deepEqual(read(path.join(cleaned, "clean.json")).settings, { lufs: -16, maxPause: 0.8, length: 16, maxSpeed: 1.1, words: "../stt/words.json", out: "../audio/clean", skip: ["denoise"] });
+  assert.deepEqual(read(path.join(cleaned, "clean.json")).settings, { lufs: -16, maxPause: 0.8, length: 16, maxSpeed: 1.1, cut: null, keep: null, words: "../stt/words.json", out: "../audio/clean", skip: ["denoise"] });
   assert.equal(read(path.join(cleaned, "clean.json")).length.after, 16);
   run(["check", path.join(cleaned, "voice.wav"), "--lufs", "-14", "--out", path.join(dir, "check-episode")]);
   const md = fs.readFileSync(path.join(dir, "check-episode", "CHECK.md"), "utf8");
@@ -2659,7 +2657,7 @@ test("CHECK.md's How it was measured says what a check cannot tell of the room: 
     // that mix either way, where a changed one's CHECK.md said both that and
     // that it was read as a take (v8 round, D15). Nor that its lines hold
     // the silence an earlier fit laid between its own (v8 round).
-    "What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit, nor whether its lines hold the silence an earlier voiceoverfit fit laid between that fit's lines, or where it carries no mark, as what a clean cut in time made carries none, is read as a take.",
+    "What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit, nor whether its lines hold the silence an earlier voiceoverfit fit laid between that fit's lines, or where it carries no mark, as what a clean cut in time made of a recording carries none, is read as a take.",
     "is no room either, nor speech, and the track is read as it would be without it, but for near silence only a little more than 20 dB under the room at the start or end of a track with no pause between its words, which can keep the room there from being read, or be read as the room at its own level.",
     // Digital silence given as info, never passed, whatever made the track
     // (D17 of the v9 decisions), where How said a track left silent between

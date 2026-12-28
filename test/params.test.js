@@ -1332,7 +1332,7 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   assert.match(source, /^const HOW = 'give the parameters as one JSON object, like \{"voice": "take\.wav", "cues": "0,4\.5,9"\}';$/m);
   const rest = source.replace(/^const KIT = .*$/m, "const KIT = KIT;").replace(/^const HOW = .*$/m, "const HOW = HOW;");
   assert.doesNotMatch(rest, /voiceover|take\.wav|cues/i);
-  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "17e99bc083c159bf4ee03bb84c3d54481eca0036f19a3c57ff2cfb4b4cfd4ed6");
+  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "751aa884f80f47fe458b6b2ef0f3c912baa892413b9c49727aedcdbd12b5a456");
   // The old API is gone from the kit.
   const main = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "voiceoverfit.js"), "utf8");
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
@@ -1623,15 +1623,20 @@ test("the parameters hold a script's text to the 4 MB a script file may hold, cu
   assert.equal(at.status, 0, at.stderr);
 });
 
-test("the README and --help say that skip takes its steps as a text or as a list of them, as the parameters take them", () => {
+test("the README and --help say that skip takes its steps, and cut and keep their stretches, as a text or as a list of them, as the parameters take them", () => {
   const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
   assert.match(readme.replace(/\s+/g, " "), /`skip` takes its steps as text or as a list, as `\["denoise", "deess"\]`/);
   assert.match(USAGE.replace(/\s+/g, " "), /skip takes its steps as text or as a list, as \{"skip": \["denoise", "deess"\]\}/);
+  assert.ok(readme.includes('`cut` and `keep` take their stretches as text or as a list, as `["1:05-1:12", {"from": 130, "to": 133.5}]`'));
+  assert.ok(USAGE.replace(/\s+/g, " ").includes('cut and keep take their stretches as text or as a list, as {"cut": ["1:05-1:12", {"from": 130, "to": 133.5}]}'));
   // As they say: a list is taken, a number is not.
   const list = runParams({ voice: "no.wav", cues: "0,4", skip: ["denoise", "deess"], "dry-run": true, json: true });
   assert.equal(list.status, 0, list.stderr);
   assert.equal(first(runParams({ voice: "no.wav", cues: "0,4", skip: 5 }).stderr), "voiceoverfit: --skip takes a text or a list of texts, not 5");
+  const cut = runParams({ command: "clean", voice: "no.wav", cut: ["1:05-1:12", { from: 130, to: 133.5 }], "dry-run": true, json: true });
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.equal(JSON.parse(cut.stdout).settings.cut, "65-72,130-133.5");
 });
 
 test("a value of 60 MB that a refusal shows is cut before it is split into characters: a voice's name, a member's name, the command, a voice list that holds an object and a step to skip are each refused with exit 2 and their head within a heap of 256 MB, where splitting each whole took 1.6 GB", () => {
@@ -1831,11 +1836,11 @@ const HOSTILE = [
 // Every character that acts on a terminal or hides in text, but the line
 // feeds between the kit's own lines.
 const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
-const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "out"];
+const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
 // A value of printable ASCII with no quote and no backslash, and short,
 // reads in a dry run's JSON as in its text, so a JSON run of it tells no
 // more, but for the voice and --out, whose JSON names what was taken.
-const plain = (value) => (Array.isArray(value) ? value : [value]).every((v) => /^[\x20-\x7e]{0,1000}$/.test(v) && !/["\\]/.test(v));
+const plain = (value) => (Array.isArray(value) ? value : [value]).every((v) => typeof v === "string" && /^[\x20-\x7e]{0,1000}$/.test(v) && !/["\\]/.test(v));
 // Where the runs start: a folder of the test's own, as deep in it as the
 // set's longest climb, so a name such as ../../etc/passwd names a file of
 // the test's tree, which is not there, wherever the system keeps its
@@ -1845,7 +1850,7 @@ const plain = (value) => (Array.isArray(value) ? value : [value]).every((v) => /
 const CLIMB = Math.max(...HOSTILE.map((v) => /^(?:\.\.\/)*/.exec(v)[0].length / 3));
 const HOSTILE_HOME = path.join(dir, "hostile-runs", ...Array.from({ length: CLIMB }, (_, i) => `level-${i + 1}`));
 
-test("the hostile set of I8 in every member of the parameters, a voice and steps to skip as lists too: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON, at any depth of the test's folder", async () => {
+test("the hostile set of I8 in every member of the parameters, a voice, steps to skip and stretches as lists too, and a stretch's from and to: none is taken for an option, none runs anything, none reaches the terminal raw, in a dry run's text and in its JSON, at any depth of the test's folder", async () => {
   // Every climb of the set stays in the test's own tree.
   fs.mkdirSync(HOSTILE_HOME, { recursive: true });
   const tree = path.join(dir, "hostile-runs");
@@ -1853,8 +1858,8 @@ test("the hostile set of I8 in every member of the parameters, a voice and steps
   for (const value of HOSTILE.filter((v) => v.startsWith("../"))) assert.ok(path.resolve(HOSTILE_HOME, value).startsWith(`${tree}${path.sep}`), value);
   const jobs = [];
   for (const member of MEMBERS) {
-    const base = member === "max-pause" ? { command: "clean", voice: "no-take.wav" } : member === "command" ? { voice: "no-take.wav" } : member === "hit" ? { voice: "no-take.wav", cues: "0,4", music: "no-music.wav" } : { voice: "no-take.wav", cues: "0,4" };
-    const values = member === "voice" || member === "skip" ? [...HOSTILE, ...HOSTILE.map((v) => [v])] : HOSTILE;
+    const base = ["max-pause", "cut", "keep"].includes(member) ? { command: "clean", voice: "no-take.wav" } : member === "command" ? { voice: "no-take.wav" } : member === "hit" ? { voice: "no-take.wav", cues: "0,4", music: "no-music.wav" } : { voice: "no-take.wav", cues: "0,4" };
+    const values = member === "voice" || member === "skip" ? [...HOSTILE, ...HOSTILE.map((v) => [v])] : member === "cut" || member === "keep" ? [...HOSTILE, ...HOSTILE.map((v) => ["1-2", v]), ...HOSTILE.map((v) => [{ from: v, to: 5 }]), ...HOSTILE.map((v) => [{ from: 1, [v]: 5 }])] : HOSTILE;
     for (const value of values) {
       for (const json of member === "voice" || member === "out" || !plain(value) ? [false, true] : [false]) {
         const params = { ...base, [member]: value, "dry-run": true, ...(json ? { json: true } : {}) };

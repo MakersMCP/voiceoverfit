@@ -232,7 +232,11 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   assert.ok(Math.abs(probe(path.join(shorter, "voice.wav")).duration - 8.5) < 0.005);
   assert.ok(ca.fit.tempo >= 1 && ca.fit.tempo <= 1.1, JSON.stringify(ca.fit));
   // The summary says what made it that long, the tempo with the cuts.
-  const how = [`${ca.cuts.length} ${ca.cuts.length === 1 ? "cut" : "cuts"}`, ...(ca.fit.tempo > 1.0005 ? [`${((ca.fit.tempo - 1) * 100).toFixed(1)} % faster`] : []), ...(ca.fit.padded > 0.005 ? [`${ca.fit.padded.toFixed(2)} s of silence added`] : []), ...(ca.fit.trimmed > 0.005 ? [`${ca.fit.trimmed.toFixed(2)} s cut from its end`] : [])].join(", ");
+  const cuts = (c) => {
+    assert.ok(Math.abs(c.pauses.removed - c.cuts.reduce((t, x) => t + x.seconds, 0)) < 0.01, JSON.stringify([c.pauses, c.cuts]));
+    return `${c.cuts.length} ${c.cuts.length === 1 ? "cut" : "cuts"}, ${c.pauses.removed.toFixed(2)} s out`;
+  };
+  const how = [cuts(ca), ...(ca.fit.tempo > 1.0005 ? [`${((ca.fit.tempo - 1) * 100).toFixed(1)} % faster`] : []), ...(ca.fit.padded > 0.005 ? [`${ca.fit.padded.toFixed(2)} s of silence added`] : []), ...(ca.fit.trimmed > 0.005 ? [`${ca.fit.trimmed.toFixed(2)} s cut from its end`] : [])].join(", ");
   assert.ok(a.stdout.includes(`\n  Length  12.00 s to 8.50 s (${how})\n`), a.stdout);
   assert.ok(ca.fit.tempo > 1.0005, "the take needed a faster tempo, which the summary names");
   const longer = path.join(dir, "clean-pad");
@@ -240,19 +244,19 @@ test("--length fits the take: shorter pauses, then a faster tempo, then silence 
   assert.equal(b.status, 0, b.stderr);
   const cb = read(path.join(longer, "clean.json"));
   assert.ok(cb.fit.padded > 3, JSON.stringify(cb.fit));
-  assert.ok(b.stdout.includes(`\n  Length  12.00 s to 15.00 s (${cb.cuts.length} ${cb.cuts.length === 1 ? "cut" : "cuts"}, ${cb.fit.padded.toFixed(2)} s of silence added)\n`), b.stdout);
+  assert.ok(b.stdout.includes(`\n  Length  12.00 s to 15.00 s (${cuts(cb)}, ${cb.fit.padded.toFixed(2)} s of silence added)\n`), b.stdout);
   assert.ok(Math.abs(probe(path.join(longer, "voice.wav")).duration - 15) < 0.005);
   const tooShort = path.join(dir, "clean-tooshort");
   const c = run(["clean", file, "--out", tooShort, "--length", "4"]);
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, /Warning It does not fit in 4 s/);
-  assert.match(c.stdout, /Warning It does not fit in 4 s: .* Make the take shorter, or allow more with --max-speed \(up to 1\.25\)\./);
+  assert.match(c.stdout, /Warning It does not fit in 4 s: .* Take a stretch out with --cut, or allow more with --max-speed \(up to 1\.25\)\./);
   assert.match(c.stdout, /Warning voice\.wav was cut at 4 s, so its last .* s are missing/);
   assert.match(fs.readFileSync(path.join(tooShort, "VOICE.md"), "utf8"), /## Warnings\n\n- It does not fit in 4 s/);
   // At --max-speed 1.25 there is no more to allow.
   const most = run(["clean", file, "--out", path.join(dir, "clean-tooshort-most"), "--length", "4", "--max-speed", "1.25"]);
   assert.equal(most.status, 0, most.stderr);
-  assert.match(most.stdout, /Warning It does not fit in 4 s: with every pause at a quarter of a second and the tempo up by 25 %, it is [\d.]+ s\. Make the take shorter\.\n/);
+  assert.match(most.stdout, /Warning It does not fit in 4 s: with every pause at a quarter of a second and the tempo up by 25 %, it is [\d.]+ s\. Take a stretch out with --cut\.\n/);
   assert.doesNotMatch(most.stdout, /allow more/);
 });
 
@@ -654,7 +658,7 @@ test("a short take whose own pauses are brief, with one long edit left silent, h
   assert.ok(Math.abs(found.edited.clean.room.recorded - found.plain.clean.room.recorded) <= 1, `${found.edited.clean.room.recorded} against ${found.plain.clean.room.recorded}`);
 });
 
-test("a video's sound is cleaned in place: nothing is cut, it stays in step, and the picture is copied", () => {
+test("a video's sound is cleaned in place where no cut was asked for: nothing is cut, it stays in step, and the picture is copied", () => {
   const voice = take("for-video.wav", { seconds: 6, spans: [[0.4, 2.5], [4, 5.6]], hum: 0.01, noise: 0.003 });
   const film = path.join(dir, "talk.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=6", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", film]);
@@ -686,7 +690,7 @@ test("a video's sound is cleaned in place: nothing is cut, it stays in step, and
   assert.ok(rms(b, 2.9, 3.6) < rms(a, 2.9, 3.6), "the pause is quieter");
   const refused = run(["clean", film, "--length", "4", "--out", path.join(dir, "clean-video-length")]);
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /is a video: cutting its sound/);
+  assert.match(refused.stderr, /is a video, and --length makes a sound alone as long as asked/);
 });
 
 test("a take with no pause to learn the room from is not denoised, and says so", () => {

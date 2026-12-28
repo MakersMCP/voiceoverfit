@@ -1574,6 +1574,63 @@ test("where the system numbers files past what a double holds, as NTFS does, or 
   assert.ok(oneFolder(st({ ino: 0n }), st({ ino: 0n, size: 8n, mtimeNs: 2n, ctimeNs: 2n })));
   assert.ok(!oneFolder(st({ ino: 0n }), st({ ino: 0n, birthtimeNs: 2n })));
   assert.ok(!oneFolder(st(), st({ dev: 2n })) && !oneFolder(st(), st({ ino: 6n })));
+  // No disk in one of the two looks.
+  for (const one of [oneFile, oneFolder]) for (const [a, b] of [[0n, 1n], [1n, 0n]]) assert.deepEqual([one(st({ dev: a }), st({ dev: b })), one(st({ dev: a }), st({ dev: b, ino: 6n }))], [true, false]);
+});
+
+// So Node 22.12 to 22.16, 24.0 and 24.1 look at a file on Windows 11: each take
+// and each video was refused there, as another file that came in its place.
+test("where a look at a file by its name gives no disk, a clean, a fit and a check read it as ever", () => {
+  const { CLI } = require("./helpers");
+  const at = path.join(dir, "no-disk");
+  fs.mkdirSync(at, { recursive: true });
+  const voice = take("take.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002, at });
+  const video = path.join(at, "screen.mp4");
+  ffmpeg([...moving(6), "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video]);
+  const none = path.join(at, "none.js");
+  fs.writeFileSync(none, `"use strict";
+const fs = require("node:fs");
+for (const name of ["statSync", "lstatSync"]) {
+  const look = fs[name];
+  fs[name] = Object.assign(function (...args) {
+    const st = look.apply(this, args);
+    if (st) st.dev = typeof st.dev === "bigint" ? 0n : 0;
+    return st;
+  }, look);
+}
+`);
+  for (const [i, args] of [["clean", voice], ["clean", video], ["clean", video, "--max-pause", "0.3"], [voice, "--cues", "0,3", "--video", video], ["check", voice]].entries()) {
+    for (const like of [[], ["darwin.js"]]) {
+      const preload = [none, ...like.map((name) => path.join(__dirname, "fixtures", name))].flatMap((name) => ["--require", name]);
+      const r = spawnSync(process.execPath, [...preload, CLI, ...args, "--out", path.join(at, `out-${i}-${like.length}`)], { cwd: at, encoding: "utf8", env: { ...process.env, SWAP_FROM: "", SWAP_TO: "" } });
+      assert.equal(r.status, 0, `${args.join(" ")} ${like}: ${r.stderr}`);
+    }
+  }
+});
+
+// A file reached by a link has its disk there, which its own name does not give.
+test("on Windows a file reached by a link is the file it leads to where a look by its own name gives no disk, and another file is not", () => {
+  const { identity } = lib("out");
+  const at = path.join(dir, "one-by-link");
+  fs.mkdirSync(at, { recursive: true });
+  const [own, other, link] = ["voice.wav", "other.wav", "link.wav"].map((name) => path.join(at, name));
+  for (const file of [own, other]) fs.writeFileSync(file, "x");
+  fs.symlinkSync(own, link);
+  const { statSync } = fs;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  fs.statSync = (at, ...rest) => {
+    const s = statSync(at, ...rest);
+    return s && typeof s.dev === "bigint" && !fs.lstatSync(at).isSymbolicLink() ? Object.assign(s, { dev: 0n }) : s;
+  };
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    assert.equal(identity(link), identity(own));
+    assert.notEqual(identity(link), identity(other));
+    assert.equal(identity(path.join(at, "none.wav")), null);
+  } finally {
+    fs.statSync = statSync;
+    Object.defineProperty(process, "platform", platform);
+  }
 });
 
 test("the checks that hold a line file to the size and hash an earlier run's report beside it keeps read it through the descriptor it is held by on Linux, so a file put in its place since is not what they hash (round 1b's open item)", { skip: process.platform !== "linux" && "a descriptor's /proc/self/fd name is Linux's" }, async () => {

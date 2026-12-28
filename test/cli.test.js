@@ -276,7 +276,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // decodes, and VOICEOVERFIT_MAX_SECONDS (the twentieth fix round).
   assert.match(flat, /--length <time> make it this long, 1 second to 4 hours, like 30, 1:05 or 1:30:00, and no more than a minute longer than the take, by the length its file states before any sound is read and by the length it decodes to once read:/);
   assert.match(flat, /Where VOICEOVERFIT_MAX_SECONDS is set, clean refuses a take longer than that many seconds, as --length is held to the take\./);
-  assert.match(flat, /A video's sound is never cut in time; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is, as a recording's/);
+  assert.match(flat, /A video is cut in time only where --max-pause, --words or --cut asks for it, picture and sound together, the picture then encoded anew; the sound under a picture of one frame \(a podcast's cover given to ffmpeg once, without -loop 1\) is cut as a recording's/);
+  assert.match(flat, /--max-pause <s> pauses longer than this are cut to it, 0 to 10; .* \(default: 1; for a video none, so no pause of one is cut unless this is given\)/);
   // An address is refused, as musicfit's help says it is; and a file whose
   // channels ffmpeg will not mix down is refused, where it said any file
   // ffmpeg reads works (v12 fourth round, item 15 of the v12 third
@@ -376,6 +377,20 @@ test("the dry run gives the settings as the flags that set them, each only where
   assert.match(clean.stdout, /  settings  --lufs -16\n/);
   const fitted = run(["clean", voice, "--length", "10", "--dry-run"]);
   assert.match(fitted.stdout, /  settings  --lufs -16 --length 10 --max-speed 1\.1\n/);
+  // The stretches as one text each, and that they are held to the sound later.
+  const cut = run(["clean", voice, "--cut", "0:01-0:02", "--cut", "3-4.5", "--keep", "5-", "--dry-run"]);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.match(cut.stdout, /  settings  --lufs -16 --cut 1-2,3-4\.5 --keep 5-\n  later     --cut and --keep against the length and the pauses of flags-take\.wav, once it is read\n/);
+  assert.deepEqual(JSON.parse(run(["clean", voice, "--keep", "1-2", "--dry-run", "--json"]).stdout).settings, { lufs: -16, keep: "1-2" });
+  // The words that stay are written only where one goes or moves, also for a
+  // recording or a words file that is not there yet.
+  const words = path.join(dir, "flags-words.json");
+  fs.writeFileSync(words, JSON.stringify({ words: [{ word: "um", start: 1, end: 1.4 }] }));
+  for (const [given, by] of [[words, /writes    voice\.wav, clean-words\.json \(when a cut or the tempo takes or moves a word\), clean\.json/], [path.join(dir, "flags-none.json"), /VOICE\.md, .*clean-words\.json \(when a cut or the tempo takes or moves a word\)/]]) {
+    const r = run(["clean", voice, "--words", given, "--dry-run"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, by);
+  }
   // A video with no sound of its own has nothing to dip either; one with a sound has.
   const silent = path.join(dir, "flags-silent.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent]);
@@ -2604,15 +2619,13 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   const noMusic = run([voice, "--cues", "0,3,6,9", "--music", path.join(dir, "nope.mp3")], { env: musicfitEnv() });
   assert.equal(noMusic.status, 2);
   assert.match(noMusic.stderr, /Cannot read .*nope\.mp3: no such file/);
-  // clean refuses to cut a video's sound, as a fit refuses --length next to one.
+  // clean refuses --length for a video, as a fit refuses it next to one.
   const talk = path.join(dir, "early-talk.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", talk]);
-  fs.writeFileSync(path.join(dir, "early-words.json"), JSON.stringify({ words: [{ word: "um", start: 1, end: 1.2 }] }));
-  for (const extra of [["--length", "20"], ["--words", path.join(dir, "early-words.json")]]) {
-    const r = run(["clean", talk, ...extra, "--out", path.join(dir, "early-clean")]);
-    assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /early-talk\.mp4 is a video: cutting/);
-  }
+  const longer = run(["clean", talk, "--length", "20", "--out", path.join(dir, "early-clean")]);
+  assert.equal(longer.status, 2, longer.stderr);
+  assert.match(longer.stderr, /early-talk\.mp4 is a video, and --length makes a sound alone as long as asked/);
+  assert.doesNotMatch(longer.stderr, /Reading/);
 });
 
 test("a stopped run's JSON line on stdout writes the characters that act on a terminal or hide in text as \\u escapes, as every other line on stdout does (W2 of the whole review)", async () => {

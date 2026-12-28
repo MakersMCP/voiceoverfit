@@ -48,7 +48,7 @@ const CLUTTER = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
 const REPORTS = { "cues.json": "fit", "clean.json": "clean", "check.json": "check" };
 const NAMES = {
   fit: ["voice.wav", "mix.wav", "mix.mp4", "cues.json", "phrases.json", "captions.srt", "captions.vtt", "wave.png", "VOICE.md", MUSIC],
-  clean: ["voice.wav", "clean.mp4", "clean.json", "wave.png", "VOICE.md"],
+  clean: ["voice.wav", "clean.mp4", "clean-words.json", "clean.json", "wave.png", "VOICE.md"],
   check: ["CHECK.md", "check.json", "wave.png"],
 };
 const KNOWN = new Set(Object.values(NAMES).flat());
@@ -150,9 +150,11 @@ const lstat = (at, options = {}) => fs.lstatSync(at, { ...options, throwIfNoEntr
 
 // Which file a path is, whatever way it is reached: through a link, or in
 // other letters on a disk that ignores letter case. null when it is not there.
+// On Windows it is looked at by its real path: Node 22.12 to 22.16, 24.0 and
+// 24.1 give a file's disk there by a link to it, and none by its own name.
 function identity(file) {
   try {
-    const s = fs.statSync(file, { bigint: true });
+    const s = fs.statSync(process.platform === "win32" ? realOf(file) : file, { bigint: true });
     // A disk that keeps no file numbers gives 0; its real path stands in.
     if (s.ino === 0n) return `path:${fold(fs.realpathSync.native(file))}`;
     return `${s.dev}:${s.ino}`;

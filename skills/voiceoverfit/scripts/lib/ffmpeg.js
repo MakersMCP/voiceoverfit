@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track, programEnv } = require("./children");
+const { chunksOf } = require("./chunks");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
@@ -412,20 +413,24 @@ function keepStderr(stream) {
 // Runs a program. stdin is a Buffer, a typed array, an async generator of
 // them, or nothing; onData gets each chunk of stdout, else stdout is kept.
 // `tool` says which program it is, "ffmpeg" or "ffprobe", for a failure to
-// name (see failure).
-function exec(program, args, { input = null, onData = null, missing = null, tool = "ffmpeg" } = {}) {
+// name (see failure). `cwd` is the folder it runs in, for a filter that
+// opens a file by its bare name (see picture.js): the arguments then name
+// every file by its whole path. A folder that is gone is said to be, as the
+// system gives a program that is not there the same code.
+function exec(program, args, { input = null, onData = null, missing = null, tool = "ffmpeg", cwd } = {}) {
   return new Promise((resolve, reject) => {
+    const unstarted = (error) => (cwd && !fs.existsSync(cwd) ? new Error(`Cannot start ${path.basename(program)} in ${media.shownAs(cwd)}: that folder is gone`) : startError(program, error, missing));
     let child;
     try {
-      child = track(spawn(program, args, { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
+      child = track(spawn(program, args, { cwd, stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
     } catch (err) {
-      reject(startError(program, err, missing));
+      reject(unstarted(err));
       return;
     }
     // With no file descriptor left Node makes no pipes, and says why a
     // moment later.
     if (!child.stdout || !child.stderr) {
-      child.on("error", (error) => reject(startError(program, error, missing)));
+      child.on("error", (error) => reject(unstarted(error)));
       return;
     }
     const out = [];
@@ -444,7 +449,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
       }
     });
     const stderr = keepStderr(child.stderr);
-    child.on("error", (error) => reject(startError(program, error, missing)));
+    child.on("error", (error) => reject(unstarted(error)));
     child.on("close", (code, signal) => {
       if (failed) return reject(failed);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: stderr.text });
@@ -502,9 +507,10 @@ function ffprobeCall(args, options = {}) {
 }
 
 // ffmpeg's output as a stream, for another ffmpeg to read in turn: `stdout`
-// is read with for await, so it waits while the reader is busy; `done`
-// settles once ffmpeg ends, as ffmpeg() would; `stop` ends it early, and
-// `done` then fails with `stopped` set. `input`, a stream, is piped into it.
+// is read by chunksOf (chunks.js), so it waits while the reader is busy;
+// `done` settles once ffmpeg ends, as ffmpeg() would; `stop` ends it early,
+// and `done` then fails with `stopped` set. `input`, a stream, is piped into
+// it.
 function ffmpegStream(args, { input = null } = {}) {
   const program = ffmpegPath();
   const child = track(spawn(program, ["-hide_banner", ...(input ? [] : ["-nostdin"]), ...args], { stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
@@ -806,7 +812,7 @@ async function* fed(first, count = { bytes: 0 }, { wav = false, head = null, who
     return;
   }
   let held = wav ? Buffer.alloc(0) : null;
-  for await (const chunk of first.stdout) {
+  for await (const chunk of chunksOf(first.stdout)) {
     if (held) {
       held = Buffer.concat([held, chunk]);
       const w = wavHead(held) || (held.length > 1 << 20 ? { at: 0 } : null);
@@ -828,7 +834,7 @@ async function* fed(first, count = { bytes: 0 }, { wav = false, head = null, who
 // channels, layout, bytes, rest }, or null where the first ended before
 // it wrote one, as with a file it could not read.
 async function headOf(first) {
-  const rest = first.stdout[Symbol.asyncIterator]();
+  const rest = chunksOf(first.stdout);
   let bytes = Buffer.alloc(0);
   for (let r = await rest.next(); !r.done; r = await rest.next()) {
     bytes = Buffer.concat([bytes, r.value]);
@@ -1175,7 +1181,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1206,9 +1212,15 @@ async function probe(file, how = {}) {
   const chapters = (raw.chapters || []).length;
   // A cover picture in an MP3 or M4A is not a video.
   const video = streams.find((s) => s.codec_type === "video" && !(s.disposition && s.disposition.attached_pic));
+  // Two whole numbers as ffprobe writes a rate (30000/1001) and the shape of
+  // a pixel (64:45), null where it knows none (0/0, 0:1).
+  const pair = (r) => {
+    const [a, b] = String(r || "").split(/[/:]/).map(Number);
+    return a > 0 && b > 0 ? [a, b] : null;
+  };
   const ratio = (r) => {
-    const [a, b] = String(r || "").split("/").map(Number);
-    return a > 0 && b > 0 ? a / b : 0;
+    const [a, b] = pair(r) || [0, 1];
+    return a / b;
   };
   const rotation = video && Array.isArray(video.side_data_list) ? Number((video.side_data_list.find((d) => d.rotation !== undefined) || {}).rotation) || 0 : 0;
   let duration = Number(format.duration) || Number(audio && audio.duration) || Number(video && video.duration) || 0;
@@ -1275,6 +1287,14 @@ async function probe(file, how = {}) {
   const videoSeconds = own(video) || fromPackets("video", video);
   const audioSeconds = own(audio) || fromPackets("audio", audio);
   const tags = format.tags || {};
+  // The size the picture is shown at: its pixels made square, and turned by a
+  // quarter where it is, within the degree ffmpeg takes for one.
+  const shown = (v) => {
+    const [across, down] = pair(v.sample_aspect_ratio) || [1, 1];
+    const size = [Math.round((Number(v.width) || 0) * (across / down)), Number(v.height) || 0];
+    const [width, height] = Math.abs(Math.abs(rotation) - 90) < 1 ? size.reverse() : size;
+    return { width, height };
+  };
   return {
     file,
     duration,
@@ -1305,6 +1325,19 @@ async function probe(file, how = {}) {
           offset: offset(video),
           // Where the picture ends on the file's timeline.
           end: videoSeconds ? Math.min(duration || Infinity, offset(video) + videoSeconds) : duration,
+          // What a cut of the picture goes by (see picture.js): which stream
+          // it is, its two rates as whole numbers, and how its frames are
+          // stored and shown.
+          index: video.index,
+          rFrameRate: pair(video.r_frame_rate),
+          avgFrameRate: pair(video.avg_frame_rate),
+          shown: shown(video),
+          fieldOrder: video.field_order || "",
+          pixFmt: video.pix_fmt || "",
+          colorSpace: video.color_space || "",
+          colorPrimaries: video.color_primaries || "",
+          colorTransfer: video.color_transfer || "",
+          colorRange: video.color_range || "",
         }
       : null,
   };
@@ -1385,6 +1418,44 @@ async function packetsUpTo(file, index, most) {
   }
   if (carry.trim()) count++;
   return Math.min(count, most);
+}
+
+// Each packet of a stream of a file, in the file's order, handed to `take`
+// as { at, decoded, length, size }: when it is shown, on the file's own clock
+// (its presentation time, else its decoding time, as packetEnd has it), when
+// it is decoded, how long it lasts, all in seconds and NaN where nothing says
+// it, and its bytes. One
+// an MP4 has cut off by its list of edits is no part of it and left out.
+async function eachPacket(file, index, take) {
+  let carry = "";
+  const read = (line) => {
+    const [pts, dts, length, size, flags = ""] = line.split(",");
+    // A line that is no packet's, as the empty one ffprobe 4.4 puts after a
+    // packet with side data, gives no size.
+    if (!/^\d+$/.test(size || "") || flags.includes("D")) return;
+    const [shown, decoded, lasts] = [pts, dts, length].map((v) => (v ? Number(v) : NaN));
+    take({ at: Number.isFinite(shown) ? shown : decoded, decoded, length: lasts, size: Number(size) });
+  };
+  await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time,size,flags", "-of", "csv=p=0", media.inputName(file)], {
+    onData: (chunk) => {
+      const lines = (carry + chunk.toString("utf8")).split("\n");
+      carry = lines.pop();
+      lines.forEach(read);
+    },
+  });
+  read(carry);
+}
+
+// Whether the first frame of a picture comes as two fields, as ffmpeg decodes
+// it; false where it cannot be read. ffprobe would be asked for the first
+// packet, which holds one field alone where the two are pictures of their own.
+async function twoFields(file, index) {
+  try {
+    const { stdout } = await ffmpeg(["-v", "error", ...INPUT(path.resolve(file)), "-map", `0:${index}`, "-vf", "trim=end_frame=1,select='not(eq(interlace_type,PROGRESSIVE))'", "-f", "framecrc", "-"]);
+    return /^0,/m.test(stdout.toString("utf8"));
+  } catch {
+    return false;
+  }
 }
 
 // Where a video's file has no sound on its timeline: before its sound
@@ -1644,4 +1715,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound };
+module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, eachPacket, twoFields };

@@ -16,6 +16,7 @@ const { analyse, edgeRead, changeBetween, louderEnds, oneRoomAtEnds, floorOffset
 const { NEAR_VOICE, STEP, speechFrom } = require("./scan");
 const { slug, claim, stage, jobOf, plainName: plainOf, sealOf, NAMES: OUT_NAMES } = require("./out");
 const { wholeSumOf, holdsSum, heldSum, readsAs, scriptOf, typed: typedCues, counts } = require("./cues");
+const { readStretches, refuseBoth } = require("./stretches");
 const { formatOf, releaseAll, GIVEN } = require("./media");
 const { partOf, asWhole, shownWhole } = require("./text");
 const { checkWave } = require("./draw");
@@ -51,7 +52,9 @@ const RULES = {
 // length are where they have to be, and whether it holds more than a voice:
 // a fit's voice.wav, mix.wav or mix.mp4 (the fit's cues.json next to it, or
 // the mark the fit wrote on the file, says so), the sound clean took from a
-// video and clean.mp4, or any video's own sound. A still picture over a
+// video and clean.mp4 (`cut` where both were cut in time, so that sound is
+// on clean.mp4's timeline and no longer on that of the video given), or any
+// video's own sound. A still picture over a
 // recording keeps no timeline, and nor does what clean made of one, which
 // it cleans as a recording, its pauses cut. `bed` is what a fit's mix
 // has under the voice: the music or the video's own sound, and `quiet` that
@@ -61,9 +64,8 @@ const RULES = {
 // its cues alone. A track changed since the run that wrote it is off that
 // timeline (see changedSince): a take, or where it has a moving picture,
 // as a clean's clean.mp4 or a fit's mix.mp4 does, any video's own sound,
-// whose pauses keep the video's timing, where one was read as a take, its
-// pauses held to --max-pause and its fix a clean that cuts nothing from a
-// video's sound.
+// whose pauses go with its picture, where one was read as a take, its pauses
+// held to --max-pause and its fix a clean that left them as they were.
 function timelineOf(file, info = null) {
   if (changedSince(file)) return info && info.video && !info.video.still ? { by: "video", report: null } : null;
   return madeOn(file, info);
@@ -100,13 +102,13 @@ function madeOn(file, info = null) {
     return { by: "fit", report: "cues.json", bed: beds.length ? beds.join(" and ") : null, video: Boolean(fit.video), ...(under && !fit.music ? { ownSound: true } : {}), ...(quiet ? { quiet, target: fit.loudness.target } : {}), ...(fit.clean === null ? { cleaned: false } : {}) };
   }
   const clean = read("clean.json");
-  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: plainName(clean.input) || true };
+  if (clean && clean.voiceoverfit && clean.kind === "clean" && clean.video && [clean.file, clean.video.file].includes(name)) return clean.video.still ? null : { by: "clean", report: "clean.json", video: plainName(clean.input) || true, ...(clean.video.cut === true ? { cut: true } : {}) };
   // The mark a run wrote on the file, which a copy keeps.
   const m = info && MARK.exec(info.comment || "");
   if (m) {
     const said = m[1] === "fit" ? /^voiceoverfit fit: the voice over (.+), on the timeline of /.exec(info.comment) : null;
     const bed = said ? bedNamed(said[1]) : null;
-    return { by: m[1], report: null, bed: bed ? bed.bed : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment), ...(bed && bed.own && !bed.music ? { ownSound: true } : {}), ...(m[1] === "fit" && !markRead(info.comment).cleaned ? { cleaned: false } : {}) };
+    return { by: m[1], report: null, bed: bed ? bed.bed : null, video: !/ on the timeline of its cues(?:;|$)/.test(info.comment), ...(bed && bed.own && !bed.music ? { ownSound: true } : {}), ...(m[1] === "fit" && !markRead(info.comment).cleaned ? { cleaned: false } : {}), ...(m[1] === "clean" && / cut with its picture$/.test(info.comment) ? { cut: true } : {}) };
   }
   // A still picture over a recording keeps no timeline.
   if (info && info.video && !info.video.still) return { by: "video", report: null };
@@ -729,16 +731,37 @@ function sealed(r, name) {
 // (V32 of the injection audit, kit-lessons 3.14). The folder is held to
 // the name of the checked file's own (see againAt), which no other name
 // passes, `..` that led that run to a folder elsewhere on the disk among
-// them, so no other look at it is kept (T8 of the round 1 review).
-function cleanSettings(s) {
+// them, so no other look at it is kept (T8 of the round 1 review). A
+// `video` can have been given no bound for its pauses, and the stretches
+// of --cut and --keep are what the reader of the two takes (see
+// stretchesKept).
+function cleanSettings(s, { video = false } = {}) {
   if (!s || typeof s !== "object") return null;
   const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
-  if (!num(s.lufs, -40, -5) || !num(s.maxPause, 0, 10) || !num(s.maxSpeed, 1, 1.25)) return null;
+  if (!num(s.lufs, -40, -5) || !(num(s.maxPause, 0, 10) || (video && s.maxPause === null)) || !num(s.maxSpeed, 1, 1.25)) return null;
   if (s.length !== null && !num(s.length, 1, 4 * 3600)) return null;
   if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
+  const stretches = stretchesKept(s);
+  if (!stretches) return null;
   const words = s.words === null ? null : plainName(s.words);
   const out = typeof s.out === "string" && s.out ? s.out : null;
-  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
+  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, ...(s.words ? { hadWords: true } : {}), ...stretches, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
+}
+
+// The stretches a clean.json says its clean was given for --cut and --keep,
+// each as the text its own reader gives back for it, or null for none; null
+// where that reader takes one of them for no list of stretches, or would
+// refuse the two together.
+function stretchesKept({ cut = null, keep = null }) {
+  if (![cut, keep].every((text) => text === null || typeof text === "string")) return null;
+  try {
+    const cuts = cut === null ? null : readStretches("--cut", [cut]);
+    const keeps = keep === null ? null : readStretches("--keep", [keep]);
+    if (cuts && keeps) refuseBoth(cuts, keeps);
+    return { cut: cuts && cuts.text, keep: keeps && keeps.text };
+  } catch {
+    return null;
+  }
 }
 
 // The clean that made `file` as a run can be made again (`again`): its
@@ -966,7 +989,15 @@ function cleanMade(c) {
   // stretch it read the room in lay before the first word or after the
   // last of the speech it counts (see saysEdge).
   const unsaid = (where === "edges" || levelFrom) && !saysEdge(c.notes);
-  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: stepsOf(c.skipped), denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(notched && [50, 60].includes(c.hum.base) ? { notchedBases: [c.hum.base] } : {}), ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), settings: cleanSettings(c.settings) };
+  // A version that cut no video in time gives a bound for the pauses of one
+  // all the same, and says nowhere whether it cut it.
+  const video = Boolean(c.video && typeof c.video === "object" && !c.video.still);
+  const given = cleanSettings(c.settings, { video });
+  const settings = given && video && typeof c.video.cut !== "boolean" ? { ...given, maxPause: null } : given;
+  // How short it made the pauses, by --max-pause or to fit --length. A
+  // version that knew no --keep left no soft end of a word beside one either.
+  const cutTo = settings && c.settings.keep !== undefined ? [c.pauses && c.pauses.max, c.fit && c.fit.pauses].filter((x) => Number.isFinite(x) && x > 0) : [];
+  return { by: "clean", ...(unsaid ? { edgeUnsaid: true } : {}), ...((where === "edges" || levelFrom) && c.denoise && c.denoise.atEdge === true ? { atEdge: true } : {}), ...(levelFrom ? { levelFrom: "edges" } : {}), source: sayable(c.input) ? c.input : null, skipped: stepsOf(c.skipped), denoised: Boolean(c.denoise), ...(c.denoise && c.denoise.left === true ? { left: true } : {}), ...(c.denoise && Number.isInteger(c.denoise.passes) && c.denoise.passes > 1 && c.denoise.left !== true ? { passes: c.denoise.passes } : {}), roomDown: Number.isFinite(down) ? down : null, notched, ...(notched && [50, 60].includes(c.hum.base) ? { notchedBases: [c.hum.base] } : {}), ...(left ? { leftHum: left } : {}), ...(c.uneven === true ? { uneven: true } : {}), where, ...(c.room && c.room.near === true ? { near: true } : {}), ...(c.room && Number.isFinite(c.room.changesAt) ? { roomChanges: true, change: changeOf(c.room) } : {}), ...(c.room && Number.isFinite(c.room.rise) && c.room.rise > 4 && c.room.rise < 40 ? { rise: c.room.rise } : {}), ...(byFit ? { byFit } : {}), ...(c.room && ["laid", "named"].includes(c.room.fitSilence) ? { fitSilence: c.room.fitSilence, ...(c.room.fitFiles === true ? { fitFiles: true } : {}), ...(Number.isInteger(c.room.laidLines) && c.room.laidLines > 0 ? { laidLines: c.room.laidLines } : {}) } : {}), ...(spans && spans.length ? { spans } : {}), cleanedTake: c.room && Number.isFinite(c.room.cleanedTake) ? c.room.cleanedTake : null, ...(c.room && Number.isFinite(c.room.bed) ? { bed: c.room.bed } : {}), ...(cutTo.length ? { pausesTo: Math.min(...cutTo), ...(c.fit && c.fit.softEnds === "cut" ? { softCut: true } : {}) } : {}), settings };
 }
 
 // What made a track, when a voiceoverfit run did and cleaned it, and what
@@ -1671,6 +1702,7 @@ async function checking(input, options) {
     // that part (see roomChange).
     const unread = Boolean(change) && change.pauses === undefined;
     // On a video's timeline a long pause is a gap the video has, not a fault,
+    // on that of a video cut in time as on one left whole,
     // and no pause of a fit's track is held to the bound, between its lines
     // or inside one. A gap between lines where the fit placed them only
     // where no line, as the fit's cues.json or its mark gives the lines,
@@ -1680,8 +1712,13 @@ async function checking(input, options) {
     // line into the gap after it, most of it inside that line.
     const fitLines = timeline && timeline.by === "fit" && a.fit && Array.isArray(a.fit.lines) && a.fit.lines.length ? a.fit.lines : null;
     const gapOfFit = Boolean(longest) && Boolean(fitLines) && !fitLines.some((l) => Math.min(l.to, longest.to) - Math.max(l.from, longest.from) > GAP_INTO);
-    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}${timeline.by === "fit" ? (gapOfFit ? ", a gap between lines where the fit placed them" : "") : ", a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
-    else add("pause", "longest pause", lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${unread ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(unread ? { louderLeftOut: true } : {}) });
+    if (timeline) add("pause", "longest pause", "info", "", longest ? `${sec(lp)} at ${sec(longest.from)}${timeline.by === "fit" ? (gapOfFit ? ", a gap between lines where the fit placed them" : "") : timeline.cut ? ", a pause in the cut video, which its picture has too" : ", a pause in the video's own sound, which keeps the video's timing"}` : "no pause between words", { at: longest ? r3(longest.from) : null });
+    // One that the clean which made the track left longer, though it cut its
+    // pauses to this bound or a smaller one, the same clean would leave again:
+    // no warning, and what kept it.
+    const by = made && made.settings ? [...(made.softCut ? [] : ["the soft end of a word beside one"]), ...(made.settings.keep !== null ? ["what its --keep holds"] : [])] : [];
+    const left = lp > maxPause && made && made.settings && made.pausesTo <= maxPause + 1e-9 ? `; the clean that made it cut its pauses to ${sec(made.pausesTo)}${by.length ? `, but for ${list(by)}` : ""}` : "";
+    if (!timeline) add("pause", "longest pause", left ? "info" : lp > maxPause ? "warn" : "pass", `${sec(maxPause)} or less`, `${longest ? `${sec(lp)} at ${sec(longest.from)}` : "no pause between words"}${left}${unread ? "; in the louder part of the room, within about 12 dB of the voice, a pause can read as speech, so a longer one there can go unread" : ""}`, { at: longest ? r3(longest.from) : null, ...(unread ? { louderLeftOut: true } : {}) });
     if (a.sibilance !== null) add("sibilance", "esses", a.sibilance > RULES.sibilance ? "warn" : "pass", "not sharper than the voice", `the band above 4.5 kHz peaks ${Math.abs(a.sibilance).toFixed(1)} dB ${a.sibilance > 0 ? "over" : "under"} the voice`);
   }
   if (a.map.kind !== "mono" && a.map.kind !== "both" && !mix) add("channels", "channels", "warn", "the voice on both channels", a.map.found, { used: a.map.kind });
@@ -1748,7 +1785,7 @@ async function checking(input, options) {
       hum: a.hum.found ? { base: a.hum.base, hz: a.hum.hz, lines: a.hum.harmonics, level: a.hum.level, ...(a.hum.part ? { part: a.hum.part } : {}) } : takeHum ? { base: takeHum.base, level: Number.isFinite(takeHum.level) ? r1(takeHum.level) : null, ...(takeHum.by === "the fit" ? { byFit: true } : { byClean: true }) } : null,
       clipping: { ...clipping, first: clips.slice(0, 10).map((c) => r3(c.time)) },
     },
-    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.ownSound ? { ownSound: true } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
+    timeline: timeline ? { by: timeline.by, report: timeline.report, ...(timeline.above ? { above: true } : {}), ...(timeline.bed ? { bed: timeline.bed } : {}), ...(timeline.ownSound ? { ownSound: true } : {}), ...(timeline.video !== undefined ? { video: timeline.video } : {}), ...(timeline.cut ? { cut: true } : {}), ...(timeline.quiet ? { quiet: true, target: timeline.target } : {}) } : null,
     // A fit's mix changed since that fit wrote it, off its timeline, and
     // checked as a mix all the same (see mixOf).
     ...(mixOf && mixOf !== timeline ? { mix: { by: mixOf.by, report: mixOf.report, ...(mixOf.above ? { above: true } : {}), bed: mixOf.bed, ...(mixOf.ownSound ? { ownSound: true } : {}), ...(mixOf.video !== undefined ? { video: mixOf.video } : {}), ...(mixOf.quiet ? { quiet: true, target: mixOf.target } : {}) } } : {}),
@@ -1874,8 +1911,8 @@ function checkMarkdown(r) {
   // inside one: a pause a line keeps is the take's own, where this sentence
   // called every pause a gap between lines.
   else if (t && t.by === "fit") lines.push(`It is on ${cuesOnly ? "the timeline of its cues" : "a video's timeline"} (${known}), so no pause in it, between its lines or inside one, is held against it.`, "");
-  else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video (${known}), so its pauses are the video's and are not held against it.`, "");
-  else if (t) lines.push("It is a video's own sound, so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything.", "");
+  else if (t && t.by === "clean") lines.push(`It is the cleaned sound of a video${t.cut ? ", cut in time with its picture" : ""} (${known}), so its pauses are the ${t.cut ? "cut " : ""}video's and are not held against it.`, "");
+  else if (t) lines.push("It is a video's own sound, so its pauses go with the picture and are not held against it, and no clean given here shortens it. `voiceoverfit clean` cuts pauses out of picture and sound together where it is given `--max-pause`.", "");
   // A track changed since the run that wrote it is read as a take, or as
   // any video's own sound where it has a moving picture (see changedSince),
   // and the silence a voiceoverfit fit laid between its lines read as its
@@ -1898,9 +1935,9 @@ function checkMarkdown(r) {
   const fixes = [];
   const by = Object.fromEntries(r.checks.map((c) => [c.key, c]));
   // A track on a video's timeline keeps its pauses and its length: clean
-  // with --max-pause 0 cuts nothing in time, and clean never cuts a video's
-  // sound. Every fix keeps the loudness the check asked for, and gives the
-  // file by its path inside the run's JSON object (see report's params),
+  // with --max-pause 0 cuts nothing in time, and a video given no
+  // --max-pause is not cut. Every fix keeps the loudness the check asked
+  // for, and gives the file by its path inside the run's JSON object (see report's params),
   // where it named the file quoted for a shell (W5 of the whole review); a
   // voice.wav that clean made is cleaned again from its own take.
   const asked = by.loudness && by.loudness.status !== "info" && by.loudness.expected ? by.loudness.expected.split(" ")[0] : null;
@@ -1915,8 +1952,8 @@ function checkMarkdown(r) {
   const video = t && t.by === "clean" && made && made.source ? made.source : null;
   // The take clean made a voice.wav (or a still picture's clean.mp4) from.
   const takeName = r.cleanedFrom && !t ? r.cleanedFrom : null;
-  // clean cuts nothing from a video's sound, and --max-pause 0 nothing from
-  // a recording's, a still picture's included.
+  // clean cuts nothing from a video it is given no --max-pause for, and
+  // --max-pause 0 nothing from a recording, a still picture's included.
   const keep = !(r.audio.video && !r.audio.still);
   const cleanOf = (members) => params({ command: "clean", voice: fromStart(file), ...members });
   const clean = cleanOf({ ...(t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? { "max-pause": 0 } : {}), ...lufs });
@@ -1932,32 +1969,45 @@ function checkMarkdown(r) {
   // made it, which a clean of its take with --lufs alone would not.
   const levelOnly = made || (t && t.by === "fit") ? cleanOf({ ...(keep ? { "max-pause": 0 } : {}), skip: "highpass,hum,denoise,deess,compress", ...lufs }) : clean;
   // The clean that made the track, again, of the take or the video it was
-  // given (`source`): with the settings it had (a video takes only --skip
-  // and --lufs), a step it left out put back (`back`), another left out
-  // (`leave`) or every pause held to `pause`, and the loudness this check
-  // asked for, into the folder it
-  // wrote, in place of what it made there. Without its settings it cannot
+  // given (`source`): with the settings it had (a video takes no --length,
+  // and its pauses are cut only where it was given a bound for them), a step
+  // it left out put back (`back`), another left out (`leave`) or every pause
+  // held to `pause`, and the loudness this check asked for, into the folder
+  // it wrote, in place of what it made there. Without its settings it cannot
   // be given as it was, and is not. `againGiven` says one was given.
   let againGiven = false;
   const againOf = (source, { isVideo = false, back = null, pause = null, leave = null } = {}) => {
     if (!settings || !settings.again || !source) return null;
     const s = settings;
     const maxPause = pause !== null ? pause : s.maxPause;
-    const skip = [...s.skip, ...(leave && !s.skip.includes(leave) ? [leave] : [])].filter((k) => k !== back && !(pause !== null && k === "pauses") && !(isVideo && k === "pauses"));
+    const skip = [...s.skip, ...(leave && !s.skip.includes(leave) ? [leave] : [])].filter((k) => k !== back && !(pause !== null && k === "pauses"));
     const level = asked !== null ? Number(asked) : s.lufs !== -16 ? s.lufs : null;
     againGiven = true;
     return params({
       command: "clean",
       voice: fromStart(s.take),
-      ...(!isVideo && maxPause !== 1 ? { "max-pause": maxPause } : {}),
+      ...(maxPause !== (isVideo ? null : 1) ? { "max-pause": maxPause } : {}),
       ...(!isVideo && s.length !== null ? { length: s.length, ...(s.maxSpeed !== 1.1 ? { "max-speed": s.maxSpeed } : {}) } : {}),
-      ...(!isVideo && s.words !== null ? { words: fromStart(s.words) } : {}),
+      ...(s.words !== null ? { words: fromStart(s.words) } : {}),
+      ...(s.cut !== null ? { cut: s.cut } : {}),
+      ...(s.keep !== null ? { keep: s.keep } : {}),
       ...(skip.length ? { skip: skip.join(",") } : {}),
       ...(level !== null ? { lufs: level } : {}),
       out: fromStart(s.out),
     });
   };
   const into = "puts what it makes in place of what that clean made";
+  // What cut a video's sound, for a clean of that video given in words, which
+  // without them would have every pause and stretch in it again: the
+  // parameters its clean.json keeps, else the four there are. Of its words
+  // file it says only that there was one, as the name is that report's text.
+  const cutWith = () => {
+    if (!t || !t.cut) return "";
+    if (!settings) return "with the `--max-pause`, `--words`, `--cut` and `--keep` it was made with";
+    const { maxPause, hadWords, cut, keep: held, skip } = settings;
+    const by = [...(maxPause > 0 && !skip.includes("pauses") ? [`\`--max-pause ${maxPause}\``] : []), ...(hadWords ? ["the same `--words`"] : []), ...(cut !== null ? [`\`--cut ${cut}\``] : []), ...(held !== null ? [`\`--keep ${held}\``] : [])];
+    return by.length ? `with ${list(by)}` : "";
+  };
   // The fit that made it, again at the loudness this check asked for, as
   // its parameters where its cues.json vouches for all that fit was given
   // (see fitAgainAt), else in words.
@@ -2004,9 +2054,9 @@ function checkMarkdown(r) {
         // sent the reader to the settings the check refused (D14 of the
         // round 2 review).
         const redo = againOf(video, { isVideo: true });
-        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
+        fixes.push(`${r.audio.video ? `${named(r.file)} is a video, so the pauses and the length of its sound` : `${named(r.file)} is a video's sound, so its pauses and its length`} have to stay. ${redo ? `Run the clean ${redo} of ${named(video)} again, which ${into}` : `Clean ${video ? named(video) : "the video it was made from"} again at ${asked} LUFS${cutWith() && ` ${cutWith()}`}`}, or the clean ${levelOnly}, which changes only its level and keeps its timing.`);
       } else if (made) fixes.push(`Set the loudness with the clean ${levelOnly}, which changes only its level: ${named(r.file)} is what voiceoverfit cleaned already.`);
-      else fixes.push(`Set the loudness with the clean ${clean}${t ? ", which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4" : ""}.`);
+      else fixes.push(`Set the loudness with the clean ${clean}${t ? ", which cuts nothing out of the video and puts the clean sound under its picture as clean.mp4" : ""}.`);
     }
     if (by.truePeak && by.truePeak.status !== "pass") fixes.push(`The peaks pass -1 dBTP, which some platforms' encoders turn into distortion; the clean ${levelOnly} holds them under it.`);
   }
@@ -2020,7 +2070,7 @@ function checkMarkdown(r) {
   const redo = (step) => {
     if (made.by === "fit") return "run the fit again without it";
     const command = againOf(source, { isVideo: Boolean(t && t.by === "clean"), back: step });
-    return command ? `the clean ${command} cleans ${named(source)} again with it` : "clean what it was made from again without it";
+    return command ? `the clean ${command} cleans ${named(source)} again with it` : `clean what it was made from again without it${cutWith() && `, and ${cutWith()}`}`;
   };
   const skippedStep = (step, what) => `${who} left ${what} out (\`--skip ${step}\`): ${redo(step)}`;
   // What made it, again with its noise reduction left out too, which keeps
@@ -2037,9 +2087,9 @@ function checkMarkdown(r) {
   // does not claim, as that stretch can be a recorder's near silence before
   // the room comes in or a quieter room, given whatever the room's status,
   // ahead of the clean a take's own fix gives, and inside a room fix that
-  // says where the room was read. A video's sound keeps the picture's
-  // timeline, so it is trimmed with its picture, or cleaned alone; what a
-  // run made is trimmed in the take it was made from and made again.
+  // says where the room was read. A video's sound goes with its picture, so
+  // it is cut out of both, or cleaned alone; what a run made is trimmed in
+  // the take it was made from and made again.
   const madeEdge = Boolean(made && (made.by === "clean" || made.by === "fit") && (((made.where === "edges" || made.levelFrom === "edges") && !made.edgeUnsaid) || (Array.isArray(made.edgeFiles) && made.edgeFiles.length) || Number.isInteger(made.edgeCount)));
   // A fit given --no-clean, which made nothing that cleaned, has its own
   // reading said by the room row (`fitEdges`).
@@ -2192,8 +2242,9 @@ function checkMarkdown(r) {
     // pause held to the bound. What voiceoverfit cleaned without such a
     // take: its pauses cut with every filter left out.
     if (by.pause && by.pause.status === "warn") {
-      const shorter = againOf(takeName, { pause: r.rules.pause }) || cleanOf({ "max-pause": r.rules.pause, ...(made ? { skip: "highpass,hum,denoise,deess,compress" } : {}), ...lufs });
-      fixes.push(`A pause is longer than ${sec(r.rules.pause)}; the clean ${shorter} shortens every pause to that. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
+      const again = againOf(takeName, { pause: r.rules.pause });
+      const shorter = again || cleanOf({ "max-pause": r.rules.pause, ...(made ? { skip: "highpass,hum,denoise,deess,compress" } : {}), ...lufs });
+      fixes.push(`A pause is longer than ${sec(r.rules.pause)}; the clean ${shorter} shortens the pauses to that, but for the soft end of a word${again && settings.keep !== null ? " and what its `--keep` holds" : ""}. Leave a track that sits on a video's timeline as it is: its pauses are where its lines go.`);
     }
     if (by.sibilance && by.sibilance.status === "warn") {
       if (!made) fixes.push(`The esses are sharp; the clean ${clean} softens them.`);
@@ -2269,7 +2320,7 @@ function checkMarkdown(r) {
   // a mark tell that a fit's lines hold the silence an earlier fit laid
   // between its own, as only that fit's cues.json keeps it: a copy of such
   // a fit's track passed that silence as its room (v8 round).
-  lines.push("What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit, nor whether its lines hold the silence an earlier voiceoverfit fit laid between that fit's lines, or where it carries no mark, as what a clean cut in time made carries none, is read as a take.", "");
+  lines.push("What a clean or a fit made is read by the clean.json or cues.json beside it (musicfit's mix in a fit's music/ folder by the fit's cues.json above it) only while it holds what that run wrote, as the size and hash that report keeps of it tell; one that report finds changed since, or keeps no size and hash of, is read as a take, or as any video's own sound where it has a moving picture, whatever mark it carries, except a fit's mix with music or the video's own sound under the voice, which is checked as that fit's mix either way; and a copy away from that report is known by its mark alone, which cannot tell an edit, nor whether its lines hold the silence an earlier voiceoverfit fit laid between that fit's lines, or where it carries no mark, as what a clean cut in time made of a recording carries none, is read as a take.", "");
   // The loudness of a file whose channels were all read as one, as its
   // channels row says, is that of their average, which no downmix by a
   // layout gives (v12 fifth round, item 11 of the v12 fourth rechecks).

@@ -1,13 +1,13 @@
 {
   "name": "voiceoverfit",
-  "description": "voiceoverfit: fit a voice to a video, cleaned and leveled, each line on its step or scene, with captions from the script.",
+  "description": "voiceoverfit: fit a voice to a video, cleaned and leveled, each line on its step or scene, with captions from the script. Also cuts long pauses, ums and named stretches out of a recording or a video.",
   "owner": {
     "name": "Emin Budak"
   },
   "plugins": [
     {
       "name": "voiceoverfit",
-      "description": "Cleans a voice recording or a text-to-speech take, places each line of the script on its step or scene so it ends before the next one, and writes voice.wav on the video's timeline with captions, cues.json (every line in seconds and frames) and the mix under the video.",
+      "description": "Cleans a voice recording or a text-to-speech take, places each line of the script on its step or scene so it ends before the next one, and writes voice.wav on the video's timeline with captions, cues.json (every line in seconds and frames) and the mix under the video. Also cuts long pauses, ums and named stretches out of a recording or a video, picture and sound together.",
       "version": "0.2.10",
       "source": "./",
       "skills": ["./skills/voiceoverfit"],
@@ -17,7 +17,7 @@
       "homepage": "https://github.com/MakersMCP/voiceoverfit",
       "repository": "https://github.com/MakersMCP/voiceoverfit",
       "license": "MIT",
-      "keywords": ["skills", "voiceover", "voice", "captions", "audio", "video", "loudness"]
+      "keywords": ["skills", "voiceover", "voice", "captions", "audio", "video", "loudness", "silence-removal", "filler-words", "jump-cut"]
     }
   ]
 }

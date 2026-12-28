@@ -1091,9 +1091,9 @@ test("launch-film's check of the finished video is given in VOICE.md and CHECK.m
 
 test("every run of launch-film that SKILL.md and the README give is the one VOICE.md and CHECK.md give, launch-film at the exact version report's LAUNCH_FILM names, every run through npx SKILL.md gives names its package at an exact version, no file of the skill names one at @latest or runs or installs one with no version, and the README gives CHECK.md's commands through npx at the version check.json records (kit lessons 9.2)", () => {
   assert.match(LAUNCH_FILM, /^launch-film@\d+\.\d+\.\d+$/);
-  // launch-film reads its parameters from a file since 0.4.0, and 0.5.3 is the
-  // release that goes out with this one.
-  assert.ok(LAUNCH_FILM.split("@")[1].localeCompare("0.5.3", "en", { numeric: true }) >= 0, LAUNCH_FILM);
+  // launch-film reads its parameters from a file since 0.4.0, and 0.6.1 is the
+  // release out when this one was made.
+  assert.ok(LAUNCH_FILM.split("@")[1].localeCompare("0.6.1", "en", { numeric: true }) >= 0, LAUNCH_FILM);
   const root = path.join(__dirname, "..");
   const skill = fs.readFileSync(path.join(root, "skills", "voiceoverfit", "SKILL.md"), "utf8");
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
@@ -1651,4 +1651,70 @@ test("README and SKILL.md tell which links a run writes through as lib/links.js 
   } finally {
     process.chdir(was);
   }
+});
+
+// What was true while clean cut no video in time, each with a sentence that
+// said so.
+const NEVER_CUT = [
+  [/never cuts? (?:a video|in time)/i, "A video's sound is never cut in time; the sound under a picture of one frame is, as a recording's:"],
+  [/without cutting anything/i, "- Given a video, its sound is cleaned without cutting anything, on the video's timeline"],
+  [/its sound cleaned without a cut/i, "is a video like any other, its sound cleaned without a cut: give its sound alone to have the pauses cut."],
+  [/cuts nothing from a video's sound/i, "Set the loudness with the clean, which cuts nothing from a video's sound and puts the clean sound under its picture as clean.mp4."],
+  [/nothing is cut from it to fix anything/i, "so its pauses keep the video's timing and are not held against it, and nothing is cut from it to fix anything."],
+  [/sound keeps its pauses/i, "A video's own sound keeps its pauses too, since they are the video's timing."],
+  [/trimmed with its picture|trim it off the video itself|trims the video itself/i, "A video's sound keeps the picture's timeline, so it is trimmed with its picture, or cleaned alone with that stretch trimmed off."],
+  [/as --words is|--words`? is refused (?:for|with) a video|--words`? [^.]{0,60}cut[^.]{0,20} out of step/i, "Refused for a video, as --words is: a cut would put its sound out of step with the picture"],
+];
+
+test("no text of the kit, README, SKILL.md, the help or a line of its code, says that clean never cuts a video in time or refuses --words for one, and README, SKILL.md and the help each say what cuts one, that it is cut only where that is asked, and how the sound is left as recorded", () => {
+  const root = path.join(__dirname, "..", "skills", "voiceoverfit");
+  const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+  const lib = path.join(root, "scripts", "lib");
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const skill = fs.readFileSync(path.join(root, "SKILL.md"), "utf8");
+  // A sentence can be broken over lines, in the code behind a // each.
+  const one = (text) => text.replace(/\s*\n\s*(?:\/\/ ?)?/g, " ").replace(/ {2,}/g, " ");
+  const code = [path.join(root, "scripts", "voiceoverfit.js"), ...fs.readdirSync(lib).map((f) => path.join(lib, f))];
+  const texts = [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE], ...code.map((f) => [path.basename(f), fs.readFileSync(f, "utf8")])];
+  for (const [untrue, was] of NEVER_CUT) {
+    assert.match(was, untrue);
+    for (const [name, text] of texts) assert.doesNotMatch(one(text), untrue, name);
+  }
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", USAGE]]) {
+    const said = one(text).replace(/`/g, "");
+    for (const option of ["--max-pause", "--words", "--cut", "--keep"]) assert.ok(said.includes(option), `${name}: ${option}`);
+    assert.match(said, /(?:cuts nothing of it unless|nothing of it is cut unless|cut in time only where) (?:--max-pause|this), --words or --cut asks for it/, name);
+    assert.match(said, /highpass,hum,denoise,deess,compress (?:leaves )?the sound (?:stays )?as recorded but for its loudness/, name);
+    assert.ok(said.includes("clean-words.json"), name);
+  }
+});
+
+test("README, SKILL.md and the help say of --cut, --keep and --length what a clean does: a fraction makes its own stretch exact, a kept one with none holds to the end of its last second, and the soft ends of the words go before the end of the take does", () => {
+  const { USAGE } = require("../skills/voiceoverfit/scripts/voiceoverfit");
+  const one = (text) => text.replace(/`/g, "").replace(/\s+/g, " ");
+  const readme = one(fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8"));
+  const skill = one(fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "SKILL.md"), "utf8"));
+  const help = one(USAGE);
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill], ["the help", help]]) {
+    assert.doesNotMatch(text, /makes (?:all of )?them exact|where a time has a fraction/, name);
+    assert.match(text, /fraction in either (?:of its times|time)[^.]{0,20}\(?1:05\.0/, name);
+    assert.match(text, /no fraction[^.]{0,60} to the end of its last second/, name);
+    assert.match(text, /soft ends?[^.]{0,90}(?:--length|cut at)|soft ends of the words[^.]{0,200}\. Where that does not do, the take is cut at/, name);
+    assert.match(text, /SRT or VTT[^.]{0,80}no clean-words\.json/, name);
+  }
+  // With --max-speed 1 they go as soon as the take is over by anything at all.
+  assert.equal(readme.match(/more than 3 % faster with (?:it|them), or faster than --max-speed allows/g).length, 2);
+  assert.match(help, /over 3 % faster with them, or over --max-speed, then/);
+  // What the two say more of.
+  assert.ok(skill.includes("(--max-speed, 1 for none, up to 1.25)"));
+  assert.match(skill, /--max-pause 10 takes out (?:those two|that) alone, but for pauses over 10 s/);
+  assert.match(readme, /one over 60 frames a second at a whole part of it, as 60 for 120, one under 24 at a multiple, as 30 for 10; an odd side loses one row or column/);
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) {
+    assert.match(text, /the longest cuts (?:it|clean) made by itself/, name);
+    // A cut video's sound carries a mark of its own.
+    assert.doesNotMatch(text, /what a clean cut in time made(?: carries|,| of a fit's track)/, name);
+    assert.match(text, /what a clean cut in time made of a recording/, name);
+  }
+  assert.ok(readme.includes("or where it cut that video, the sound of its clean.mp4"));
+  assert.match(readme, /clock starts again part way[^.]{0,260}ffmpeg -i in\.ts -c copy out\.mp4/);
 });

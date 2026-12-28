@@ -8,7 +8,8 @@ const { fillerOf } = require("./words");
 const { wordsOf, partOf, terminal, oneLine } = require("./text");
 const { toJson } = require("./json");
 // cues.js takes oneLine from this file as it loads, so this file takes its
-// typed() when a report is written, not as it loads.
+// typed() when a report is written, not as it loads. So does stretches.js,
+// which takes cues.js.
 const typedCues = (value) => require("./cues").typed(value);
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
@@ -88,7 +89,7 @@ const PUNCTUATION = /[!-/:-@[-`{-~]/g;
 // which makes no link either; one that is part of another name, an
 // address or a domain keeps its escapes, and so do VOICE.md and CHECK.md,
 // whose .md a renderer's linkify reads as a country's domain.
-const OWN_FILES = /(?<![\p{L}\p{N}._-])(?:voice\.wav|mix\.wav|mix\.mp4|clean\.mp4|cues\.json|clean\.json|check\.json|phrases\.json|captions\.srt|captions\.vtt|wave\.png|fitted\.wav)(?![\p{L}\p{N}_-])/gu;
+const OWN_FILES = /(?<![\p{L}\p{N}._-])(?:voice\.wav|mix\.wav|mix\.mp4|clean\.mp4|cues\.json|clean\.json|clean-words\.json|check\.json|phrases\.json|captions\.srt|captions\.vtt|wave\.png|fitted\.wav)(?![\p{L}\p{N}_-])/gu;
 function asText(text) {
   const own = new Set(Array.from(text.matchAll(OWN_FILES), (m) => m.index + m[0].indexOf(".")));
   const lead = /^\d+/.exec(text);
@@ -221,7 +222,7 @@ const RUNS = "Each run of voiceoverfit given here is written as its parameters, 
 // the release these words were written for (kit lessons 9.2; skills.sh's
 // audit failed the skill on such runs, E004). texts.test.js holds every run
 // of launch-film in SKILL.md and the README to this one.
-const LAUNCH_FILM = "launch-film@0.5.3";
+const LAUNCH_FILM = "launch-film@0.6.1";
 // That check, in the words easycaptionkit gives it in: launch-film's own
 // parameters, which it takes from a file since 0.4.0 as voiceoverfit does,
 // the film by its path from the folder the run was started in (see
@@ -318,11 +319,13 @@ function streamsLine(name, info, mp4 = null) {
 // inside the last, that it had silence in both and that the sound ran on
 // to where voice.wav ends (items 1, 7 and 9 of the v13 first rechecks). Null
 // where there is nothing to say.
+// Of a video that was cut (`cut`), the gaps are those the cuts left, at their
+// times in voice.wav.
 const cutAt = (gaps, length) => gaps.find((g) => g.to > length + 0.1) || null;
-function gapsNote(gaps, length) {
+function gapsNote(gaps, length, { cut: wasCut = false } = {}) {
   if (!gaps.length) return null;
   const which = gaps.length === 1 ? `a gap of ${r2(gaps[0].to - gaps[0].from)} s at ${r2(gaps[0].from)} s` : `${gaps.length} gaps, ${r2(gaps.reduce((t, g) => t + g.to - g.from, 0))} s in all, the first at ${r2(gaps[0].from)} s`;
-  const head = `The sound has ${which}, where the file holds no sound`;
+  const head = `${wasCut ? `Once cut, the sound has ${which} of voice.wav` : `The sound has ${which}`}, where the file holds no sound`;
   const cut = cutAt(gaps, length);
   if (!cut) return `${head}; voice.wav has silence there, so what comes after stays in step with the picture.`;
   const gap = gaps.length === 1 ? "that gap" : `the gap at ${r2(cut.from)} s`;
@@ -330,8 +333,9 @@ function gapsNote(gaps, length) {
   if (gaps.length === 1) return `${head}; voice.wav has silence there, and ends at ${sec(length)}, inside that gap, so the sound after it is not in voice.wav.`;
   return `${head}; voice.wav has silence there up to its end at ${sec(length)}, inside ${gap}, so the sound after that gap is not in voice.wav.`;
 }
-function pictureEndNote(end, length, gaps = []) {
+function pictureEndNote(end, length, gaps = [], { cut: wasCut = false } = {}) {
   const cut = cutAt(gaps, length);
+  if (wasCut) return `clean.mp4 ends with its picture at ${sec(end)}, and voice.wav runs on to ${sec(length)}${cut ? "" : ", with all of the sound that was not cut"}.`;
   return `The picture ends at ${sec(end)} and ${cut ? "voice.wav" : "the sound"} runs on to ${sec(length)}: clean.mp4 ends with the picture${cut ? "" : ", and voice.wav has all of the sound"}.`;
 }
 
@@ -525,12 +529,12 @@ function edgeNote({ again = "clean", video = false } = {}) {
 
 // That way out: trim the stretch off and run again (`again`, "clean", "fit"
 // or "check"), off the take (`take`) where the run was of a file made from
-// it, off line files (`files`, how many), or for a video's sound, which
-// keeps the picture's timeline, off the video itself, picture and sound
-// together, or off its sound alone, cleaned on its own.
+// it, off line files (`files`, how many), or for a video's sound, which goes
+// with its picture, out of both with --cut, or off its sound alone, cleaned
+// on its own.
 function edgeWay({ again = "clean", files = 0, take = false, video = false } = {}) {
   const cond = "Where that stretch is a recorder's near silence and not the room";
-  if (video) return `${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and ${again} again, or clean the video's sound alone with that stretch trimmed off.`;
+  if (video) return `${cond}, cut it out of the video with clean's --cut, picture and sound together, or clean the video's sound alone with that stretch trimmed off.`;
   return `${cond}, trim it off${files > 1 ? " those files" : files === 1 ? " that file" : take ? " the take" : ""} and ${again} again.`;
 }
 
@@ -564,6 +568,90 @@ function endCut(x) {
   const tone = x.withHum ? "the room tone with its hum" : "the room tone";
   const over = !Number.isFinite(x.overRoom) ? "" : x.overRoom >= 1 ? ` and ${Math.floor(x.overRoom)} dB over ${tone}` : x.overRoom > -1 ? `, within a dB of ${tone}` : `, ${Math.floor(-x.overRoom)} dB under ${tone}`;
   return `${where}, its loudest moment ${x.under >= 1 ? `${Math.floor(x.under)} dB under the voice` : "as loud as the voice"}${over}`;
+}
+
+// What became of the edges of the stretches a clean's --cut asked out, by its
+// clean.json (`c`): `moved`, those that went more than a tenth of a second
+// from the time asked to a pause near it, and `open`, those no pause was found
+// near, each { of, side, asked, at, words }: the stretch, its start or its end,
+// the time asked and the one it went to, and the words beside it where a words
+// file gave them. An edge at the take's own start or end is neither.
+function askedEdges(c) {
+  const moved = [];
+  const open = [];
+  for (const s of (c.asked || []).filter((x) => x.from !== null)) {
+    for (const [key, side] of [["from", "start"], ["to", "end"]]) {
+      const edge = { of: s, side, asked: s.asked[key], at: s[key], words: (s.words && s.words[key]) || null };
+      if (s.edges[key]) open.push(edge);
+      else if (edge.asked !== null && Math.abs(edge.at - edge.asked) > 0.1 + 1e-6 && edge.at > 0 && edge.at < c.length.before - 0.001) moved.push(edge);
+    }
+  }
+  return { moved, open };
+}
+
+// The cuts clean made by itself in a cut video's picture, the longest first:
+// what was shown there is gone too, so a person looks at them. One that was
+// asked out is what the person wanted gone, and --keep cannot hold it, and
+// where one lies past the picture's end (`shown` false) nothing was shown.
+const longestCuts = (c) => c.cuts.filter((x) => x.kind !== "asked" && x.shown !== false).sort((x, y) => y.seconds - x.seconds);
+
+// Stretches as a person writes them, three by themselves and more as the first
+// and the last of so many.
+function stretchesSaid(stretches) {
+  const { onClock } = require("./stretches");
+  const said = stretches.map((s) => onClock({ from: s.from, to: s.to === null ? Infinity : s.to }));
+  return said.length > 3 ? `${said.length} stretches from ${said[0]} to ${said[said.length - 1]}` : list(said);
+}
+
+// The stretches asked out that a cut of the kind asked holds, and which of
+// their edges moved.
+function askedIn(x, c, moved) {
+  const of = c.asked.filter((s) => s.from !== null && s.from >= x.from - 0.0015 && s.to <= x.to + 0.0015);
+  return { of, went: moved.filter((e) => of.includes(e.of)) };
+}
+const wentTo = (e) => `moved from ${sec(e.asked)} to ${sec(e.at)}`;
+// How many moved edges a row of the Cuts table takes: more of them stand
+// under it (see askedLines).
+const IN_ROW = 4;
+
+// A cut of the kind asked, as the Cuts table names it: as it was asked, the
+// edges that moved, and what clean cut by itself beside the stretches in it,
+// and between them.
+function askedCut(x, c, moved) {
+  const { of, went } = askedIn(x, c, moved);
+  const said = went.map((e) => `${of.length > 1 ? `the ${e.side} of ${stretchesSaid([e.of.asked])}` : `its ${e.side}`} ${wentTo(e)}`);
+  const own = of.length ? x.seconds - of.reduce((t, s) => t + s.to - s.from, 0) : 0;
+  return `asked as ${stretchesSaid(of.map((s) => s.asked))}${went.length > IN_ROW ? `, ${went.length} edges moved to a pause, as listed below` : went.length ? `, ${list(said)}` : ""}${own > 0.0055 ? `; ${sec(own)} beside ${of.length > 1 ? "or between them" : "it"} went as clean cuts by itself` : ""}`;
+}
+
+// What the Cuts table cannot say of the stretches asked out, a line for each:
+// those of which nothing was cut, those that became one cut, the edges that
+// moved where a row holds too many of them, and the edges no pause was found
+// near, between the words a words file gave.
+function askedLines(c, open, moved) {
+  const lines = [];
+  for (const s of c.asked) {
+    if (s.from !== null) continue;
+    lines.push(`Of ${stretchesSaid([s.asked])} nothing was cut, as too little of it lies clear of the words beside it. The nearest pauses are ${list(s.near.map((p) => `${sec(p.from)} to ${sec(p.to)}`))}.`);
+  }
+  const cut = c.asked.filter((s) => s.from !== null);
+  cut.forEach((s, i) => {
+    if (i && s.from - cut[i - 1].to < 0.0015) lines.push(`${stretchesSaid([cut[i - 1].asked])} and ${stretchesSaid([s.asked])} came to touch, with only silence between them, so they are one cut.`);
+  });
+  for (const x of c.cuts.filter((y) => y.kind === "asked")) {
+    const { of, went } = askedIn(x, c, moved);
+    if (went.length <= IN_ROW) continue;
+    for (const s of of) {
+      const edges = went.filter((e) => e.of === s);
+      if (edges.length) lines.push(`${stretchesSaid([s.asked])}: ${list(edges.map((e) => `its ${e.side} ${wentTo(e)}`))}.`);
+    }
+  }
+  const beside = (w) => (!w ? "" : w[0] !== null && w[1] !== null ? `, between ${named(w[0].slice(0, 40))} and ${named(w[1].slice(0, 40))}` : w[0] !== null ? `, after ${named(w[0].slice(0, 40))}` : w[1] !== null ? `, before ${named(w[1].slice(0, 40))}` : "");
+  for (const s of new Set(open.map((e) => e.of))) {
+    const edges = open.filter((e) => e.of === s);
+    lines.push(`${stretchesSaid([s.asked])}: no pause was found within reach of ${list(edges.map((e) => `its ${e.side} at ${sec(e.at)}${beside(e.words)}`))}, so the cut may go into a word: listen there.`);
+  }
+  return lines;
 }
 
 // What the Room tone row of clean's VOICE.md and its summary, and a fit's,
@@ -664,6 +752,13 @@ const GAP_INTO = 0.1;
 const pausedInLines = (pauses, lines) => Array.isArray(pauses) && Array.isArray(lines) && pauses.some((p) => p && r2(p.to - p.from) >= STRETCH && lines.some((l) => l && Math.min(l.to, p.to) - Math.max(l.from, p.from) > GAP_INTO));
 const NOT_MEASURED = "The take's room tone is not measured.";
 
+// What became of the picture of a clean's clean.mp4 (`video`, its clean.json's),
+// for VOICE.md and the summary.
+function pictureHow(video) {
+  if (video.cut) return `encoded anew with ${video.encoder} at ${Math.round((100 * video.rate[0]) / video.rate[1]) / 100} frames a second, as a cut asks for${video.hdr ? ", its HDR colors turned into ordinary ones" : ""}`;
+  return video.picture === "copied" ? "copied as it was" : `encoded again with ${video.picture}, since an MP4 cannot carry it as it was`;
+}
+
 // `inLine`: a pause of 0.25 s or more lies inside a line of the fit's track
 // that was cleaned (see clean's inLinePause). `after`: check's reading of
 // the room of the voice.wav the clean wrote as it read it, dB, at most -100
@@ -682,12 +777,12 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   // A take under 0.4 s has no integrated loudness; it was leveled by its power.
   const est = c.loudness.estimated && c.loudness.after.integrated === null ? c.loudness.estimated : null;
   const level = Number.isFinite(c.loudness.after.integrated) ? `, at ${lufs(c.loudness.after.integrated)} with true peaks at ${dbtp(c.loudness.after.truePeak)}` : est ? `, at about ${Math.round(est.after)} LUFS by its power (it is too short for an integrated loudness) with true peaks at ${dbtp(c.loudness.after.truePeak)}` : "";
-  const how = c.video ? (c.video.picture === "copied" ? "copied as it was" : `encoded again with ${c.video.picture}, since an MP4 cannot carry it as it was`) : "";
+  const how = c.video ? pictureHow(c.video) : "";
   // Where clean.mp4 ends, and no more: the notes say what voice.wav holds
   // of the sound past it, where the opening said voice.wav had all of it
   // of a voice.wav that ended inside a jump in the sound's times, which
   // the notes said it did not (item 0 of the v13 first rechecks).
-  const mp4 = !c.video ? "" : c.video.still ? ` \`clean.mp4\` is the still picture of ${c.input} with this sound under it, as long as voice.wav; the picture was ${how}.` : ` \`clean.mp4\` is the video with this sound under it${c.video.ends !== undefined ? `, and ends with its picture at ${sec(c.video.ends)}` : ""}; its picture was ${how}.`;
+  const mp4 = !c.video ? "" : c.video.still ? ` \`clean.mp4\` is the still picture of ${c.input} with this sound under it, as long as voice.wav; the picture was ${how}.` : ` \`clean.mp4\` is the video${c.video.cut ? ", cut in the same places," : ""} with this sound under it${c.video.ends !== undefined ? `, and ends with its picture at ${sec(c.video.ends)}` : ""}; its picture was ${how}.`;
   lines.push(`\`voice.wav\` is ${sec(c.length.after)} long${shorter}, 48 kHz, the voice on both channels${level}.${mp4}${c.video ? mp4Peak(c.video.lowered, c.video.over ? c.video.truePeak : null, "voice.wav") : ""}`, "");
   if (c.loudness.after.integrated !== null && c.loudness.after.integrated < c.loudness.target - 0.5) lines.push(`The loudness stopped at ${lufs(c.loudness.after.integrated)}, short of ${c.loudness.target}: any louder and the peaks would pass -1 dBTP.`, "");
 
@@ -729,6 +824,8 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   const faster = c.fit && c.fit.tempo > 1.0005 ? `${((c.fit.tempo - 1) * 100).toFixed(1)} % faster` : null;
   lines.push(`| Longest pause | ${pause(c.pauses.longestBefore)} | ${pause(c.pauses.longestAfter)}${c.pauses.asChecked ? (faster ? `, the take's own played ${faster}` : ", as in the take") : ""} |`);
   lines.push(`| Length | ${sec(c.length.before)} | ${sec(c.length.after)} |`, "");
+  const askedOut = (c.asked || []).filter((s) => s.from !== null);
+  if (askedOut.length) lines.push("Before is what `--cut` left of the take, but for its length: what was asked out counts in no other number.", "");
   if (c.pauses.asChecked) lines.push(`No pause was cut, so the longest pause after is the take's own, as check reads the take${faster ? `, played ${faster}` : ""}: check of voice.wav itself reads no pause between the words, since they rise less than 12 dB over the steady sound under them once cleaned and compressed.`, "");
   // A take's digital silence can be a gate's; line files' is a model's,
   // those of a gate being too short to tell (see the fit's roomsSilent).
@@ -755,8 +852,20 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   if (c.channels.used !== "mono" && c.channels.used !== "both") steps.unshift(`Used ${c.channels.used === "difference" ? "the two channels with one turned over" : `the ${c.channels.used} channel alone`}.`);
   const pauses = c.cuts.filter((x) => x.kind === "pause");
   const ends = c.cuts.filter((x) => x.kind === "head" || x.kind === "tail");
+  const holds = c.settings && c.settings.keep ? require("./stretches").readStretches("--keep", [c.settings.keep]).stretches : [];
+  if (askedOut.length) steps.push(`Cut ${stretchesSaid(askedOut.map((s) => s.asked))} out, as asked.`);
+  // Where the run cut nothing by itself a note says --keep changed nothing.
+  if (holds.length && !c.notes.some((n) => /^--keep holds stretches out of what clean cuts by itself, and this run cuts /.test(n))) steps.push(`Held ${stretchesSaid(holds)} whole, as \`--keep\` asked.`);
   // To fit --length only when it brought them under --max-pause.
-  if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${c.fit && c.fit.pauses !== null && c.fit.pauses !== undefined ? `${sec(c.fit.pauses)}, to fit ${sec(c.fit.asked)}` : `${c.pauses.max} s`}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
+  const byLength = Boolean(c.fit) && c.fit.pauses !== null && c.fit.pauses !== undefined;
+  const bound = byLength ? c.fit.pauses : c.pauses.max;
+  // The soft ends of the words go where --length cannot be met with them.
+  const softCut = Boolean(c.fit && c.fit.softEnds === "cut");
+  const near = [...(holds.length ? ["a stretch to keep"] : []), ...(softCut ? [] : ["the soft end of a word beside one"])];
+  const longer = near.length && c.pauses.longestAfter * (c.fit ? c.fit.tempo : 1) > bound + 0.025 ? `, or as near to it as ${list(near)} ${near.length > 1 ? "let" : "lets"} it come` : "";
+  const softToo = softCut ? `${longer ? "," : ""} and the soft ends of the words beside them with them` : "";
+  const toFit = byLength || softCut ? `, to fit ${sec(c.fit.asked)}` : "";
+  if (pauses.length) steps.push(`Shortened ${plural(pauses.length, "pause", "pauses")} to ${byLength ? sec(c.fit.pauses) : `${c.pauses.max} s`}${longer}${softToo}${toFit}, keeping half of what stays at each end, so the breath before a word and the fade of the last one are heard.`);
   // Down to a moment where a cut of the ends leaves what clean keeps there
   // by default or less; where a --length took only part of that silence,
   // how much went: "down to a moment" said so of 0.2 s cut from 1.5 s.
@@ -766,7 +875,12 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   const moment = (x) => !(Number.isFinite(x.left) && x.left > (x.kind === "head" ? 0.3 : 0.5) + 0.005);
   const end = (x) => (x.kind === "head" ? "before the first word" : "after the last word");
   if (ends.length && ends.every(moment)) steps.push(`Cut the stretch ${ends.length === 2 ? "before the first word and the one after the last" : ends[0].kind === "head" ? "before the first word" : "after the last word"} down to a moment.`);
-  else if (ends.length) steps.push(`Cut ${list(ends.map((x) => (moment(x) ? `the stretch ${end(x)} down to a moment` : `${sec(x.seconds)} of the stretch ${end(x)}, leaving ${sec(x.left)}`)))}${c.fit ? `, to fit ${sec(c.fit.asked)}` : ""}.`);
+  else if (ends.length) {
+    const said = ends.map((x) => (moment(x) ? `the stretch ${end(x)} down to a moment` : `${sec(x.seconds)} of the stretch ${end(x)}, leaving ${sec(x.left)}`));
+    // One that says what it leaves holds a comma of its own.
+    const apart = ends.slice(0, -1).every(moment) ? list(said) : `${said.slice(0, -1).join(", ")}, and ${said[said.length - 1]}`;
+    steps.push(`Cut ${apart}${c.fit ? `, to fit ${sec(c.fit.asked)}` : ""}.`);
+  }
   // Each filler by the word it is (see fillerOf), not the words file's text.
   if (c.fillers && c.fillers.cut.length) steps.push(`Cut ${plural(c.fillers.cut.length, "filler", "fillers")} out (${list([...new Set(c.fillers.cut.map((f) => fillerOf(f.text)))])}) at ${c.fillers.cut.length === 1 ? "its" : "their"} edges, from the word times in ${c.fillers.file}.`);
   if (c.cuts.length) steps.push(`Each cut joins with a 20 ms crossfade; ${sec(c.pauses.removed)} came out in all.`);
@@ -796,17 +910,34 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
     for (const n of notes) lines.push(`- ${prose(n)}`);
     lines.push("");
   }
-  if (c.cuts.length) {
-    lines.push("## Cuts", "", "Times in the take as it was given.", "", "| From | To | Length | What |", "| --- | --- | --- | --- |");
-    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${x.kind === "head" || x.kind === "tail" ? endCut(x) : { pause: "pause", filler: "filler" }[x.kind] || x.kind} |`);
+  const cutVideo = Boolean(c.video && c.video.cut);
+  const { moved, open } = askedEdges(c);
+  if (c.cuts.length || (c.asked || []).length) lines.push("## Cuts", "");
+  const look = cutVideo ? longestCuts(c) : [];
+  if (look.length) {
+    const { clock, onClock } = require("./stretches");
+    const [longest, at] = [look.slice(0, 5), (t) => clock(r2(t))];
+    lines.push(`Look at ${longest.length < look.length ? `these, the ${longest.length} longest of ${look.length} cuts${look.length < c.cuts.length ? " clean made in the picture by itself" : ""}` : longest.length === 1 ? "this one" : "these"}: what a silent part shows is gone too. \`--keep\` holds one.`, "");
+    for (const x of longest) lines.push(`- ${onClock({ from: r2(x.from), to: r2(x.to) })} of ${c.input} (${sec(x.seconds)}), which joins at ${at(x.at)} of \`clean.mp4\``);
     lines.push("");
+  }
+  if (c.cuts.length) {
+    lines.push(`Times in the ${cutVideo ? "video" : "take"} as it was given, and in the last column where the cut joins in \`voice.wav\`${cutVideo ? " and `clean.mp4`" : ""}.`, "", "| From | To | Length | What | Joins at |", "| --- | --- | --- | --- | --- |");
+    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${x.kind === "head" || x.kind === "tail" ? endCut(x) : x.kind === "asked" ? askedCut(x, c, moved) : { pause: "pause", filler: "filler" }[x.kind] || x.kind} | ${x.at === null ? "in the end that was cut off" : `${sec(x.at)}${x.shown === false ? ", in `voice.wav` alone" : ""}`} |`);
+    lines.push("");
+  }
+  if ((c.asked || []).length) {
+    const said = askedLines(c, open, moved);
+    for (const line of said) lines.push(`- ${line}`);
+    if (said.length) lines.push("");
   }
   lines.push("## What classic filters cannot remove", "", LIMITS, "");
   // The room tone is dashed only where it is -70 dBFS or louder, the
   // picture's floor (see draw's levelLine), where this said it was dashed
   // beside a header that called the room not heard (v9 round).
   lines.push("`wave.png` shows the take before and after, in decibels, with what was cut out in red and the room tone dashed where it is -70 dBFS or louder. `clean.json` has every number here.");
+  if (c.words) lines.push("", `\`${c.words}\` has the words that stay, at their times in \`voice.wav\`${cutVideo ? ` and \`clean.mp4\`${c.video.ends !== undefined ? `, those past ${sec(c.video.ends)} in \`voice.wav\` alone` : ""}` : ""}, for captions made of ${cutVideo ? "them" : "it"}.`);
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

@@ -104,6 +104,93 @@ test("word times are read from each speech-to-text model's shape", () => {
   assert.throws(() => readWords(write("nothing.json", { foo: 1 })), /holds no words with times/);
 });
 
+test("a words file that times pieces of words, as whisper.cpp's full JSON and Parakeet's tokens do, gives whole words: a piece with no space before it belongs to the word before", () => {
+  const texts = (body) => readWords(write("pieces.json", body)).words.map((w) => w.text);
+  const token = (text, from, to) => ({ text, offsets: { from, to }, id: 1, p: 0.9 });
+  // whisper.cpp -ojf: each segment has its tokens, its marks among them.
+  const full = {
+    result: { language: "en" },
+    transcription: [
+      { offsets: { from: 0, to: 2000 }, text: " Um the transcription", tokens: [token("[_BEG_]", 0, 0), token(" Um", 100, 400), token(",", 400, 420), token(" the", 500, 700), token(" trans", 800, 1200), token("cription", 1200, 1900), token("[_TT_150]", 2000, 2000)] },
+      { offsets: { from: 2000, to: 4000 }, text: "Works, un-believably", tokens: [token("[_BEG_]", 2000, 2000), token("Works", 2100, 2500), token(",", 2500, 2520), token(" un", 2600, 2800), token("-", 2800, 2850), token("believ", 2850, 3200), token("ably", 3200, 3600), token("<|endoftext|>", 3700, 3700)] },
+    ],
+  };
+  const read = readWords(write("whisper-full.json", full));
+  assert.deepEqual(read.words.map((w) => [w.text, w.start, w.end]), [["Um,", 0.1, 0.42], ["the", 0.5, 0.7], ["transcription", 0.8, 1.9], ["Works,", 2.1, 2.52], ["un-believably", 2.6, 3.6]]);
+  assert.equal(read.language, "en");
+  assert.equal(read.words.filter(isFiller).length, 1);
+  // Parakeet's and other sentence pieces mark a word's start with U+2581,
+  // which can stand alone before the piece that begins the word.
+  const pieces = (list) => ({ tokens: list.map((text, i) => ({ text, start: i, end: i + 0.9 })) });
+  assert.deepEqual(texts(pieces(["\u2581Trans", "cription", "\u2581works", "\u2581", "un", "der", "."])), ["Transcription", "works", "under."]);
+  // A token to a segment, as whisper.cpp -ml 1 -ojf writes them for the times
+  // of words: there the first of a list is a piece like any other.
+  const apart = { transcription: [["[_BEG_]", " The"], [" plumb"], ["er"], [","], [" er"], [" um"], ["brella"], [" is"], [" here"], [".", "[_TT_200]"]].map((list, i) => ({ tokens: list.map((text) => token(text, i * 300, i * 300 + 250)) })) };
+  const each = readWords(write("whisper-ml1.json", apart));
+  assert.deepEqual(each.words.map((w) => w.text), ["The", "plumber,", "er", "umbrella", "is", "here."]);
+  assert.deepEqual(each.words.filter(isFiller).map((w) => w.text), ["er"]);
+  // Where no entry begins with a space, or each does, or all but the first
+  // do, each entry is a word, as other models write them.
+  assert.deepEqual(texts(pieces(["hello", "there", "again"])), ["hello", "there", "again"]);
+  assert.deepEqual(texts(pieces([" hello", " there", " again"])), ["hello", "there", "again"]);
+  assert.deepEqual(texts(pieces(["hello", " there", " again"])), ["hello", "there", "again"]);
+  assert.deepEqual(texts(pieces(["\u2581hello", "\u2581there"])), ["hello", "there"]);
+  // The marks of a file whose words begin with no space are no words either.
+  assert.deepEqual(texts(pieces(["[_BEG_]", "hello", "<|0.50|>", "there", "[_TT_25]"])), ["hello", "there"]);
+  // ElevenLabs' spaces are entries of their own, not pieces.
+  assert.deepEqual(texts({ words: [{ text: "hi", start: 0, end: 1, type: "word" }, { text: " ", start: 1, end: 1.1, type: "spacing" }, { text: "there", start: 1.1, end: 2, type: "word" }] }), ["hi", "there"]);
+});
+
+test("a list of whole words stays one where an entry begins with a stray space: only a list that shows it holds pieces is joined, and none in a language written without spaces", () => {
+  const read = (body) => readWords(write("stray.json", body)).words;
+  const texts = (body) => read(body).map((w) => w.text);
+  const list = (words, more = {}, key = "words") => ({ ...more, [key]: words.map((text, i) => ({ text, start: i, end: i + 0.9 })) });
+  // A space, a no-break space or a line break before one word, or a few.
+  for (const stray of [" ", "\u00a0", "\n"]) {
+    const words = read(list(["So", `${stray}um`, "the", "dog", "um", "ran"]));
+    assert.deepEqual(words.map((w) => w.text), ["So", "um", "the", "dog", "um", "ran"], JSON.stringify(stray));
+    assert.equal(words.filter(isFiller).length, 2);
+  }
+  assert.deepEqual(texts(list([" So", " um", " the", "dog", "and", "I"])), ["So", "um", "the", "dog", "and", "I"]);
+  // Most begin with a space: the others are pieces, an um among them too.
+  assert.deepEqual(texts(list([" I", " have", " twenty", "-five", " of", " them", "."])), ["I", "have", "twenty-five", "of", "them."]);
+  const album = read(list([" The", " alb", "um", " is", " um", " out"], { language: "en" }));
+  assert.deepEqual(album.map((w) => w.text), ["The", "album", "is", "um", "out"]);
+  assert.equal(album.filter(isFiller).length, 1);
+  // A list under the key tokens, or with a model's marks in it, holds pieces
+  // whatever the share, as in a language of long words.
+  const long = [" Donau", "dampf", "schiff", "fahrt", " ist", " lang"];
+  assert.deepEqual(texts(list(long, {}, "tokens")), ["Donaudampfschifffahrt", "ist", "lang"]);
+  assert.deepEqual(texts({ tokens: [list(long).words, list([" sag", "te"]).words] }), ["Donaudampfschifffahrt", "sagte", "ist", "lang"]);
+  assert.deepEqual(texts(list(["[_BEG_]", ...long, "[_TT_300]"])), ["Donaudampfschifffahrt", "ist", "lang"]);
+  assert.deepEqual(texts(list(long)), ["Donau", "dampf", "schiff", "fahrt", "ist", "lang"]);
+  // One foreign word begins with a space where nothing else does, or most do:
+  // by the language the file names, or by its letters.
+  const ja = ["\u3053\u308c", "\u306f", " iPhone", "\u306e", "\u65b0\u3057\u3044", "\u88fd\u54c1", "\u3067\u3059"];
+  const alone = ja.map((w) => w.trim());
+  for (const more of [{}, { language: "ja" }, { language: "japanese" }]) for (const key of ["words", "tokens"]) assert.deepEqual(texts(list(ja, more, key)), alone, JSON.stringify([more, key]));
+  assert.deepEqual(texts(list(["[_BEG_]", ...ja, "[_TT_350]"], {}, "tokens")), alone);
+  assert.deepEqual(texts(list([" \u4eca\u5929", " \u5929\u6c14", "\u5f88", " \u597d"])), ["\u4eca\u5929", "\u5929\u6c14", "\u5f88", "\u597d"]);
+  for (const language of ["zh", "zh-TW", "chinese", "yue", "th", "tha", "thai", "lo", "km", "my", "myanmar"]) assert.deepEqual(texts(list([" OK", " go", "a", " b"], { language })), ["OK", "go", "a", "b"], language);
+  for (const word of ["\u0e44\u0e17\u0e22", "\u0ea5\u0eb2\u0ea7", "\u1781\u17d2\u1798\u17c2\u179a", "\u1019\u103c\u1014\u103a\u1019\u102c"]) assert.deepEqual(texts(list([` ${word}`, ` ${word}`, word])), [word, word, word]);
+  // Korean has its spaces.
+  assert.deepEqual(texts(list([" \uc624\ub298", " \ub0a0\uc528", "\uac00", " \uc88b\ub2e4"], { language: "ko" })), ["\uc624\ub298", "\ub0a0\uc528\uac00", "\uc88b\ub2e4"]);
+});
+
+test("a words file that holds nothing but a model's marks is refused as one with no words", () => {
+  const mark = (text, from, to) => ({ text, offsets: { from, to } });
+  // whisper.cpp's full JSON of a part where nothing was said.
+  const quiet = { transcription: [{ offsets: { from: 0, to: 9000 }, text: "", tokens: [mark("[_BEG_]", 0, 0), mark("[_TT_450]", 9000, 9000)] }] };
+  const tags = { words: [{ text: "<|startoftranscript|>", start: 0, end: 0 }, { text: "<|endoftext|>", start: 9, end: 9 }] };
+  for (const body of [quiet, tags]) {
+    assert.throws(() => readWords(write("marks.json", body)), (err) => {
+      assert.equal(err.name, "ArgumentError");
+      assert.match(err.message, /^marks\.json holds no words with times: a speech-to-text JSON with a start and an end for each word, an SRT or a VTT is needed$/);
+      return true;
+    });
+  }
+});
+
 test("a script in Markdown: headings, comments, lists and emphasis out, [n] tags read", () => {
   const s = readScript(write("script.md", "---\ntitle: demo\n---\n# Demo\n\n<!-- intro -->\n1. Meet **Acme**, the [board](https://acme.com) for teams.\n- [3] Drag it to `done`.\n\n> [scene 5] That is it. [pause]\n"));
   assert.deepEqual(s.lines, [
@@ -4167,7 +4254,7 @@ test("a room read at a take's edges, or with its level taken from a stretch ther
   const cond = "Where that stretch is a recorder's near silence and not the room";
   assert.equal(edgeNote(), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and clean again.`);
   assert.equal(edgeNote({ none: true, again: "fit" }), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and fit again.`);
-  assert.equal(edgeNote({ video: true }), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and clean again, or clean the video's sound alone with that stretch trimmed off.`);
+  assert.equal(edgeNote({ video: true }), `The room tone was read in the quiet stretch before the first word or after the last. ${cond}, cut it out of the video with clean's --cut, picture and sound together, or clean the video's sound alone with that stretch trimmed off.`);
   assert.equal(edgeWay({ again: "fit", files: 2 }), `${cond}, trim it off those files and fit again.`);
   assert.equal(edgeWay({ again: "fit", files: 1 }), `${cond}, trim it off that file and fit again.`);
   assert.equal(edgeWay({ again: "clean", take: true }), `${cond}, trim it off the take and clean again.`);
@@ -4305,8 +4392,8 @@ test("check's fixes give the one way out of a room read in the quiet stretch bef
   assert.match(take[1], /^- The room tone is audible under the voice\. The clean `\{"command":"clean","voice":"[^"`]*voice\.wav"\}` takes steady noise down/);
   // Passing, it is the fix all the same.
   assert.deepEqual(fixes(md(null, { edges: true, status: "pass" })), [`- The room tone was read in the quiet stretch before the first word or after the last. ${cond}, trim it off and check again.`]);
-  // A video's own sound: trimmed with its picture, or cleaned alone.
-  assert.ok(fixes(md(null, { edges: true, status: "pass" }, { timeline: { by: "video", report: null } }))[0].includes(`${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and check again, or clean the video's sound alone with that stretch trimmed off.`));
+  // A video's own sound: cut out with its picture, or cleaned alone.
+  assert.ok(fixes(md(null, { edges: true, status: "pass" }, { timeline: { by: "video", report: null } }))[0].includes(`${cond}, cut it out of the video with clean's --cut, picture and sound together, or clean the video's sound alone with that stretch trimmed off.`));
   // What a clean made of such a take: none of the room taken out, learned
   // there, or learned elsewhere.
   const none = fixes(md({ by: "clean", skipped: [], denoised: false, where: "edges", roomDown: null, settings: null }));
@@ -4315,7 +4402,7 @@ test("check's fixes give the one way out of a room read in the quiet stretch bef
   assert.deepEqual(fixes(md({ by: "clean", skipped: [], denoised: true, where: "between", levelFrom: "edges", roomDown: 8.4, settings: null })), [`- The room tone is audible under the voice after \`voiceoverfit clean\` took the room noise down where it read the room tone, in the quiet stretch before the first word or after the last. ${cond}, trim it off the take and clean again; a quieter room does more.`]);
   // Of a video's sound: the video's way out, and the room of its sound.
   const ofVideo = fixes(md({ by: "clean", skipped: [], denoised: false, where: "edges", roomDown: null, settings: null, source: "screen.mp4" }, { status: "pass" }, { timeline: { by: "clean", report: "clean.json", video: "screen.mp4" } }));
-  assert.ok(ofVideo.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${cond}, trim it off the video itself, picture and sound together, as its sound keeps the picture's timeline, and clean again, or clean the video's sound alone with that stretch trimmed off.`), ofVideo.join("\n"));
+  assert.ok(ofVideo.includes(`- The clean that made it read the room of the video's sound in the quiet stretch before the first word or after the last. ${cond}, cut it out of the video with clean's --cut, picture and sound together, or clean the video's sound alone with that stretch trimmed off.`), ofVideo.join("\n"));
   // A fit of line files: named, the drop as measured where each file's room
   // tone was read.
   const lines = { by: "fit", skipped: [], denoised: true, edgeFiles: ["01.wav", "02.wav"], roomDown: 8.4, notched: false };

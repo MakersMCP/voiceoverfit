@@ -209,6 +209,8 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // `seconds` long, the sound padded with silence when it is shorter. The
 // sound starts where the video's timeline does. `comment` replaces the
 // video's own comment tag, so a mark of an earlier run is not carried over.
+// `name` is what a failure calls the video: another than its own where the run
+// made it, as the cut picture of a person's video.
 // AAC can lift a true peak by a decibel or so over the sound it is given:
 // with `ceiling` (dBTP) the MP4's sound is measured, and encoded again lower
 // (the picture copied from the first MP4) while it passes it (see
@@ -228,9 +230,9 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // gives any file its own timeline; the offset is a microsecond short of the
 // start, since ffmpeg 4.4 takes an offset of exactly the start for its own
 // default and moves the start to the picture all the same.
-async function mux(video, wav, out, { seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0 }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0 }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
-  if (!(seconds > 0)) throw new Error(`${path.basename(video)} has no length to put the sound under`);
+  if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
   const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
@@ -244,20 +246,20 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
     // folder came in its place between the run's look and this call: said
     // of that file, where ffmpeg's failure to open it was said of the video
     // (D21 of the fourth review round). No encoder is tried after it.
-    if (!fs.existsSync(wav)) throw new Error(`Could not put the sound under ${path.basename(video)}: the ${path.basename(wav)} this run wrote to put under it is no longer where the run wrote it`);
+    if (!fs.existsSync(wav)) throw new Error(`Could not put the sound under ${name}: the ${path.basename(wav)} this run wrote to put under it is no longer where the run wrote it`);
     // An ffmpeg kept to some formats that will not open the video's or the
     // WAV this run wrote, said in its own lines: no encoder opens either,
     // where the run ended with ffmpeg's closing words, "Error opening
     // input: Invalid argument" (v12 fourth round, beside items 1, 10 and 16
     // of the v12 third rechecks).
-    if (/Format not on whitelist/.test(typeof err.said === "string" ? err.said : "")) throw new Error(`Could not put the sound under ${path.basename(video)}: the ffmpeg this run uses will not open the format of that video, or WAV, the format of the ${path.basename(wav)} this run wrote to put under it, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the files: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
+    if (/Format not on whitelist/.test(typeof err.said === "string" ? err.said : "")) throw new Error(`Could not put the sound under ${name}: the ffmpeg this run uses will not open the format of that video, or WAV, the format of the ${path.basename(wav)} this run wrote to put under it, as its whitelist of formats leaves it out ("Format not on whitelist"). That is how that ffmpeg is set up, not a fault of the files: give voiceoverfit an ffmpeg that opens both with FFMPEG_PATH.`);
     // An ffmpeg a signal stopped, as the system stops one that runs out of
     // memory with SIGKILL, says so, and no encoder is tried after it, each
     // needing more memory than a copy (kit-lessons 5.20): a copy so stopped
     // was taken for a picture an MP4 cannot carry, and the summary said the
     // picture was encoded again for that (item 9 of the v12 eighth
     // rechecks).
-    const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${path.basename(video)}: ${e.message}`) : null);
+    const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${name}: ${e.message}`) : null);
     if (stopped(err)) throw stopped(err);
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
@@ -270,7 +272,7 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
         // the next encoder
       }
     }
-    if (!picture) throw new Error(`Could not put the sound under ${path.basename(video)}: ${err.message}`);
+    if (!picture) throw new Error(`Could not put the sound under ${name}: ${err.message}`);
   }
   // A file this run wrote, which it reads back to measure (see readError).
   wrote(out, "mov");
@@ -285,6 +287,8 @@ async function mux(video, wav, out, { seconds, comment = "", ceiling = null, cha
       try {
         await ffmpeg([...head(first), "-c:v", "copy", ...sound(gain)]);
         wrote(out, "mov");
+      } catch (err) {
+        throw new Error(`Could not put the sound under ${name}: ${err.message}`);
       } finally {
         fs.rmSync(first, { force: true });
       }
