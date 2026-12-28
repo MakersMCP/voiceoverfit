@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { INPUT, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
+const { INPUT, LAST_STANDS, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
 const { ArgumentError } = require("./errors");
 const { toPlain, tableOf, tableName } = require("./hdr");
 
@@ -132,10 +132,6 @@ function busiestOf(times, bytes) {
   }
   return most * 8;
 }
-
-// The longest a last frame is taken to stand, in seconds, where only the
-// file's header says so.
-const LAST_STANDS = 3600;
 
 // The grid of a video's picture: its `rate` as [n, d], how many places it has
 // (`frames`), how far the frames are moved to meet them (`nudge`), and the

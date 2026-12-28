@@ -1181,7 +1181,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment,encoder:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1284,6 +1284,23 @@ async function probe(file, how = {}) {
   const image = /(^|,)(image2|\w+_pipe)(,|$)/.test(format.format_name || "");
   let frames = video ? Number(video.nb_frames) || (ends.video ? ends.video.count : 0) : 0;
   if (video && !frames && !image) frames = await packetsUpTo(at, video.index, 2);
+  // A recording of the screen with no sound, as a browser makes it, holds a
+  // frame where the screen changed and says of none how long it stands: the
+  // last one can have stood until the recording was over, which a web app then
+  // writes into the file as its length, counted from the clock's 0. Such a
+  // picture runs to there (`stands`, where its last frame starts), where a
+  // line laid on that last screen was refused as past the video's end. Not in
+  // a file that breaks off or whose bytes go wrong, as a download that stopped
+  // early, whose picture ends with what is there, nor by a header that states
+  // hours more. And not in one ffmpeg wrote with no DURATION of its picture
+  // (see own()), as it does into a pipe, where what makes a clip on a server may
+  // have it write: it leaves the length of the film it read in there, however
+  // short a part of it the clip is.
+  const alone = streams.every((s) => s === video || s.codec_type === "attachment" || (s.disposition && s.disposition.attached_pic));
+  const piped = Object.entries(format.tags || {}).some(([key, by]) => /^encoder$/i.test(key) && /^Lavf/.test(by));
+  const whole = Number(format.duration) - Math.max(0, zero);
+  const standsOn = Boolean(alone && !piped && ends.video && ends.video.count > 1 && !ends.video.broken && /(^|,)matroska(,|$)/.test(format.format_name || "") && whole > ends.video.end + 0.5 && whole <= ends.video.last + LAST_STANDS);
+  if (standsOn) ends.video.end = whole;
   const videoSeconds = own(video) || fromPackets("video", video);
   const audioSeconds = own(audio) || fromPackets("audio", audio);
   const tags = format.tags || {};
@@ -1323,8 +1340,11 @@ async function probe(file, how = {}) {
           rotation,
           duration: videoSeconds || duration,
           offset: offset(video),
-          // Where the picture ends on the file's timeline.
+          // Where the picture ends on the file's timeline, and where its last
+          // frame starts where nothing but the file's length says how long
+          // that one stands.
           end: videoSeconds ? Math.min(duration || Infinity, offset(video) + videoSeconds) : duration,
+          stands: standsOn ? ends.video.last : null,
           // What a cut of the picture goes by (see picture.js): which stream
           // it is, its two rates as whole numbers, and how its frames are
           // stored and shown.
@@ -1368,16 +1388,24 @@ async function firstSound(file, fallback, zero = 0) {
   }
 }
 
+// The longest a last frame is taken to stand, in seconds, where only the
+// file's header says so, as a wrong one can state days.
+const LAST_STANDS = 3600;
+
 // Where a stream's last packet ends on the file's timeline (0 is the
 // earliest start, `zero` on the file's own clock), and how many packets it
 // has: for a stream that states no length of its own (see probe), read
 // with the window that times every packet (see ANALYZE). A packet's time is
 // its presentation time, else its decoding time: an MPEG-PS gives the
 // first to some packets of its picture alone, so its last ones, with none,
-// were left out and its picture ended a quarter of a second early.
+// were left out and its picture ended a quarter of a second early. `last` is
+// where the last of them starts, and `broken` whether ffprobe's reader of
+// Matroska and WebM said anything of the file, as it does of one that stops
+// before it is whole or whose bytes go wrong part way, and of no whole one.
 async function packetEnd(file, index, zero) {
-  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", media.inputName(file)]);
+  const { stdout, stderr } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", media.inputName(file)]);
   let end = null;
+  let last = null;
   let count = 0;
   for (const line of stdout.toString("utf8").split("\n")) {
     // An empty field is no time, as on the line after the last packet,
@@ -1393,8 +1421,9 @@ async function packetEnd(file, index, zero) {
     if (!Number.isFinite(at)) continue;
     count++;
     end = Math.max(end === null ? -Infinity : end, at - zero + (Number.isFinite(length) ? length : 0));
+    last = Math.max(last === null ? -Infinity : last, at - zero);
   }
-  return { end, count };
+  return { end, last, count, broken: ownLines(stderr, [media.inputName(file)]).some((l) => /^\[[^\]]*matroska,webm @ [^\]]+\] /.test(l)) };
 }
 
 // How many packets a stream of a file has, counted up to `most`: ffprobe
@@ -1715,4 +1744,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, eachPacket, twoFields };
+module.exports = { RATE, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };

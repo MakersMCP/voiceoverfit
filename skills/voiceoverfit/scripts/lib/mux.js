@@ -215,10 +215,10 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // with `ceiling` (dBTP) the MP4's sound is measured, and encoded again lower
 // (the picture copied from the first MP4) while it passes it (see
 // lowerUnder). Returns how the picture went in ("copied" or the encoder),
-// how many dB the sound was lowered and, with a ceiling, the true peak of
-// the MP4's sound as measured (`truePeak`), with `over` where it still
-// passes the ceiling. ffmpeg copies the video's chapters, which hold on its
-// timeline; with `chapters` off they are left out.
+// `held` (see `until`), how many dB the sound was lowered and, with a ceiling,
+// the true peak of the MP4's sound as measured (`truePeak`), with `over` where
+// it still passes the ceiling. ffmpeg copies the video's chapters, which hold
+// on its timeline; with `chapters` off they are left out.
 //
 // The sound's 0 is the start of the video's timeline, its earliest stream
 // (see probe), and a picture that starts later (`pictureAt` seconds into
@@ -230,15 +230,37 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // gives any file its own timeline; the offset is a microsecond short of the
 // start, since ffmpeg 4.4 takes an offset of exactly the start for its own
 // default and moves the start to the picture all the same.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0 }) {
+//
+// `until` is where the picture ends when nothing in it says how long its last
+// frame stands (see probe's `stands`): an MP4 takes that frame's own length
+// for it, so the picture would end before the sound. Its last packet, copied
+// or encoded, is given the length to there, with its times named beside it, as
+// setts by itself puts a packet's decoding time in the place of the time it is
+// shown at, which moves the frames of a picture with B-frames. ffmpeg 4.4's
+// setts sets no length: then the picture does end before the sound (`held` is
+// false), and Chrome shows its last frame until the sound is over.
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
   const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
+  const holds = until === null ? [[]] : [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(eq(NEXT_DTS,NOPTS),${until.toFixed(6)}/TB-PTS,DURATION)'`], []];
+  let held = false;
+  const put = async (from, encoder, gain) => {
+    for (const hold of holds) {
+      try {
+        await ffmpeg([...head(from), "-c:v", ...encoder, ...hold, ...sound(gain)]);
+        held = hold.length > 0;
+        return;
+      } catch (err) {
+        if (!hold.length || (err && err.signal)) throw err;
+      }
+    }
+  };
   let picture = null;
   try {
-    await ffmpeg([...head(video), "-c:v", "copy", ...sound(0)]);
+    await put(video, ["copy"], 0);
     picture = "copied";
   } catch (err) {
     // The run's own WAV gone from where the run wrote it, as off Linux,
@@ -264,7 +286,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
       try {
-        await ffmpeg([...head(video), "-c:v", ...encoder, ...sound(0)]);
+        await put(video, encoder, 0);
         picture = encoder[0];
         break;
       } catch (e) {
@@ -276,7 +298,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   }
   // A file this run wrote, which it reads back to measure (see readError).
   wrote(out, "mov");
-  if (ceiling === null) return { picture, lowered: 0 };
+  if (ceiling === null) return { picture, held, lowered: 0 };
   const { lowered, peak } = await lowerUnder(
     ceiling,
     async () => (await loudness(out)).truePeak,
@@ -285,7 +307,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
       rename(out, first);
       wrote(first, "mov");
       try {
-        await ffmpeg([...head(first), "-c:v", "copy", ...sound(gain)]);
+        await put(first, ["copy"], gain);
         wrote(out, "mov");
       } catch (err) {
         throw new Error(`Could not put the sound under ${name}: ${err.message}`);
@@ -294,7 +316,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
       }
     },
   );
-  return { picture, lowered: Math.round(lowered * 10) / 10, ...(Number.isFinite(peak) ? { truePeak: Math.round(peak * 10) / 10, ...(peak > ceiling ? { over: true } : {}) } : {}) };
+  return { picture, held, lowered: Math.round(lowered * 10) / 10, ...(Number.isFinite(peak) ? { truePeak: Math.round(peak * 10) / 10, ...(peak > ceiling ? { over: true } : {}) } : {}) };
 }
 
 module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux, lowerUnder, LOWER_TRIES, LOWER_MARGIN };

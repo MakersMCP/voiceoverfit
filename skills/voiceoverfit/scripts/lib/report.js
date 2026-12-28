@@ -339,6 +339,13 @@ function pictureEndNote(end, length, gaps = [], { cut: wasCut = false } = {}) {
   return `The picture ends at ${sec(end)} and ${cut ? "voice.wav" : "the sound"} runs on to ${sec(length)}: clean.mp4 ends with the picture${cut ? "" : ", and voice.wav has all of the sound"}.`;
 }
 
+// The note of a fit on a silent recording whose last screen only the file's
+// length keeps up (see probe's `stands`): from where to where it stands, and
+// whether mix.mp4's picture is as long as its sound (see mux's `until`).
+function standsNote(name, from, to, held) {
+  return `${name}'s last screen stands from ${sec(from)} to the end at ${sec(to)}, and only the length the file states says so. ${held ? "It stands to there in mix.mp4 too." : "This ffmpeg has no way to write that into mix.mp4, whose picture ends with its last frame: Chrome shows that frame until the sound is over, and another player may not."}`;
+}
+
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
   return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}${clipping.channels ? `, in ${channelsIn(clipping)}` : ""}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
@@ -940,4 +947,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, standsNote, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

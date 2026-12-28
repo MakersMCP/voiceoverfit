@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { dir, ffmpeg, ffmpegOneOf } = require("./helpers");
+const { dir, ffmpeg, ffmpegOneOf, run, read, take } = require("./helpers");
 const synth = require("./synth");
 const { gridOf, cutPicture, graphLength, rateOf, busiestOf } = require("../skills/voiceoverfit/scripts/lib/picture");
 const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
@@ -242,6 +242,99 @@ test("the last frame is shown, also where nothing says how long it is and where 
     const places = pictureOf(file).packets.map((p) => Math.floor(((Number(p.pts_time) + made.grid.nudge) * n) / d + 0.5));
     assert.deepEqual(numbers(made.out), range(made.grid.frames).map((k) => places.filter((p) => p <= k).length - 1), name);
     assert.equal(numbers(made.out).at(-1), 46, name);
+  }
+});
+
+// Gives a Matroska or a WebM the length a web app writes into a browser's
+// recording once it is over, in seconds, and takes out what ffmpeg alone adds,
+// a stream's own and its name as what wrote the file.
+function saysLength(file, seconds) {
+  const bytes = fs.readFileSync(file);
+  const at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+  assert.ok(at > 0 && at < 4000, "it says how long it is near its start");
+  bytes.writeDoubleBE(seconds * 1000, at + 3);
+  for (const word of ["DURATION", "Lavf"]) for (let i = bytes.indexOf(word); i >= 0; i = bytes.indexOf(word)) bytes.write("X", i);
+  fs.writeFileSync(file, bytes);
+  return file;
+}
+
+// Whether an ffmpeg says how long a packet it copies stands: 4.4's setts has no
+// `duration`.
+const SETS = /\bduration\b/.test(spawnSync("ffmpeg", ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout);
+
+test("a silent recording of a screen runs to the length a web app wrote into it: a line is laid on its last screen, which stands to the end of mix.mp4, its picture copied where an MP4 can carry it", async () => {
+  // 12 frames a second, the last at 3.83 s, and nothing changed on the screen
+  // until the recording was over at 6 s.
+  const times = ["-vf", "settb=1/1000,setpts='N*1000/12'", ...TIMED];
+  const vp8 = ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"];
+  const [one, two] = [1, 2].map((seed) => take(`stands-${seed}.wav`, { seconds: 1.4, spans: [[0.2, 1.1]], noise: 0.002, seed }));
+  // An older ffmpeg in this one's place, whose setts knows no such option: the
+  // picture is then as long as its own packets say.
+  const at = path.join(dir, "stands-older");
+  fs.mkdirSync(at);
+  fs.writeFileSync(path.join(at, "ffmpeg"), `#!/bin/sh\ncase "$*" in *setts=*) echo "[setts_bsf @ 0x5] Option 'duration' not found" >&2; exit 1 ;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 });
+  const ways = [["this", process.env, SETS], ...(SETS && process.platform !== "win32" ? [["older", { ...process.env, FFMPEG_PATH: path.join(at, "ffmpeg") }, false]] : [])];
+  for (const [name, codec, encoder] of [["stands.webm", vp8, "libx264"], ["stands.mkv", ["-bf", "2"], "copied"]]) {
+    const file = saysLength(forgetsRate(film(name, { n: 47, output: [...codec, ...times] })), 6);
+    const { duration, video } = await probe(file);
+    assert.deepEqual([duration, video.end, video.stands], [6, 6, 3.833], name);
+    for (const [way, env, held] of ways) {
+      const out = path.join(dir, `${name}-${way}`);
+      const r = run([one, two, "--cues", "0.2,4.2", "--video", file, "--out", out], { env });
+      assert.equal(r.status, 0, r.stderr);
+      const c = read(path.join(out, "cues.json"));
+      assert.deepEqual([c.length, c.lines.map((l) => l.fit), c.picture], [6, ["fits", "fits"], encoder], `${name}, ${way}`);
+      // Each frame comes when it came, and the last one stands to the end.
+      const mixed = pictureOf(path.join(out, "mix.mp4"));
+      assert.deepEqual(numbers(path.join(out, "mix.mp4")), range(47), `${name}, ${way}`);
+      mixed.packets.forEach((p, i) => assert.ok(Math.abs(Number(p.pts_time) - i / 12) < 0.002, `${name}, ${way}: frame ${i} at ${p.pts_time} s`));
+      assert.ok(Math.abs(Number(mixed.format.duration) - 6) < 0.03 && (held ? Math.abs(Number(mixed.duration) - 6) < 0.001 : Number(mixed.duration) < 4), `${name}, ${way}: ${mixed.duration} s`);
+      const md = fs.readFileSync(path.join(out, "VOICE.md"), "utf8").replace(/[`\\]/g, "");
+      assert.ok(md.includes(`${name}'s last screen stands from 3.83 s to the end at 6.00 s, and only the length the file states says so. ${held ? "It stands to there in mix.mp4 too." : "This ffmpeg has no way to write that into mix.mp4"}`), md);
+    }
+  }
+  // Its bound says where such a length comes from.
+  const hour = path.join(dir, "stands-hour.webm");
+  fs.copyFileSync(path.join(dir, "stands.webm"), hour);
+  const over = run([one, two, "--cues", "0.2,2.2", "--video", saysLength(hour, 3000), "--out", path.join(dir, "stands-hour")]);
+  assert.equal(over.status, 2, over.stderr);
+  assert.match(over.stderr, /The timeline is 3000 s long; voiceoverfit places voice on up to 1800 s \(30 minutes\) of video\. Only the length stands-hour\.webm states says so: its last frame starts at 3\.83 s, and a copy of it that ffmpeg makes with -c copy ends with that frame/);
+  // The length counts from the clock's 0, the picture from its first frame.
+  const { video: later } = await probe(saysLength(film("stands-later.webm", { n: 47, output: [...vp8, "-vf", "settb=1/1000,setpts='N*1000/12+700'", ...TIMED] }), 6));
+  assert.deepEqual([later.end, later.stands], [5.3, 3.833]);
+  // One that breaks off, as a download that stopped early, ends with its
+  // frames, and so does one with a sound, which would have run on, and one
+  // whose header is wrong by hours.
+  const whole = path.join(dir, "stands.webm");
+  const cutOff = path.join(dir, "stands-cut.webm");
+  fs.writeFileSync(cutOff, fs.readFileSync(whole).subarray(0, Math.round(fs.statSync(whole).size * 0.6)));
+  const heard = saysLength(forgetsRate(film("stands-heard.webm", { n: 47, input: tone(2), output: ["-map", "0:a", "-map", "1:v", ...vp8, "-c:a", "libopus", ...times] })), 6);
+  const wrong = path.join(dir, "stands-wrong.webm");
+  fs.copyFileSync(whole, wrong);
+  for (const file of [cutOff, heard, saysLength(wrong, 86400)]) {
+    const { video } = await probe(file);
+    assert.ok(video.stands === null && video.end < 3.95, `${path.basename(file)}: ${video.end}, ${video.stands}`);
+  }
+  const r = run([one, two, "--cues", "0.2,4.2", "--video", cutOff, "--out", path.join(dir, "stands-cut")]);
+  assert.ok(r.status === 2 && /Cue 2 starts at 4\.2 s, past the end of the video/.test(r.stderr), r.stderr);
+});
+
+test("a silent file that states more than it holds ends with its frames: a clip ffmpeg wrote into a pipe out of a longer film, and a recording whose bytes go wrong part way", async () => {
+  const long = film("holds-less.mkv", { rate: 12, n: 240, output: ["-g", "12", "-bf", "0"] });
+  const clip = path.join(dir, "holds-less-clip.mkv");
+  const fd = fs.openSync(clip, "w");
+  const piped = spawnSync("ffmpeg", ["-v", "error", "-ss", "5", "-t", "3", "-i", long, "-c", "copy", "-f", "matroska", "pipe:1"], { stdio: ["ignore", fd, "pipe"] });
+  fs.closeSync(fd);
+  assert.equal(piped.status, 0, String(piped.stderr));
+  const { duration, video } = await probe(clip);
+  assert.ok(Math.abs(duration - 20) < 0.1 && video.stands === null && Math.abs(video.end - 3) < 0.1, `${duration} s, ${video.end} s`);
+  // As a copy that broke off leaves it in a file that had its whole size from the start.
+  const whole = fs.readFileSync(saysLength(forgetsRate(film("holds-less-whole.mkv", { n: 47, output: ["-bf", "0", "-vf", "settb=1/1000,setpts='N*1000/12'", ...TIMED] })), 6));
+  for (const [name, byte] of [["zeros", () => 0], ["others", (i) => (i * 7919) % 251]]) {
+    const file = path.join(dir, `holds-less-${name}.mkv`);
+    fs.writeFileSync(file, whole.map((b, i) => (i < whole.length * 0.6 ? b : byte(i))));
+    const read = (await probe(file)).video;
+    assert.ok(read.stands === null && read.end > 1 && read.end < 3.8, `${name}: ${read.end} s`);
   }
 });
 

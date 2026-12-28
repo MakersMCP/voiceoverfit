@@ -32,7 +32,7 @@ const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { toJson } = require("./json");
 const { wordsOf } = require("./text");
-const { r1, r2, r3, dbfs, list, streamsLine, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, standsNote, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -912,7 +912,7 @@ async function planning(inputs, options) {
   if (vfr && !fps0 && counts(videoRate)) warnings.push(`${path.basename(videoFile)} changes its frame rate as it plays (${r2(videoInfo.video.fps)} fps on average, ${r2(videoInfo.video.baseFps)} at most), so the frame numbers in cues.json count at ${r2(videoInfo.video.baseFps)} fps, the rate an editor conforms it to. The seconds are exact.`);
   const length = asked !== undefined ? asked : videoInfo ? picture : cueSet.length;
   if (videoInfo && cueSet.length && Math.abs(picture - cueSet.length) > 0.5) warnings.push(`${path.basename(videoFile)} is ${r2(picture)} s long and ${path.basename(cueSet.file)} says ${r2(cueSet.length)} s; the video's length is the one used.`);
-  if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${span(length)} long; voiceoverfit places voice on up to ${BOUND} of video`);
+  if (length !== null && length !== undefined && length > MAX_SECONDS) throw new ArgumentError(`The timeline is ${span(length)} long; voiceoverfit places voice on up to ${BOUND} of video${videoInfo && videoInfo.video.stands !== null ? `. Only the length ${path.basename(videoFile)} states says so: its last frame starts at ${r2(videoInfo.video.stands)} s, and a copy of it that ffmpeg makes with -c copy ends with that frame` : ""}`);
   const late = cueSet.cues.find((c) => c.time > MAX_SECONDS);
   if (late) throw new ArgumentError(`Cue ${late.n} is at ${r2(late.time)} s; voiceoverfit places voice on up to ${BOUND} of video`);
   const past = cueSet.cues.filter((c) => length && c.time >= length);
@@ -1959,9 +1959,12 @@ async function fitting(inputs, options) {
       const quiet = Boolean(mixed.held) && Number.isFinite(mixed.after.integrated) && mixed.after.integrated < options.lufs - 0.5 && mixed.after.integrated < voiceLevel - 0.5 && Boolean(videoSoundUsed && !videoSoundUsed.left);
       mix = { file: "mix.wav", loudness: { integrated: r1(mixed.after.integrated), truePeak: r1(mixed.after.truePeak), ...(quiet ? { quietVideoSound: true } : {}) } };
       if (videoInfo) {
+        // A last screen that only the file's length keeps up (see probe's
+        // `stands`) stands to the end of mix.mp4 as well (see mux's `until`).
+        const { stands } = videoInfo.video;
         log("Putting the mix under the picture");
-        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset });
-        mix.video = { file: "mix.mp4", picture: put.picture, lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds });
+        mix.video = { file: "mix.mp4", ...(stands === null ? {} : { stands: standsNote(path.basename(videoFile), stands, seconds, put.held) }), picture: put.picture, lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
       }
     }
 
@@ -2226,7 +2229,7 @@ async function fitting(inputs, options) {
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
-      notes: [...p.notes, ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
+      notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
     // The room tone of the voice.wav this fit wrote, as check's reading of it
