@@ -669,20 +669,25 @@ function replacedBy(folder, replaces) {
   return { ...folder, ...(replaces.fit ? { replacedFitOf: replaces.fit } : {}), ...(replaces.clean ? { replacedCleanOf: replaces.clean } : {}) };
 }
 
-// Windows can refuse a rename for a moment while a virus scanner or a sync
-// client reads a file or a folder that was just written, so it is tried
-// again for up to two seconds there, as the sibling kits do. Synchronous,
-// like the moves it is part of.
-function rename(from, to) {
-  for (let waited = 0; ; waited += 50) {
-    try {
-      return fs.renameSync(from, to);
-    } catch (err) {
-      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err.code) || waited >= 2000) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+// Windows can refuse to move or remove a file or a folder for a moment while a
+// virus scanner or a sync client reads what was just written, so a step is tried
+// again there, as the sibling kits do, for up to two seconds, which all the steps
+// given to one of these share. Synchronous, like the steps it is part of.
+const patient = () => {
+  let waited = 0;
+  return (step) => {
+    for (;;) {
+      try {
+        return step();
+      } catch (err) {
+        if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY", "ENOTEMPTY"].includes(err.code) || waited >= 2000) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+        waited += 50;
+      }
     }
-  }
-}
+  };
+};
+const rename = (from, to) => patient()(() => fs.renameSync(from, to));
 
 // Where the run reaches a folder it holds through its descriptor, as
 // /proc/self/fd/<n>: on Linux. Elsewhere it reaches the folder by its name,
@@ -879,8 +884,9 @@ function movedFrom(dir, files) {
 // without following a link and emptied through its own descriptor, then
 // removed by its name in the folder it is in, and anything else is
 // unlinked, a link as the link itself. Whether all of it went: a file held
-// open on Windows stays, and the rest goes. `keep`, a name in it, is left.
-function clearInside(dir, keep = null) {
+// open on Windows for longer than `wait` waits (see patient) stays, and the
+// rest goes. `keep`, a name in it, is left.
+function clearInside(dir, keep = null, wait = patient()) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -893,7 +899,7 @@ function clearInside(dir, keep = null) {
     const at = path.join(dir, e.name);
     try {
       if (!e.isDirectory()) {
-        fs.unlinkSync(at);
+        wait(() => fs.unlinkSync(at));
         continue;
       }
       let sub;
@@ -905,12 +911,14 @@ function clearInside(dir, keep = null) {
         fs.unlinkSync(at);
         continue;
       }
+      let went = false;
       try {
-        if (!clearInside(reach(sub, at))) all = false;
+        went = clearInside(reach(sub, at), null, wait);
       } finally {
         if (sub.fd !== null) fs.closeSync(sub.fd);
       }
-      fs.rmdirSync(at);
+      if (went) wait(() => fs.rmdirSync(at));
+      else all = false;
     } catch {
       all = false;
     }
@@ -936,15 +944,16 @@ function removeHeld(at, held) {
   if (!through && !isHeldFolder(at, held)) return false;
   const inside = through ? `/proc/self/fd/${held.fd}` : at;
   const name = through ? `${inside}/../${path.basename(at)}` : at;
-  if (!clearInside(inside, MARK)) return false;
+  const wait = patient();
+  if (!clearInside(inside, MARK, wait)) return false;
   try {
-    fs.unlinkSync(path.join(inside, MARK));
+    wait(() => fs.unlinkSync(path.join(inside, MARK)));
   } catch {
     // None there.
   }
   if (isHeldFolder(name, held)) {
     try {
-      fs.rmdirSync(name);
+      wait(() => fs.rmdirSync(name));
       return true;
     } catch {
       // Held open (on Windows): left for a later run to sweep.
@@ -1549,7 +1558,7 @@ function staged(plan, made) {
   };
   const gone = (dir) => {
     try {
-      fs.rmdirSync(dir);
+      patient()(() => fs.rmdirSync(dir));
       return true;
     } catch {
       return false;

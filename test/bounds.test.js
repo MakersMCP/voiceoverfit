@@ -271,6 +271,19 @@ test("on Windows an output folder with a name still to be made that Windows take
   const fine = as(path.join(drive, "not-made", "out"), "--dry-run");
   assert.equal(fine.status, 0, fine.stderr);
   assert.ok(!fs.existsSync(path.join(dir, "not-made")));
+  // A voice of such a name is one that is not there.
+  const none = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "win32.js"), CLI, "not?there.wav", "--cues", "0", "--out", path.join(dir, "asked")], { encoding: "utf8", cwd: dir });
+  assert.deepEqual([none.status, none.stderr], [2, "voiceoverfit: Cannot read not?there.wav: no such file\n"]);
+});
+
+// musicfit's start there ended in Node.js's words, after the voice was placed.
+test("on Windows a fit with --music whose temp folder is so far down that no program starts in a folder of it is refused before any work, in words that name TEMP and how long it may be", () => {
+  const deep = path.join(dir, ...Array.from({ length: Math.ceil((232 - dir.length) / 50) }, (_, i) => String(i).repeat(49)));
+  fs.mkdirSync(deep, { recursive: true });
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "win32.js"), CLI, voice, "--cues", "0,3", "--music", voice, "--length", "8", "--dry-run", "--out", path.join(dir, "deep-temp")], { encoding: "utf8", cwd: dir, env: { ...process.env, TMPDIR: deep, TEMP: deep, TMP: deep, VOICEOVERFIT_MUSICFIT: MUSICFIT } });
+  assert.equal(r.status, 2, r.stderr);
+  const said = /which is (\d+) characters, and Windows starts no program in a folder so far down: set TEMP to a folder whose path is at most (\d+) characters\n$/.exec(r.stderr);
+  assert.ok(said && Number(said[1]) === path.resolve(deep).length && Number(said[2]) > 220 && Number(said[2]) < 235, r.stderr);
 });
 
 test("a file of such a name under a folder that is not there is said not to be there, as that folder can be a disk's that is not mounted and that takes the name, in a run and a dry run", { skip: takes256 && "this disk takes names of 256 bytes" }, () => {

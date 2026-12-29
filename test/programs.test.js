@@ -1001,6 +1001,27 @@ process.stdout.write(JSON.stringify(ended));`;
   }
 });
 
+// Each place that ends a program in the middle of a run asks for that: one that has
+// said enough, a stream that is stopped, and a program that gives no answer in time.
+test("on Windows a program that is ended once it has said enough, a stream that is stopped and a program that gives no answer in time end by taskkill too", { skip: !posix && "the stand-in for taskkill is a shell script" }, () => {
+  const p = startPlace();
+  const asked = path.join(p.at, "asked.log");
+  fs.writeFileSync(path.join(p.bin, "taskkill.exe"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(asked)}\nkill -9 "$2"\n`, { mode: 0o755 });
+  const steps = `const { ffmpeg, ffmpegStream, ffmpegPath } = require(${JSON.stringify(LIB)} + "/ffmpeg.js");
+const { ask } = require(${JSON.stringify(LIB)} + "/programs.js");
+const endless = ["-v", "error", "-re", "-f", "lavfi", "-i", "anullsrc", "-f", "f32le", "-"];
+(async () => {
+  await ffmpeg(endless, { onData() { throw new Error("enough"); } }).catch(() => {});
+  const stream = ffmpegStream(endless);
+  stream.stop();
+  await stream.done.catch(() => {});
+  await ask(ffmpegPath(), endless, { limit: 300 });
+})();`;
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "win32.js"), "-e", steps], { env: { ...process.env, PATH: `${p.bin}${path.delimiter}${process.env.PATH}` }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(asked, "utf8").trim().split("\n").length, 3);
+});
+
 // Of a program it cannot start Windows says that something is not there, and
 // Node.js then has an error of each pipe too: nobody listened to those, and they
 // ended the run in Node.js's words. A stand-in answers so.

@@ -247,11 +247,14 @@ const tempFolder = () => path.resolve(os.tmpdir());
 // as it made musicfit's folder there, once the voice was placed.
 function tempUnfit() {
   const tmp = tempFolder();
-  const said = (why, way) => `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}: set TMPDIR to ${way}`;
+  const said = (why, way) => `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}: set ${process.platform === "win32" ? "TEMP" : "TMPDIR"} to ${way}`;
   const n = bytesOf(tmp);
   if (n > TEMP_MOST) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have`, `a folder whose path is at most ${TEMP_MOST} bytes`);
   const past = pastDisk(tmp);
   if (past) return said(past, "another folder");
+  // musicfit starts in its folder there.
+  const most = require("./ffmpeg").START_MOST - path.join(path.sep, `voiceoverfit-music-${process.pid}-XXXXXX`).length;
+  if (process.platform === "win32" && tmp.length > most) return said(`is ${tmp.length} characters, and Windows starts no program in a folder so far down`, `a folder whose path is at most ${most} characters`);
   if (noRoom(tmp, TEMP_ROOM)) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past what the system takes`, "a folder with a shorter path");
   try {
     if (!fs.statSync(tmp).isDirectory()) return said("is not a folder", "one");
@@ -602,6 +605,8 @@ async function fitIn(scratch, track, { voice, length, lufs, fps, duck, hit, dir,
     // passed on, and its failure is read whole (see failureOf).
     let stdout = "";
     let stderr = "";
+    // Of one that did not start Node.js has an error of each pipe too.
+    for (const pipe of [child.stdout, child.stderr]) pipe.on("error", () => {});
     child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-65536)));
     child.stderr.on("data", (d) => {
       if (stderr.length < 65536) stderr += d;

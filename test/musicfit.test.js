@@ -351,6 +351,45 @@ test("a folder of musicfit's own that a run or a musicfit killed outright left i
   assert.deepEqual(fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${r.pid}-`)), []);
 });
 
+test("on Windows, which gives a folder no mode, a folder of musicfit's own that a killed run left goes only where it holds nothing but what a run and musicfit make there", () => {
+  const { spawnSync } = require("node:child_process");
+  const { sweepScratch } = require("../skills/voiceoverfit/scripts/lib/out");
+  const temp = path.join(dir, "scratch-windows");
+  const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const leave = (name, files) => {
+    const at = path.join(temp, `voiceoverfit-music-${gone}-${name}`);
+    for (const file of [...files, ".voiceoverfit"]) {
+      fs.mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
+      fs.writeFileSync(path.join(at, file), "held\n");
+    }
+    aged(at);
+    return at;
+  };
+  const killed = leave("abc123", ["music.wav", "voice.wav", "out/fitted.wav", ".musicfit-part-1-abcdef01/fitted.wav"]);
+  const mine = leave("def456", ["music.wav", "notes.txt"]);
+  const { getuid } = process;
+  const { unlinkSync, rmdirSync } = fs;
+  const system = Object.getOwnPropertyDescriptor(process, "platform");
+  // For a moment a virus scanner holds a file, and then a folder it was in.
+  const held = { "voice.wav": 2, out: 2 };
+  const busy = (step, code) => (file, ...rest) => {
+    if (held[path.basename(String(file))]-- > 0) throw Object.assign(new Error(`${code}: ${file}`), { code });
+    return step(file, ...rest);
+  };
+  process.getuid = undefined;
+  Object.defineProperty(process, "platform", { ...system, value: "win32" });
+  Object.assign(fs, { unlinkSync: busy(unlinkSync, "EPERM"), rmdirSync: busy(rmdirSync, "ENOTEMPTY") });
+  try {
+    sweepScratch(temp, "voiceoverfit-music-");
+  } finally {
+    process.getuid = getuid;
+    Object.defineProperty(process, "platform", system);
+    Object.assign(fs, { unlinkSync, rmdirSync });
+  }
+  assert.deepEqual([killed, mine].map((at) => fs.existsSync(at)), [false, true]);
+  assert.ok(held["voice.wav"] < 0 && held.out < 0, JSON.stringify(held));
+});
+
 // What a later fit with music finds of a folder of musicfit's own once it
 // has sat untouched for 20 minutes, its run gone.
 const aged = (at) => {

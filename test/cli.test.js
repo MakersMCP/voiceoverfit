@@ -341,8 +341,8 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
     assert.equal(r.status, 2);
     assert.match(r.stderr, bound);
   }
-  const cases = REFUSALS;
-  for (const [args, message] of cases) {
+  // An option with one dash is named without its value too, which can hold a password.
+  for (const [args, message] of [...REFUSALS, [["take.wav", "--cues", "0,4", "-wat=//ada:word@files.example/x"], /Unknown option: -wat(?!=)/]]) {
     const r = run(args);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
     assert.match(r.stderr, message, args.join(" "));

@@ -346,7 +346,7 @@ function readArgv(argv) {
       const option = name.slice(2);
       r.raw.set(option, ADDED.has(option) ? [...(r.raw.get(option) || []), value] : value);
       r.given.push(name);
-    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(name)}`);
+    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(eq > 0 ? arg.slice(0, eq) : arg)}`);
     else r.inputs.push(arg);
   }
   // On the command line --script takes a file. The script's text, which
