@@ -16,6 +16,9 @@ const { spawn } = require("node:child_process");
 const { dir, CLI, run, take, ffmpeg, musicfitEnv, musicfitCall, fakeMusicfits, fakePackage, installTree, skillText } = require("./helpers");
 
 const SPANS = [[0.5, 1.4], [1.8, 2.8], [3.6, 5.0], [5.8, 7.2]];
+// The system's temp folder by every name a system reads it from: TMPDIR, and
+// TEMP on Windows.
+const tempIs = (folder) => ({ TMPDIR: folder, TMP: folder, TEMP: folder });
 const fitMd = (out) => fs.readFileSync(path.join(out, "music", "FIT.md"), "utf8").split("\n");
 
 test("the name musicfit is given the track under is the kit's own: music, and the track's extension where its format goes by it, else the one the format of its first bytes goes by", () => {
@@ -268,7 +271,7 @@ test("the folder a fit with music makes for musicfit in the system's temp folder
     fs.mkdirSync(temp);
     const mark = path.join(at, "mark.txt");
     const out = path.join(at, "vo");
-    const child = spawn(process.execPath, [...(darwin ? ["--require", path.join(__dirname, "fixtures", "darwin.js")] : []), "--require", path.join(__dirname, "fixtures", "swaptemp.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), TMPDIR: temp, SWAPTEMP_AT: when, SWAPTEMP_KIND: kind, SWAPTEMP_TO: mine, SWAPTEMP_MARK: mark } });
+    const child = spawn(process.execPath, [...(darwin ? ["--require", path.join(__dirname, "fixtures", "darwin.js")] : []), "--require", path.join(__dirname, "fixtures", "swaptemp.js"), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], env: { ...musicfitEnv(), ...tempIs(temp), SWAPTEMP_AT: when, SWAPTEMP_KIND: kind, SWAPTEMP_TO: mine, SWAPTEMP_MARK: mark } });
     let said = "";
     child.stderr.on("data", (d) => (said += d));
     const status = await new Promise((resolve) => child.on("close", resolve));
@@ -306,6 +309,7 @@ test("musicfit's files are taken back into the run's folder only as regular file
   fs.writeFileSync(secret, "a private file\n");
   for (const [name, env, preload, said] of [
     ["link", { FAKE_MUSICFIT_LINK: `cues.json:${secret}` }, null, "Could not take musicfit's cues.json into the run's folder (it is a link)"],
+    ["link-followed", { FAKE_MUSICFIT_LINK: `cues.json:${secret}` }, path.join(__dirname, "fixtures", "follows.js"), "Could not take musicfit's cues.json into the run's folder (it is a link)"],
     ["folder", { FAKE_MUSICFIT_FOLDER: "fitted.wav" }, null, "Could not take musicfit's fitted.wav into the run's folder (it is no file)"],
     ["big", { FAKE_MUSICFIT_BIG: "seams.png" }, null, "Could not take musicfit's seams.png into the run's folder (it is over 64 MiB)"],
     ["there", { MUSIC_LINK_TO: secret }, path.join(__dirname, "fixtures", "musiclink.js"), "Could not take musicfit's cues.json into the run's folder (a file was there already)"],
@@ -343,7 +347,7 @@ test("a folder of musicfit's own that a run or a musicfit killed outright left i
   const voice = take("scratch-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "scratch-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
-  const r = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "scratch-out"), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), TMPDIR: temp } });
+  const r = spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "scratch-out"), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...tempIs(temp) } });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(dead), "the killed run's folder is gone");
   for (const at of kept) assert.ok(fs.existsSync(path.join(at, ".musicfit-1-abcdef", "fitted.wav")), at);
@@ -408,7 +412,7 @@ test("a folder of musicfit's own that its run cannot empty, as where musicfit le
   const voice = take("kept-mark-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "kept-mark-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
-  const fit = (out, env = {}) => spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, out), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), TMPDIR: temp, ...env } });
+  const fit = (out, env = {}) => spawnSync(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, out), "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...tempIs(temp), ...env } });
   const r = fit("kept-mark-one", { FAKE_MUSICFIT_FOLDER: "fitted.wav" });
   assert.equal(r.status, 1, r.stderr);
   const left = fs.readdirSync(temp).filter((n) => n.startsWith(`voiceoverfit-music-${r.pid}-`));
@@ -427,7 +431,7 @@ test("a fit killed outright while musicfit works leaves musicfit's own folder wi
   const voice = take("killed-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "killed-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
-  const env = { ...musicfitEnv(), TMPDIR: temp };
+  const env = { ...musicfitEnv(), ...tempIs(temp) };
   const pids = path.join(dir, "killed-pids");
   const child = spawn(process.execPath, [CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", path.join(dir, "killed-one"), "--", voice], { cwd: dir, stdio: "ignore", env: { ...env, FAKE_MUSICFIT_WAIT: "600000", FAKE_MUSICFIT_PIDS: pids } });
   const exited = new Promise((resolve) => child.on("exit", resolve));
@@ -457,16 +461,19 @@ test("a fit with music that finds no room in the system's temp folder, where mus
   const voice = take("full-temp-take.wav", { seconds: 8, spans: SPANS });
   const track = path.join(dir, "full-temp-track.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=20", "-f", "wav", track]);
-  const room = `musicfit works in a folder of its own in the system's temp folder, ${temp}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
-  for (const [name, env, preload, said] of [
-    ["musicfit", { FAKE_MUSICFIT_FAIL: "full" }, null, "voiceoverfit: musicfit failed: Cannot write to "],
-    ["copy", {}, path.join(__dirname, "fixtures", "fulltemp.js"), "voiceoverfit: Could not copy the music full-temp-track.wav for musicfit (the disk is full). "],
+  const room = (setting) => `musicfit works in a folder of its own in the system's temp folder, ${temp}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set ${setting} to a folder with room`;
+  const here = process.platform === "win32" ? "TEMP" : "TMPDIR";
+  const full = path.join(__dirname, "fixtures", "fulltemp.js");
+  for (const [name, env, preloads, said, setting] of [
+    ["musicfit", { FAKE_MUSICFIT_FAIL: "full" }, [], "voiceoverfit: musicfit failed: Cannot write to ", here],
+    ["copy", {}, [full], "voiceoverfit: Could not copy the music full-temp-track.wav for musicfit (the disk is full). ", here],
+    ["windows", {}, [path.join(__dirname, "fixtures", "win32.js"), full], "voiceoverfit: Could not copy the music full-temp-track.wav for musicfit (the disk is full). ", "TEMP"],
   ]) {
     const out = path.join(dir, `full-temp-${name}`);
-    const r = spawnSync(process.execPath, [...(preload ? ["--require", preload] : []), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), TMPDIR: temp, ...env } });
+    const r = spawnSync(process.execPath, [...preloads.flatMap((file) => ["--require", file]), CLI, "--cues", "0,4", "--length", "8", "--music", track, "--out", out, "--", voice], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...musicfitEnv(), ...tempIs(temp), ...env } });
     assert.equal(r.status, 1, `${name}: ${r.stderr}`);
     assert.ok(r.stderr.includes(said), `${name}: ${r.stderr}`);
-    assert.ok(r.stderr.includes(room), `${name}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(room(setting)), `${name}: ${r.stderr}`);
     assert.ok(!fs.existsSync(out), name);
   }
 });

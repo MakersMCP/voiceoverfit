@@ -1789,6 +1789,10 @@ test("a fit over a video whose own sound holds samples that are not numbers is r
   const three = path.join(dir, "nan-video-30.mov");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=10", "-i", wav, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-filter_complex", "[1:a][2:a]join=inputs=2:channel_layout=3.0:map=0.0-FL|0.1-FR|1.0-FC[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", "-t", "10", three]);
   assert.equal(probe(three).audio.channels, 3);
+  // What a run an earlier test ended hard left here is not these runs': on
+  // Windows every end by a signal is one.
+  const hidden = () => fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-"));
+  const before = hidden();
   for (const [video, count] of [[stereo, 100], [mono, 50], [own, 100], [three, 100]]) {
     const name = path.basename(video);
     const checked = run(["check", video, "--out", path.join(dir, `check-${name}`)]);
@@ -1802,7 +1806,7 @@ test("a fit over a video whose own sound holds samples that are not numbers is r
       assert.equal(r.status, 2, r.stderr);
       assert.ok(r.stderr.includes(`voiceoverfit: ${name} holds ${said[1]} samples that are not numbers (NaN or infinite) up to the end of its picture at 10.00 s, the first at 5.00 s, and no filter or meter reads past one. Make the file again: a text-to-speech model run at half precision, or a plug-in that failed, writes such samples. --video-sound drop leaves that sound out of the mix.\n`), r.stderr);
       assert.ok(!fs.existsSync(out), out);
-      assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(".voiceoverfit-")), []);
+      assert.deepEqual(hidden(), before);
     }
     const dropped = run([line, "--cues", "0.2", "--video", video, "--video-sound", "drop", "--out", path.join(dir, `fit-nan-${name}-drop`)]);
     assert.equal(dropped.status, 0, dropped.stderr);

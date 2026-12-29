@@ -240,6 +240,8 @@ const TEMP_MOST = PATH_MOST - TEMP_ROOM;
 // name it from the folder the run started in, and musicfit starts in another
 // (see start).
 const tempFolder = () => path.resolve(os.tmpdir());
+// The setting that moves it, as a message names the way out.
+const tempSetting = () => (process.platform === "win32" ? "TEMP" : "TMPDIR");
 
 // Why a fit with music cannot work in the system's temp folder, or null:
 // its path is past TEMP_MOST bytes, or it is no folder this run can write
@@ -247,7 +249,7 @@ const tempFolder = () => path.resolve(os.tmpdir());
 // as it made musicfit's folder there, once the voice was placed.
 function tempUnfit() {
   const tmp = tempFolder();
-  const said = (why, way) => `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}: set ${process.platform === "win32" ? "TEMP" : "TMPDIR"} to ${way}`;
+  const said = (why, way) => `A fit with --music works in a folder of musicfit's own in the system's temp folder, ${cut(tmp)}, which ${why}: set ${tempSetting()} to ${way}`;
   const n = bytesOf(tmp);
   if (n > TEMP_MOST) return said(`is ${n} bytes, and it makes paths there up to ${TEMP_ROOM} bytes longer, past the ${PATH_MOST} bytes a path may have`, `a folder whose path is at most ${TEMP_MOST} bytes`);
   const past = pastDisk(tmp);
@@ -452,6 +454,9 @@ const MOST = (name) => (name.endsWith(".wav") ? 2 ** 32 : 64 * 2 ** 20);
 // megabyte at a time without holding the main thread (kit-lessons 3.8).
 async function copyOver(from, to, { most, mode }) {
   const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+  // Windows has no O_NOFOLLOW and opens what a link leads to, so what stands
+  // there is looked at first.
+  if ((await fs.promises.lstat(from)).isSymbolicLink()) throw Object.assign(new Error("a link"), { code: "ELOOP" });
   const src = await fs.promises.open(from, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
   try {
     const st = await src.stat();
@@ -479,12 +484,12 @@ async function copyOver(from, to, { most, mode }) {
 const whyNot = (err) => ({ ELOOP: "it is a link", EEXIST: "a file was there already", ...FULL })[err.code] || err.code || err.message;
 
 // A full disk, in words, and where musicfit works and what it fills there,
-// for a run that found no room in the system's temp folder: TMPDIR moves
+// for a run that found no room in the system's temp folder: tempSetting moves
 // that folder, as where the temp folder is a small tmpfs held in memory, on
 // which a fit that voiceoverfit 0.1.1 made in its work folder failed once
 // musicfit worked in the temp folder (W1 of the whole review).
 const FULL = { ENOSPC: "the disk is full", EDQUOT: "the disk quota is used up" };
-const tempRoom = () => `musicfit works in a folder of its own in the system's temp folder, ${tempFolder()}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set TMPDIR to a folder with room`;
+const tempRoom = () => `musicfit works in a folder of its own in the system's temp folder, ${tempFolder()}, which a fit with music fills with the track and three WAVs of the timeline's length, some 1.6 GB for 30 minutes: free room there, or set ${tempSetting()} to a folder with room`;
 
 // The folders of musicfit's own this process made, each removed as its fit
 // ends, and as the process ends however it ends.
