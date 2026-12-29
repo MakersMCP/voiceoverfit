@@ -8,12 +8,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { track, programEnv } = require("./children");
+const { track, kill, programEnv } = require("./children");
 const { chunksOf } = require("./chunks");
 const { ArgumentError } = require("./errors");
 const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
+const { writerOf } = require("./matroska");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -416,10 +417,18 @@ function keepStderr(stream) {
 // name (see failure). `cwd` is the folder it runs in, for a filter that
 // opens a file by its bare name (see picture.js): the arguments then name
 // every file by its whole path. A folder that is gone is said to be, as the
-// system gives a program that is not there the same code.
+// system gives a program that is not there the same code, and so does Windows
+// where the folder's whole path has more than START_MOST characters.
+const START_MOST = 258;
 function exec(program, args, { input = null, onData = null, missing = null, tool = "ffmpeg", cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const unstarted = (error) => (cwd && !fs.existsSync(cwd) ? new Error(`Cannot start ${path.basename(program)} in ${media.shownAs(cwd)}: that folder is gone`) : startError(program, error, missing));
+    const unstarted = (error) => {
+      const gone = cwd && !fs.existsSync(cwd);
+      const past = cwd && process.platform === "win32" ? path.resolve(cwd).length - START_MOST : 0;
+      return gone || past > 0
+        ? new Error(`Cannot start ${path.basename(program)} in ${media.shownAs(cwd)}: ${gone ? "that folder is gone" : `Windows starts no program in a folder whose whole path has more than ${START_MOST} characters. Give an --out whose whole path has at least ${past} fewer`}`)
+        : startError(program, error, missing);
+    };
     let child;
     try {
       child = track(spawn(program, args, { cwd, stdio: stdioFor([input ? "pipe" : "ignore", "pipe", "pipe"], args), env: inColor(programEnv()) }));
@@ -433,6 +442,9 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
       child.on("error", (error) => reject(unstarted(error)));
       return;
     }
+    // Of a program Windows does not start Node.js has an error for each pipe
+    // too, which ends the run where nobody listens. The child's says why.
+    for (const pipe of [child.stdout, child.stderr]) pipe.on("error", () => {});
     const out = [];
     let failed = null;
     child.stdout.on("data", (chunk) => {
@@ -445,7 +457,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
         onData(chunk);
       } catch (err) {
         failed = err;
-        child.kill("SIGKILL");
+        kill(child);
       }
     });
     const stderr = keepStderr(child.stderr);
@@ -484,7 +496,7 @@ function exec(program, args, { input = null, onData = null, missing = null, tool
             }
           } catch (err) {
             failed = err;
-            child.kill("SIGKILL");
+            kill(child);
           }
           child.stdin.end();
         })();
@@ -528,6 +540,8 @@ function ffmpegStream(args, { input = null } = {}) {
     input.on("error", () => {});
     input.pipe(child.stdin);
   }
+  // Of a program Windows does not start each pipe has an error too (see exec).
+  for (const pipe of [child.stdout, child.stderr]) pipe.on("error", () => {});
   const stderr = keepStderr(child.stderr);
   let ended = false;
   let stopped = false;
@@ -550,7 +564,7 @@ function ffmpegStream(args, { input = null } = {}) {
     stop() {
       if (ended) return;
       stopped = true;
-      child.kill("SIGKILL");
+      kill(child);
     },
   };
 }
@@ -1181,7 +1195,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment,encoder:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1200,9 +1214,9 @@ async function probe(file, how = {}) {
   } catch (err) {
     throw new Error(`Cannot read ${path.basename(file)}: ${err.message}`);
   }
-  const streams = raw.streams || [];
+  let streams = raw.streams || [];
   const format = raw.format || {};
-  const audio = streams.find((s) => s.codec_type === "audio");
+  let audio = streams.find((s) => s.codec_type === "audio");
   // Every read takes the first sound stream; how many there are, and how
   // many subtitle streams, is said where a run leaves the others out.
   const sounds = streams.filter((s) => s.codec_type === "audio").length;
@@ -1243,7 +1257,20 @@ async function probe(file, how = {}) {
   // ffmpeg is asked, with no % in any argument, which the hosted worker's
   // guard refuses (ffprobe's -read_intervals %+#1 has one).
   let soundAt = offset(audio);
-  if (audio && video && !(video.disposition && video.disposition.attached_pic)) soundAt = await firstSound(at, soundAt, zero);
+  if (audio && video && !(video.disposition && video.disposition.attached_pic)) {
+    const first = await firstSound(at, null, zero);
+    if (first !== null) soundAt = first;
+    else {
+      // A sound track that holds nothing, as a recorder that no sound came to
+      // leaves one, is no sound: a fit over such a video was refused.
+      let packets = 0;
+      for (const s of streams) if (s.codec_type === "audio" && !packets) packets = await packetsUpTo(at, s.index, 1);
+      if (!packets) {
+        audio = undefined;
+        streams = streams.filter((s) => s.codec_type !== "audio");
+      }
+    }
+  }
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
   // taken for as long as the sound. Where the stream starts after the
@@ -1295,11 +1322,11 @@ async function probe(file, how = {}) {
   // hours more. And not in one ffmpeg wrote with no DURATION of its picture
   // (see own()), as it does into a pipe, where what makes a clip on a server may
   // have it write: it leaves the length of the film it read in there, however
-  // short a part of it the clip is.
+  // short a part of it the clip is. Who wrote it the file says of itself, as a
+  // tag that names ffmpeg can come from the film it was made of.
   const alone = streams.every((s) => s === video || s.codec_type === "attachment" || (s.disposition && s.disposition.attached_pic));
-  const piped = Object.entries(format.tags || {}).some(([key, by]) => /^encoder$/i.test(key) && /^Lavf/.test(by));
   const whole = Number(format.duration) - Math.max(0, zero);
-  const standsOn = Boolean(alone && !piped && ends.video && ends.video.count > 1 && !ends.video.broken && /(^|,)matroska(,|$)/.test(format.format_name || "") && whole > ends.video.end + 0.5 && whole <= ends.video.last + LAST_STANDS);
+  const standsOn = Boolean(alone && ends.video && ends.video.count > 1 && !ends.video.broken && /(^|,)matroska(,|$)/.test(format.format_name || "") && whole > ends.video.end + 0.5 && whole <= ends.video.last + LAST_STANDS) && !/^Lavf/.test(writerOf(at));
   if (standsOn) ends.video.end = whole;
   const videoSeconds = own(video) || fromPackets("video", video);
   const audioSeconds = own(audio) || fromPackets("audio", audio);

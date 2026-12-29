@@ -2585,6 +2585,26 @@ test("VOICE.md names a script and cues given as text as that, the summary gives 
   assert.doesNotMatch(s.stdout, / cue \d+ {2}/);
 });
 
+test("a video whose sound track holds nothing, as a recorder that no sound came to leaves one, is one with no sound: a fit over it lays the take alone, where it ended with exit 1 and advice on a sound it does not have, and a clean, a check, a fit of it as the voice or as the music say it has none", () => {
+  const line = take("none-came.wav", { seconds: 3, spans: [[0.4, 1.4], [1.8, 2.6]] });
+  for (const [name, how] of [["none-came.mp4", ["-movflags", "+empty_moov+frag_keyframe"]], ["none-came.mkv", []], ["none-came.ts", []]]) {
+    const film = path.join(dir, name);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=5", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo,atrim=end_sample=0", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", ...how, film]);
+    assert.ok(probe(film).audio, `${name} states a sound track`);
+    const out = path.join(dir, `fit-${name}`);
+    const r = run([line, "--cues", "1", "--video", film, "--out", out]);
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.wav\` is the voice alone, as ffprobe finds no sound in \`${name.replace(".", "\\.")}\`, at -16\\.0 LUFS\\.`));
+    const mixed = probe(path.join(out, "mix.mp4"));
+    assert.ok(mixed.video && mixed.audio && Math.abs(mixed.duration - 5) < 0.1, `${name}: ${JSON.stringify(mixed)}`);
+    for (const args of [["clean", film], ["check", film], [film, "--cues", "1"], [line, "--cues", "1", "--music", film]]) {
+      const refused = run([...args, "--out", path.join(dir, `none-${name}`)], { env: musicfitEnv() });
+      assert.equal(refused.status, 2, `${name}, ${args[0]}: ${refused.stderr}`);
+      assert.ok(refused.stderr.includes(`voiceoverfit: ffprobe finds no sound in ${name}`), refused.stderr);
+    }
+  }
+});
+
 test("a take whose voice does not stand out from the sound under it is refused before any split, in words that do not read as a refused split's, whose way out is word times (the twelfth fix round)", () => {
   const synth = require("./synth");
   const x = synth.voice(10, [[1, 3.5], [6, 8.5]], { seed: 371, peak: 0.2 });

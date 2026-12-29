@@ -5,9 +5,11 @@
 // them, and one that writes a file would go on writing into a folder that
 // is being removed. A program that starts programs of its own (with `tree`,
 // as musicfit is, which runs ffmpeg) is stopped with all it started: each
-// process below it, found with ps, or on Windows by taskkill. It stays in
-// the process group the run is in, as a supervisor that stops the group, or
-// keeps only its group alive, expects. ps and taskkill are started by the
+// process below it, found with ps. It stays in the process group the run is
+// in, as a supervisor that stops the group, or keeps only its group alive,
+// expects. On Windows taskkill stops any program with all below it, as the
+// ffmpeg.exe that Chocolatey puts on PATH starts the real one, which went on
+// writing without it until 0.3.2. ps and taskkill are started by the
 // whole path found in PATH's absolute folders (program.js), never by their
 // bare names, which the system looked up itself, in the folder the run was
 // in too, where with "." or an empty entry on PATH, or on Windows, which
@@ -64,14 +66,18 @@ function descendants(pid) {
   return all;
 }
 
+// Ends a program at once, on Windows with all it started. taskkill finds those
+// by the one that started them, so it comes first; where there is none, or it
+// does not do it, the program itself is ended.
+function kill(child) {
+  const taskkill = process.platform === "win32" && child.pid && child.exitCode == null && child.signalCode == null && findProgram("taskkill");
+  if (!taskkill || spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5000, env: programEnv() }).status !== 0) child.kill("SIGKILL");
+}
+
 function stopAll() {
   for (const [child, tree] of running) {
     try {
-      // On Windows taskkill stops it with all below it; where none is found,
-      // the program itself is stopped below.
-      const taskkill = tree && child.pid && process.platform === "win32" ? findProgram("taskkill") : null;
-      if (taskkill) spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, env: programEnv() });
-      else if (tree && child.pid && process.platform !== "win32") {
+      if (tree && child.pid && process.platform !== "win32") {
         // Listed before any is stopped: a process whose parent ends goes to
         // another parent, and would not be found below it after.
         const below = descendants(child.pid);
@@ -83,7 +89,7 @@ function stopAll() {
             // Gone already.
           }
         }
-      } else child.kill("SIGKILL");
+      } else kill(child);
     } catch {
       // Already gone; the child itself, at least, is stopped.
       try {
@@ -96,4 +102,4 @@ function stopAll() {
   running.clear();
 }
 
-module.exports = { track, stopAll, descendants, programEnv };
+module.exports = { track, kill, stopAll, descendants, programEnv };

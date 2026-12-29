@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
-const { track, programEnv } = require("./children");
+const { track, kill, programEnv } = require("./children");
 const { acts } = require("./text");
 const { programPath, placesOf, folders: pathFolders, isBare } = require("./program");
 
@@ -158,12 +158,15 @@ function ask(file, args, { limit = LIMIT, cap = 1 << 16, cwd = undefined, env = 
         said[name].push(chunk);
         size += chunk.length;
       });
+      // Of a program Windows does not start Node.js has an error for each pipe
+      // too, which ends the run where nobody listens. The child's says why.
+      child[name].on("error", () => {});
     }
     // A program that hands its output on to one that goes on running may
     // never close it, so the answer is not waited for past the limit.
     timer = setTimeout(() => {
       try {
-        child.kill("SIGKILL");
+        kill(child);
       } catch {
         // Gone already.
       }

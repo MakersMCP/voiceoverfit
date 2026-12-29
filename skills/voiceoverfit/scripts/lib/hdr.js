@@ -1,10 +1,10 @@
 "use strict";
 
 // HDR turned into ordinary color. Phones film in HDR by themselves, an iPhone
-// as HLG and others as PQ, and the picture of a cut video is encoded as
-// BT.709 in 8 bits, so such a picture goes through a table of colors on its
-// way: ffmpeg's lut3d, which needs no library, where zscale does and scale
-// has no such options before ffmpeg 8. It is reframekit's table.
+// as HLG and others as PQ, and a file for a place is BT.709 in 8 bits, so such
+// a picture goes through a table of colors on its way: ffmpeg's lut3d, which
+// needs no library, where zscale does and scale has no such options before
+// ffmpeg 8.
 //
 // The colors are the ones macOS shows of such a video on an ordinary screen,
 // measured with macOS 26.7 on a chart of 144 known patches. What these formulas
@@ -81,4 +81,4 @@ const STORED = "'if(lte(val,204),12.92*val,65280*(1.055*pow(min(val/65280,1),1/2
 const tableName = (kind) => `${kind}.cube`;
 const toPlain = (kind) => `format=gbrp16le,lut3d=file=${tableName(kind)}:interp=tetrahedral,lutrgb=r=${STORED}:g=${STORED}:b=${STORED}`;
 
-module.exports = { toPlain, tableOf, tableName };
+module.exports = { LIGHT, shownLight, toPlain, tableOf, tableName };

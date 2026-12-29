@@ -974,3 +974,66 @@ test("musicfit, which looks up its own ffmpeg, starts in a folder of the run's o
     assert.equal(path.dirname(starts[1].cwd), fs.realpathSync(temp), starts[1].cwd);
   }
 });
+
+// The ffmpeg.exe that Chocolatey puts on PATH starts the real one, which went on
+// writing once it alone was ended. A script plays taskkill, the system is
+// stubbed, and each program is a stand-in that notes how it is ended.
+test("on Windows every program a run ends is ended by taskkill with all it started, and by itself where taskkill does not do it", { skip: !posix && "the stand-in for taskkill is a shell script" }, () => {
+  for (const code of [0, 128]) {
+    const p = startPlace();
+    const asked = path.join(p.at, "asked.log");
+    fs.writeFileSync(path.join(p.bin, "taskkill.exe"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(asked)}\nexit ${code}\n`, { mode: 0o755 });
+    const steps = `Object.defineProperty(process, "platform", { value: "win32" });
+const children = require(${JSON.stringify(LIB)} + "/children.js");
+const ended = [];
+const program = (pid, more = {}) => ({ pid, exitCode: null, signalCode: null, kill: (how) => ended.push([pid, how]), once() {}, ...more });
+children.track(program(2147483641));
+children.track(program(2147483642), { tree: true });
+children.stopAll();
+children.kill(program(2147483643));
+children.kill(program(2147483644, { exitCode: 0 }));
+process.stdout.write(JSON.stringify(ended));`;
+    const r = spawnSync(process.execPath, ["-e", steps], { env: { PATH: p.bin, HOME: p.at }, encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readFileSync(asked, "utf8").trim().split("\n"), [1, 2, 3].map((n) => `/pid 214748364${n} /T /F`));
+    // One that has ended by then is left to its own end.
+    assert.deepEqual(JSON.parse(r.stdout), [...(code ? [1, 2, 3] : []), 4].map((n) => [2147483640 + n, "SIGKILL"]));
+  }
+});
+
+// Of a program it cannot start Windows says that something is not there, and
+// Node.js then has an error of each pipe too: nobody listened to those, and they
+// ended the run in Node.js's words. A stand-in answers so.
+test("on Windows a call in a folder whose whole path is longer than any it starts a program in says so, and how much shorter an --out has to be, and a program it cannot start at all is told in the kit's words", () => {
+  const deep = path.join(dir, ...[..."123456"].map((n) => n.repeat(50)));
+  const steps = `const child_process = require("node:child_process");
+const { PassThrough } = require("node:stream");
+const failed = (code, syscall) => Object.assign(new Error(syscall + " " + code), { code, syscall });
+child_process.spawn = (file, args) => {
+  const child = Object.assign(new (require("node:events"))(), { stdin: null, stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null, kill: () => false });
+  process.nextTick(() => {
+    child.emit("error", failed("ENOENT", "spawn " + file));
+    for (const pipe of [child.stdout, child.stderr]) pipe.destroy(failed("ENOTCONN", "read"));
+  });
+  return child;
+};
+const { ffmpeg, ffmpegStream } = require(${JSON.stringify(LIB)} + "/ffmpeg.js");
+const { ask } = require(${JSON.stringify(LIB)} + "/programs.js");
+Object.defineProperty(process, "platform", { ...Object.getOwnPropertyDescriptor(process, "platform"), value: "win32" });
+const deep = ${JSON.stringify(deep)};
+require("node:fs").existsSync = ((there) => (at) => at === deep || there(at))(require("node:fs").existsSync);
+(async () => {
+  const said = [];
+  for (const start of [() => ffmpeg(["-version"], { cwd: deep }), () => ffmpeg(["-version"]), () => ffmpegStream(["-version"]).done]) await start().then(() => said.push("ran"), (err) => said.push(err.message));
+  said.push((await ask("ffmpeg", ["-version"])).err.code);
+  process.stdout.write(JSON.stringify(said));
+})();`;
+  const r = spawnSync(process.execPath, ["-e", steps], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.status, 0, r.stderr);
+  const [folder, ...others] = JSON.parse(r.stdout);
+  const most = 258;
+  assert.ok(folder.startsWith("Cannot start ffmpeg"), folder);
+  assert.ok(folder.endsWith(`: Windows starts no program in a folder whose whole path has more than ${most} characters. Give an --out whose whole path has at least ${path.resolve(deep).length - most} fewer`), folder);
+  for (const said of others.slice(0, 2)) assert.ok(said.startsWith("voiceoverfit needs ffmpeg. "), said);
+  assert.equal(others[2], "ENOENT");
+});

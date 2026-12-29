@@ -23,22 +23,22 @@ const plant = (at) => {
   } else fs.writeFileSync(path.join(at, "planted.txt"), "put in before the run made the folder its own\n");
 };
 if (process.env.PLANT === "late") {
-  const fchmodSync = fs.fchmodSync;
-  fs.fchmodSync = function (fd, mode) {
-    if ((mode & 0o777) === 0o700) {
-      try {
-        plant(fs.readlinkSync(`/proc/self/fd/${fd}`));
-      } catch {
-        // Not a folder this machine names so.
-      }
-    }
-    return fchmodSync.apply(this, arguments);
+  // The folder by the name it was made by: the run shuts it through a
+  // descriptor, which has a name to look up on Linux alone.
+  let made = null;
+  const mkdirSync = fs.mkdirSync;
+  fs.mkdirSync = function (at) {
+    const first = mkdirSync.apply(this, arguments);
+    if (own.test(path.basename(String(at)))) made = String(at);
+    return first;
   };
-  const chmodSync = fs.chmodSync;
-  fs.chmodSync = function (at, mode) {
-    if ((mode & 0o777) === 0o700) plant(String(at));
-    return chmodSync.apply(this, arguments);
-  };
+  for (const name of ["fchmodSync", "chmodSync"]) {
+    const change = fs[name];
+    fs[name] = function (at, mode) {
+      if (made && (mode & 0o777) === 0o700) plant(made);
+      return change.apply(this, arguments);
+    };
+  }
 } else {
   const mkdirSync = fs.mkdirSync;
   fs.mkdirSync = function (at) {

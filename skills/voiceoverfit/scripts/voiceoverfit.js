@@ -234,16 +234,17 @@ one an ffmpeg kept to some formats will not open or one whose sound it
 cannot decode at all, ends the run with 1, and one it decodes only in
 part is read as that part, or refused so where a stretch the run reads
 lies in the damage. Music given with --music in which ffprobe finds no
-sound stream is refused with 2, in the dry run too; music whose sound
-stream ffprobe finds is musicfit's to read, so music whose sound holds
-no samples, or only silence, ends the run with 1, and music with
-samples that are not numbers is not refused: musicfit can stop on it
-with 1, or fit it, such samples in the part it uses then clicks in
-music/ and the mix. An ffmpeg, ffprobe or musicfit the system has too
-few open files, processes or memory to start, or that gives no answer
-in time, ends the run with 1, as another try can work, and so does an
-environment too large to start one with, which needs fewer or shorter
-environment variables.`;
+sound stream, or a video whose sound track holds nothing, is refused
+with 2, in the dry run too; music whose sound stream ffprobe finds is
+musicfit's to read, so music whose sound holds no samples, or only
+silence, ends the run with 1, and music with samples that are not
+numbers is not refused: musicfit can stop on it with 1, or fit it, such
+samples in the part it uses then clicks in music/ and the mix. An
+ffmpeg, ffprobe or musicfit the system has too few open files,
+processes or memory to start, or that gives no answer in time, ends the
+run with 1, as another try can work, and so does an environment too
+large to start one with, which needs fewer or shorter environment
+variables.`;
 
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // Each option by its flag's name without the two dashes, as the parameters
@@ -345,7 +346,7 @@ function readArgv(argv) {
       const option = name.slice(2);
       r.raw.set(option, ADDED.has(option) ? [...(r.raw.get(option) || []), value] : value);
       r.given.push(name);
-    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(arg)}`);
+    } else if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) throw new Error(`Unknown option: ${cut(name)}`);
     else r.inputs.push(arg);
   }
   // On the command line --script takes a file. The script's text, which

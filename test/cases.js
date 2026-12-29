@@ -18,6 +18,7 @@ const REFUSALS = [
   [["take.wav", "--cues", "0,4", "--skip", "reverb"], /--skip takes any of/],
   [["take.wav", "--cues", "0,4", "--video-sound", "voice"], /--video-sound takes duck \(or keep, as musicfit says it\) or drop/],
   [["take.wav", "--cues", "0,4", "--wat"], /Unknown option: --wat/],
+  [["take.wav", "--cues", "0,4", "--wat=//ada:word@files.example/x"], /Unknown option: --wat(?!=)/],
   [["clean"], /Give one recording/],
   [["clean", "a.wav", "--cues", "0"], /Cannot read clean: no such file; voiceoverfit clean takes no --cues, so with --cues clean is taken for the voice/],
   [["clean", "a.wav", "--max-pause", "11"], /--max-pause takes 0 to 10/],

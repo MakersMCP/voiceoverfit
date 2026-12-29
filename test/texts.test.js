@@ -82,7 +82,7 @@ test("a clean keeps only its own step names in the mark it writes, whatever the 
 // The folders a run of check made in `at`, as the disk has their names.
 const checkFolders = (at) => fs.readdirSync(at).filter((n) => n.startsWith("check-") && fs.lstatSync(path.join(at, n)).isDirectory());
 
-test("a check's own folder takes no character of the file's extension but letters and digits, stays short, and goes to the first free -2, -3 when taken (V36)", () => {
+test("a check's own folder takes no character of the file's extension but letters and digits, stays short, and goes to the first free -2, -3 when taken (V36)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v36");
   fs.mkdirSync(at, { recursive: true });
   const first = take("a.wav", { at, seconds: 6, spans: [[0.5, 2.2], [3.2, 5.4]], seed: 3601, noise: 0.002 });
@@ -931,7 +931,7 @@ const marked = (tag) => `zq ![${tag}](http:127.0.0.1:47931?${tag}) [l${tag}](htt
 // report outside a code span or an escape.
 const MARKUP = /!\[|\]\(|\[l[A-Z]{2}\]|<img|<b |<font|_e_|\*s\*|&#|<!--/;
 
-test("VOICE.md writes a fit's names, script lines and step notes as data: names as code spans, words as text, no image, link, tag or emphasis of theirs live (V27)", () => {
+test("VOICE.md writes a fit's names, script lines and step notes as data: names as code spans, words as text, no image, link, tag or emphasis of theirs live (V27)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v27-fit");
   fs.mkdirSync(at, { recursive: true });
   const voice = take(`${marked("TK")}.wav`, { at, seconds: 16, spans: [[0.4, 3.2], [4.3, 7.4], [8.3, 11.3], [12.3, 15.4]], seed: 2701, noise: 0.002 });
@@ -961,7 +961,7 @@ test("VOICE.md writes a fit's names, script lines and step notes as data: names 
   assert.ok(nmd.includes("| Note zqn1 s done. |"), nmd);
 });
 
-test("a clean's VOICE.md writes the take's name, the words file's name and what it says as data (V27)", () => {
+test("a clean's VOICE.md writes the take's name, the words file's name and what it says as data (V27)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v27-clean");
   fs.mkdirSync(at, { recursive: true });
   const voice = take(`${marked("TK")}.wav`, { at, seconds: 6, spans: [[0.5, 2.5], [3.2, 5.4]], seed: 2702, noise: 0.002 });
@@ -975,7 +975,7 @@ test("a clean's VOICE.md writes the take's name, the words file's name and what 
   assert.ok(md.startsWith(`# \`${marked("TK")}.wav\` cleaned\n`), md.split("\n")[0]);
 });
 
-test("CHECK.md writes the checked file's name, a mark's names and a clean.json's input as data (V18, V27)", () => {
+test("CHECK.md writes the checked file's name, a mark's names and a clean.json's input as data (V18, V27)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v18-check");
   fs.mkdirSync(at, { recursive: true });
   const plain = take("plain.wav", { at, seconds: 8, spans: [[0.5, 2.6], [3.3, 5.8], [6.2, 7.6]], seed: 1801, noise: 0.002 });
@@ -1288,7 +1288,7 @@ test("a text in any field of a clean.json or a fit's cues.json from anyone, seal
   assert.equal(check.madeOn(filmed, { video: { still: false }, comment: "" }).video, "fi`lm.mp4");
 });
 
-test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", () => {
+test("a run a report suggests keeps a name with a backtick, a line break, a direction override or a shell's characters whole in its JSON, and the span holds no character that ends it (V31, V32)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v32-names");
   fs.mkdirSync(at, { recursive: true });
   const name = "t`k $(id) \u202e\nx.wav";
@@ -1305,7 +1305,7 @@ test("a run a report suggests keeps a name with a backtick, a line break, a dire
   assert.doesNotMatch(md, /stands for/);
 });
 
-test("VOICE.md gives the fit again with a video given as the voice as the fit's parameters, the video and the folder by their paths from the folder the fit was started in (V32)", () => {
+test("VOICE.md gives the fit again with a video given as the voice as the fit's parameters, the video and the folder by their paths from the folder the fit was started in (V32)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "v32-video");
   fs.mkdirSync(at, { recursive: true });
   const sound = take("talk.wav", { at, seconds: 12, spans: [[0.4, 2.7], [3.6, 6.1], [7.2, 9.4], [10.3, 11.6]], seed: 3203, noise: 0.002 });
@@ -1461,12 +1461,33 @@ test("every run a report suggests, CHECK.md's fixes and next steps, the clean ag
       const d = dryFrom(start, x);
       assert.ok(d.inputs.length, JSON.stringify(x));
       for (const i of d.inputs) assert.ok(i.exists && pathsIn(x).includes(i.path), JSON.stringify([x, i]));
-      if (x.out !== undefined) assert.equal(d.out, path.resolve(start, x.out), JSON.stringify(x));
+      // On a Mac the temp folder is reached through a link, and a run is told
+      // its start folder's own path.
+      if (x.out !== undefined) assert.ok([start, fs.realpathSync(start)].some((by) => d.out === path.resolve(by, x.out)), `${d.out}: ${JSON.stringify(x)}`);
     }
   }
 });
 
-test("the runs a report suggests give a file in a folder named from the hostile set of I8 by its path from the folder the run was started in, after ./, the name whole in their JSON, and so do a fit again's take named ~ and cues file named as cues typed in: none is taken for an option, a home folder or cues typed in, and none stands on a command line", () => {
+test("a report gives a path from a start folder that goes by another name than its own, as RUNNER~1 for runneradmin on Windows, straight from there, never up over that name and down again by its own", () => {
+  const { fromStart: given } = require("../skills/voiceoverfit/scripts/lib/report");
+  const [own, other] = ["own", "other"].map((name) => path.join(dir, "two-names", name));
+  for (const folder of ["start", "elsewhere"]) fs.mkdirSync(path.join(own, folder), { recursive: true });
+  // A link stands in for the short name, which no test can make.
+  fs.symlinkSync(own, other, "junction");
+  const { cwd } = process;
+  process.cwd = () => path.join(other, "start");
+  try {
+    for (const user of [own, other]) {
+      assert.equal(given(path.join(user, "elsewhere", "take.wav")), path.join("..", "elsewhere", "take.wav"));
+      assert.equal(given(path.join(user, "start", "take.wav")), `.${path.sep}take.wav`);
+      assert.equal(given(path.join(user, "start")), ".");
+    }
+  } finally {
+    process.cwd = cwd;
+  }
+});
+
+test("the runs a report suggests give a file in a folder named from the hostile set of I8 by its path from the folder the run was started in, after ./, the name whole in their JSON, and so do a fit again's take named ~ and cues file named as cues typed in: none is taken for an option, a home folder or cues typed in, and none stands on a command line", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const at = path.join(dir, "from-start-i8");
   fs.mkdirSync(at, { recursive: true });
   const voice = take("i8-take.wav", { at, seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]], seed: 3302, noise: 0.002 });
@@ -1649,7 +1670,8 @@ test("README and the skill tell which links a run writes through as lib/links.js
       assert.ok(said(out).includes(words), `${out}: ${said(out)}`);
     }
     assert.ok(skill.includes('"cannot follow to its end"'));
-    assert.equal(said(path.join("l39", "vo")), null);
+    // Linux goes through a chain of 40 links, a Mac through one of 32.
+    if (process.platform === "linux") assert.equal(said(path.join("l39", "vo")), null);
     assert.ok(said(path.join("l41", "vo")) !== null);
   } finally {
     process.chdir(was);

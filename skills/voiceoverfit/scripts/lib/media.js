@@ -157,12 +157,13 @@ async function readsAsync(handle, telling) {
 }
 
 // The format told of each file, by its full path, with what tells it from a
-// file that came in its place since (see key) and how it was opened.
+// file that came in its place since (see asTold) and how it was opened.
 const TOLD = new Map();
 // Every look at a file is one of bigints, as NTFS numbers files past what a
 // double holds (see led's oneFile).
 const WHOLE = { bigint: true };
-const key = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+// Whether a file is the one told, and nothing changed it since, by two looks.
+const asTold = (now, was) => oneFile(now, was) && !written(now, was) && now.ctimeNs === was.ctimeNs;
 const flags = (follow) => fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (follow ? 0 : fs.constants.O_NOFOLLOW || 0);
 
 // What the look before the open, `st` (stat, or lstat without `follow`),
@@ -226,7 +227,7 @@ function verdict(file, told, now, how) {
   // LAME says there of its own delay, and with zero bytes there took the sound
   // without it, 40 ms too long.
   const skip = what.lead ? what.tag + what.lead : what.tag && !BEHIND_TAG.has(what.format) ? what.tag : 0;
-  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, key: key(now), st: now, follow: how.follow !== false, given: Boolean(how.given), oneName: Boolean(how.oneName), refuse: how.refuse || null });
+  TOLD.set(path.resolve(file), { format: what.format, skip, start: what.tag + what.lead, st: now, follow: how.follow !== false, given: Boolean(how.given), oneName: Boolean(how.oneName), refuse: how.refuse || null });
   return what;
 }
 
@@ -448,7 +449,7 @@ function roomLeft() {
 // their own (see formatOf).
 function wrote(file, format) {
   try {
-    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, key: key(fs.statSync(file, WHOLE)), follow: true, oneName: false, refuse: null });
+    TOLD.set(path.resolve(file), { format, skip: 0, start: 0, st: fs.statSync(file, WHOLE), follow: true, oneName: false, refuse: null });
   } catch {
     // Not there: a call that opens it tells it, and says what is wrong.
   }
@@ -473,7 +474,7 @@ function toldOf(file) {
   }
   if (kept) {
     try {
-      if (key(fs.statSync(full, WHOLE)) === kept.key) return kept;
+      if (asTold(fs.statSync(full, WHOLE), kept.st)) return kept;
     } catch {
       // Told again below, which says what is wrong.
     }

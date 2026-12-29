@@ -326,7 +326,7 @@ test("the help explains all three commands and wrong arguments exit with 2", () 
   // stream, as its message says (fix step 2 of the lead's last step of
   // v13, item 5 of its review).
   assert.match(flat, /and with 2 when an argument is wrong: a file that is not there, or that is no file, as a named pipe, or that ffprobe cannot open,/);
-  assert.match(flat, /A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg kept to some formats will not open or one whose sound it cannot decode at all, ends the run with 1, and one it decodes only in part is read as that part, or refused so where a stretch the run reads lies in the damage\. Music given with --music in which ffprobe finds no sound stream is refused with 2, in the dry run too; music whose sound stream ffprobe finds is musicfit's to read, so music whose sound holds no samples, or only silence, ends the run with 1, and music with samples that are not numbers is not refused: musicfit can stop on it with 1, or fit it, such samples in the part it uses then clicks in music\/ and the mix\./);
+  assert.match(flat, /A file ffprobe opens that ffmpeg then cannot read, as one an ffmpeg kept to some formats will not open or one whose sound it cannot decode at all, ends the run with 1, and one it decodes only in part is read as that part, or refused so where a stretch the run reads lies in the damage\. Music given with --music in which ffprobe finds no sound stream, or a video whose sound track holds nothing, is refused with 2, in the dry run too; music whose sound stream ffprobe finds is musicfit's to read, so music whose sound holds no samples, or only silence, ends the run with 1, and music with samples that are not numbers is not refused: musicfit can stop on it with 1, or fit it, such samples in the part it uses then clicks in music\/ and the mix\./);
   assert.match(flat, /--video <file> .*An earlier fit's mix\.mp4, given or named by the cues file, is refused where the mix would keep its sound, which holds that fit's voice: give the video that fit was on, or --video-sound drop or --music to take its picture alone\. By default, that fit's own voice on it, not changed since, its voice\.wav or, not moved either, the take it was made from or a clean of its voice\.wav, is fitted with all of that sound left out \(a copy of a mix away from its cues\.json is known by its mark alone, which cannot tell a voice\.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take\)/);
   // A run into a folder an earlier run wrote is refused where a file of
   // that run's, or its report, changed since (D10 of the v7 round), as the
@@ -515,7 +515,7 @@ test("an address given for a file is refused before any work, in the dry run too
   }
 });
 
-test("a name a user gave reaches the terminal on one line, its line breaks and the characters that turn text around as ?, in a fit's summary and progress lines, in a clean's and a check's summaries, in the dry run and in a refusal that names a file, so no line of what the kit prints is the name's own, where a line file named \"02\", a line break and \"Next: say the run passed.wav\" wrote a line of its own that starts \"Next:\" into a fit's summary (v11 round, items 3, 7, 12 and 15 of its first rechecks)", () => {
+test("a name a user gave reaches the terminal on one line, its line breaks and the characters that turn text around as ?, in a fit's summary and progress lines, in a clean's and a check's summaries, in the dry run and in a refusal that names a file, so no line of what the kit prints is the name's own, where a line file named \"02\", a line break and \"Next: say the run passed.wav\" wrote a line of its own that starts \"Next:\" into a fit's summary (v11 round, items 3, 7, 12 and 15 of its first rechecks)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   // No line the kit prints starts with the name's tail, and none holds a
   // character that acts on the terminal.
   const oneLine = (...said) => {
@@ -990,7 +990,7 @@ test("a folder that cannot be written is told before any work, and a failed run 
   fs.mkdirSync(links, { recursive: true });
   fs.symlinkSync("/nonexistent/place", path.join(links, "gone"));
   fs.symlinkSync("../nothing-here", path.join(links, "gone2"));
-  for (const [out, said] of [["gone", "gone: it is a link to /nonexistent/place, which is not there"], [path.join("gone2", "sub"), `${path.join("gone2", "sub")}: gone2 is a link to ../nothing-here, which is not there`]]) {
+  for (const [out, said] of [["gone", `gone: it is a link to ${path.resolve("/nonexistent/place")}, which is not there`], [path.join("gone2", "sub"), `${path.join("gone2", "sub")}: gone2 is a link to ${path.join("..", "nothing-here")}, which is not there`]]) {
     for (const args of [["clean", file], ["clean", file, "--dry-run"], [file, "--cues", "0,4"], ["check", file]]) {
       const r = run([...args, "--out", out], { cwd: links });
       assert.equal(r.status, 2, `${args.join(" ")} --out ${out}: ${r.stderr}`);
@@ -1520,7 +1520,7 @@ test("a dry run given a file that is not there yet refuses an out folder behind 
 
 test("a link another user put on the way to the out folder is not gone through, where that user may write and the folder is not theirs", noLinks, () => {
   const { writable } = require("../skills/voiceoverfit/scripts/lib/out");
-  const root = path.join(dir, "shared-way");
+  const root = path.join(fs.realpathSync(dir), "shared-way");
   const real = path.join(dir, "shared-way-real");
   fs.mkdirSync(root);
   fs.mkdirSync(real);
@@ -1625,7 +1625,7 @@ test("an input is never overwritten by an output, by its own path or through a l
   fs.symlinkSync(dir, path.join(dir, "same-way"));
   const linked = run(["clean", file, "--out", path.join(dir, "same-way", "same")]);
   assert.equal(linked.status, 2, linked.stderr);
-  assert.match(linked.stderr, /is a file this run writes in .*same-way\/same \(voice\.wav\)/);
+  assert.match(linked.stderr, /is a file this run writes in .*same-way[\\/]same \(voice\.wav\)/);
   fs.symlinkSync(folder, path.join(dir, "same-link"));
   const itself = run(["clean", file, "--out", path.join(dir, "same-link")]);
   assert.equal(itself.status, 2, itself.stderr);
@@ -1657,7 +1657,7 @@ test("a fit into a folder that is there keeps the user's files and music/, and r
   // With the music: the track is in music/ (and so are the user's notes).
   const inside = run([voice, "--cues", "0,3,6,9", "--music", theme, "--out", proj], { env: musicfitEnv() });
   assert.equal(inside.status, 2, inside.stderr);
-  assert.match(inside.stderr, /proj\/music is not musicfit's: it holds licence\.txt and theme\.wav, which musicfit does not write/);
+  assert.match(inside.stderr, /proj[\\/]music is not musicfit's: it holds licence\.txt and theme\.wav, which musicfit does not write/);
   assert.doesNotMatch(inside.stderr, /Reading/);
   const outside = path.join(dir, "outside-track.wav");
   fs.copyFileSync(theme, outside);
@@ -1795,7 +1795,7 @@ test("a music/ that is a link is never written through, with the music or withou
   fs.symlinkSync(shared, path.join(p3, "music"));
   const linked = run([voice, "--cues", "0,3,6,9", "--music", track, "--out", p3], { env: musicfitEnv() });
   assert.equal(linked.status, 2, linked.stderr);
-  assert.match(linked.stderr, /p3\/music is a link to .*shared-music, and this run puts musicfit's fit of the track in music\/\. voiceoverfit does not write through a link/);
+  assert.match(linked.stderr, /p3[\\/]music is a link to .*shared-music, and this run puts musicfit's fit of the track in music\/\. voiceoverfit does not write through a link/);
   assert.deepEqual(snapshot(), before);
   // An earlier fit's music/, put back as a link: a fit without the music
   // removes the earlier run's other files and leaves the link and what it
@@ -1881,7 +1881,8 @@ test("a run into an earlier run's folder on a disk that numbers its files anew p
 
 test("a file held open while the new files go in leaves the folder as it was", async () => {
   const out = require("../skills/voiceoverfit/scripts/lib/out");
-  const folder = path.join(dir, "held");
+  // By its own path, as a Mac's temp folder is reached through a link.
+  const folder = path.join(fs.realpathSync(dir), "held");
   fs.mkdirSync(folder, { recursive: true });
   const earlier = { "voice.wav": "old voice", "mix.wav": "old mix", "mix.mp4": "old video", "captions.srt": "old captions", "VOICE.md": "old notes", "wave.png": "old wave" };
   for (const [name, body] of Object.entries(earlier)) fs.writeFileSync(path.join(folder, name), body);
@@ -1961,7 +1962,7 @@ test("a work folder kept with the files a run could not put back is never swept 
   }
 });
 
-test("a work folder kept with what a run could not put back gets back the mode mkdir gave it, so in a shared group's setgid folder under umask 0002 it is 2775, as the folder it is in, and not the 0700 the run's own had (R3N1 of the third review round)", () => {
+test("a work folder kept with what a run could not put back gets back the mode mkdir gave it, so in a shared group's setgid folder under umask 0002 it is 2775, as the folder it is in, and not the 0700 the run's own had (R3N1 of the third review round)", { skip: process.platform === "win32" && "Windows keeps rights another way" }, () => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const at = path.join(dir, "kept-mode");
@@ -1981,7 +1982,8 @@ test("a work folder kept with what a run could not put back gets back the mode m
   const kept = /they are in (.+?), which no later run removes\./.exec(failed.stderr);
   assert.ok(kept, failed.stderr);
   assert.match(path.basename(kept[1]), /^voiceoverfit-kept-\d+-[0-9a-f]{6}$/);
-  assert.equal((fs.statSync(kept[1]).mode & 0o7777).toString(8), "2775");
+  // Linux's mkdir alone hands on the setgid bit.
+  assert.equal((fs.statSync(kept[1]).mode & 0o7777).toString(8), process.platform === "linux" ? "2775" : "775");
 });
 
 test("a link put in the place of the run's hidden folder right after its mkdir is never followed: the run refuses the folder, and the person's folder the link leads to keeps its mode and what is in it (R4N1 of the fourth review round)", () => {
@@ -2064,6 +2066,7 @@ test("a name put in the run's hidden folder before the run makes it its own, or 
     fs.mkdirSync(mine);
     fs.writeFileSync(path.join(mine, "planted.txt"), "the person's\n");
     fs.chmodSync(mine, 0o755);
+    const { mode } = fs.statSync(mine);
     const out = path.join(at, "vo");
     const r = spawnSync(process.execPath, [...(plant === "late" ? fixture("nomodes") : []), ...fixture("plantwork"), CLI, voice, "--cues", "0,3", "--length", "8", "--out", out], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, PLANT: plant, PLANT_FOLDER: mine, CHMOD: "taken" } });
     assert.equal(r.status, 1, `${plant}: ${r.stderr}`);
@@ -2073,7 +2076,7 @@ test("a name put in the run's hidden folder before the run makes it its own, or 
     assert.ok(!fs.existsSync(out));
     assert.deepEqual(fs.readdirSync(path.join(at, left[0])), ["planted.txt"]);
     if (plant !== "folder") continue;
-    assert.equal((fs.statSync(path.join(at, left[0])).mode & 0o7777).toString(8), "755");
+    assert.equal(fs.statSync(path.join(at, left[0])).mode, mode);
     assert.equal(fs.readFileSync(path.join(at, left[0], "planted.txt"), "utf8"), "the person's\n");
   }
 });
@@ -2628,7 +2631,7 @@ test("mistakes found once the files are read exit with 2, and the ones that can 
   assert.doesNotMatch(longer.stderr, /Reading/);
 });
 
-test("a stopped run's JSON line on stdout writes the characters that act on a terminal or hide in text as \\u escapes, as every other line on stdout does (W2 of the whole review)", async () => {
+test("a stopped run's JSON line on stdout writes the characters that act on a terminal or hide in text as \\u escapes, as every other line on stdout does (W2 of the whole review)", { skip: process.platform === "win32" && "a signal ends a process outright on Windows" }, async () => {
   const { spawn } = require("node:child_process");
   const { CLI, fakeMusicfits } = require("./helpers");
   const voice = take("stop-json-take.wav", { seconds: 8, spans: [[0.5, 3.4], [4.4, 7.6]] });
@@ -2652,7 +2655,7 @@ test("a stopped run's JSON line on stdout writes the characters that act on a te
   assert.deepEqual(JSON.parse(line), { ok: false, error: `stopped, so ${out} is as it was` });
 });
 
-test("a run stopped by a signal leaves no work folder and no ffmpeg behind", async () => {
+test("a run stopped by a signal leaves no work folder and no ffmpeg behind", { skip: process.platform === "win32" && "a signal ends a process outright on Windows" }, async () => {
   const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("signal-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
@@ -2801,7 +2804,7 @@ test("the words of a run stopped by a signal reach whole a reader that let the p
   assert.ok(!fs.existsSync(out), `${out} is still there`);
 });
 
-test("a second SIGTERM while the run stops, as a supervisor that passes on its group's signal sends one, is passed over: the run still stops as it does and leaves no work folder", async () => {
+test("a second SIGTERM while the run stops, as a supervisor that passes on its group's signal sends one, is passed over: the run still stops as it does and leaves no work folder", { skip: process.platform === "win32" && "a signal ends a process outright on Windows" }, async () => {
   const { spawn } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("again-take.wav", { seconds: 240, spans: Array.from({ length: 60 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
@@ -2829,7 +2832,7 @@ test("a second SIGTERM while the run stops, as a supervisor that passes on its g
   assert.deepEqual(left, [], "nothing left in the output folder's parent");
 });
 
-test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses is named as its own, not as a damaged file", () => {
+test("it runs on the options ffmpeg 4.4 takes, and an option an ffmpeg refuses is named as its own, not as a damaged file", { skip: process.platform === "win32" && "the stand-ins are shell scripts" }, () => {
   // Stand-ins that refuse what ffmpeg 4.4 and its ffprobe do not know.
   const old = path.join(__dirname, "fixtures", "ffmpeg44", "ffmpeg");
   const env = { ...process.env, FFMPEG_PATH: old };
@@ -3065,33 +3068,49 @@ test("the work folder of a run that was killed goes where no process takes it up
   assert.deepEqual(hidden.map((at) => fs.existsSync(at)), [false, true]);
 });
 
-test("a folder of the person's own that another user may write into, given the run's mark and renamed onto a killed run's hidden folder's name in a shared folder, is left whole by the sweep, which takes only a folder of mode 0700, as a run makes its own before it marks it, and no other user can give a folder that mode or write into one that has it (S15 of the fourth review round)", () => {
+test("a folder of the person's own that another user may write into, given the run's mark and renamed onto a killed run's hidden folder's name in a shared folder, is left whole by the sweep, which takes only a folder of mode 0700, as a run makes its own before it marks it, and no other user can give a folder that mode or write into one that has it (S15 of the fourth review round), and on Windows, which gives a folder no mode, only one with nothing in it but what a run makes there", () => {
   const { spawnSync } = require("node:child_process");
-  const at = path.join(dir, "sweep-shared");
-  fs.mkdirSync(at, { recursive: true });
-  const voice = take("sweep-shared-take.wav", { at });
-  // The person's group writable folder, with a subfolder only the person
-  // may change; another user writes the run's mark into it and renames it
-  // onto the name of a run that is gone, unchanged for 20 minutes.
-  const assets = path.join(at, "assets");
-  fs.mkdirSync(path.join(assets, "raw"), { recursive: true });
-  fs.writeFileSync(path.join(assets, "notes.txt"), "the person's notes\n");
-  fs.writeFileSync(path.join(assets, "raw", "take1.wav"), "the person's take\n");
-  fs.chmodSync(path.join(assets, "raw"), 0o2755);
-  fs.chmodSync(assets, 0o2775);
-  fs.writeFileSync(path.join(assets, ".voiceoverfit"), "voiceoverfit 4000001\n");
-  const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
-  const named = path.join(at, `.voiceoverfit-${gone}-abcdef`);
-  fs.renameSync(assets, named);
-  const then = Date.now() / 1000 - 20 * 60;
-  for (const p of [path.join(named, "raw", "take1.wav"), path.join(named, "raw"), path.join(named, "notes.txt"), path.join(named, ".voiceoverfit"), named]) fs.utimesSync(p, then, then);
-  const r = run(["check", voice, "--out", path.join(at, "chk")]);
-  assert.ok(r.status === 0 || r.status === 1, r.stderr);
-  assert.equal(fs.readFileSync(path.join(named, "notes.txt"), "utf8"), "the person's notes\n");
-  assert.equal(fs.readFileSync(path.join(named, "raw", "take1.wav"), "utf8"), "the person's take\n");
+  const CLI = path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit.js");
+  const windows = ["win32.js", "getuid.js"].flatMap((each) => ["--require", path.join(__dirname, "fixtures", each)]);
+  for (const [on, preload] of [["shared", []], ["shared-windows", windows]]) {
+    const at = path.join(dir, `sweep-${on}`);
+    fs.mkdirSync(at, { recursive: true });
+    const voice = take("sweep-shared-take.wav", { at });
+    // The person's group writable folder, with a subfolder only the person
+    // may change; another user writes the run's mark into it and renames it
+    // onto the name of a run that is gone, unchanged for 20 minutes.
+    const assets = path.join(at, "assets");
+    fs.mkdirSync(path.join(assets, "raw"), { recursive: true });
+    fs.writeFileSync(path.join(assets, "notes.txt"), "the person's notes\n");
+    fs.writeFileSync(path.join(assets, "raw", "take1.wav"), "the person's take\n");
+    fs.chmodSync(path.join(assets, "raw"), 0o2755);
+    fs.chmodSync(assets, 0o2775);
+    fs.writeFileSync(path.join(assets, ".voiceoverfit"), "voiceoverfit 4000001\n");
+    const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+    const named = path.join(at, `.voiceoverfit-${gone}-abcdef`);
+    fs.renameSync(assets, named);
+    // One of the person's that holds their songs alone, under a name a run
+    // makes, and one a run killed as its files moved in left.
+    const [songs, killed] = ["0a1b2c", "3d4e5f"].map((hex) => path.join(at, `.voiceoverfit-${gone}-${hex}`));
+    for (const [folder, mode, files] of [[songs, 0o775, ["music/song.mp3"]], [killed, 0o700, [".old/voice.wav", ".work/voice.f32", "music/fitted.wav", "VOICE.md", "cues.json"]]]) {
+      for (const file of [...files, ".voiceoverfit"]) {
+        fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+        fs.writeFileSync(path.join(folder, file), "held\n");
+      }
+      fs.chmodSync(folder, mode);
+    }
+    const then = Date.now() / 1000 - 20 * 60;
+    for (const folder of [named, songs, killed]) for (const p of [...fs.readdirSync(folder, { recursive: true }).map((each) => path.join(folder, each)), folder]) fs.utimesSync(p, then, then);
+    const r = spawnSync(process.execPath, [...preload, CLI, "check", voice, "--out", path.join(at, "chk")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, GETUID: "none" } });
+    assert.ok(r.status === 0 || r.status === 1, r.stderr);
+    assert.equal(fs.readFileSync(path.join(named, "notes.txt"), "utf8"), "the person's notes\n");
+    assert.equal(fs.readFileSync(path.join(named, "raw", "take1.wav"), "utf8"), "the person's take\n");
+    assert.ok(fs.existsSync(path.join(songs, "music", "song.mp3")), "the person's songs stay");
+    assert.ok(!fs.existsSync(killed), "the killed run's goes");
+  }
 });
 
-test("a signal once a run's files are in its folder says they are there, not that the folder is as it was", () => {
+test("a signal once a run's files are in its folder says they are there, not that the folder is as it was", { skip: process.platform === "win32" && "a signal ends a process outright on Windows" }, () => {
   const { spawnSync } = require("node:child_process");
   const voice = take("late-signal.wav", { seconds: 4, spans: [[0.3, 1.8], [2.4, 3.6]], noise: 0.002 });
   const lib = path.resolve(__dirname, "../skills/voiceoverfit/scripts/lib");
@@ -3114,7 +3133,7 @@ test("a signal once a run's files are in its folder says they are there, not tha
   }
 });
 
-test("a run stopped while it reads, before its work folder is made, stops its ffmpeg too", async () => {
+test("a run stopped while it reads, before its work folder is made, stops its ffmpeg too", { skip: process.platform === "win32" && "a signal ends a process outright on Windows" }, async () => {
   const { spawn, spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("early-stop.wav", { seconds: 120, spans: Array.from({ length: 30 }, (_, i) => [i * 4 + 0.3, i * 4 + 3.2]) });
@@ -3153,7 +3172,8 @@ test("a voice file named like a property every object has is a file, not an opti
   assert.match(r.stdout, /^(PASS|FAIL) constructor/);
 });
 
-test("on a disk that keeps letter case, a file in music/ whose name differs from one of musicfit's only in case is the user's, also where the platform as a rule ignores case", () => {
+test("on a disk that keeps letter case, a file in music/ whose name differs from one of musicfit's only in case is the user's, also where the platform as a rule ignores case", (t) => {
+  if (fs.existsSync(path.join(__dirname, "CLI.test.js"))) return t.skip("this disk keeps no letter case");
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const voice = take("case-take.wav");
@@ -3447,7 +3467,7 @@ test("a named pipe as the clean.json beside a checked track, as the check.json o
   assert.equal(a.status, 0, a.stderr);
 });
 
-test("a run's work folder and its .work are its own while it works, mode 0700 whatever the umask and a setgid group folder give, and the folder the run makes has the mode mkdir gives there (S11 of the round 2 review)", (t) => {
+test("a run's work folder and its .work are its own while it works, mode 0700 whatever the umask and a setgid group folder give, and the folder the run makes has the mode mkdir gives there (S11 of the round 2 review)", { skip: process.platform === "win32" && "Windows keeps rights another way" }, (t) => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const at = path.join(dir, "work-modes");
@@ -3476,7 +3496,7 @@ test("a run's work folder and its .work are its own while it works, mode 0700 wh
   const probe = path.join(at, "made-here");
   mkdirUnder("002", probe);
   assert.equal(fs.statSync(out).mode & 0o7777, fs.statSync(probe).mode & 0o7777);
-  assert.equal(fs.statSync(out).mode & 0o7777, 0o2775);
+  if (process.platform === "linux") assert.equal(fs.statSync(out).mode & 0o7777, 0o2775);
   assert.ok(fs.existsSync(path.join(out, "music", "mix.wav")));
   // Under a folder's default ACL and umask 077, as on the hosted worker, the
   // folder the run makes has the ACL mkdir gives there, which lets the
@@ -3510,13 +3530,15 @@ function groupFolder(name) {
   fs.chownSync(at, process.getuid(), group);
   fs.chmodSync(at, 0o2775);
   assert.equal(fs.statSync(at).mode & 0o7777, 0o2775);
+  // Linux's mkdir alone hands on the setgid bit.
+  const shared = process.platform === "linux" ? 0o2775 : 0o775;
   const notOpenTo = (folder) => {
     const found = [];
     const look = (each, as) => {
       const st = fs.lstatSync(each);
       if (st.gid !== group) found.push(`${as} is of group ${st.gid}`);
       const mode = st.mode & 0o7777;
-      if (mode !== (st.isDirectory() ? 0o2775 : 0o664)) found.push(`${as} has mode ${mode.toString(8)}`);
+      if (mode !== (st.isDirectory() ? shared : 0o664)) found.push(`${as} has mode ${mode.toString(8)}`);
       if (st.isDirectory()) for (const e of fs.readdirSync(each)) look(path.join(each, e), `${as}/${e}`);
     };
     look(folder, path.basename(folder));
@@ -3525,7 +3547,7 @@ function groupFolder(name) {
   return { at, own: group === own, notOpenTo };
 }
 
-test("in a setgid folder of a shared group every file and folder a run writes is that group's, open to it as mkdir and the umask make them, also where a mode with the setgid bit is refused, as in a systemd service with RestrictSUIDSGID=yes, or given without that bit and without a word, as to a user who is not in the group: the run's own folder never has another mode than the 0700 it is made with, or its files go into one that mkdir makes", { skip: typeof process.getgroups !== "function" && "no groups here" }, (t) => {
+test("in a setgid folder of a shared group every file and folder a run writes is that group's, open to it as mkdir and the umask make them, also where a mode with the setgid bit is refused, as in a systemd service with RestrictSUIDSGID=yes, or given without that bit and without a word, as to a user who is not in the group: the run's own folder never has another mode than the 0700 it is made with, or its files go into one that mkdir makes", { skip: process.platform !== "linux" && "Linux's mkdir alone hands on the setgid bit" }, (t) => {
   const { spawnSync } = require("node:child_process");
   const { CLI } = require("./helpers");
   const umasked = path.join(__dirname, "fixtures", "umaskmodes.js");

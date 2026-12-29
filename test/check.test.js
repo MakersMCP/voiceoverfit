@@ -610,7 +610,7 @@ test("CHECK.md's runs work as given: each names the file by its path, a name wit
   for (const x of runsOf(em)) assert.equal(x.voice, fromStart(path.join(elsewhere, "voice.wav")), JSON.stringify(x));
 });
 
-test("a line break in the checked file's name or in its folder's never starts a line of CHECK.md's own: its runs name the file in their JSON, which escapes it (V31)", () => {
+test("a line break in the checked file's name or in its folder's never starts a line of CHECK.md's own: its runs name the file in their JSON, which escapes it (V31)", { skip: process.platform === "win32" && "Windows takes no such name" }, () => {
   const voice = take("broken-name.wav", { seconds: 6, spans: [[0.5, 2.5], [3.1, 5.4]] });
   const at = path.join(dir, "broken names");
   fs.mkdirSync(at, { recursive: true });
@@ -1914,19 +1914,23 @@ test("a clean of a fit's mix.mp4 of the voice alone, read as that fit's track, k
   const synth = require("./synth");
   const spoken = path.join(dir, "gaps-own.wav");
   synth.wav(spoken, [synth.voice(12, [[0.4, 2.6], [3.4, 5.8], [6.6, 8.9], [9.7, 11.5]], { seed: 21 })]);
-  const own = path.join(dir, "gaps-own.mp4");
-  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=12", "-i", spoken, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", own]);
-  const ko = path.join(dir, "gaps-own-clean");
-  const o = run(["clean", own, "--out", ko]);
-  assert.equal(o.status, 0, o.stderr);
-  const kept = read(path.join(ko, "clean.json")).room;
-  assert.equal(kept.fitGaps, undefined, JSON.stringify(kept));
-  assert.equal(kept.before, -120, JSON.stringify(kept));
-  const co = checked(path.join(ko, "clean.mp4"), "gaps-own-clean-check");
-  assert.equal(room(co.c).found, "digital silence between the words, so no room can be heard in it");
-  assert.equal(room(co.c).fitSilence, undefined, JSON.stringify(room(co.c)));
-  assert.ok(!co.md.includes(said), co.md);
-  assert.doesNotMatch(co.md, /The silence between its lines (is|can be) digital silence/);
+  // That silence comes out of ALAC as zeros alone, and with ffmpeg 9.1 out of
+  // the AAC too, where one up to 9.0.2 leaves traces of the words at its ends.
+  for (const codec of [["aac", "-b:a", "256k"], ["alac"]]) {
+    const own = path.join(dir, `gaps-own-${codec[0]}.mp4`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=12", "-i", spoken, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", ...codec, "-shortest", own]);
+    const ko = path.join(dir, `gaps-own-clean-${codec[0]}`);
+    const o = run(["clean", own, "--out", ko]);
+    assert.equal(o.status, 0, o.stderr);
+    const kept = read(path.join(ko, "clean.json")).room;
+    assert.equal(kept.fitGaps, undefined, JSON.stringify(kept));
+    assert.ok(kept.before === -120 || (kept.before === null && kept.onlySilence === true), JSON.stringify(kept));
+    const co = checked(path.join(ko, "clean.mp4"), `gaps-own-clean-check-${codec[0]}`);
+    assert.equal(room(co.c).found, "digital silence between the words, so no room can be heard in it");
+    assert.equal(room(co.c).fitSilence, undefined, JSON.stringify(room(co.c)));
+    assert.ok(!co.md.includes(said), co.md);
+    assert.doesNotMatch(co.md, /The silence between its lines (is|can be) digital silence/);
+  }
 });
 
 test("line files that hold earlier fits' lines get no more said of their room than that the silence between those lines is those fits' and can be taken for the room, where VOICE.md also said every line file has digital silence for its room, false of a take whose room sat 26 dB under the voice (D16 of the v8 round); they are named by their lines where two share a name, as two fits' voice.wav do; and check of the fit's track, and of a clean of it, says the fit's line files held those lines, where it said the fit's take did (v8 round); and a clean of such a fit's track, or of a fit of a fit's voice.wav as its take, whose lines hold no steady pause says no more than that the room's sound was not learned and no noise reduction ran, where it called that silence text to speech's (v8 round); check and a clean say one or more of the fit's line files held such lines, where they said every one did, false of a recording beside one fit's voice.wav, and check of what a clean cut in time made names the room of the line files that fit was made of, where it named a take's (v8 round)", () => {

@@ -175,15 +175,17 @@ const words = (text) => asText(partOf(text).replace(/\s+/g, " ").trim());
 // through a link too, is the dot that stands for that folder. A path with
 // no such folder on its way lies outside the start folder, and is given by
 // the route from there to the real folder of its own folder, its name kept,
-// as the system walks it.
+// as the system walks it. Windows gives the start folder by the name the run
+// was started with, as a short one, C:\Users\RUNNER~1: the route goes from its
+// real place too, where it led up to the drive and down again.
 function fromStart(file) {
   const full = path.resolve(String(file));
-  const start = process.cwd();
   const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
   const shown = (rel) => (!rel ? "." : up(rel) ? rel : `.${path.sep}${rel}`);
-  const named = path.relative(start, full);
+  const named = path.relative(process.cwd(), full);
   if (!up(named)) return shown(named);
   const { realOf } = require("./out");
+  const start = realOf(process.cwd());
   if (realOf(full) === start) return ".";
   let under = null;
   for (let at = path.dirname(full); ; at = path.dirname(at)) {

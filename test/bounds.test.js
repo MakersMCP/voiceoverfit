@@ -255,6 +255,24 @@ test("a name the disk takes not, 256 bytes in 192 letters or fewer on this one, 
   assert.ok(!fs.existsSync(path.join(dir, "not-yet")));
 });
 
+test("on Windows an output folder with a name still to be made that Windows takes none of, as one with a ? or a line break, is refused before any work, in a run and a dry run, in words that say so, where the dry run said it was fine and the run failed once its work was done; what stands in the path already, as a drive's colon, is no such name", () => {
+  // Windows says of such a name only that nothing is there, as this system does.
+  const as = (out, ...extra) => spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "win32.js"), CLI, voice, "--cues", "0,3", "--out", out, ...extra], { encoding: "utf8", cwd: dir, timeout: 300000 });
+  for (const [name, sign] of [["take?1", "a ?"], ["a:b", "a :"], ["two\nlines", "a control character"]]) {
+    for (const folder of [path.join(dir, name), path.join(dir, "not-made", name, "out")]) {
+      for (const extra of [[], ["--dry-run"]]) {
+        const r = as(folder, ...extra);
+        assert.deepEqual([r.status, r.stderr], [2, `voiceoverfit: Cannot write to ${cut(folder).replace("\n", "?")}: it holds a name with ${sign} in it, which Windows takes in no name: give the run another folder with --out\n`]);
+      }
+    }
+  }
+  const drive = process.platform === "win32" ? dir : path.join(dir, "C:");
+  fs.mkdirSync(drive, { recursive: true });
+  const fine = as(path.join(drive, "not-made", "out"), "--dry-run");
+  assert.equal(fine.status, 0, fine.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, "not-made")));
+});
+
 test("a file of such a name under a folder that is not there is said not to be there, as that folder can be a disk's that is not mounted and that takes the name, in a run and a dry run", { skip: takes256 && "this disk takes names of 256 bytes" }, () => {
   const file = path.join(dir, "not-mounted", `${"音".repeat(99)}.wav`);
   const [run, dry] = [{}, { "dry-run": true }].map((extra) => runs({ command: "check", voice: file, out: path.join(dir, "not-mounted-out"), ...extra }).stdin);

@@ -1607,6 +1607,34 @@ for (const name of ["statSync", "lstatSync"]) {
   }
 });
 
+test("where a look at a file by its name gives no disk, a file read by its name is told once, as anywhere, where each call of ffmpeg's opened it and told it again; another file in its place, or the same written over, is refused as ever", () => {
+  const { tell, toldOf } = lib("media");
+  const at = path.join(dir, "no-disk-told");
+  fs.mkdirSync(at, { recursive: true });
+  const [voice, over, other] = ["take.wav", "over.wav", "other.wav"].map((name, i) => take(name, { seconds: 1 + i, spans: [[0.2, 0.8]], at }));
+  const { statSync, openSync } = fs;
+  let opened = 0;
+  fs.statSync = (...args) => {
+    const st = statSync(...args);
+    return st && typeof st.dev === "bigint" ? Object.assign(st, { dev: 0n }) : st;
+  };
+  fs.openSync = (...args) => {
+    opened++;
+    return openSync(...args);
+  };
+  try {
+    for (const file of [voice, over]) tell(file, { given: true });
+    opened = 0;
+    assert.deepEqual([toldOf(voice).format, toldOf(voice).format, opened], ["wav", "wav", 0]);
+    fs.renameSync(other, voice);
+    assert.throws(() => toldOf(voice), /take\.wav: another file came in its place while the run worked/);
+    fs.appendFileSync(over, Buffer.alloc(400));
+    assert.throws(() => toldOf(over), /over\.wav: it changed while the run worked/);
+  } finally {
+    Object.assign(fs, { statSync, openSync });
+  }
+});
+
 // A file reached by a link has its disk there, which its own name does not give.
 test("on Windows a file reached by a link is the file it leads to where a look by its own name gives no disk, and another file is not", () => {
   const { identity } = lib("out");

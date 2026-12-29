@@ -116,8 +116,11 @@ test("a reader that leaves early closes it, and its error or an end it never had
   }, { code: "ERR_STREAM_PREMATURE_CLOSE" });
 });
 
-// The fault itself, where it can be met: a program that writes as fast as it
-// is read, and a reader that takes each piece at once.
+// A real program's output, written as fast as it is read, to a reader that
+// takes each piece at once. The fault itself is not met so: with the stream's
+// own iterator in place of chunksOf() none of these stood still on GitHub's
+// Windows. The tests above hold the rule, with a pipe that says when it is
+// started again, and the one below holds that no program is read another way.
 test("a program's output is read to its end, time after time", async () => {
   const writes = `const b = Buffer.alloc(${PIECE}, 7); let n = 0; const go = () => { while (n < 200) { n++; if (!process.stdout.write(b)) return void process.stdout.once("drain", go); } }; go();`;
   for (let i = 0; i < 12; i++) {

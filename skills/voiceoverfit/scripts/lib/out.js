@@ -1098,6 +1098,10 @@ function pastDisk(file, { makes = false } = {}) {
   if (noRoom(whole)) return `is ${bytesOf(whole)} bytes as a whole path, longer than the system takes`;
   const at = thereFrom(whole);
   const names = fs.existsSync(at) ? namesIn(whole.slice(at.length)) : [];
+  // Windows says of a name it takes none of only that nothing is there, and
+  // refused to make the folder once the run's work was done.
+  const sign = makes && process.platform === "win32" ? names.map((each) => /[<>:"|?*\x00-\x1f]/.exec(each)).find(Boolean) : null;
+  if (sign) return `holds a name with ${sign[0] < " " ? "a control character" : `a ${sign[0]}`} in it, which Windows takes in no name: give the run another folder with --out`;
   const name = (makes ? names : names.slice(0, 1)).find((each) => askedOf(path.join(at, each)) === "ENAMETOOLONG");
   return name === undefined ? null : `holds a name of ${bytesOf(name)} bytes, longer than its disk takes`;
 }
@@ -1293,7 +1297,7 @@ function sweep(folder, name = folder) {
     }
     const pid = Number(m[1]);
     if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
-    removeStale(at);
+    removeStale(at, (each) => (each === MUSIC ? fs.readdirSync(path.join(at, MUSIC)).every((one) => MUSICFIT.includes(one)) : KNOWN.has(each) || /^\.(?:voiceoverfit|made|old|work)$/.test(each)));
   }
   return kept;
 }
@@ -1318,7 +1322,7 @@ function sweepScratch(folder, prefix) {
     const pid = Number(m[1]);
     const at = path.join(folder, e.name);
     if (pid === process.pid || running(pid) || Date.now() - touched(at) < STALE) continue;
-    removeStale(at);
+    removeStale(at, (each) => /^(?:\.voiceoverfit|out|voice\.wav|music\.[^.]+|\.?musicfit-.+)$/.test(each));
   }
 }
 
@@ -1331,8 +1335,10 @@ function sweepScratch(folder, prefix) {
 // another user renamed onto such a name is left whole: the mark alone, a
 // plain file, another user who may write into a group's folder of the
 // person's wrote there, and that folder was swept with what the person
-// alone could change in it (S15 of the fourth review round).
-function removeStale(at) {
+// alone could change in it (S15 of the fourth review round). Windows gives a
+// folder no such owner or mode: there it goes only where `made` knows every
+// name in it as one a run makes.
+function removeStale(at, made) {
   let held;
   try {
     held = openFolder(at);
@@ -1344,7 +1350,10 @@ function removeStale(at) {
     if (!held.folder || (own !== null && (held.uid !== own || (held.mode & 0o777) !== 0o700))) return;
     const mark = lstat(path.join(reach(held, at), MARK));
     if (!mark || !mark.isFile()) return;
+    if (own === null && !fs.readdirSync(at).every(made)) return;
     removeHeld(at, held);
+  } catch {
+    // Not to be looked into: it stays.
   } finally {
     if (held.fd !== null) fs.closeSync(held.fd);
   }

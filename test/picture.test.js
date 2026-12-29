@@ -293,6 +293,18 @@ test("a silent recording of a screen runs to the length a web app wrote into it:
       assert.ok(md.includes(`${name}'s last screen stands from 3.83 s to the end at 6.00 s, and only the length the file states says so. ${held ? "It stands to there in mix.mp4 too." : "This ffmpeg has no way to write that into mix.mp4"}`), md);
     }
   }
+  // One MKVToolNix packed keeps the tag of the film it was given, which can name
+  // ffmpeg, that did not write this file.
+  const packed = path.join(dir, "stands-packed.webm");
+  const bytes = fs.readFileSync(path.join(dir, "stands.webm"));
+  bytes.write("Lavf", bytes.lastIndexOf("Xavf"));
+  fs.writeFileSync(packed, bytes);
+  assert.match(pictureOf(packed).format.tags.ENCODER, /^Lavf/);
+  const { video: kept } = await probe(packed);
+  assert.deepEqual([kept.end, kept.stands], [6, 3.833]);
+  // Nor has one a sound whose track for it holds nothing, as no sound came.
+  const { audio: none, video: unheard } = await probe(saysLength(forgetsRate(film("stands-unheard.webm", { n: 47, input: ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo,atrim=end_sample=0"], output: ["-map", "0:a", "-map", "1:v", ...vp8, "-c:a", "libopus", ...times] })), 6));
+  assert.deepEqual([none, unheard.end, unheard.stands], [null, 6, 3.833]);
   // Its bound says where such a length comes from.
   const hour = path.join(dir, "stands-hour.webm");
   fs.copyFileSync(path.join(dir, "stands.webm"), hour);
