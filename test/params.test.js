@@ -1332,7 +1332,7 @@ test("params.js is the file every kit of MakersMCP takes, byte for byte but for 
   assert.match(source, /^const HOW = 'give the parameters as one JSON object, like \{"voice": "take\.wav", "cues": "0,4\.5,9"\}';$/m);
   const rest = source.replace(/^const KIT = .*$/m, "const KIT = KIT;").replace(/^const HOW = .*$/m, "const HOW = HOW;");
   assert.doesNotMatch(rest, /voiceover|take\.wav|cues/i);
-  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "751aa884f80f47fe458b6b2ef0f3c912baa892413b9c49727aedcdbd12b5a456");
+  assert.equal(require("node:crypto").createHash("sha256").update(rest).digest("hex"), "4210265e309f882ec507dbe35e6ea43df9672b636a2a6c224aa959b83d816b30");
   // The old API is gone from the kit.
   const main = fs.readFileSync(path.join(__dirname, "..", "skills", "voiceoverfit", "scripts", "voiceoverfit.js"), "utf8");
   assert.doesNotMatch(main, /readParams|fileFate|refusalWords|err\.form|err\.once|process\.exit\(/);
