@@ -703,15 +703,12 @@ const WHOLE = { bigint: true };
 const userId = () => (typeof process.getuid === "function" ? process.getuid() : null);
 
 // A folder opened as a descriptor without following a link, and what it is
-// by that descriptor: { fd, st, uid, mode, folder }. Windows opens no
-// folder so: there `fd` is null, and what it is comes by its name.
+// by that descriptor: { fd, st, uid, mode, folder }. Windows has no such
+// opening, it follows the link: there `fd` is null, and what it is comes by its
+// name.
 function openFolder(at) {
   let fd = null;
-  try {
-    fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  } catch (err) {
-    if (process.platform !== "win32") throw err;
-  }
+  if (process.platform !== "win32") fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   const st = fd === null ? fs.lstatSync(at, { bigint: true }) : fs.fstatSync(fd, { bigint: true });
   return { fd, st, uid: Number(st.uid), mode: Number(st.mode), folder: st.isDirectory() && !st.isSymbolicLink() };
 }
