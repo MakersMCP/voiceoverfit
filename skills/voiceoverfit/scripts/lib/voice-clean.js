@@ -1438,7 +1438,7 @@ async function cleaning(input, options) {
       const from = cutVideo ? out.tempFile("picture.mp4") : file;
       if (cutVideo) encoded = await pictures().cutPicture(file, info, { cuts: gone, grid, out: from, work: out.temp, log });
       log("Putting the clean sound back under the picture");
-      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset }) });
+      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over }) });
       if (cutVideo) fs.rmSync(from, { force: true });
     }
     // The room tone after, at the level it was brought to, as this clean

@@ -1963,7 +1963,7 @@ async function fitting(inputs, options) {
         // `stands`) stands to the end of mix.mp4 as well (see mux's `until`).
         const { stands } = videoInfo.video;
         log("Putting the mix under the picture");
-        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds });
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds, over: videoInfo.video.over });
         mix.video = { file: "mix.mp4", ...(stands === null ? {} : { stands: standsNote(path.basename(videoFile), stands, seconds, put.held) }), picture: put.picture, lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
       }
     }

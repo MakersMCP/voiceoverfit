@@ -369,14 +369,24 @@ test("an MP4 whose frames go on past the length it states for them runs to the l
     assert.deepEqual(numbers(path.join(out, "mix.mp4")), [...range(50), 100, 175], name);
     assert.ok(Math.abs(Number(pictureOf(path.join(out, "mix.mp4")).format.duration) - 7.04) < 0.03, name);
   }
-  // The last of a few frames, seconds apart, stands as long as its file says.
-  const few = film("past-few.mp4", { rate: "25", n: 376, output: ["-bf", "3", "-vf", "select='eq(n,0)+eq(n,50)+eq(n,110)+eq(n,150)+eq(n,220)+eq(n,260)+eq(n,330)+eq(n,375)'", ...EACH] });
-  assert.ok(Number(pictureOf(few).duration) < 14.9);
-  // 0.04 s, or 0.4 as ffmpeg 4.4 writes it.
-  const listed = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", few], { encoding: "utf8" }).stdout.trim().split("\n");
-  const [at, lasts] = listed.map((line) => line.split(",").map(Number)).sort((a, b) => a[0] - b[0]).at(-1);
-  assert.equal(at, 15);
-  assert.equal(Math.round((await probe(few)).video.end * 1000), Math.round((at + lasts) * 1000));
+  // The last of a few frames, seconds apart, stands for no longer than one of the
+  // recording's: the file has that beside it, or, where a frame shown before it is
+  // stored after it, the 2.8 s until that one is decoded. ffmpeg 4.4 takes 0.4 s for
+  // any of them. mix.mp4 says of its picture that it ends there too.
+  for (const [name, frames, end, order] of [["past-few", [0, 50, 110, 150, 220, 260, 330, 375], 15.04, ["-bf", "3"]], ["past-late", [0, 20, 50, 120, 299], 12, ["-bf", "1", "-x264-params", "b-adapt=0"]]]) {
+    const few = film(`${name}.mp4`, { rate: "25", n: frames.at(-1) + 1, output: [...order, "-vf", `select='${frames.map((n) => `eq(n,${n})`).join("+")}'`, ...EACH] });
+    assert.ok(Number(pictureOf(few).duration) < end - 0.05, name);
+    const { video } = await probe(few);
+    assert.ok(video.end > end - 0.001 && video.end < end + 0.38, `${name}: ${video.end}`);
+    const out = path.join(dir, `${name}-out`);
+    const r = run([one, "--cues", "0.2", "--video", few, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const made = path.join(out, "mix.mp4");
+    assert.deepEqual(numbers(made), frames, name);
+    const bytes = fs.readFileSync(made);
+    const says = bytes.readUInt32BE(bytes.indexOf("elst") + 12) / bytes.readUInt32BE(bytes.indexOf("mvhd") + 16);
+    assert.ok(Math.abs(says - video.end) < 0.03, `${name}: ${says} of ${video.end}`);
+  }
   // What an editor cut off without coding it again stays off, and so does a frame
   // that comes hours later.
   const cutOff = film("past-cut.mp4", { rate: "25", n: 100, output: ["-bf", "2", "-g", "100"] });

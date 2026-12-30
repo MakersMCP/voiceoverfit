@@ -1333,20 +1333,27 @@ async function probe(file, how = {}) {
   // are stored out of their order, as ffmpeg writes a recording it left the
   // repeated frames out of. A player shows those after that length too, and a
   // line laid on them was cut off as past the video's end. One hours later is a
-  // time gone wrong.
+  // time gone wrong. The length beside a packet is the time until the next one is
+  // decoded there: the last picture can be followed by one shown before it, and has
+  // seconds beside it that are no time of its own. The file's last packet alone has
+  // its own, and the last picture stands no longer. `over` says that its own went on.
   const rate = video ? ratio(video.avg_frame_rate) || ratio(video.r_frame_rate) : 0;
   let shownFor = own(video);
+  let over = false;
   if (video && Number(video.duration) > 0 && rate > 0 && /(^|,)mov(,|$)/.test(format.format_name || "")) {
     const stated = offset(video) + shownFor;
-    let last = -Infinity;
-    let ends = null;
+    let [last, says, tail] = [-Infinity, 0, 0];
     const take = (packet) => {
       const starts = packet.at - zero;
-      if (starts > last) [last, ends] = [starts, starts + (packet.length > 0 ? packet.length : 1 / rate)];
+      tail = packet.length;
+      if (starts > last) [last, says] = [starts, packet.length];
     };
     // A list that cannot be read leaves the length as it is stated.
     await eachPacket(at, video.index, take, Math.max(0, zero + stated - 1)).catch(() => {});
     if (last > stated - 0.0005 && last <= stated + LAST_STANDS) {
+      const stands = tail > 0 ? Math.min(says, tail) : says;
+      const ends = last + (stands > 0 ? stands : 1 / rate);
+      over = says > stands;
       shownFor = ends - offset(video);
       duration = Math.max(duration, ends);
     }
@@ -1395,6 +1402,7 @@ async function probe(file, how = {}) {
           // that one stands.
           end: videoSeconds ? Math.min(duration || Infinity, offset(video) + videoSeconds) : duration,
           stands: standsOn ? ends.video.last : null,
+          over,
           // What a cut of the picture goes by (see picture.js): which stream
           // it is, its two rates as whole numbers, and how its frames are
           // stored and shown.

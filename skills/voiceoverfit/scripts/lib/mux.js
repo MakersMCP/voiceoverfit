@@ -238,14 +238,18 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // setts by itself puts a packet's decoding time in the place of the time it is
 // shown at, which moves the frames of a picture with B-frames. ffmpeg 4.4's
 // setts sets no length: then the picture does end before the sound (`held` is
-// false), and Chrome shows its last frame until the sound is over.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null }) {
+// false), and Chrome shows its last frame until the sound is over. A picture
+// whose own length goes `over` the end (see probe) is given the time to there
+// too, as the file would say that it stands for seconds after the sound.
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = false }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
   const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
-  const holds = until === null ? [[]] : [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(eq(NEXT_DTS,NOPTS),${until.toFixed(6)}/TB-PTS,DURATION)'`], []];
+  const last = seconds.toFixed(6);
+  const which = until !== null ? "eq(NEXT_DTS,NOPTS)" : over ? `lt(PTS*TB,${last})*gt((PTS+DURATION)*TB,${last})` : "";
+  const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-PTS,DURATION)'`], []] : [[]];
   let held = false;
   const put = async (from, encoder, gain) => {
     for (const hold of holds) {
