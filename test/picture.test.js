@@ -350,6 +350,46 @@ test("a silent file that states more than it holds ends with its frames: a clip 
   }
 });
 
+test("an MP4 whose frames go on past the length it states for them runs to the last of them, and a line is laid on it", async () => {
+  // As ffmpeg writes a recording it left the repeated frames out of: frame i of 25 a
+  // second for i up to 49, then those of 4 and 7 s, stored out of their order.
+  const uneven = ["-bf", "3", "-vf", "select='lt(n,50)+eq(n,100)+eq(n,175)'", ...EACH];
+  const [one, two] = [1, 2].map((seed) => take(`past-${seed}.wav`, { seconds: 1.4, spans: [[0.2, 1.1]], noise: 0.002, seed }));
+  for (const [name, more] of [["past.mp4", {}], ["past-heard.mov", { input: tone(5) }]]) {
+    const file = film(name, { rate: "25", n: 176, ...more, output: [...(more.input ? AAC : []), ...uneven] });
+    assert.equal(Number(pictureOf(file).duration), 2.08, `${name} states less for its picture than that lasts`);
+    const { duration, video, audio } = await probe(file);
+    assert.deepEqual([duration, video.end, video.duration, video.stands].map((v) => v && Math.round(v * 1000) / 1000), [7.04, 7.04, 7.04, null], name);
+    assert.equal(audio && Math.round(audio.duration), more.input ? 5 : null, name);
+    const out = path.join(dir, `${name}-out`);
+    const r = run([one, two, "--cues", "0.2,4.2", "--video", file, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const c = read(path.join(out, "cues.json"));
+    assert.deepEqual([c.length, c.lines.map((l) => l.fit)], [7.04, ["fits", "fits"]], name);
+    assert.deepEqual(numbers(path.join(out, "mix.mp4")), [...range(50), 100, 175], name);
+    assert.ok(Math.abs(Number(pictureOf(path.join(out, "mix.mp4")).format.duration) - 7.04) < 0.03, name);
+  }
+  // The last of a few frames, seconds apart, stands as long as its file says.
+  const few = film("past-few.mp4", { rate: "25", n: 376, output: ["-bf", "3", "-vf", "select='eq(n,0)+eq(n,50)+eq(n,110)+eq(n,150)+eq(n,220)+eq(n,260)+eq(n,330)+eq(n,375)'", ...EACH] });
+  assert.ok(Number(pictureOf(few).duration) < 14.9);
+  // 0.04 s, or 0.4 as ffmpeg 4.4 writes it.
+  const listed = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", few], { encoding: "utf8" }).stdout.trim().split("\n");
+  const [at, lasts] = listed.map((line) => line.split(",").map(Number)).sort((a, b) => a[0] - b[0]).at(-1);
+  assert.equal(at, 15);
+  assert.equal(Math.round((await probe(few)).video.end * 1000), Math.round((at + lasts) * 1000));
+  // What an editor cut off without coding it again stays off, and so does a frame
+  // that comes hours later.
+  const cutOff = film("past-cut.mp4", { rate: "25", n: 100, output: ["-bf", "2", "-g", "100"] });
+  const bytes = fs.readFileSync(cutOff);
+  bytes.writeUInt32BE(2.4 * bytes.readUInt32BE(bytes.indexOf("mvhd") + 16), bytes.indexOf("elst") + 12);
+  fs.writeFileSync(cutOff, bytes);
+  const far = film("past-far.mp4", { rate: "25", n: 51, output: ["-bf", "3", "-vf", "setpts='if(eq(N,50),4000/TB,PTS)'", ...EACH] });
+  for (const [file, seconds] of [[cutOff, 2.4], [far, Number(pictureOf(far).duration)]]) {
+    const { video } = await probe(file);
+    assert.ok(seconds < 3 && Math.abs(video.duration - seconds) < 0.001, `${path.basename(file)}: ${video.duration} s of ${seconds} s`);
+  }
+});
+
 test("a flash stays with its click through forty cuts, at the end as at the start, whatever the film's rate, also where it varies", async () => {
   // A white frame in every half a second, and a click of a millisecond where it
   // comes.

@@ -1328,7 +1328,30 @@ async function probe(file, how = {}) {
   const whole = Number(format.duration) - Math.max(0, zero);
   const standsOn = Boolean(alone && ends.video && ends.video.count > 1 && !ends.video.broken && /(^|,)matroska(,|$)/.test(format.format_name || "") && whole > ends.video.end + 0.5 && whole <= ends.video.last + LAST_STANDS) && !/^Lavf/.test(writerOf(at));
   if (standsOn) ends.video.end = whole;
-  const videoSeconds = own(video) || fromPackets("video", video);
+  // An MP4 or a MOV states of its picture how long the frames take to decode,
+  // which is less than they are shown for where they stand for uneven times and
+  // are stored out of their order, as ffmpeg writes a recording it left the
+  // repeated frames out of. A player shows those after that length too, and a
+  // line laid on them was cut off as past the video's end. One hours later is a
+  // time gone wrong.
+  const rate = video ? ratio(video.avg_frame_rate) || ratio(video.r_frame_rate) : 0;
+  let shownFor = own(video);
+  if (video && Number(video.duration) > 0 && rate > 0 && /(^|,)mov(,|$)/.test(format.format_name || "")) {
+    const stated = offset(video) + shownFor;
+    let last = -Infinity;
+    let ends = null;
+    const take = (packet) => {
+      const starts = packet.at - zero;
+      if (starts > last) [last, ends] = [starts, starts + (packet.length > 0 ? packet.length : 1 / rate)];
+    };
+    // A list that cannot be read leaves the length as it is stated.
+    await eachPacket(at, video.index, take, Math.max(0, zero + stated - 1)).catch(() => {});
+    if (last > stated - 0.0005 && last <= stated + LAST_STANDS) {
+      shownFor = ends - offset(video);
+      duration = Math.max(duration, ends);
+    }
+  }
+  const videoSeconds = shownFor || fromPackets("video", video);
   const audioSeconds = own(audio) || fromPackets("audio", audio);
   const tags = format.tags || {};
   // The size the picture is shown at: its pixels made square, and turned by a
@@ -1356,7 +1379,7 @@ async function probe(file, how = {}) {
           codec: video.codec_name || "",
           width: Number(video.width) || 0,
           height: Number(video.height) || 0,
-          fps: ratio(video.avg_frame_rate) || ratio(video.r_frame_rate),
+          fps: rate,
           baseFps: ratio(video.r_frame_rate),
           frames,
           // A PNG or JPEG, or a picture of one frame (an MP4 or an MKV made
@@ -1481,8 +1504,9 @@ async function packetsUpTo(file, index, most) {
 // (its presentation time, else its decoding time, as packetEnd has it), when
 // it is decoded, how long it lasts, all in seconds and NaN where nothing says
 // it, and its bytes. One
-// an MP4 has cut off by its list of edits is no part of it and left out.
-async function eachPacket(file, index, take) {
+// an MP4 has cut off by its list of edits is no part of it and left out. With
+// `from`, a second of that clock, those from the key frame before it on.
+async function eachPacket(file, index, take, from = 0) {
   let carry = "";
   const read = (line) => {
     const [pts, dts, length, size, flags = ""] = line.split(",");
@@ -1492,7 +1516,7 @@ async function eachPacket(file, index, take) {
     const [shown, decoded, lasts] = [pts, dts, length].map((v) => (v ? Number(v) : NaN));
     take({ at: Number.isFinite(shown) ? shown : decoded, decoded, length: lasts, size: Number(size) });
   };
-  await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time,size,flags", "-of", "csv=p=0", media.inputName(file)], {
+  await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), ...(from > 0 ? ["-read_intervals", from.toFixed(3)] : []), "-show_entries", "packet=pts_time,dts_time,duration_time,size,flags", "-of", "csv=p=0", media.inputName(file)], {
     onData: (chunk) => {
       const lines = (carry + chunk.toString("utf8")).split("\n");
       carry = lines.pop();
