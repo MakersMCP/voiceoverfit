@@ -168,7 +168,7 @@ function badCounter(rate) {
 // something else, and each place names the channels it is in; with `peaks`
 // set, each channel's peak comes back too. With `until` (seconds), the
 // sound is read no further.
-async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until = null) {
+async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until = null, only = null) {
   const finder = clipFinder(channels, rate);
   const bad = badCounter(rate);
   let at = 0;
@@ -179,6 +179,7 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until
     filter: stereo,
     asIs: channels > 2,
     until,
+    only,
     onChunk: (x) => {
       const n = x.length / channels;
       for (let i = 0; i < n; i++, at++) {
@@ -191,6 +192,32 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until
     },
   });
   return { places: finder.done(), bad: bad.bad, peaks: finder.peaks() };
+}
+
+// The rate a sound is read at so: its own where it is kept as it was recorded
+// at another than RATE.
+const ownRate = ({ codec, sampleRate }) => (LOSSLESS.test(codec || "") && sampleRate > 0 && sampleRate !== RATE ? sampleRate : RATE);
+
+// The same of a file whose sound is several tracks heard as one, each read by
+// itself: added up they can go over full scale where none of them was clipped,
+// and nothing is lost there, as they are added in floats. Each place names its
+// track, from 1. Off any timeline a track read by itself starts at its own
+// first sample, and 0 is where the first of them starts.
+async function clipsOfEach(file, info, until = null) {
+  const timeline = clockOf(info);
+  const places = [];
+  const bad = { count: 0, first: null };
+  for (const track of info.audio.several) {
+    // Nothing is heard of one that begins after all that is read.
+    if (track.from >= Math.min(track.to, until === null ? Infinity : until)) continue;
+    const one = await clipsAtOwnRate(file, Math.max(1, track.channels), ownRate(track), timeline, "", until, [track.place]);
+    const late = timeline === false ? track.from - info.audio.offset : 0;
+    places.push(...one.places.map((p) => ({ ...p, time: p.time + late, track: track.place + 1 })));
+    if (!one.bad.count) continue;
+    bad.first = Math.min(bad.first === null ? Infinity : bad.first, one.bad.first + late);
+    bad.count += one.bad.count;
+  }
+  return { places: places.sort((a, b) => a.time - b.time), bad };
 }
 
 // The downmix to two a file of more than two channels is read through, as
@@ -213,9 +240,7 @@ async function clipsAtOwnRate(file, channels, rate, timeline, stereo = "", until
 async function downmixOf(file, info, until = null) {
   if (!info.audio || !(info.audio.channels > 2)) return "";
   if (!averaged(info.audio) && !Array.isArray(info.audio.peaks)) {
-    const rate = info.audio.sampleRate;
-    const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
-    info.audio.peaks = (await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, clockOf(info), "", until)).peaks;
+    info.audio.peaks = (await clipsAtOwnRate(file, info.audio.channels, ownRate(info.audio), clockOf(info), "", until, info.audio.only)).peaks;
   }
   return toStereo(info.audio);
 }
@@ -239,11 +264,10 @@ function notNumbersError(name, broken, more = "", picture = null) {
 // video's sound that held such samples past its picture was counted whole
 // (v12 eighth round, items 1 and 5 of the v12 seventh rechecks).
 async function notNumbers(file, info, until = null) {
-  const rate = info.audio.sampleRate;
-  const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
+  if (info.audio.several) return (await clipsOfEach(file, info, until)).bad;
   const many = info.audio.channels > 2;
   const channels = many ? info.audio.channels : Math.min(2, Math.max(1, info.audio.channels || 1));
-  return (await clipsAtOwnRate(file, channels, own ? rate : RATE, clockOf(info), "", until)).bad;
+  return (await clipsAtOwnRate(file, channels, ownRate(info.audio), clockOf(info), "", until)).bad;
 }
 
 // Which 10 ms frames fall where the file has no sound, from its gaps.
@@ -263,18 +287,17 @@ function absentFrames(gaps, frames) {
 async function scan(file, info, { silences = null } = {}) {
   const timeline = clockOf(info);
   const channels = Math.min(2, Math.max(1, info.audio.channels || 1));
-  const rate = info.audio.sampleRate;
-  const own = LOSSLESS.test(info.audio.codec || "") && rate > 0 && rate !== RATE;
+  const rate = ownRate(info.audio);
   // A file of more channels has its clipping read on each of them as
   // recorded first, and their peaks set the headroom of the downmix to two
   // that every reading then takes (see toStereo), kept with the file's
   // other facts, so a downmix of channels none of which is clipped never
   // reaches full scale itself.
   const many = info.audio.channels > 2;
-  const each = many ? await clipsAtOwnRate(file, info.audio.channels, own ? rate : RATE, timeline) : null;
+  const each = many ? await clipsAtOwnRate(file, info.audio.channels, rate, timeline) : null;
   if (each) info.audio.peaks = each.peaks;
   const stereo = toStereo(info.audio);
-  const finder = own || many ? null : clipFinder(channels, RATE);
+  const finder = rate !== RATE || many || info.audio.several ? null : clipFinder(channels, RATE);
   const expected = Math.ceil(((info.audio.duration || info.duration || 60) / STEP) * 1.05) + 16;
   const out = { L: series(expected), R: series(expected), sum: series(expected), diff: series(expected), high: series(expected), peak: series(expected) };
   const hp = [highpass80(), highpass80()];
@@ -349,7 +372,7 @@ async function scan(file, info, { silences = null } = {}) {
   if (acc.n) flush();
   const name = require("node:path").basename(info.file);
   if (!samples) throw new ArgumentError(`${name} has no sound`);
-  const atOwn = finder ? null : each || (await clipsAtOwnRate(file, channels, rate, timeline, stereo));
+  const atOwn = finder ? null : info.audio.several ? await clipsOfEach(file, info) : each || (await clipsAtOwnRate(file, channels, rate, timeline, stereo));
   const places = finder ? finder.done() : atOwn.places;
   // Counted at the file's own rate where it was read so, since resampling
   // spreads one such sample over many.

@@ -27,6 +27,7 @@ What a fit does with several files, an earlier fit's files, the video's own soun
 
 ## The video and its own sound
 
+- A video with more than one sound track, as a Mac's recorder writes the computer's sound on one and the microphone on another, is heard as a player plays it: the tracks an MP4 or a MOV has on, each at its own level, and of those that stand for one another the first alone. An MKV or an MPEG-TS is not asked, and its first is taken. A note names the tracks in the mix with the loudness of each: give the ones the user wants as `"sound-tracks": 2`, or `"1,2"` for two as one. They are tracks of the video, also where the voice is that video, and a voice given beside it is cleaned with `sound-tracks` first.
 - An earlier fit's mix.mp4 is refused as the video, given with `--video` or named by the cues file, where the mix would keep its sound, which holds that fit's voice, as it does by default without `--music` and with `--video-sound duck`: give the video that fit laid its lines on, which the refusal names where it is known, or `--video-sound drop` to take its picture alone, as VOICE.md then says.
 - That fit's own voice on its own mix.mp4, not changed since, its voice.wav or a copy of it, or, not moved either, the take that fit was made from or a clean of its voice.wav, is fitted with all of that sound left out (a copy of a mix away from its cues.json is known by its mark alone, which cannot tell a voice.wav edited since, and a take over 8 GiB keeps no hash and is refused as another take), as it holds that voice, and with `--video-sound duck` it is refused; a warning then names what that fit laid under its lines, the video's own sound or music, which goes with it: to keep it, fit again with the video that fit was on as `--video`, or `--music` with a track.
 - A video exported from an editor with an earlier fit's mix in it keeps no such mark, and its narration is ducked under the new lines with no note: ask for the video without it, or pass `--video-sound drop`.
@@ -37,6 +38,8 @@ What a fit does with several files, an earlier fit's files, the video's own soun
 ## A voice that is the video's own sound
 
 When the voice is the video's own sound (a screen recording with its narration), given as the video itself, as the sound taken out of it or as that sound cleaned, its pauses cut or not, that sound is left out of the mix, so the voice is not heard twice: the voice's stretches of speech are found in it one after another, the same recording, and make up nearly all of what is heard there. A sound that holds a little more, like an intro before the narration, stays and is left out only where the voice is found in it; the summary says from when to when.
+
+Of several sound tracks that play together the voice is held to each: where it comes from one of them, as one cleaned from the microphone's track does, that track alone is left out and the others stay under the lines, and a warning names them. `"video-sound": "duck"` keeps them all.
 
 ## Music under the voice
 

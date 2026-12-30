@@ -1841,7 +1841,7 @@ const HOSTILE = [
 // Every character that acts on a terminal or hides in text, but the line
 // feeds between the kit's own lines.
 const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
-const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
+const MEMBERS = ["command", "voice", "cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "sound-tracks", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
 // A value of printable ASCII with no quote and no backslash, and short,
 // reads in a dry run's JSON as in its text, so a JSON run of it tells no
 // more, but for the voice and --out, whose JSON names what was taken.

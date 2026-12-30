@@ -79,6 +79,9 @@ music, mix.wav and music/.
                       keep, as musicfit says it, is the same) or drop
                       (left out); default: duck, or drop with --music or
                       when the voice is the video's own sound
+  --sound-tracks <n>  which of the video's sound tracks to use, such as 2, or
+                      1,2 for two as one (default: those a player plays
+                      together)
   --words <file>      word times for the take from a speech-to-text model
                       (JSON, SRT or VTT), to split it by the words of a
                       script or step notes
@@ -160,6 +163,7 @@ a recording's:
                       --words. Another take's words whose pauses fall where
                       this take pauses can get through, and their fillers
                       are then cut out of this take's words: give its own
+  --sound-tracks <n>  as for a fit, of the recording or the video given
   --skip <steps>      leave out any of highpass, hum, denoise, deess,
                       compress, and pauses (no pause or silence is cut,
                       unless --length needs it). With
@@ -178,6 +182,7 @@ exits with 1 when a check fails:
                       (default: none asked, the loudness is only reported)
   --max-pause <s>     the longest pause before a warning, 0.15 to 10
                       (default: 2)
+  --sound-tracks <n>  as for a clean
   --out <dir>         where CHECK.md, check.json and wave.png go
                       (default: check-<name>/ next to the file, or
                       check-music-<name>/ next to a fit's music/)
@@ -198,8 +203,9 @@ which is not checked on Windows. Its members are command (fit, clean or
 check), voice (a path, or a list of paths) and each option by its flag's
 name without the two dashes, as {"voice": "take.wav", "cues": "0,4.5,9"},
 skip takes its steps as text or as a list, as {"skip": ["denoise",
-"deess"]}, and cut and keep take their stretches as text or as a list,
-as {"cut": ["1:05-1:12", {"from": 130, "to": 133.5}]}. On the command
+"deess"]}, sound-tracks a number, a text or a list of numbers, and cut
+and keep take their stretches as text or as a list, as
+{"cut": ["1:05-1:12", {"from": 130, "to": 133.5}]}. On the command
 line -- ends the options: every word after it is a voice file, also one
 whose name starts with a dash.
 
@@ -249,7 +255,7 @@ variables.`;
 const STEPS = ["highpass", "hum", "denoise", "deess", "compress", "pauses"];
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js).
-const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
+const VALUED_NAMES = ["cues", "script", "video", "music", "hit", "length", "lead", "gap", "max-speed", "duck", "video-sound", "sound-tracks", "words", "fps", "lufs", "skip", "max-pause", "cut", "keep", "out"];
 // The options that add to the ones of their name before them, where another
 // option given twice keeps the last.
 const ADDED = new Set(["cut", "keep"]);
@@ -257,9 +263,9 @@ const SWITCH_NAMES = ["json", "dry-run", "no-clean"];
 const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
 const SWITCHES = { "--json": "json", "--dry-run": "dryRun", "--no-clean": "noClean" };
 const ONLY = {
-  fit: new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
-  clean: new Set(["--lufs", "--max-pause", "--cut", "--keep", "--length", "--max-speed", "--words", "--skip", "--out"]),
-  check: new Set(["--lufs", "--max-pause", "--out"]),
+  fit: new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--sound-tracks", "--words", "--fps", "--lufs", "--skip", "--out", "--no-clean"]),
+  clean: new Set(["--lufs", "--max-pause", "--cut", "--keep", "--length", "--max-speed", "--sound-tracks", "--words", "--skip", "--out"]),
+  check: new Set(["--lufs", "--max-pause", "--sound-tracks", "--out"]),
 };
 const MAX_SECONDS = 30 * 60;
 // A script file is read to 4 MB at most (see cues.js), and a script's text
@@ -273,6 +279,7 @@ const CUES_TEXT_MOST = 1048576;
 const { PATH_MOST, NAME_MOST, OUT_ROOM, OUT_MOST, longName, pastDisk } = require("./lib/out");
 const { cut, cutJson } = require("./lib/params");
 const { readStretches, refuseBoth } = require("./lib/stretches");
+const { tracksAsked } = require("./lib/tracks");
 
 function parseFps(value) {
   const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/.exec(String(value).trim());
@@ -358,9 +365,9 @@ function readArgv(argv) {
 
 // What each member of the parameters takes: the command, the voice, an
 // option's value, the steps --skip leaves out, the stretches of --cut and
-// --keep, or a switch. A Map, so __proto__, constructor and toString are no
+// --keep, the numbers of --sound-tracks, or a switch. A Map, so __proto__, constructor and toString are no
 // members (kit lessons 3.5).
-const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_NAMES.map((n) => [n, n === "skip" ? "skip" : ADDED.has(n) ? "stretches" : "valued"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
+const MEMBERS = new Map([["command", "command"], ["voice", "voice"], ...VALUED_NAMES.map((n) => [n, n === "skip" ? "skip" : n === "sound-tracks" ? "tracks" : ADDED.has(n) ? "stretches" : "valued"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
@@ -394,6 +401,11 @@ function readObject(object) {
       if (value === "" || (Array.isArray(value) && !value.length)) throw new Error(`${label} needs a value`);
       if (typeof value !== "string" && !Array.isArray(value)) throw new Error(`${label} takes a text like 1:05-1:12 or a list of stretches, not ${shown(value)}`);
       r.raw.set(name, Array.isArray(value) ? [...value] : [value]);
+      r.given.push(label);
+    } else if (kind === "tracks") {
+      // Read in build(), whatever it is.
+      if (value === "") throw new Error(`${label} needs a value`);
+      r.raw.set(name, value);
       r.given.push(label);
     } else {
       const list = kind === "skip" && Array.isArray(value) && value.every((v) => typeof v === "string");
@@ -509,6 +521,10 @@ function build(r) {
     const most = command === "clean" ? 4 * 3600 : MAX_SECONDS;
     if (typeof options.length === "number" && !(options.length >= 1 && options.length <= most)) throw new Error(`--length takes 1 second to ${command === "clean" ? "4 hours" : "30 minutes"}, not ${cut(raw.length)}`);
   }
+  if (raw["sound-tracks"] !== undefined) {
+    options.soundTracks = tracksAsked(raw["sound-tracks"]);
+    if (!options.soundTracks) throw new Error(`--sound-tracks takes the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2, not ${typeof raw["sound-tracks"] === "string" ? cut(raw["sound-tracks"]) : shown(raw["sound-tracks"])}`);
+  }
   if (raw.words !== undefined) options.words = raw.words;
   if (raw.cut !== undefined) options.cut = readStretches("--cut", raw.cut);
   if (raw.keep !== undefined) options.keep = readStretches("--keep", raw.keep);
@@ -591,6 +607,7 @@ function planned(options, raw) {
   // voice.wav is as long as a video given: the dry run's words, the name
   // the last part of the path given. A video the cues file names waits for
   // that file.
+  if (options.soundTracks && raw.video === undefined && isTimes(raw.cues)) throw new ArgumentError(TRACKS_OF_NONE);
   if (raw.video !== undefined && raw.length !== undefined) throw new ArgumentError(`voice.wav is as long as ${path.basename(String(raw.video))} when a video is given or named by the cues file; leave out --length`);
   // A time in seconds, or undefined where a file's rate decides it, and a
   // time in frames too large to be a number refused, as at any rate.
@@ -634,7 +651,7 @@ function refuseTimes(cues, fps = 30) {
 // The options a command line gives.
 const parse = (argv) => build(readArgv(argv));
 
-const { sec, terminal, oneLine, r2 } = require("./lib/report");
+const { sec, terminal, oneLine, r2, tracksText, TRACKS_OF_NONE } = require("./lib/report");
 
 // A name like https://example.com/take.wav. voiceoverfit reads files, each
 // by its path, so an address that is no file is refused before any work,
@@ -840,10 +857,10 @@ async function planDry(o) {
     duck: () => Boolean(o.music || (fitPlan ? fitPlan.videoInfo && fitPlan.videoInfo.audio && o.videoSound !== "drop" && !(fitPlan.fromVideo && !o.videoSound) && !fitPlan.ownVoice : video && o.videoSound !== "drop")),
     maxSpeed: () => o.command !== "clean" || o.length !== undefined,
   };
-  const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "length", "hit", "skip"], clean: ["lufs", "maxPause", "cut", "keep", "length", "maxSpeed", "skip"], check: ["lufs", "maxPause"] }[o.command];
+  const keys = { fit: ["cues", "fps", "lufs", "lead", "gap", "maxSpeed", "duck", "videoSound", "soundTracks", "length", "hit", "skip"], clean: ["lufs", "maxPause", "cut", "keep", "length", "maxSpeed", "soundTracks", "skip"], check: ["lufs", "maxPause", "soundTracks"] }[o.command];
   // A fit with --no-clean cleans nothing, so of --skip only pauses applies.
   // Stretches are given as the text their option takes.
-  const value = (k) => (k === "skip" && o.noClean && Array.isArray(o.skip) ? o.skip.filter((s) => s === "pauses") : (k === "cut" || k === "keep") && o[k] ? o[k].text : o[k]);
+  const value = (k) => (k === "skip" && o.noClean && Array.isArray(o.skip) ? o.skip.filter((s) => s === "pauses") : (k === "cut" || k === "keep") && o[k] ? o[k].text : k === "soundTracks" && o[k] ? tracksText(o[k]) : o[k]);
   for (const k of keys) {
     const v = value(k);
     if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && (!applies[k] || applies[k]())) settings[k] = v;
@@ -864,7 +881,7 @@ function replacesNote(replaces, dir) {
 }
 
 // The settings as the flags that give them.
-const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause", cut: "--cut", keep: "--keep" };
+const FLAGS = { cues: "--cues", fps: "--fps", lufs: "--lufs", lead: "--lead", gap: "--gap", maxSpeed: "--max-speed", duck: "--duck", videoSound: "--video-sound", soundTracks: "--sound-tracks", length: "--length", hit: "--hit", skip: "--skip", maxPause: "--max-pause", cut: "--cut", keep: "--keep" };
 
 // The names a fit writes, as the dry run lists them.
 function describe(names) {
@@ -942,6 +959,7 @@ function fitSummary({ dir, result: c, folder, hum = null, given = false }) {
   else if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
   if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}${c.videoSound.why === "voice" ? (c.source.fromVideoBy === "fit" ? " that holds this voice" : ", since the voice comes from it") : ""}: its picture alone is used`));
   else if (c.videoSound && c.videoSound.left && c.videoSound.why === "voice") lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, since the voice comes from it`));
+  if (c.videoSound && c.videoSound.voiceTracks) lines.push(at("Mix", `without sound track${c.videoSound.voiceTracks.length > 1 ? "s" : ""} ${require("./lib/report").list(c.videoSound.voiceTracks.map(String))} of ${c.source.videoFile}, since the voice comes from ${c.videoSound.voiceTracks.length > 1 ? "them" : "it"}`));
   if (c.videoSound && c.videoSound.leftOut) lines.push(at("Mix", `${c.source.videoFile}'s own sound left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it`));
   if (c.captions) lines.push(at("Captions", `captions.srt and captions.vtt, ${c.captions.count} ${c.captions.count === 1 ? "caption" : "captions"}`));
   else lines.push(at("Captions", "none, since no line has its words; give the script with --script for them"));
@@ -1016,7 +1034,7 @@ function cleanSummary({ dir, result: c, folder, roomAfter = c.room.after, given 
   if (c.words) lines.push(`  Words   ${c.words}, the words that stay at their times in voice.wav${c.video && c.video.cut ? ` and clean.mp4${c.video.ends !== undefined ? `, those past ${sec(c.video.ends)} in voice.wav alone` : ""}` : ""}`);
   for (const w of c.warnings || []) lines.push(`  Warning ${w}`);
   for (const n of c.notes) lines.push(`  Note    ${n}`);
-  if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${c.clipping.channels ? `, in ${require("./lib/report").channelsIn(c.clipping)}` : ""}; that cannot be undone here.`);
+  if (c.clipping.places) lines.push(`  Note    Clipped in ${c.clipping.places} ${c.clipping.places === 1 ? "place" : "places"}${require("./lib/report").clippedIn(c.clipping)}; that cannot be undone here.`);
   lines.push(...folderLines(dir, folder));
   lines.push("", readLine(given, "VOICE.md", `${dir}/VOICE.md`, "the numbers before and after"));
   return lines.map(oneLine).join("\n");
@@ -1175,7 +1193,7 @@ async function main() {
     }
     if (options.command === "check") {
       const { checkVoice } = require("./lib/voice-check");
-      const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, out: options.out, log });
+      const r = await checkVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, soundTracks: options.soundTracks, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
       process.stdout.write(options.json ? asJson(r) : terminal(checkSummary({ dir: rel, result: r.result, folder: r.folder, given: options.out !== undefined, beside: path.dirname(r.dir) === path.dirname(path.resolve(options.inputs[0])) })) + "\n");
       if (!r.pass) process.exitCode = 1;
@@ -1183,7 +1201,7 @@ async function main() {
     }
     if (options.command === "clean") {
       const { cleanVoice } = require("./lib/voice-clean");
-      const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, words: options.words, cut: options.cut, keep: options.keep, skip: options.skip, out: options.out, log });
+      const r = await cleanVoice(options.inputs[0], { lufs: options.lufs, maxPause: options.maxPause, length: options.length, maxSpeed: options.maxSpeed, soundTracks: options.soundTracks, words: options.words, cut: options.cut, keep: options.keep, skip: options.skip, out: options.out, log });
       const rel = path.relative(process.cwd(), r.dir) || ".";
       process.stdout.write(options.json ? asJson(r) : terminal(cleanSummary({ dir: rel, result: r.result, folder: r.folder, roomAfter: r.roomAfter, given: options.out !== undefined })) + "\n");
       return;
@@ -1203,6 +1221,7 @@ async function main() {
       lufs: options.lufs,
       duck: options.duck,
       videoSound: options.videoSound,
+      soundTracks: options.soundTracks,
       words: options.words,
       fps: options.fps,
       clean: !options.noClean,

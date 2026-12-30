@@ -34,8 +34,9 @@ const HELD = RATE;
 // the sound is about, sizes the samples' array; `filter`, the downmix to
 // two a file of more than two channels is read through (see scan's
 // downmixOf), as a video's sound on its timeline comes through Matroska,
-// which keeps no layout.
-async function envelope(file, { timeline = false, until = null, seconds = null, filter = "" } = {}) {
+// which keeps no layout; `only`, some of the sound tracks heard as one (see
+// ffmpeg's heardOnly).
+async function envelope(file, { timeline = false, until = null, seconds = null, filter = "", only = null } = {}) {
   const levels = [];
   let wave = new Int16Array(Math.max(RATE, Math.ceil((until || seconds || 60) * RATE) + RATE));
   let n = 0;
@@ -48,6 +49,7 @@ async function envelope(file, { timeline = false, until = null, seconds = null, 
     filter,
     timeline,
     until,
+    only,
     onChunk: (x) => {
       if (n + x.length > wave.length) {
         const more = new Int16Array(Math.max(2 * wave.length, n + x.length));
@@ -184,14 +186,16 @@ function alike(a, b, from, to, lag) {
 // sound holds where the voice pauses (see under). Up to `most`
 // stretches, spread over the take, are looked for, so a long take is quick;
 // then the video's sound between two found stretches that follow each
-// other in that spread counts as found too.
+// other in that spread counts as found too. `same` is how alike those found
+// are to it sample by sample, in the middle: a sound that holds another beside
+// the voice is less alike to it than the voice alone.
 function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after = 10, within = Infinity } = {}) {
   const la = a.levels;
   const lb = b.levels;
   const all = stretches(la);
   const every = Math.max(1, Math.ceil(all.length / most));
   const picked = all.filter((_, i) => i % every === 0).map((w, k) => ({ ...w, k }));
-  if (!picked.length || !lb.length) return { share: 0, covers: 0, from: null, to: null, inside: 0, stretches: 0, matched: 0, found: 0 };
+  if (!picked.length || !lb.length) return { share: 0, covers: 0, same: 0, from: null, to: null, inside: 0, stretches: 0, matched: 0, found: 0 };
   const s = new Float64Array(lb.length + 1);
   const q = new Float64Array(lb.length + 1);
   for (let i = 0; i < lb.length; i++) {
@@ -202,7 +206,7 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
   const hi = Math.max(0, lb.length - la.length) + Math.round(after / STEP);
   const found = picked.map((w) => ({ ...w, ...best(la, w.from, w.to, lb, lo, hi, s, q) }));
   const loudAlike = found.filter((w) => w.r >= least);
-  const hits = loudAlike.filter((w) => alike(a.wave, b.wave, w.from, w.to, w.lag) >= sure);
+  const hits = loudAlike.map((w) => ({ ...w, same: alike(a.wave, b.wave, w.from, w.to, w.lag) })).filter((w) => w.same >= sure);
   const back = Math.round(0.1 / STEP);
   const chain = hits.map((w) => w.to - w.from);
   const prev = hits.map(() => -1);
@@ -265,6 +269,7 @@ function match(a, b, { least = 0.5, sure = 0.5, most = 240, before = 10, after =
   return {
     share: end >= 0 ? chain[end] / total : 0,
     covers: spoken ? fell / spoken : 0,
+    same: run.length ? median(run.map((w) => w.same)) : 0,
     from: spans.length ? Math.max(0, first) * STEP : null,
     to: spans.length ? Math.min(lb.length, last) * STEP : null,
     inside: spoken ? inside / spoken : 0,

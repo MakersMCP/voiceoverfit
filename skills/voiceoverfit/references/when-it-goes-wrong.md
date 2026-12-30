@@ -95,7 +95,7 @@ What a message, a warning or a note of voiceoverfit means and what to do then, w
 
 ## Other warnings and notes of a fit
 
-- A warning that the voice comes from the video's own sound, which holds more than the voice, and that what the two share is heard twice, means the sound stayed whole; pass `--video-sound drop` when nothing else in that sound is needed.
+- A warning that the voice comes from the video's own sound, which holds more than the voice, and that what the two share is heard twice, means the sound stayed whole; pass `--video-sound drop` when nothing else in that sound is needed, or the `--sound-tracks` it names, which leaves out that track alone.
 - A warning that the video's own sound has music or a steady sound under all of the voice means that sound was left out with the voice, and what was under it is lost: tell the user and ask whether that sound holds anything to keep (a steady sound can be the room the voice was cleaned of), then pass `--video-sound duck` to keep it (the voice in it is then heard twice) or `--music` with a track. A hum or a rumble that voiceoverfit clean took out of the take is no such sound and is not warned of, nor is the room a noise gate took out of the take's pauses and left under its words; a steady sound under a text-to-speech take, which never had it, is.
 - A warning that the take has music or another sound under the voice, or a note that a sound sits under the words, means the fit cut that sound at each line's edges and left voice.wav silent between the lines: tell the user, and fit the voice alone where there is one, with the track as `--music`.
 - A note that the take has moving pictures and no video was given means voice.wav is on the timeline of the cues alone, as long as `--length` or the cues file says, or ending half a second after its last line, not on that video's: give that video as `--video` too, leaving `--length` out, and so where a warning says a line ends past the end of that video.
@@ -120,5 +120,6 @@ What a message, a warning or a note of voiceoverfit means and what to do then, w
 
 ## A check or a clean that finds no voice
 
+- A video or a recording with more than one sound track can have its voice on one that was not read, as a recorder leaves the microphone's track off, or beside a louder one. The refusal or the note names the tracks: run it again with `"sound-tracks": 2`, or the number it gives. A voice given beside a video has to be cleaned with it first.
 - A check that finds no voice in what a fit or a clean made, with a fix that says its words rise less than 10 dB over a steady sound that run left in, means the voice is there but too near that sound to be read: tell the user, and fit or clean the take again without `--skip denoise` or `--no-clean` where the fix says so, or with a quieter room. A clean of such a track is refused for the same reason.
 - A check of a recording that says no voice stands out from the steady sound under it means the same of the recording: a quieter room, or a speech model made for it.

@@ -20,7 +20,8 @@ const { readStretches, refuseBoth } = require("./stretches");
 const { formatOf, releaseAll, GIVEN } = require("./media");
 const { partOf, asWhole, shownWhole } = require("./text");
 const { checkWave } = require("./draw");
-const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, channelsIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, linkNotes, GAP_INTO, EDGE_READ } = require("./report");
+const { r1, r2, r3, sec, lufs: lufsOf, dbtp, dbfs, plural, prose, named, fromStart, params, RUNS, launchCheck, SCRIPT_MOST, fitParams, list, clippingLine, clippingOf, clippedIn, times, changesSaid, linesSaid, leftOf, leftSaid, edgeWay, fitSilenceSaid, pausedFor, pausedInLines, linkNotes, tracksNotes, otherTracks, tracksText, GAP_INTO, EDGE_READ } = require("./report");
+const { tracksAsked } = require("./tracks");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.check;
@@ -743,9 +744,19 @@ function cleanSettings(s, { video = false } = {}) {
   if (!Array.isArray(s.skip) || !s.skip.every((k) => STEPS.includes(k))) return null;
   const stretches = stretchesKept(s);
   if (!stretches) return null;
+  const tracks = tracksKept(s);
+  if (tracks === null) return null;
   const words = s.words === null ? null : plainName(s.words);
   const out = typeof s.out === "string" && s.out ? s.out : null;
-  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, ...(s.words ? { hadWords: true } : {}), ...stretches, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
+  return { lufs: s.lufs, maxPause: s.maxPause, length: s.length, maxSpeed: s.maxSpeed, words, ...(s.words ? { hadWords: true } : {}), ...stretches, ...tracks, out, skip: [...new Set(s.skip)], plain: (s.words === null || words !== null) && out !== null };
+}
+
+// The sound tracks a report's settings say its run was asked for, as their
+// text ({ soundTracks }, or {} for none), or null for what names none.
+function tracksKept({ soundTracks = null }) {
+  if (soundTracks === null) return {};
+  const asked = typeof soundTracks === "string" ? tracksAsked(soundTracks) : null;
+  return asked && { soundTracks: tracksText(asked) };
 }
 
 // The stretches a clean.json says its clean was given for --cut and --keep,
@@ -872,6 +883,8 @@ function fitAgainAt(dir) {
   const num = (x, lo, hi) => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
   if (!num(set.lead, 0, 2) || !num(set.gap, 0, 2) || !num(set.maxSpeed, 1, 1.25) || !num(set.duck, 0, 40)) return null;
   if (f.clean !== null && (!f.clean || typeof f.clean !== "object")) return null;
+  const tracks = tracksKept(set);
+  if (tracks === null) return null;
   const kept = set.pauses === "kept" ? ["pauses"] : [];
   const skip = f.clean === null ? kept : STEPS.filter((k) => stepsOf(f.clean.skipped).includes(k) || kept.includes(k));
   // The video's own sound left out on request, or kept under a voice that
@@ -889,6 +902,7 @@ function fitAgainAt(dir) {
     maxSpeed: set.maxSpeed,
     duck: set.duck,
     ...(sound ? { videoSound: sound } : {}),
+    ...(tracks.soundTracks ? { soundTracks: tracksAsked(tracks.soundTracks) } : {}),
     ...(num(f.fps, 1, 240) ? { fps: f.fps } : {}),
     skip,
     ...(f.clean === null ? { noClean: true } : {}),
@@ -946,7 +960,7 @@ function frameRate(info, file) {
 // fitAgainAt found it, and held as every file the run reads.
 async function videoRate(file) {
   try {
-    const { rate } = frameRate(await probe(file, { follow: false, hold: true }), file);
+    const { rate } = frameRate(await probe(file, { follow: false, hold: true, unheard: true }), file);
     return counts(rate) ? rate : null;
   } catch {
     return null;
@@ -1156,8 +1170,8 @@ async function planCheck(input, options = {}) {
   if (name === "fitted.wav" && fitAbove(file)) {
     throw new ArgumentError(`${name} is musicfit's fit of the music for the fit in the folder above it: the music alone, with no voice to check. musicfit's FIT.md next to it says how it was fitted and how loud it is; check that fit's mix.wav for the voice over the music, or its voice.wav for the voice.`);
   }
-  const info = await probe(file, GIVEN);
-  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}`);
+  const info = await probe(file, { ...GIVEN, tracks: options.soundTracks, unheard: options.dryRun });
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}${otherTracks(info)}`);
   // A folder of its own, next to the file: launch-film check writes check/.
   const dir = options.out || checkDir(file);
   return { file, name, info, dir, links: linkNotes([file]), plan: await claim(dir, { kind: "check", inputs: [file] }) };
@@ -1444,7 +1458,7 @@ async function checking(input, options) {
   add("truePeak", "true peak", !Number.isFinite(tp) || tp <= RULES.truePeak ? "pass" : tp <= 0 ? "warn" : "fail", `${RULES.truePeak} dBTP or lower`, dbtp(tp));
   const clips = a.scan.clips;
   const clipping = clippingOf(clips, info.audio.channels);
-  add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(times(clips.map((c) => c.time), 3))}${clipping.channels ? `, in ${channelsIn(clipping)}` : ""}` : "none");
+  add("clipping", "clipping", clips.length ? "fail" : "pass", "no clipped peaks", clips.length ? `${plural(clips.length, "place", "places")}, first at ${list(times(clips.map((c) => c.time), 3))}${clippedIn(clipping)}` : "none");
 
   // A fit's lines may hold no steady pause to hear the room in, or a hum
   // the fit left in with no pause to tell the room from it: the room as the
@@ -1733,6 +1747,7 @@ async function checking(input, options) {
   const failed = checks.filter((c) => c.status === "fail");
   const warned = checks.filter((c) => c.status === "warn");
   const pass = !failed.length;
+  const notes = [...links, ...tracksNotes(info, "the check read")];
   const longestPause = checks.find((c) => c.key === "pause");
   const result = {
     voiceoverfit: version,
@@ -1742,8 +1757,10 @@ async function checking(input, options) {
     // fixes in CHECK.md name it (see report's fromStart).
     path: fromStart(input),
     // Whether that name is a link out of its own folder, and the file it
-    // led to (see report's linkNotes).
-    ...(links.length ? { notes: links } : {}),
+    // led to (see report's linkNotes), and which of several sound tracks were
+    // read (see its tracksNotes), as the fixes name them again.
+    ...(notes.length ? { notes } : {}),
+    ...(options.soundTracks ? { soundTracks: tracksText(options.soundTracks) } : {}),
     // The report beside it that says it changed since its run wrote it, or
     // that keeps no size and hash of it.
     ...(changed ? { changedSince: changed, ...(keptNone(file, changed) ? { keptNoSum: true } : {}) } : {}),
@@ -1763,6 +1780,9 @@ async function checking(input, options) {
       sampleRate: info.audio.sampleRate,
       channels: info.audio.channels,
       codec: info.audio.codec,
+      // Which of several sound tracks was read, counted from 0, where it is
+      // not the first.
+      ...(info.audio.place ? { track: info.audio.place } : {}),
       video: Boolean(info.video),
       // A still picture over a recording, which clean cuts as a recording.
       ...(info.video && info.video.still ? { still: true } : {}),
@@ -1955,7 +1975,7 @@ function checkMarkdown(r) {
   // clean cuts nothing from a video it is given no --max-pause for, and
   // --max-pause 0 nothing from a recording, a still picture's included.
   const keep = !(r.audio.video && !r.audio.still);
-  const cleanOf = (members) => params({ command: "clean", voice: fromStart(file), ...members });
+  const cleanOf = (members) => params({ command: "clean", voice: fromStart(file), ...(r.soundTracks ? { "sound-tracks": r.soundTracks } : {}), ...members });
   const clean = cleanOf({ ...(t && (t.by === "fit" || t.by === "clean") && !r.audio.video ? { "max-pause": 0 } : {}), ...lufs });
   // That clean with its noise reduction left out, which keeps music or
   // another sound under the voice, as its own run, where the fixes gave
@@ -1986,6 +2006,7 @@ function checkMarkdown(r) {
     return params({
       command: "clean",
       voice: fromStart(s.take),
+      ...(s.soundTracks ? { "sound-tracks": s.soundTracks } : {}),
       ...(maxPause !== (isVideo ? null : 1) ? { "max-pause": maxPause } : {}),
       ...(!isVideo && s.length !== null ? { length: s.length, ...(s.maxSpeed !== 1.1 ? { "max-speed": s.maxSpeed } : {}) } : {}),
       ...(s.words !== null ? { words: fromStart(s.words) } : {}),
@@ -2279,7 +2300,7 @@ function checkMarkdown(r) {
     // named, as it leaves out a stream it has not learned, where the fix
     // sent the user to check that the file was not muted (item 7 of the
     // v12 eighth rechecks).
-    else if (!(r.audio.channels > 0) || !(r.audio.sampleRate > 0)) fixes.push(`No voice was found, and ffprobe gives the sound no ${!(r.audio.channels > 0) ? `channels${r.audio.sampleRate > 0 ? "" : " and no rate"}` : "rate"}, which its reading goes by: decode its sound into a WAV of its own with ffmpeg, naming its sound stream (\`-map 0:a:0\`), and check that.`);
+    else if (!(r.audio.channels > 0) || !(r.audio.sampleRate > 0)) fixes.push(`No voice was found, and ffprobe gives the sound no ${!(r.audio.channels > 0) ? `channels${r.audio.sampleRate > 0 ? "" : " and no rate"}` : "rate"}, which its reading goes by: decode its sound into a WAV of its own with ffmpeg, naming its sound stream (\`-map 0:a:${r.audio.track || 0}\`), and check that.`);
     else fixes.push("No voice was found: check that this is the right file and that its sound is not muted.");
   }
   // A fit's line whose file held no voice that stands out, laid whole.

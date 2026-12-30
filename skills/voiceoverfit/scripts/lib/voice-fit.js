@@ -10,7 +10,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, markTail, probe, writeWav, loudness } = require("./ffmpeg");
+const { RATE, markTail, probe, tracksSound, hearOnly, writeWav, loudness } = require("./ffmpeg");
+const { tracksWords, inWords, onTwoSides } = require("./tracks");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, vouchVideo, handleSum, besideWords, readScript, scriptOf, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
 const { byPauses, byWords } = require("./split");
@@ -32,7 +33,7 @@ const { fitWave } = require("./draw");
 const { fitMarkdown } = require("./report-fit");
 const { toJson } = require("./json");
 const { wordsOf } = require("./text");
-const { r1, r2, r3, dbfs, list, streamsLine, standsNote, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
+const { r1, r2, r3, dbfs, list, streamsLine, tracksNotes, otherTracks, tracksText, TRACKS_OF_NONE, standsNote, edgeNote, edgeWay, pausedFor, unreadNote, fitParams, linkNotes } = require("./report");
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
@@ -729,12 +730,12 @@ function roomSwing(a, levels) {
 // file or a take on one cue, as one a reading of the cleaned take finds no
 // words in is (see usable); a take to be split at its pauses has none to
 // show, and is refused, the refusal saying so.
-async function readTake(file, { log, info = null, whole = false }) {
+async function readTake(file, { log, info = null, whole = false, beside = true }) {
   info = info || (await probe(file));
   if (info.duration > MAX_SECONDS + 1) throw new ArgumentError(`${path.basename(file)} is ${span(info.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   const a = await analyse(file, { log, info });
-  if (a.silent && a.faint && !whole) throw new Error(`${path.basename(file)} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, so it shows no pause to split at. Give one file per line, which are laid whole, or a take in a quieter room`);
-  if (a.silent && !a.faint) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background`);
+  if (a.silent && a.faint && !whole) throw new Error(`${path.basename(file)} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, so it shows no pause to split at. Give one file per line, which are laid whole, or a take in a quieter room${otherTracks(info, { beside })}`);
+  if (a.silent && !a.faint) throw new Error(`${path.basename(file)} holds no voice: it is silent, or nothing in it rises above its own background${otherTracks(info, { beside })}`);
   if (a.duration > MAX_SECONDS) throw new ArgumentError(`${path.basename(file)} is ${span(a.duration)} long; voiceoverfit places up to ${BOUND} of voice. Clean a long recording with voiceoverfit clean.`);
   return a;
 }
@@ -756,8 +757,8 @@ const SPLIT_HELD = 20;
 // the take as read (`a`), or read here. A noise reduction that left a loud
 // room as it was is left out (see cleanRun). A line file learns its noise
 // before its first word where it can (see settings).
-async function cleanTake(file, { clean, skip, log, info = null, a = null, lineFile = false, whole = false }) {
-  a = a || (await readTake(file, { log, info, whole }));
+async function cleanTake(file, { clean, skip, log, info = null, a = null, lineFile = false, whole = false, beside = true }) {
+  a = a || (await readTake(file, { log, info, whole, beside }));
   const st = settings(a, { skip: clean ? skip : STEPS, fit: true, lineFile });
   const r = await cleanRun(a, st);
   return { a, st, raw: r.raw, audio: await r.raw.all(), levels: r.levels, roomFloor: r.roomFloor };
@@ -854,7 +855,10 @@ async function planning(inputs, options) {
   // tellFile `hold`), as is a video an earlier fit's cues.json vouched for
   // and one given with --video.
   const besideVideo = !options.video && first.besideVideo;
-  const video = videoFile ? await probe(videoFile, besideVideo ? { follow: false, oneName: true, hold: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : GIVEN) : null;
+  // Its sound tracks are the ones --sound-tracks names, where the voice is that
+  // video as well. None is measured where the mix leaves its sound out.
+  const tracks = { tracks: options.soundTracks, unheard: options.dryRun || (options.videoSound ? options.videoSound === "drop" : Boolean(options.music)) };
+  const video = videoFile ? await probe(videoFile, besideVideo ? { ...tracks, follow: false, oneName: true, hold: true, refuse: (why) => besideWords(why, { where: path.basename(first.file), name: path.basename(videoFile), timeline: first.kind === "timeline" }) } : { ...GIVEN, ...tracks }) : null;
   // How the cues file goes with the video it names, in words: a launch-film
   // timeline sits next to the film it is named after (see missingVideoNote).
   const namedAs = (name) => (first.kind === "timeline" ? `${path.basename(first.file)} is the timeline of ${name}` : `${path.basename(first.file)} names ${name} as its video`);
@@ -876,6 +880,7 @@ async function planning(inputs, options) {
     throw new ArgumentError(`${namedAs(path.basename(videoFile))}, and ffprobe finds no moving picture in it; give the video with --video`);
   }
   const videoInfo = video && video.video ? video : null;
+  if (options.soundTracks && !videoInfo) throw new ArgumentError(TRACKS_OF_NONE);
   // The rate the video's frames count at with no --fps, and whether that
   // rate varies, by the one rule the check's fit again goes by too (see
   // voice-check's frameRate): a rate that varies counted at the nominal
@@ -936,11 +941,12 @@ async function planning(inputs, options) {
   // as line files given by their names are, and a take anywhere.
   if (THROUGH && (folder || files.length > 1)) await holdLines(folder, files);
   const infos = [];
-  for (const f of files) infos.push(await probe(f, files.length > 1 || folder ? lineHow(folder, f, false) : GIVEN));
-  // Whether the take is the video itself, by the files the run holds.
-  const voiceIsVideo = files.length === 1 && Boolean(videoFile) && sameFile(files[0], videoFile);
+  // Whether a voice file is the video itself, by the files the run holds.
+  const isVideo = (f) => Boolean(videoFile) && sameFile(f, videoFile);
+  for (const f of files) infos.push(await probe(f, { ...(files.length > 1 || folder ? lineHow(folder, f, false) : GIVEN), unheard: options.dryRun, ...(options.soundTracks && isVideo(f) ? { tracks: options.soundTracks } : {}) }));
+  const voiceIsVideo = files.length === 1 && isVideo(files[0]);
   infos.forEach((info, i) => {
-    if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(files[i])}`);
+    if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(files[i])}${otherTracks(info, { beside: !voiceIsVideo })}`);
   });
   // Each voice file by the sum the report beside it keeps, hashed without
   // holding the main thread, before anything reads it by that report; and a
@@ -1131,7 +1137,7 @@ function wordsInside(read, plan, { words: name, take, duration }) {
 // voice is cleaned and placed. Held for the run, whose copy for musicfit is
 // read from that descriptor (see musicfit's handOver).
 async function musicTrack(file) {
-  const info = await probe(file, GIVEN);
+  const info = await probe(file, { ...GIVEN, unheard: true });
   if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${path.basename(file)}; --music takes a music track`);
   return info;
 }
@@ -1151,6 +1157,49 @@ function defaultName(cuesFile, kind, voice) {
     if (name) return name;
   }
   return slug(voice);
+}
+
+// Which of a video's sound tracks that are heard as one the voice comes from,
+// as a voice cleaned from the microphone's of a Mac's recorder does: the
+// others hide it in their sum, so the voice is held to each by itself.
+// `heldTo` gives same's match with the sound an info describes, and `sum` is
+// the one with all of them. The tracks nearly all of whose sound is found in
+// the voice go (`gone`, their places), and the others stay (`rest`): one of
+// those that holds the voice beside more is named by a warning, with what
+// leaves it out. Null where the match with the sum says what goes: a voice made
+// from all of them holds the others too, and is more alike to their sum than to
+// any of them. The sound is held to the voice up to the second `until`, and a
+// track that only begins after that has nothing to look in.
+async function amongTracks(info, sum, heldTo, { name, duck, until }) {
+  const some = (tracks) => heldTo({ ...info, audio: { ...tracksSound(tracks), only: tracks.map(({ place }) => place) } });
+  const each = [];
+  for (const track of info.audio.several) if (track.from < until) each.push({ ...track, m: await some([track]) });
+  const gone = each.filter(({ m }) => m.covers >= 0.7);
+  const rest = each.filter((track) => !gone.includes(track));
+  const part = rest.filter(({ m }) => m.share >= 0.25 || m.covers >= 0.25);
+  const free = rest.filter((track) => !part.includes(track));
+  const theirs = gone.length > 1 ? await some(gone) : gone.length ? gone[0].m : null;
+  const alone = Math.max(0, ...[...gone, ...part].map(({ m }) => m.same), ...(theirs ? [theirs.same] : []));
+  if (sum.covers >= 0.7 && sum.same > 1.002 * alone) return null;
+  if (!rest.length || !(gone.length || (part.length && free.length))) return null;
+  const numbers = (tracks) => tracks.map(({ place }) => place + 1);
+  const its = (tracks) => `sound track${tracks.length > 1 ? "s" : ""} ${inWords(numbers(tracks))} of ${name}`;
+  const pct = (x) => Math.max(1, Math.round(x * 100));
+  const more = (m, many) => `which ${many ? "hold" : "holds"} more than the voice: ${pct(1 - m.covers)} % of what is heard in ${many ? "them" : "it"} is not in the voice`;
+  const warnings = [];
+  if (gone.length) {
+    const many = gone.length > 1;
+    const out = `${many ? "those tracks are" : "that track is"} left out of the mix`;
+    const why = theirs.covers >= 0.95 ? `so ${out}${part.length ? "" : " and the voice is not heard twice"}` : `${more(theirs, many)}, and ${out} all the same${part.length ? "" : ", so the voice is not heard twice"}`;
+    const { heard = [], levels = null } = info.tracks || {};
+    const stay = tracksWords(rest.map(({ place, channels }) => ({ track: place + 1, channels })), levels && rest.map(({ place }) => levels[heard.findIndex(({ track }) => track === place + 1)]));
+    warnings.push(`The voice comes from ${its(gone)}, ${why}. Sound track${rest.length > 1 ? "s" : ""} ${stay} ${rest.length > 1 ? "stay" : "stays"}, ducked ${duck} dB under each line. --video-sound duck keeps them all.`);
+  }
+  for (const track of part) {
+    const holds = track.m.share >= 0.95 ? "The voice" : `${pct(track.m.share)} % of the voice's speech`;
+    warnings.push(`${holds} ${gone.length ? "is in" : "comes from"} ${its([track])}${gone.length ? " too" : ""}, ${more(track.m)}. It stays in the mix, ducked ${duck} dB under each line, so what the two share is heard twice; ${free.length ? `--sound-tracks ${numbers(free).join(",")}` : "--video-sound drop"} leaves it out.`);
+  }
+  return { warnings, ...(gone.length ? { gone: gone.map(({ place }) => place), rest: rest.map(({ place }) => place) } : {}) };
 }
 
 // A fit, whose held files go as it ends, however it ends (see media's
@@ -1180,6 +1229,9 @@ async function fitting(inputs, options) {
   let narration = null;
   // Music or a steady sound under all of that narration, which goes with it.
   let soundUnder = null;
+  // Of several of its sound tracks heard as one, those the voice comes from,
+  // by their numbers: left out of the mix, where the others stay.
+  let voiceTracks = null;
   const clean = options.clean !== false;
   const skip = options.skip || [];
 
@@ -1227,7 +1279,7 @@ async function fitting(inputs, options) {
   // no noise reduction to take it down.
   let splitNear = false;
   if (files.length === 1) {
-    take = await cleanTake(files[0], { clean, skip, log, info: infos[0], whole: lines.length === 1 });
+    take = await cleanTake(files[0], { clean, skip, log, info: infos[0], whole: lines.length === 1, beside: !p.fromVideo });
     // A take known to come from a voiceoverfit fit, its voice.wav or mix of
     // the voice alone (see voice-check's fromFit): its digital silence
     // between the lines is that fit's, which this reading can take for the
@@ -1263,8 +1315,21 @@ async function fitting(inputs, options) {
       // Each of more than two channels read through the downmix every
       // reading of it takes, as the mix reads the video's (see below), the
       // video's peaks read as far as its sound is here.
-      const m = match(await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration, filter: await downmixOf(files[0], infos[0]) }), await envelope(videoFile, { timeline: clockOf(videoInfo), until: picture + 10, filter: await downmixOf(videoFile, videoInfo, picture + 10) }), { within: picture });
+      const own = await envelope(files[0], { timeline: clockOf(infos[0]), seconds: infos[0].duration, filter: await downmixOf(files[0], infos[0]) });
+      const heldTo = async (info) => match(own, await envelope(videoFile, { timeline: clockOf(info), until: picture + 10, filter: await downmixOf(videoFile, info, picture + 10), only: info.audio.only }), { within: picture });
+      let m = await heldTo(videoInfo);
       const name = path.basename(videoFile);
+      const among = videoInfo.audio.several ? await amongTracks(videoInfo, m, heldTo, { name, duck: options.duck, until: picture + 10 }) : null;
+      if (among) {
+        warnings.push(...among.warnings);
+        if (among.gone) {
+          voiceTracks = among.gone.map((place) => place + 1);
+          videoInfo.audio = hearOnly(videoFile, videoInfo, among.rest);
+          // The warning names them, where the note would say that all are in the mix.
+          videoInfo.tracks = null;
+        }
+        m = { share: 0, covers: 0, from: null };
+      }
       const pct = (x) => Math.max(1, Math.round(x * 100));
       // A take voiceoverfit clean made (its clean.json next to it, or the
       // mark it wrote on it), unless that clean took no room down and
@@ -1907,8 +1972,10 @@ async function fitting(inputs, options) {
         // A sound of more than two channels is mixed down to two as check
         // reads it, by its layout (see scan's downmixOf), where through
         // Matroska ffmpeg took a 3.0 for 2.1 and left its centre out; its
-        // peaks are read only as far as the search for the voice reads it.
-        const stereo = await downmixOf(videoFile, videoInfo, picture + 10);
+        // peaks are read only as far as the search for the voice reads it. One
+        // of one channel that stays of several goes to both sides as it is, as
+        // it did among them, where ffmpeg takes 3 dB from it.
+        const stereo = voiceTracks && !videoInfo.audio.several && videoInfo.audio.channels === 1 ? onTwoSides(videoInfo.audio) : await downmixOf(videoFile, videoInfo, picture + 10);
         const ownLevel = await videoLoudness(videoFile, seconds, clockOf(videoInfo), stereo);
         // Never louder than the voice's target; a quiet one stays quiet.
         cut = Number.isFinite(ownLevel.integrated) ? Math.min(0, options.lufs - ownLevel.integrated) : 0;
@@ -1927,7 +1994,7 @@ async function fitting(inputs, options) {
           const counted = await notNumbers(videoFile, videoInfo, seconds);
           throw notNumbersError(path.basename(videoFile), counted.count ? counted : added.bad, "--video-sound drop leaves that sound out of the mix.", seconds);
         }
-        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
+        videoSoundUsed = { loudness: r1(ownLevel.integrated), turnedDown: r1(-cut), duck: options.duck, ...(voiceTracks ? { voiceTracks } : {}), ...(narration ? { leftOut: narration } : {}), ...(narration && soundUnder ? { beneath: soundUnder } : {}) };
       } else if (videoInfo && videoInfo.audio) {
         const why = options.videoSound ? "asked" : options.music ? "music" : "voice";
         // What lay under all of the voice in that sound, left out with it;
@@ -1969,12 +2036,16 @@ async function fitting(inputs, options) {
     }
 
     const frame = (t) => Math.round(r3(t) * fps);
-    // A take or a video with more than one sound stream: only the first is
-    // read, and mix.mp4 holds the picture and the mix.
+    // A take or a video with more than one sound track: which of them were
+    // read, and which are in mix.mp4, or were held against the voice where the
+    // mix leaves the video's own sound out as that voice.
     const isVideo = (f) => Boolean(videoInfo) && sameFile(f, videoFile);
     // Each line file by its label, its line beside its name where two share
     // it (see fileLabels), where the note named it by its name alone.
-    const streamNotes = [...files.map((f, i) => (isVideo(f) ? null : streamsLine(labels[i], infos[i]))), ...(videoInfo ? [streamsLine(path.basename(videoFile), videoInfo, mix && mix.video ? "mix.mp4" : null)] : [])].filter(Boolean);
+    const voiceNotes = files.flatMap((f, i) => tracksNotes(infos[i], "the voice was read from", isVideo(f) ? {} : { name: labels[i] }));
+    const matched = Boolean(videoSoundUsed && videoSoundUsed.left && videoSoundUsed.why === "voice");
+    const ownNotes = videoInfo && !p.fromVideo && (videoSoundUsed ? !videoSoundUsed.left || matched : !videoInfo.audio) ? tracksNotes(videoInfo, matched ? "the match with the voice read" : "mix.mp4 has") : [];
+    const streamNotes = [...voiceNotes, ...ownNotes, ...(videoInfo && mix && mix.video ? [streamsLine(path.basename(videoFile), videoInfo, "mix.mp4")] : [])].filter(Boolean);
     const over = placed.filter((l) => l.fit === "over");
     const unitName = cueSet.kind === "steps" ? "step" : cueSet.kind === "timeline" ? "clip" : "cue";
     for (const l of over) {
@@ -2226,7 +2297,7 @@ async function fitting(inputs, options) {
       captions: caps ? { srt: "captions.srt", vtt: "captions.vtt", phrases: "phrases.json", count: caps.captions.length } : null,
       videoSound: videoSoundUsed,
       music,
-      settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}) },
+      settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}), ...(options.soundTracks ? { soundTracks: tracksText(options.soundTracks) } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
       notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],

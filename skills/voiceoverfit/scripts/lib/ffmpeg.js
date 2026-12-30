@@ -15,6 +15,7 @@ const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 const { writerOf } = require("./matroska");
+const { statedSound, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -569,10 +570,11 @@ function ffmpegStream(args, { input = null } = {}) {
   };
 }
 
-// Where a read of a file's first sound stream takes it from, as the
+// Where a read of a file's sound takes it from, as the
 // arguments of the ffmpeg that reads it (`input`, up to the filters) and the
 // filter its chain starts with (`head`). Any file but a video is read as it
-// is. A video's sound (`timeline`, the start of its clock as probe gives it)
+// is. Its sound is the one track of it that is heard, or several as one (see
+// HEARD). A video's sound (`timeline`, the start of its clock as probe gives it)
 // is read on the video's timeline by two ffmpegs, the first of which
 // (`first`) feeds the second. The first reads the sound on the file's own
 // clock (-copyts): ffmpeg starts a read of an MPEG-TS or MPEG-PS file's
@@ -630,7 +632,7 @@ const EARLY = 5;
 // Where each file's picture starts on its timeline, as probe() last read
 // the file, by its full path (see soundFrom): 0 for a file with no picture.
 const PICTURE_AT = new Map();
-// Where each file's first sound stream starts on its timeline, as probe()
+// Where each file's sound starts on its timeline, as probe()
 // last read the file, by its full path: that stream's start time less the
 // file's, as ffprobe gives them (see soundFrom).
 const SOUND_AT = new Map();
@@ -639,10 +641,26 @@ const SOUND_AT = new Map();
 // MPEG-TS with a picture, and an MPEG-TS whose sound starts after the
 // file's start.
 const NO_SEEK = new Set();
-// The files whose first sound stream is WMA, as probe() last read them, by
+// The files whose sound is WMA, as probe() last read them, by
 // their full paths (see soundFrom).
 const WMA_SOUND = new Set();
-function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false } = {}) {
+// Which of each file's sound tracks are heard, as probe() last read the file,
+// by its full path: { place }, the one of them, counted from 0, or, of
+// several that are heard as one, { several, zero, end }: those tracks, where
+// the file's clock starts and where the last of them ends on its timeline. One of
+// several whose times jump hours on is read up to its `till` there, also by itself.
+// A file probe() has not read is read by its first.
+const HEARD = new Map();
+// The same for one read, which takes of them only those at the places `only`
+// names: one alone, or some of several as one.
+function heardOnly(full, only) {
+  const heard = HEARD.get(full) || {};
+  if (!only) return heard;
+  const some = (heard.several || []).filter(({ place }) => only.includes(place));
+  return some.length > 1 ? { ...heard, several: some } : alone(some[0] || { place: only[0] });
+}
+const alone = ({ place, till }) => ({ place, ...(till !== undefined ? { till } : {}) });
+function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false, only = null } = {}) {
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
   const onTimeline = typeof clock === "number" && Number.isFinite(clock);
@@ -711,7 +729,8 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const wma = !onTimeline && WMA_SOUND.has(full);
   const picture = PICTURE_AT.get(full) || 0;
   const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && NO_SEEK.has(full)) || wma ? 0 : at - EARLY;
-  const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(length)] : [];
+  const { place = 0, several = null, zero: begins = 0, end = 0, till = Infinity } = heardOnly(full, only);
+  const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(several ? Number(length) + lead : length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
   // The file as this read opens it, with the window, a read that seeks too.
@@ -727,8 +746,19 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const own = !onTimeline && !seeks && at !== null && (lead > 0 || wma);
   const zero = onTimeline ? clock + (at !== null ? at : 0) : 0;
   const start = onTimeline ? zero : own ? Number(seek) : at !== null ? at - from : 0;
+  // Several tracks come from the first ffmpeg as one, cut and laid from the 0
+  // of this read by the file's own clock (see tracks' asOne), off any
+  // timeline too, where that 0 is the start of the earliest of them.
+  if (several) {
+    const since = at !== null ? at : lead;
+    const seconds = Math.max(0.01, Math.min(end - since, ...[length, until].filter((x) => x !== null).map(Number)));
+    const first = ffmpegStream(["-v", "error", "-copyts", ...several.flatMap(() => opened), "-filter_complex", asOne(several, { start: begins + since, seconds, rate: RATE, inputs: [...several.keys()] }), "-map", "[one]", "-map_metadata", "-1", "-map_chapters", "-1", "-c:a", "pcm_f32le", "-f", PIPE, "pipe:1"]);
+    return { input: ["-copyts", "-f", PIPE, "-i", "pipe:0", "-map", "0:a:0"], head: TIMELINE, first, at: seek !== null ? Number(seek) : null, format: PIPE };
+  }
+  if (onTimeline && till < Infinity) until = Math.min(until === null ? Infinity : Number(until), Math.max(0.01, till - clock));
+  const track = `0:a:${place}`;
   const cut = at !== null ? `${own ? "asetpts=PTS-STARTPTS," : ""}atrim=start=${start.toFixed(6)}${length !== null ? `:end=${(start + Number(length)).toFixed(6)}` : ""}` : "";
-  if (!onTimeline && !steady) return { input: [...opened, "-map", "0:a:0", "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
+  if (!onTimeline && !steady) return { input: [...opened, "-map", track, "-vn", "-sn", "-dn"], head: cut ? `${cut},asetpts=PTS-STARTPTS` : "", first: null };
   const af = onTimeline ? [cut, `asetpts=PTS-${zero.toFixed(6)}/TB`].filter(Boolean).join(",") : cut ? `${cut},asetpts=PTS-STARTPTS` : "";
   // Off the timeline in WAV (see STEADY_PIPE), on it in Matroska. Neither
   // the rate nor the channels are set: what the first writes is what the
@@ -736,7 +766,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const format = onTimeline ? PIPE : STEADY_PIPE;
   // It hands on none of the file's tags or chapters: the second lists its
   // input, and a meter's lines are read in what it prints (see loudness).
-  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...opened, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
+  const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...opened, "-map", track, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
   // `at`, for a refusal, is the stretch as it was asked for.
   return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at: seek !== null ? Number(seek) : null, format };
 }
@@ -858,7 +888,7 @@ async function headOf(first) {
   return null;
 }
 
-// ffmpeg on the first sound stream of `file`, read as soundFrom says, with
+// ffmpeg on the sound of `file`, read as soundFrom says, with
 // `level` (how much it says) and `rest`, which gives the arguments after
 // the input from the filter its chain starts with. Where the second of two
 // ffmpegs will not open the WAV the first hands a file's sound on in off
@@ -886,8 +916,8 @@ async function readSound(file, options, rest, more = {}) {
   }
 }
 
-async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, raw = false, level = ["-v", "error"], layout = "" }, rest, options = {}) {
-  const from = soundFrom(file, { timeline, seek, length, until, steady });
+async function readSoundOnce(file, { timeline = false, seek = null, length = null, until = null, steady = false, only = null, raw = false, level = ["-v", "error"], layout = "" }, rest, options = {}) {
+  const from = soundFrom(file, { timeline, seek, length, until, steady, only });
   // No other ffmpeg is named as the way out: none read such a stretch
   // where this one gave none (v12 seventh round, item 1 of the v12 sixth
   // rechecks). A video's sound, read on its timeline, can come back so
@@ -1168,13 +1198,35 @@ const INPUT = (file, before = []) => [...before, ...OPENED(file), ...ANALYZE, "-
 // The same before ffprobe's one input, which it takes as a bare argument.
 const PROBED = (file) => [...OPENED(file), ...ANALYZE];
 
-// What a file holds: its length, its first sound stream and its first
-// picture stream (with the frame rate and any rotation). The times are on
+// The sound that some tracks of a file make, `its` as probe() gives them in
+// `several`: the one as it is, or more as one, in two channels at RATE.
+function tracksSound(its) {
+  const [{ place, sampleRate, channels, layout }] = its;
+  const made = its.length > 1 ? { sampleRate: RATE, channels: 2, layout: "stereo", several: its } : { sampleRate, channels, layout };
+  return { place, codec: [...new Set(its.map(({ codec }) => codec))].join(", "), ...made };
+}
+
+// Of a video whose sound is several tracks heard as one, only those at `places`
+// from now on: what probe() gives as its `audio` then. Every read of it is on
+// its timeline.
+function hearOnly(file, info, places) {
+  const at = path.resolve(file);
+  const its = info.audio.several.filter(({ place }) => places.includes(place));
+  const offset = Math.min(...its.map(({ from }) => from));
+  const end = Math.max(...its.map(({ to }) => to));
+  HEARD.set(at, its.length > 1 ? { ...HEARD.get(at), several: its, end } : alone(its[0]));
+  return { ...tracksSound(its), duration: end - offset, offset };
+}
+
+// What a file holds: its length, the sound that is heard of it (its `place`
+// among the sound tracks, or `several` as one) and its first picture stream (with the frame rate and any rotation). The times are on
 // the file's own timeline, where 0 is the earliest start of any stream: a
 // video's sound can start after its picture, and stop before it ends.
 // `how` says how the file is opened to be told (see media's tell): a link
 // is followed where the user gave the path, and not for a file a folder
-// holds or a document names.
+// holds or a document names. Its `tracks` are the sound tracks to hear,
+// counted from 0, in place of those a player plays, and `unheard` says that
+// no sound is read here, so of several none is measured.
 async function probe(file, how = {}) {
   // Every file probed is one the command line named, or one a folder or a
   // document it names holds: one that is not there is a wrong argument, and
@@ -1195,7 +1247,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_fmt,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1216,10 +1268,16 @@ async function probe(file, how = {}) {
   }
   let streams = raw.streams || [];
   const format = raw.format || {};
-  let audio = streams.find((s) => s.codec_type === "audio");
-  // Every read takes the first sound stream; how many there are, and how
-  // many subtitle streams, is said where a run leaves the others out.
-  const sounds = streams.filter((s) => s.codec_type === "audio").length;
+  // Every read takes the sound tracks a player plays together, as an MP4 or a
+  // MOV says of them, or those asked for. How many subtitle streams there are
+  // is said where a run leaves them out.
+  const sounds = streams.filter((s) => s.codec_type === "audio").map((s) => ({ ...s, codec: s.codec_name || "", samples: s.sample_fmt && s.sample_fmt !== "unknown" ? s.sample_fmt : null, channels: Number(s.channels) || 0 }));
+  if (sounds.length > 1) for (const one of sounds) if (unsure(one)) one.undecoded = await undecodedIn(at, one.index);
+  const wanted = how.tracks || null;
+  if (wanted) refuseTracks(path.basename(file), wanted, sounds);
+  const says = sounds.length > 1 && /(^|,)mov(,|$)/.test(format.format_name || "") ? soundStated(at) : null;
+  let heard = wanted || heardOf(sounds, says);
+  let audio = sounds[heard[0]];
   const subtitles = streams.filter((s) => s.codec_type === "subtitle").length;
   // An MP4 written under the picture keeps its chapters (ffmpeg copies
   // them), which hold only while the sound keeps the file's timeline.
@@ -1245,32 +1303,62 @@ async function probe(file, how = {}) {
   // timeline.
   if (video) PICTURE_AT.set(at, offset(video));
   else PICTURE_AT.delete(at);
-  if (audio) SOUND_AT.set(at, offset(audio));
-  else SOUND_AT.delete(at);
-  if ((video && /(^|,)(flv|mpegts)(,|$)/.test(format.format_name || "")) || (audio && offset(audio) > 0 && /(^|,)mpegts(,|$)/.test(format.format_name || ""))) NO_SEEK.add(at);
-  else NO_SEEK.delete(at);
-  if (audio && /^wma/.test(audio.codec_name || "")) WMA_SOUND.add(at);
-  else WMA_SOUND.delete(at);
+  const soundIs = () => {
+    if (audio) SOUND_AT.set(at, Math.min(...heard.map((n) => offset(sounds[n]))));
+    else SOUND_AT.delete(at);
+    if ((video && /(^|,)(flv|mpegts)(,|$)/.test(format.format_name || "")) || (audio && SOUND_AT.get(at) > 0 && /(^|,)mpegts(,|$)/.test(format.format_name || ""))) NO_SEEK.add(at);
+    else NO_SEEK.delete(at);
+    if (audio && /^wma/.test(audio.codec_name || "")) WMA_SOUND.add(at);
+    else WMA_SOUND.delete(at);
+    HEARD.set(at, { place: heard[0] || 0 });
+  };
   // Where a video's sound starts: its first decoded frame, which is where
   // a decode's first sample is once any priming the file marks is skipped,
   // as ffmpeg sees it on the file's timeline when it decodes the sound.
   // ffmpeg is asked, with no % in any argument, which the hosted worker's
   // guard refuses (ffprobe's -read_intervals %+#1 has one).
-  let soundAt = offset(audio);
-  if (audio && video && !(video.disposition && video.disposition.attached_pic)) {
-    const first = await firstSound(at, null, zero);
-    if (first !== null) soundAt = first;
-    else {
+  const soundsAt = new Map(heard.map((n) => [n, offset(sounds[n])]));
+  const empty = [];
+  if (video || heard.length > 1) {
+    for (const n of heard) {
+      const first = video ? await firstSound(at, null, zero, n) : null;
+      if (first !== null) soundsAt.set(n, first);
       // A sound track that holds nothing, as a recorder that no sound came to
       // leaves one, is no sound: a fit over such a video was refused.
-      let packets = 0;
-      for (const s of streams) if (s.codec_type === "audio" && !packets) packets = await packetsUpTo(at, s.index, 1);
-      if (!packets) {
-        audio = undefined;
-        streams = streams.filter((s) => s.codec_type !== "audio");
-      }
+      else if (!(await packetsUpTo(at, sounds[n].index, 1))) empty.push(n);
     }
   }
+  if (empty.length) {
+    const others = heard.length === empty.length ? sounds.map((s, n) => n).filter((n) => !empty.includes(n)) : [];
+    heard = heard.filter((n) => !empty.includes(n));
+    audio = sounds[heard[0]];
+    let packets = 0;
+    for (const n of others) if (!packets) packets = await packetsUpTo(at, sounds[n].index, 1);
+    if (!audio && !packets) streams = streams.filter((s) => s.codec_type !== "audio");
+  }
+  // One in which nothing is heard is left out where another one is heard, so
+  // the file is read as one with that other track alone: how loud each is tells
+  // it, and which of them holds the voice, for the notes. A meter that fails
+  // says nothing of its track.
+  const read = sounds.flatMap((s, n) => (readable(s) ? [n] : []));
+  const numbers = (list) => list.map((n) => n + 1);
+  const tracks =
+    streams.some((s) => s.codec_type === "audio") && sounds.length > 1 && (wanted || read.length > 1)
+      ? { of: read.length, heard: heard.map((n) => ({ track: n + 1, channels: sounds[n].channels })), levels: null, empty: numbers(empty), others: numbers(read.filter((n) => !heard.includes(n) && !empty.includes(n))), asked: Boolean(wanted) }
+      : null;
+  if (heard.length > 1 && !how.unheard) {
+    const levels = [];
+    for (const n of heard) {
+      const { integrated } = await loudness(at, { filter: `${onTwoSides(sounds[n])},${TO_METER}`, only: [n] }).catch(() => ({ integrated: NaN }));
+      levels.push(integrated === -Infinity ? null : integrated);
+    }
+    if (!levels.some(Number.isNaN)) tracks.levels = levels;
+    const loud = heard.filter((n, i) => levels[i] !== null);
+    heard = loud.length ? loud : heard.slice(0, 1);
+    audio = sounds[heard[0]];
+  }
+  soundIs();
+  const soundAt = audio ? Math.min(...heard.map((n) => soundsAt.get(n))) : 0;
   // A stream's own length. Matroska and WebM keep it in a DURATION tag, not
   // in the stream: without it a short picture with a long sound would be
   // taken for as long as the sound. Where the stream starts after the
@@ -1300,8 +1388,13 @@ async function probe(file, how = {}) {
   // of the v13 decisions, item 1 of the v12 eighth rechecks). A file that
   // states no length at all is as long as its longest stream.
   const ends = {};
-  for (const [key, s] of [["video", video], ["audio", audio]]) {
-    if (s && !own(s)) ends[key] = await packetEnd(at, s.index, zero);
+  for (const [key, s] of [["video", video], ...heard.map((n) => [n, sounds[n]])]) {
+    // Several sound tracks are read as far as the last of them runs, which an
+    // MP4 or a MOV states. The length ffprobe gives a track of an MPEG-TS can
+    // stop a fifth of a second before its last packet, and one a Matroska
+    // states runs from its clock's 0, also where all of it starts later.
+    const loose = key !== "video" && heard.length > 1 && !/(^|,)mov(,|$)/.test(format.format_name || "");
+    if (s && (!own(s) || loose)) ends[key] = await packetEnd(at, s.index, zero);
   }
   if (!(Number(format.duration) > 0)) duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
   const fromPackets = (key, s) => (ends[key] && ends[key].end !== null ? Math.max(0, ends[key].end - offset(s)) : null);
@@ -1359,7 +1452,29 @@ async function probe(file, how = {}) {
     }
   }
   const videoSeconds = shownFor || fromPackets("video", video);
-  const audioSeconds = own(audio) || fromPackets("audio", audio);
+  // Where each track heard is on the file's timeline, and of several the one
+  // sound they make: two channels at 48 kHz, from the first of them on to the
+  // end of the last.
+  const lasting = heard.map((n) => {
+    const s = sounds[n];
+    return { place: n, index: s.index, codec: s.codec, sampleRate: Number(s.sample_rate) || 0, channels: s.channels, layout: s.channel_layout || "", from: soundsAt.get(n), to: offset(s) + (fromPackets(n, s) || own(s) || Math.max(0, duration - offset(s))) };
+  });
+  const several = heard.length > 1 ? lasting : null;
+  // A file can state less of a track than it holds, as of one whose recorder paused, so
+  // the packets after that say where it ends.
+  for (const one of several || []) {
+    let last = 0;
+    await eachPacket(at, one.index, (packet) => (last = Math.max(last, packet.at - zero + (packet.length > 0 ? packet.length : 0))), Math.max(0, zero + one.to - 1)).catch(() => {});
+    if (last > one.to + 0.1) one.to = last;
+  }
+  // One whose times jump to long after the picture and the others is read as far as those
+  // go. A still picture says nothing of how long the sound is.
+  const shows = video && !image && frames > 1 && videoSeconds > 0 ? offset(video) + videoSeconds : null;
+  const { end: soundTill, late } = several ? soundEnd(lasting.map(({ place, from, to }) => ({ begin: from, end: to, pause: says && says.length === sounds.length ? says[place].pause : null })), shows) : { late: [] };
+  for (const n of late) lasting[n].to = lasting[n].till = soundTill;
+  if (late.length) tracks.late = { tracks: late.map((n) => lasting[n].place + 1), till: soundTill };
+  const audioSeconds = several ? soundTill - soundAt : own(audio) || fromPackets(heard[0], audio);
+  if (several) HEARD.set(at, { several, zero, end: soundAt + audioSeconds });
   const tags = format.tags || {};
   // The size the picture is shown at: its pixels made square, and turned by a
   // quarter where it is, within the degree ffmpeg takes for one.
@@ -1377,8 +1492,14 @@ async function probe(file, how = {}) {
     // What a voiceoverfit run wrote on the file: where it sits (see MARK).
     comment: typeof (tags.comment || tags.COMMENT) === "string" ? tags.comment || tags.COMMENT : "",
     audio: audio
-      ? { index: audio.index, codec: audio.codec_name || "", sampleRate: Number(audio.sample_rate) || 0, channels: Number(audio.channels) || 0, layout: audio.channel_layout || "", duration: audioSeconds || duration, offset: soundAt, streams: sounds }
+      ? { ...tracksSound(lasting), duration: audioSeconds || duration, offset: soundAt }
       : null,
+    // Of a file with more than one sound track ffmpeg reads, how many it has,
+    // those heard that hold sound, by their numbers from 1, with their loudness
+    // (null for one in which nothing is heard), those that hold nothing, the
+    // others, whether the run was asked for them, and those whose times jump,
+    // `late`, with how far they are read (see report's tracksNotes).
+    tracks,
     subtitles,
     chapters,
     video: video
@@ -1421,8 +1542,48 @@ async function probe(file, how = {}) {
   };
 }
 
-// Where the first decoded frame of a file's first sound stream starts on
-// the file's timeline, in seconds, else `fallback`: ffmpeg decodes that one
+// Whether ffmpeg has no decoder for a sound track that ffprobe leaves open (see
+// tracks' unsure). It ends at once where it has none, and at the track's first
+// sound else. One it could not be asked of is taken as described.
+async function undecodedIn(file, index) {
+  try {
+    await ffmpeg(["-v", "error", ...INPUT(file), "-map", `0:${index}`, "-frames:a", "1", "-f", "null", "-"]);
+    return false;
+  } catch (err) {
+    return noDecoder(saidOf(err));
+  }
+}
+
+// A track the run was asked for that the file does not have, or that this
+// ffmpeg does not read.
+function refuseTracks(name, wanted, sounds) {
+  const most = sounds.length;
+  const numbers = (list) => inWords(list.map((n) => n + 1));
+  const past = wanted.filter((n) => n >= most);
+  if (past.length) throw new ArgumentError(`--sound-tracks asks for ${numbers(past)}, and ${name} has ${most > 1 ? `${most} sound tracks` : most ? "one sound track" : "no sound track"}`);
+  const unread = wanted.filter((n) => !readable(sounds[n]));
+  if (unread.length) throw new ArgumentError(`--sound-tracks asks for ${numbers(unread)}, which this ffmpeg does not read in ${name}`);
+}
+
+// What the index of an MP4 or a MOV says of its sound tracks (see tracks'
+// statedSound), or null, read through the run's own hold of the file, where
+// it has one.
+function soundStated(file) {
+  const held = media.heldHandle(file);
+  let fd = null;
+  try {
+    fd = held ? held.fd : fs.openSync(file, "r");
+    return statedSound(fd);
+  } catch {
+    // Read by ffprobe a moment ago, and gone or closed to this user since.
+    return null;
+  } finally {
+    if (!held && fd !== null) fs.closeSync(fd);
+  }
+}
+
+// Where the first decoded frame of a file's sound track (`place`, counted
+// from 0) starts on the file's timeline, in seconds, else `fallback`: ffmpeg decodes that one
 // frame on the file's own clock, whose start is `zero` (see soundFrom), and
 // writes it as framecrc does on its output, the stream's time base on its
 // #tb line and the frame's time in those units in its first packet line,
@@ -1431,9 +1592,9 @@ async function probe(file, how = {}) {
 // where a title tag "pts_time: 6" on a video whose sound starts with its
 // picture had it start 6 s in (v12 round, item 0 of the v11 second
 // rechecks). A time ffmpeg does not know (its NOPTS) is none.
-async function firstSound(file, fallback, zero = 0) {
+async function firstSound(file, fallback, zero = 0, place = 0) {
   try {
-    const { stdout } = await ffmpeg(["-v", "error", ...INPUT(file, ["-copyts"]), "-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
+    const { stdout } = await ffmpeg(["-v", "error", ...INPUT(file, ["-copyts"]), "-map", `0:a:${place}`, "-frames:a", "1", "-f", "framecrc", "-"]);
     const text = stdout.toString("utf8");
     const tb = /^#tb 0: (\d+)\/(\d+)$/m.exec(text);
     const packet = text.split("\n").find((l) => /^0,/.test(l));
@@ -1550,12 +1711,27 @@ async function twoFields(file, index) {
 // starts, and in each gap between two of its packets, as when a recording
 // dropped a stretch. Read on the timeline those stretches are silence that
 // is not the room. A gap under 0.1 s is not filled on the timeline (as
-// aresample's async does not), so it is not one here either.
+// aresample's async does not), so it is not one here either. Of several
+// tracks heard as one a gap is where none of them holds sound.
 async function soundGaps(file, info) {
+  if (!info.audio || !info.video) return [];
+  const { several, place = 0, offset } = info.audio;
+  if (!several) return trackGaps(file, info, { place, from: offset });
+  const end = offset + info.audio.duration;
+  let gaps = [{ from: 0, to: end }];
+  for (const track of several) {
+    const own = await trackGaps(file, info, track);
+    if (end > track.to) own.push({ from: track.to, to: end });
+    gaps = gaps.flatMap((a) => own.map((b) => ({ from: Math.max(a.from, b.from), to: Math.min(a.to, b.to) }))).filter((g) => g.to > g.from);
+  }
+  return gaps.filter((g) => g.to - g.from > (g.from ? 0.1 : 0.005));
+}
+
+// The same of one of its tracks, whose sound starts at `from`.
+async function trackGaps(file, info, { place, from }) {
   const gaps = [];
-  if (!info.audio || !info.video) return gaps;
-  if (info.audio.offset > 0.005) gaps.push({ from: 0, to: info.audio.offset });
-  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", media.inputName(path.resolve(file))]);
+  if (from > 0.005) gaps.push({ from: 0, to: from });
+  const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", `a:${place}`, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", media.inputName(path.resolve(file))]);
   let end = null;
   for (const line of stdout.toString("utf8").split("\n")) {
     const [at, length] = line.split(",").map(Number);
@@ -1584,7 +1760,7 @@ function floatReader(channels, onFrames) {
   };
 }
 
-// Decodes the first sound stream of any file ffmpeg reads into interleaved
+// Decodes the sound of any file ffmpeg reads into interleaved
 // floats at `rate`, chunk by chunk. `filter` is an audio filter chain run on
 // the way; `seek` and `length` (seconds) read a stretch of it. With
 // `timeline` (for a video, the start of its clock as probe gives it) the
@@ -1593,14 +1769,15 @@ function floatReader(channels, onFrames) {
 // there, as it comes out: ffmpeg reads no further.
 // With `asIs`, the file's own channels as they are, in their order: -ac
 // would bring a layout to ffmpeg's own of that many channels, a 3.0 to 2.1,
-// its centre mixed into the sides.
-async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, asIs = false, onChunk }) {
+// its centre mixed into the sides. `only` reads some of the tracks heard as
+// one (see heardOnly).
+async function decode(file, { channels = 1, rate = RATE, filter = "", seek = null, length = null, until = null, timeline = false, only = null, asIs = false, onChunk }) {
   const rest = (head) => {
     const chain = [head, filter].filter(Boolean).join(",");
     return [...(chain ? ["-af", chain] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), ...(asIs ? [] : ["-ac", String(channels)]), "-ar", String(rate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
   };
   try {
-    await readSound(file, { timeline, seek, length, until }, rest, { onData: floatReader(channels, onChunk) });
+    await readSound(file, { timeline, seek, length, until, only }, rest, { onData: floatReader(channels, onChunk) });
   } catch (err) {
     throw (!err.pipe && readError(file, err)) || err;
   }
@@ -1759,7 +1936,7 @@ function summaryOf(stderr, names = []) {
 // measured once read alone. A file ffmpeg cannot read, or will not open, is
 // said so as every read of a file's sound says it (see readError), where
 // the meter's failure gave ffmpeg's own closing words alone.
-async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, raw: rawFile = false, layout = "" } = {}) {
+async function loudness(source, { channels = 1, rate = RATE, dualMono = false, filter: before = "", timeline = false, until = null, only = null, raw: rawFile = false, layout = "" } = {}) {
   const raw = typeof source !== "string" || rawFile;
   // framelog=verbose keeps the meter's line for every frame out of what
   // -v info prints, as quiet does; ffmpeg 4.4 and 5 know only info and
@@ -1769,7 +1946,7 @@ async function loudness(source, { channels = 1, rate = RATE, dualMono = false, f
   if (raw) ({ stderr } = await ffmpeg(["-v", "info", "-nostats", "-f", "f32le", "-ar", String(rate), "-ac", String(channels), "-i", typeof source === "string" ? source : "pipe:0", "-map", "0:a:0", "-af", meter(""), "-f", "null", "-"], { input: typeof source !== "string" ? source : null }));
   else {
     try {
-      ({ stderr } = await readSound(source, { timeline, until, steady: true, level: ["-v", "info", "-nostats"], layout }, (head) => ["-af", meter(head), "-f", "null", "-"]));
+      ({ stderr } = await readSound(source, { timeline, until, only, steady: true, level: ["-v", "info", "-nostats"], layout }, (head) => ["-af", meter(head), "-f", "null", "-"]));
     } catch (err) {
       throw (!err.pipe && readError(source, err)) || err;
     }
@@ -1803,4 +1980,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, START_MOST, ANALYZE, INPUT, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };
+module.exports = { RATE, START_MOST, ANALYZE, INPUT, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };

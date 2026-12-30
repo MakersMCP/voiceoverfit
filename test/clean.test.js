@@ -1756,24 +1756,26 @@ test("an ffmpeg stopped by SIGKILL while it copies a picture under the sound, or
   }
 });
 
-test("a video with two sound streams is cleaned by its first, and the summary and VOICE.md say clean.mp4 holds one", () => {
+test("a video with two sound tracks is cleaned by the first, and the summary and VOICE.md say which clean.mp4 has", () => {
   const file = take("two-streams-voice.wav");
   const system = path.join(dir, "two-streams-system.wav");
   ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=12", system]);
   const film = path.join(dir, "two-streams.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12", "-i", file, "-i", system, "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", film]);
-  const said = /two-streams\.mp4 has 2 sound streams, and only the first was read: clean\.mp4 holds the picture and one track of sound\./;
+  const note = (has) => `The video has 2 sound tracks, and ${has} one of them, 1 (mono). For another give its number, as --sound-tracks 2, or --sound-tracks 1,2 for two as one.`;
   const r = run(["clean", film, "--out", path.join(dir, "clean-two-streams")]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, said);
-  assert.ok(fs.readFileSync(path.join(dir, "clean-two-streams", "VOICE.md"), "utf8").includes(`- ${prose("two-streams.mp4 has 2 sound streams, and only the first was read: clean.mp4 holds the picture and one track of sound.")}`));
+  assert.ok(r.stdout.includes(note("clean.mp4 has")), r.stdout);
+  assert.ok(fs.readFileSync(path.join(dir, "clean-two-streams", "VOICE.md"), "utf8").includes(`- ${prose(note("clean.mp4 has"))}`));
   const fit = run([file, "--cues", "0,3,6,9", "--video", film, "--out", path.join(dir, "fit-two-streams")]);
   assert.equal(fit.status, 0, fit.stderr);
-  assert.match(fit.stdout, /two-streams\.mp4 has 2 sound streams, and only the first was read: mix\.mp4 holds the picture and one track of sound\./);
-  // One stream, nothing to say.
-  assert.doesNotMatch(run(["clean", file, "--out", path.join(dir, "clean-one-stream")]).stdout, /sound streams/);
+  // The voice is that very track, so the mix leaves it out, and says of the
+  // other one how to have it under the lines.
+  assert.ok(fit.stdout.includes(note("the match with the voice read")), fit.stdout);
+  // One track, nothing to say.
+  assert.doesNotMatch(run(["clean", file, "--out", path.join(dir, "clean-one-stream")]).stdout, /sound tracks/);
   // Line files of one name, line.mka in two folders, the second with two
-  // sound streams: the note names it by its line too, as VOICE.md names
+  // sound tracks: the note names it by its line too, as VOICE.md names
   // such files, where it named it by the name both share (item 6 of the v8
   // rechecks).
   const shared = ["a", "b"].map((k) => path.join(dir, "streams-shared", k, "line.mka"));
@@ -1783,9 +1785,9 @@ test("a video with two sound streams is cleaned by its first, and the summary an
   }
   const sh = run([...shared, "--cues", "0,12", "--length", "24", "--out", path.join(dir, "fit-streams-shared")]);
   assert.equal(sh.status, 0, sh.stderr);
-  assert.match(sh.stdout, /line\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
-  assert.match(fs.readFileSync(path.join(dir, "fit-streams-shared", "VOICE.md"), "utf8"), /- line\\\.mka \(line 2\) has 2 sound streams, and only the first was read\./);
-  assert.doesNotMatch(sh.stdout, /line\.mka has 2 sound streams/);
+  assert.match(sh.stdout, /line\.mka \(line 2\) has 2 sound tracks, and the voice was read from one of them, 1 \(mono\)\. For another clean it first with --sound-tracks 2, or/);
+  assert.match(fs.readFileSync(path.join(dir, "fit-streams-shared", "VOICE.md"), "utf8"), /- line\\\.mka \(line 2\) has 2 sound tracks, and the voice was read from one of them, 1 \(mono\)\./);
+  assert.doesNotMatch(sh.stdout, /line\.mka has 2 sound tracks/);
 });
 
 test("what an input names goes into VOICE.md and CHECK.md as data, on one line, a name as a code span it cannot close and a warning or a note as text with its punctuation escaped, while the summary and the JSON keep it as it is; and a words file's language that is not one is no language (V27 of the injection audit)", () => {

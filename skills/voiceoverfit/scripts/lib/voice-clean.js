@@ -20,7 +20,7 @@ const { placeEdges, stepsIn, stepsAt, softEnds, heldOf, lessKept, onClock, PAST,
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { wordsOf } = require("./text");
-const { cleanMarkdown, edgeNote, streamsLine, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, tracksNotes, otherTracks, tracksText, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { releaseAll, GIVEN } = require("./media");
 const { toJson } = require("./json");
@@ -74,7 +74,7 @@ function maxSeconds(env = process.env) {
 const tooLong = (name, take, most, { stated = false } = {}) => `${name} is ${sec(take)} long${stated ? " as its file states it" : ""}, longer than the ${sec(most)} VOICEOVERFIT_MAX_SECONDS allows a clean here: clean a shorter recording, or one part of it at a time.`;
 
 // The take's length held to those bounds: before any sound is read, in the
-// dry run too, as the file states it for its first sound stream (`stated`),
+// dry run too, as the file states it for the sound it reads (`stated`),
 // and once the take is read, as it decodes (see cleanVoice), since a header
 // can state more than the file holds, or less.
 function heldTo(name, take, { length, most, stated = false }) {
@@ -455,8 +455,8 @@ async function planClean(input, options) {
   const file = path.resolve(input);
   const name = path.basename(file);
   const most = maxSeconds();
-  const info = await probe(file, GIVEN);
-  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}${info.video && !info.video.still && asksCuts(options) ? `: ${BY_ITS_VOICE}` : ""}`);
+  const info = await probe(file, { ...GIVEN, tracks: options.soundTracks, unheard: options.dryRun });
+  if (!info.audio) throw new ArgumentError(`ffprobe finds no sound in ${name}${info.video && !info.video.still && asksCuts(options) ? `: ${BY_ITS_VOICE}` : ""}${otherTracks(info)}`);
   // The track by the sum the report beside it keeps, hashed without holding
   // the main thread, before anything reads it by that report (see
   // voice-check's primeSums).
@@ -486,8 +486,8 @@ async function planClean(input, options) {
   // than the take is long (PAD_MOST): a 15 s take given four hours wrote a
   // voice.wav of 4 GB in two minutes, more than a service that runs clean
   // for others keeps free. A fit lays a take on a longer timeline. Held to
-  // the length the file states for its first sound stream, which clean
-  // reads, where the file's own length took a longer second stream, or a
+  // the length the file states for the sound clean reads,
+  // where the file's own length took a longer second stream, or a
   // Matroska Duration of four hours, for the take's; once the take is read,
   // again to the length it decodes to (see cleanVoice), as an MP3's Xing
   // header can state more frames than it holds. So is a take longer than
@@ -852,11 +852,11 @@ function onVideoClock(words, late, on, { file, video }) {
 
 // What a clean says of a video beside the notes any take gets: whether it was
 // cut (`cut` its picture too, `cuts` all of the run's), what of the file goes
-// into clean.mp4 (`streams`), and where the file has no sound: before its
+// into clean.mp4 (`tracks`, `streams`), and where the file has no sound: before its
 // sound starts (`late` seconds in), before its picture does (`early`), and in
 // between (`gaps`). Of a cut video every time is one of what was written, and
 // what a cut took is not named.
-function videoNotes({ name, cut, cuts, asked, late, early, gaps, length, streams }) {
+function videoNotes({ name, cut, cuts, asked, late, early, gaps, length, tracks, streams }) {
   const stays = (seconds) => (seconds > 0 ? carried([{ from: 0, to: seconds }], cuts).reduce((t, s) => t + s.to - s.from, 0) : 0);
   const [lateLeft, earlyLeft] = [stays(late), stays(early)];
   return [
@@ -867,6 +867,7 @@ function videoNotes({ name, cut, cuts, asked, late, early, gaps, length, streams
         : asked
           ? "What was asked for cut nothing from this video: its pauses and its length stay, in step with the picture."
           : "Nothing was cut from this video: its pauses and its length stay, in step with the picture. --max-pause cuts its long pauses, --words its ums and uhs and --cut the stretches you name, out of picture and sound together.",
+    ...tracks,
     streams,
     lateLeft < 0.005 ? null : cuts.length ? `${name}'s sound starts ${r2(late)} s after its picture, and ${r2(lateLeft)} s of that are left: voice.wav starts with that much silence, in step with clean.mp4.` : `The sound starts ${r2(late)} s after the picture, so voice.wav starts with ${r2(late)} s of silence and lines up with it.`,
     earlyLeft < 0.005 ? null : cut ? `${name}'s sound starts ${r2(early)} s before its picture, so the first ${r2(earlyLeft)} s of clean.mp4 show the picture's first frame.` : `The sound starts ${r2(early)} s before the picture, so voice.wav does too, and in clean.mp4 the picture starts ${r2(early)} s in, where ${name} has it.`,
@@ -911,8 +912,8 @@ async function cleaning(input, options) {
     if (by && sounding) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over its own background, as words can sit over a loud steady sound that ${by} left in, and a clean of it cannot tell them from that sound. voiceoverfit check of ${name} says what to do${cannot}`);
     // One whose sound rises over the steady sound under it in places (see
     // analyse's `faint`): a voice that does not stand out, no muted file.
-    if (whole.faint) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, and a clean of it cannot tell them from that sound. A quieter room, or a speech model made for it, gives words that stand out${cannot}`);
-    throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background${cannot}`);
+    if (whole.faint) throw new Error(`${name} holds no voice that stands out: nothing in it rises 10 dB over the steady sound under it, as words can sit that near a loud fan or noise, and a clean of it cannot tell them from that sound. A quieter room, or a speech model made for it, gives words that stand out${cannot}${otherTracks(info)}`);
+    throw new Error(`${name} holds no voice: it is silent, or nothing in it rises above its own background${cannot}${otherTracks(info)}`);
   }
   // A video's words on its own clock, where its sound starts after its picture
   // (see onVideoClock).
@@ -1132,8 +1133,9 @@ async function cleaning(input, options) {
     // What the notes on a video say depends on what is cut out of it, and is
     // put here once that is known (see videoNotes).
     const videoNotesAt = notes.length;
-    const streams = streamsLine(name, info, info.video ? "clean.mp4" : null);
-    if (streams && !isVideo) notes.push(streams);
+    const tracks = tracksNotes(info, info.video ? "clean.mp4 has" : "voice.wav has");
+    const streams = info.video ? streamsLine(name, info, "clean.mp4") : null;
+    if (!isVideo) notes.push(...tracks, ...(streams ? [streams] : []));
     if (still) notes.push(`${name}'s picture is a still (${info.video.frames === 1 ? "one frame" : "a single image"}), so its sound was cleaned as a recording, its pauses cut as for any take, and clean.mp4 has that picture over the clean sound, as long as voice.wav.`);
     // A start a few milliseconds late is a codec's priming (Opus in WebM or
     // MKV skips 7 ms), not worth a note: one frame of the picture is, or 20 ms.
@@ -1421,7 +1423,7 @@ async function cleaning(input, options) {
     if (isVideo) {
       const after = carried(gaps, all).filter((g) => g.to - g.from > STEP / 2);
       if (beyond !== null) notes.push(pictureEndNote(beyond, soundTo, after, { cut: all.length > 0 }));
-      notes.splice(videoNotesAt, 0, ...videoNotes({ name, cut: cutVideo, cuts: all, asked: asksCuts(options), late, early, gaps: after, length: soundTo, streams }));
+      notes.splice(videoNotesAt, 0, ...videoNotes({ name, cut: cutVideo, cuts: all, asked: asksCuts(options), late, early, gaps: after, length: soundTo, tracks, streams }));
     }
     // A still's chapters mark times in the recording: once something is cut
     // before the end, or the tempo is raised, they no longer hold, and
@@ -1629,7 +1631,7 @@ async function cleaning(input, options) {
       // to be run where the take is: the words file and this folder as paths
       // from the take's folder, which name no home folder (none for one on
       // another drive).
-      settings: { lufs: options.lufs, maxPause, length: options.length !== undefined ? options.length : null, maxSpeed: options.maxSpeed || 1.1, words: options.words ? fromTake(file, options.words) : null, cut: options.cut ? options.cut.text : null, keep: options.keep ? options.keep.text : null, out: fromTake(file, out.dir), skip: [...skip] },
+      settings: { lufs: options.lufs, maxPause, length: options.length !== undefined ? options.length : null, maxSpeed: options.maxSpeed || 1.1, words: options.words ? fromTake(file, options.words) : null, cut: options.cut ? options.cut.text : null, keep: options.keep ? options.keep.text : null, out: fromTake(file, out.dir), skip: [...skip], ...(options.soundTracks ? { soundTracks: tracksText(options.soundTracks) } : {}) },
       warnings,
       notes,
     };

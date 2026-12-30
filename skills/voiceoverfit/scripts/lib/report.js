@@ -6,6 +6,7 @@
 const path = require("node:path");
 const { fillerOf } = require("./words");
 const { wordsOf, partOf, terminal, oneLine } = require("./text");
+const { tracksWords, inWords, lateWords } = require("./tracks");
 const { toJson } = require("./json");
 // cues.js takes oneLine from this file as it loads, so this file takes its
 // typed() when a report is written, not as it loads. So does stretches.js,
@@ -268,6 +269,7 @@ function fitParams(options, more = {}) {
   if (options.maxSpeed !== undefined && options.maxSpeed !== 1.1) out["max-speed"] = options.maxSpeed;
   if (options.duck !== undefined && options.duck !== 10) out.duck = options.duck;
   if (options.videoSound !== undefined) out["video-sound"] = options.videoSound;
+  if (options.soundTracks) out["sound-tracks"] = tracksText(options.soundTracks);
   if (options.words !== undefined) out.words = fromStart(options.words);
   if (options.fps !== undefined && options.fps !== null) out.fps = options.fps;
   if (options.lufs !== undefined && options.lufs !== -16) out.lufs = options.lufs;
@@ -294,18 +296,51 @@ function times(values, most = 3) {
 const LIMITS =
   "Classic filters take out steady noise, hum, rumble and harsh esses. Reverb, other voices, and music or other sounds under the voice change the way speech does, so they stay; steady music under the voice can read as a room, and noise reduction learned from it would take it down wherever it is soft, which `--skip denoise` leaves out. A take with any of them is better recorded again in a quieter, softer room, or put through a speech model made for it. Clipped peaks stay clipped too.";
 
-// What a run leaves out of a file with more than one sound stream, or with
-// subtitles: only the first sound stream is read, and an MP4 the run writes
-// (`mp4`) holds the picture and one track of sound. Null when nothing is.
-function streamsLine(name, info, mp4 = null) {
-  const sounds = info.audio ? info.audio.streams || 1 : 0;
+// What an MP4 the run writes (`mp4`) leaves out of a file with subtitles: it
+// holds the picture and one track of sound. Null when nothing is.
+function streamsLine(name, info, mp4) {
   const subs = info.subtitles || 0;
-  if (sounds <= 1 && !(mp4 && subs)) return null;
-  const parts = [];
-  if (sounds > 1) parts.push(`${name} has ${sounds} sound streams, and only the first was read`);
-  if (mp4) parts.push(`${mp4} holds the picture and one track of sound${subs ? `, without ${name}'s ${subs === 1 ? "subtitles" : `${subs} subtitle streams`}` : ""}`);
-  return `${parts.join(": ")}.`;
+  return subs ? `${mp4} holds the picture and one track of sound, without ${name}'s ${subs === 1 ? "subtitles" : `${subs} subtitle streams`}.` : null;
 }
+
+// The notes on the sound of a file with more than one track of it (see
+// probe's `tracks`): which of them hold nothing, and which were taken, whether
+// as the run was asked or as a player plays them, with the loudness of each of
+// several. `has` is what took them, as "clean.mp4 has" or "the check read".
+// `name` is a voice or a line the run was given beside the video, whose tracks
+// --sound-tracks does not name: a clean of it takes others.
+function tracksNotes(info, has, { name = null } = {}) {
+  const t = info.tracks;
+  if (!t) return [];
+  const it = name || (info.video ? "the video" : "the recording");
+  const begin = (text) => text.replace(/^the /, "The ");
+  const notes = [];
+  const give = name ? "clean it first with" : "give its number, as";
+  const { others } = t;
+  if (t.empty.length) notes.push(`Sound track${t.empty.length > 1 ? "s" : ""} ${inWords(t.empty)} of ${it} ${t.empty.length > 1 ? "hold" : "holds"} nothing.${!t.heard.length && others.length ? ` For another ${give} --sound-tracks ${others[0]}.` : ""}`);
+  if (!t.heard.length) return notes;
+  const which = tracksWords(t.heard, t.heard.length > 1 ? t.levels : null);
+  // The second of them, which is the microphone's of a Mac's recorder, unless
+  // nothing is heard in it.
+  const one = t.heard.find((h, n) => n > 0 && (!t.levels || t.levels[n] !== null)) || t.heard[0];
+  if (t.asked) notes.push(t.heard.length > 1 ? `${begin(has)} ${it}'s sound tracks ${which} as one, as --sound-tracks says.` : `${begin(has)} ${it}'s sound track ${which}, as --sound-tracks says.`);
+  else if (t.heard.length > 1) notes.push(`${begin(it)} has ${t.of} sound tracks, and ${t.heard.length < t.of ? `${t.heard.length} of them` : t.of > 2 ? "they all" : "both"} play together: ${which}. ${begin(has)} them as one. For one alone ${give} --sound-tracks ${one.track}.`);
+  else notes.push(`${begin(it)} has ${t.of} sound tracks, and ${has} one of them, ${which}.${others.length ? ` For another ${give} --sound-tracks ${others[0]}, or --sound-tracks ${[t.heard[0].track, others[0]].sort((a, b) => a - b).join(",")} for two as one.` : ""}`);
+  if (t.late) notes.push(`${lateWords(t.late.tracks, t.late.till, it)}.`);
+  return notes;
+}
+// What a refusal of a file with no voice in what was read of it says of its
+// other tracks, "" where it has none. `beside` is a voice as `name` has it there.
+function otherTracks(info, { beside = false } = {}) {
+  const { others } = info.tracks || { others: [] };
+  if (!others.length) return "";
+  const read = [...info.tracks.empty, ...info.tracks.heard.map(({ track }) => track)].sort((a, b) => a - b);
+  return `. Sound track${read.length > 1 ? "s" : ""} ${inWords(read)} of its ${info.tracks.of} ${read.length > 1 ? "were" : "was"} read: for another ${beside ? "clean it first with" : "give its number, as"} --sound-tracks ${others[0]}`;
+}
+// The tracks --sound-tracks named, as its text gives them.
+const tracksText = (tracks) => tracks.map((n) => n + 1).join(",");
+// What a fit with no video says of them.
+const TRACKS_OF_NONE = "--sound-tracks takes sound tracks of the video the voice goes on, and this fit has none: give it with --video. To take those of the voice's own file, clean it with --sound-tracks first, and fit what that makes";
 
 // The notes of a clean of a video's sound read on its timeline: where the
 // file holds no sound (`gaps`, see ffmpeg's soundGaps, after its start),
@@ -350,19 +385,25 @@ function standsNote(name, from, to, held) {
 
 function clippingLine(clipping) {
   if (!clipping || !clipping.places) return null;
-  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}${clipping.channels ? `, in ${channelsIn(clipping)}` : ""}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
+  return `The recording is clipped in ${plural(clipping.places, "place", "places")} (first at ${list(times(clipping.first, 5))}${clippedIn(clipping)}): the tops of those waves were lost when it was recorded, and no filter here brings them back. Record it again with the input level lower.`;
 }
 
 // The clipped places of a file (see scan's clipFinder) for the reports:
 // how many, and for a file of more than two channels, read on each as
-// recorded, which of its `count` channels they are in, from 1.
+// recorded, which of its `count` channels they are in, from 1. Of a file
+// whose sound is several tracks heard as one, which of those they are in.
 function clippingOf(clips, count) {
   const channels = count > 2 && clips.length ? [...new Set(clips.flatMap((c) => c.channels || []))].sort((a, b) => a - b).map((c) => c + 1) : null;
-  return { places: clips.length, ...(channels ? { channels, of: count } : {}) };
+  const tracks = [...new Set(clips.flatMap((c) => c.track || []))].sort((a, b) => a - b);
+  return { places: clips.length, ...(channels ? { channels, of: count } : {}), ...(tracks.length ? { tracks } : {}) };
 }
 
-// Which channels clipped places are in, in words: "channel 1 of 3".
-const channelsIn = (clipping) => `${clipping.channels.length === 1 ? "channel" : "channels"} ${list(clipping.channels.map(String))} of ${clipping.of}`;
+// Where clipped places are, in words behind their times: ", in channel 1 of 3",
+// ", in sound track 2".
+function clippedIn({ channels = null, of, tracks = null }) {
+  if (channels) return `, in ${channels.length === 1 ? "channel" : "channels"} ${list(channels.map(String))} of ${of}`;
+  return tracks ? `, in sound track${tracks.length > 1 ? "s" : ""} ${inWords(tracks)}` : "";
+}
 
 // How the sound of an MP4 a run wrote stands against -1 dBTP, in VOICE.md:
 // how much lower than `of` (voice.wav, mix.wav) it is where it was lowered,
@@ -949,4 +990,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, channelsIn, streamsLine, standsNote, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, clippedIn, streamsLine, tracksNotes, otherTracks, tracksText, TRACKS_OF_NONE, standsNote, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

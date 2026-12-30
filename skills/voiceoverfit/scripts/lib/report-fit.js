@@ -155,7 +155,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   if (c.mix) {
     const beds = [];
     if (c.music) beds.push(`the music musicfit fitted to ${sec(c.length)} and ducked under the voice (in \`music/\`)`);
-    if (c.videoSound && !c.videoSound.left) beds.push(`the video's own sound, ducked ${c.videoSound.duck} dB under the voice${c.videoSound.leftOut ? ` and left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it` : ""}`);
+    if (c.videoSound && !c.videoSound.left) beds.push(`the video's own sound, ducked ${c.videoSound.duck} dB under the voice${c.videoSound.voiceTracks ? `, without its sound track${c.videoSound.voiceTracks.length > 1 ? "s" : ""} ${list(c.videoSound.voiceTracks.map(String))}, which the voice comes from` : ""}${c.videoSound.leftOut ? ` and left out from ${sec(c.videoSound.leftOut.from)} to ${sec(c.videoSound.leftOut.to)}, where the voice comes from it` : ""}`);
     if (beds.length) intro.push(`\`mix.wav\` has the voice over ${list(beds)}, at ${lufs(c.loudness.mix.integrated)}.`);
     else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, as ffprobe finds no sound in ${c.source.videoFile}`}, at ${lufs(c.loudness.mix.integrated)}.`);
     if (c.video) {

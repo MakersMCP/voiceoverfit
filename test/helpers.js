@@ -16,7 +16,7 @@ process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 const CLI = path.resolve(__dirname, "../skills/voiceoverfit/scripts/voiceoverfit.js");
 
 // The options that take the word after them, as the kit's table has them.
-const VALUED = new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--cut", "--keep", "--out"]);
+const VALUED = new Set(["--cues", "--script", "--video", "--music", "--hit", "--length", "--lead", "--gap", "--max-speed", "--duck", "--video-sound", "--sound-tracks", "--words", "--fps", "--lufs", "--skip", "--max-pause", "--cut", "--keep", "--out"]);
 // Those that add to the ones of their name before them.
 const ADDED = new Set(["--cut", "--keep"]);
 const SWITCHES = new Set(["--json", "--dry-run", "--no-clean"]);
