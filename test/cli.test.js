@@ -126,11 +126,13 @@ test("publish.yml's tag check refuses a release whose tag differs from package.j
   for (const [file, , read] of VERSION_FIELDS) {
     const text = fs.readFileSync(path.join(base, file), "utf8");
     const mark = marks[path.extname(file)];
-    const places = [...text.matchAll(new RegExp(literal(mark).source, "g"))].map((m) => m.index);
+    const moved = (at) => text.slice(0, at) + mark.replace(version, "9.9.9") + text.slice(at + mark.length);
+    // A package the lockfile names can be at the same number, as musicfit 0.4.0 is.
+    const places = [...text.matchAll(new RegExp(literal(mark).source, "g"))].map((m) => m.index).filter((at) => read(moved(at)).includes("9.9.9"));
     assert.equal(places.length, read(text).length, file);
     for (const at of places) {
       const root = versionTree(`publish-${n++}`);
-      fs.writeFileSync(path.join(root, file), text.slice(0, at) + mark.replace(version, "9.9.9") + text.slice(at + mark.length));
+      fs.writeFileSync(path.join(root, file), moved(at));
       const r = check(root, `v${version}`);
       assert.equal(r.status, 1, `${file}: ${r.stdout}${r.stderr}`);
       assert.ok(r.stdout.includes(file === "package.json" ? "does not match package.json version 9.9.9" : `${file} `), `${file}: ${r.stdout}`);
