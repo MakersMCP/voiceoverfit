@@ -132,8 +132,11 @@ function runParams(params, options = {}) {
   return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", cwd: dir, timeout: 300000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
 }
 
+// AAC by the coder ffmpeg took before 9.1: the one 9.1 takes by itself can code one
+// frame for ever where a voice begins after silence, as it does in many a test's film.
 function ffmpeg(args) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { encoding: "utf8", timeout: 120000 });
+  const named = args.flatMap((arg, i) => (arg === "aac" && args[i - 1] === "-c:a" ? [arg, "-aac_coder", "twoloop"] : [arg]));
+  const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...named], { encoding: "utf8", timeout: 120000 });
   assert.equal(r.status, 0, r.stderr);
 }
 

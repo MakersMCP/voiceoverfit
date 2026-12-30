@@ -241,12 +241,16 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // false), and Chrome shows its last frame until the sound is over. A picture
 // whose own length goes `over` the end (see probe) is given the time to there
 // too, as the file would say that it stands for seconds after the sound.
+//
+// The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
+// one frame for ever where a sound begins behind silence (its issue 25580), as a voice
+// or a click does. ffmpeg 5 to 9.0 take this one by themselves.
 async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = false }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
   const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
-  const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
+  const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   const last = seconds.toFixed(6);
   const which = until !== null ? "eq(NEXT_DTS,NOPTS)" : over ? `lt(PTS*TB,${last})*gt((PTS+DURATION)*TB,${last})` : "";
   const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-PTS,DURATION)'`], []] : [[]];

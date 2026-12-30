@@ -464,6 +464,15 @@ function peakOf(file, from, to) {
 const AGAIN = "0.6,8.6,10.4";
 const warned = (report) => report.warnings.filter((text) => /sound track|own sound/.test(text));
 
+test("the sound under a video is written by the coder ffmpeg took before 9.1, whose own can code one frame for ever where a voice begins after silence", async () => {
+  const { file, wav } = narrated("coder.mp4");
+  const from = calls.length;
+  await lib("mux").mux(file, wav, path.join(dir, "coder-out.mp4"), { seconds: 12 });
+  const written = calls.slice(from).filter((args) => args.includes("aac"));
+  assert.ok(written.length > 0);
+  for (const args of written) assert.deepEqual(args.slice(args.indexOf("aac"), args.indexOf("aac") + 4), ["aac", "-aac_coder", "twoloop", "-b:a"]);
+});
+
 test("a voice cleaned from one of a video's sound tracks is heard once: that track is left out of the mix, and the others stay under the lines", () => {
   // The tone under all of the voice, and one that sounds while nobody speaks.
   for (const [name, more] of [["mic.mp4", {}], ["mic-between.mp4", { peak: 0.3, gate: "gt(sin(2*PI*t/3)\\,0.9)" }]]) {
