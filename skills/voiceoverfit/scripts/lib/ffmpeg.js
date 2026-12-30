@@ -1476,11 +1476,14 @@ async function probe(file, how = {}) {
   const audioSeconds = several ? soundTill - soundAt : own(audio) || fromPackets(heard[0], audio);
   if (several) HEARD.set(at, { several, zero, end: soundAt + audioSeconds });
   const tags = format.tags || {};
-  // The size the picture is shown at: its pixels made square, and turned by a
-  // quarter where it is, within the degree ffmpeg takes for one.
+  // The size the picture is shown at: without the edges the file hides, as an
+  // iPhone's Live Photo does, which ffmpeg cuts off from 7.1 on and its ffprobe
+  // names from then on, its pixels made square, and turned by a quarter where it is,
+  // within the degree ffmpeg takes for one.
   const shown = (v) => {
     const [across, down] = pair(v.sample_aspect_ratio) || [1, 1];
-    const size = [Math.round((Number(v.width) || 0) * (across / down)), Number(v.height) || 0];
+    const { crop_left: left = 0, crop_right: right = 0, crop_top: top = 0, crop_bottom: bottom = 0 } = (v.side_data_list || []).find((side) => side.side_data_type === "Frame Cropping") || {};
+    const size = [Math.round(((Number(v.width) || 0) - left - right) * (across / down)), (Number(v.height) || 0) - top - bottom];
     const [width, height] = Math.abs(Math.abs(rotation) - 90) < 1 ? size.reverse() : size;
     return { width, height };
   };

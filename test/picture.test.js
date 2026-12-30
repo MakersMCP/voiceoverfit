@@ -501,7 +501,30 @@ function quarters(file) {
   return [...r.stdout.subarray(0, 4)];
 }
 
-test("the picture is stored at the size it is shown at: turned, its pixels square, an odd side a row or a column shorter, and at its first size where it changes on the way", async () => {
+// An MP4 of which this part is shown, the middle one, as an iPhone's Live Photo hides
+// the edges of its picture: that stands in a box of the picture's description. The
+// index stands last, so no place in it moves.
+function showsPart(file, width, height) {
+  const bytes = fs.readFileSync(file);
+  const box = Buffer.alloc(40);
+  box.writeUInt32BE(40, 0);
+  box.write("clap", 4, "latin1");
+  [width, 1, height, 1, 0, 1, 0, 1].forEach((n, i) => box.writeInt32BE(n, 8 + 4 * i));
+  const inside = [];
+  let [from, to] = [0, bytes.length];
+  for (const name of ["moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1"]) {
+    let at = from;
+    while (at < to && bytes.toString("latin1", at + 4, at + 8) !== name) at += bytes.readUInt32BE(at);
+    assert.ok(at < to, `${name} is in the file`);
+    inside.push(at);
+    [from, to] = [at + (name === "stsd" ? 16 : 8), at + bytes.readUInt32BE(at)];
+  }
+  for (const at of inside) bytes.writeUInt32BE(bytes.readUInt32BE(at) + box.length, at);
+  fs.writeFileSync(file, Buffer.concat([bytes.subarray(0, to), box, bytes.subarray(to)]));
+  return file;
+}
+
+test("the picture is stored at the size it is shown at: turned, its pixels square, without the edges the file hides, an odd side a row or a column shorter, and at its first size where it changes on the way", async () => {
   // Each quarter in a gray of its own.
   const four = (i, y) => {
     for (let r = 0; r < 96; r++) for (const [k, x] of [0, 80].entries()) y.fill(50 + 40 * k + 80 * (r >= 48), r * 160 + x, r * 160 + x + 80);
@@ -516,6 +539,9 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
     return to;
   };
   const flat = as("size-flat.mp4", "scale=90:96,setsar=59/54");
+  // ffmpeg cuts hidden edges off from 7.1 on; one before it knows of none.
+  const hiding = showsPart(as("size-hiding.mp4", "null"), 128, 72);
+  const cuts = spawnSync("ffmpeg", ["-v", "error", "-i", hiding, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"]).stdout.length === 128 * 72;
   for (const [what, file, width, height, wanted] of [
     ["turned to the left", turned(plain, 90), 96, 160, [90, 170, 50, 130]],
     ["turned to the right", turned(plain, 270), 96, 160, [130, 50, 170, 90]],
@@ -523,6 +549,8 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
     ["wide pixels", flat, 98, 96, [50, 90, 130, 170]],
     ["wide pixels, turned", turned(flat, 90), 96, 98, [90, 170, 50, 130]],
     ["odd sides", as("size-odd.mp4", "scale=161:97:flags=neighbor,format=yuv444p"), 160, 96, [50, 90, 130, 170]],
+    ["hidden edges", hiding, ...(cuts ? [128, 72] : [160, 96]), [50, 90, 130, 170]],
+    ["hidden edges, turned", turned(hiding, 90), ...(cuts ? [72, 128] : [96, 160]), [90, 170, 50, 130]],
   ]) {
     const made = await cut(file, [[3, 5]]);
     const { width: w, height: h, sample_aspect_ratio: pixels, side_data_list: beside, tags } = pictureOf(made.out);
