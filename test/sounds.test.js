@@ -231,6 +231,36 @@ test("a track this ffmpeg does not read, as an iPhone's second one, is not count
   }
 });
 
+// The .qta an iPhone 16 or newer writes: a QuickTime file with no picture, a stereo track first and one of Apple's
+// spatial sound beside it, in a codec no ffmpeg decodes.
+test("an iPhone's voice memo is cleaned, checked and taken as a line of a folder by its stereo track", () => {
+  const folder = path.join(dir, "memos");
+  fs.mkdirSync(folder);
+  const memo = (name, seed) => {
+    const [voice, file] = [take(`memo-${seed}.wav`, { seconds: 5, spans: [[0.4, 2.2], [3.6, 4.5]], seed, stereo: "both" }), path.join(folder, name)];
+    ffmpeg(["-i", voice, "-map", "0:a", "-map", "0:a", "-c:a", "aac", "-b:a", "160k", "-disposition:a:0", "default", "-disposition:a:1", "0", "-f", "mov", file]);
+    const bytes = fs.readFileSync(file);
+    const at = bytes.lastIndexOf("stsd");
+    bytes.write("zqzq", bytes.indexOf("mp4a", at), "latin1");
+    bytes.write("zqzq", bytes.indexOf("esds", at), "latin1");
+    fs.writeFileSync(file, bytes);
+    return file;
+  };
+  const first = memo("New Recording 1.qta", 5);
+  memo("New Recording 2.qta", 6);
+  const out = (name) => path.join(dir, `memo-${name}`);
+  const clean = runParams({ command: "clean", voice: first, out: out("clean") });
+  assert.equal(clean.status, 0, clean.stderr);
+  const { before, after } = read(path.join(out("clean"), "clean.json")).length;
+  assert.ok(Math.abs(before - 5) < 0.05 && after < 4.8, `the pause of 1.4 seconds is cut to one: ${before} to ${after}`);
+  const check = runParams({ command: "check", voice: first, out: out("check") });
+  assert.equal(check.status, 0, check.stderr);
+  const lines = runParams({ voice: folder, cues: "0,6", out: out("lines") });
+  assert.equal(lines.status, 0, lines.stderr);
+  assert.deepEqual(read(path.join(out("lines"), "cues.json")).lines.map(({ source }) => source.file), ["New Recording 1.qta", "New Recording 2.qta"]);
+  for (const { stdout } of [clean, check, lines]) assert.ok(!/sound-tracks/.test(stdout), stdout);
+});
+
 test("a track is heard whose samples ffprobe does not describe, as of one that begins far into the file, where ffmpeg decodes it", async () => {
   const video = two("undescribed.mp4");
   untold = true;

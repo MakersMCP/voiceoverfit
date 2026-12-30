@@ -37,7 +37,11 @@ const { r1, r2, r3, dbfs, list, streamsLine, tracksNotes, otherTracks, tracksTex
 const version = require("./version");
 
 const NAMES = OUT_NAMES.fit;
-const AUDIO = /\.(wav|wave|mp3|m4a|aac|flac|ogg|oga|opus|webm|aif|aiff|caf|wma|mp4|mov|mkv)$/i;
+// The endings by which a folder's files are its line files, a phone recorder's own among them: an
+// iPhone 16 or newer can write its voice memos as .qta, an Android writes .3gp, .3ga or .amr. A .mka
+// is left out, as a script or a picture beside the lines is.
+const ENDINGS = ["wav", "wave", "w64", "mp3", "m4a", "qta", "aac", "flac", "ogg", "oga", "opus", "webm", "aif", "aiff", "caf", "amr", "wma", "3gp", "3ga", "mp4", "mov", "mkv"];
+const AUDIO = new RegExp(`\\.(?:${ENDINGS.join("|")})$`, "i");
 const MAX_SECONDS = 30 * 60;
 // The bound in words, and a length past it: in seconds, rounded up to a
 // tenth, so a length a little past it (a 30 minute video and one frame)
@@ -58,7 +62,7 @@ function voiceFiles(inputs) {
       .filter((f) => AUDIO.test(f) && !f.startsWith("."))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
       .map((f) => path.join(dir, f));
-    if (!files.length) throw new ArgumentError(`${inputs[0]} holds no sound files`);
+    if (!files.length) throw new ArgumentError(`${inputs[0]} holds no sound files by their names, which end in ${ENDINGS.slice(0, -1).map((e) => `.${e}`).join(", ")} or .${ENDINGS.at(-1)}: name the files themselves instead, as one given by its name is told by its first bytes`);
     // Each line file by its whole path, which the system takes up to
     // PATH_MOST bytes: one past it would be read as no file at all.
     const far = files.find((f) => Buffer.byteLength(f) > PATH_MOST);

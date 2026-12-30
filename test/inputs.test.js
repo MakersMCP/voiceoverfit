@@ -14,8 +14,29 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const { dir, run, ffmpeg, take, read, plainDir, musicfitEnv, FAKE_PACKAGE, deepLink, skillText } = require("./helpers");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 
+const ENDINGS = ".wav, .wave, .w64, .mp3, .m4a, .qta, .aac, .flac, .ogg, .oga, .opus, .webm, .aif, .aiff, .caf, .amr, .wma, .3gp, .3ga, .mp4, .mov or .mkv";
 const tone = (seconds = 2) => ["-f", "lavfi", "-i", `sine=frequency=220:sample_rate=48000:duration=${seconds}`];
 const moving = (seconds = 2, size = "64x48") => ["-f", "lavfi", "-i", `testsrc=size=${size}:rate=25:duration=${seconds}`];
+
+// A folder's line files go by their names' endings, and a phone's recorder has its own: an iPhone 16 or newer
+// can write its voice memos as .qta, an Android writes .3gp, .3ga or .amr. Those were left out of a folder
+// without a word, and a folder of them alone ended in "holds no sound files".
+test("a folder of line files takes a phone recorder's own files, and says which names it takes where it finds none", (t) => {
+  const at = fs.mkdtempSync(path.join(dir, "phone-lines-"));
+  t.after(() => fs.rmSync(at, { recursive: true, force: true }));
+  const lines = ["Yeni Kayıt 2.qta", "Yeni Kayıt 10.QTA", "line-1.3gp", "line-2.3ga", "line-3.amr", "line-4.w64", "line-5.m4a"];
+  for (const name of [...lines, "script.md", "cover.jpg", "line-6.mka", ".line-7.qta"]) fs.writeFileSync(path.join(at, name), "x");
+  const { voiceFiles } = lib("voice-fit");
+  assert.deepEqual(voiceFiles([at]).files.map((f) => path.basename(f)), ["line-1.3gp", "line-2.3ga", "line-3.amr", "line-4.w64", "line-5.m4a", "Yeni Kayıt 2.qta", "Yeni Kayıt 10.QTA"]);
+  for (const name of lines) fs.rmSync(path.join(at, name));
+  assert.throws(() => voiceFiles([at]), (err) => err.message === `${at} holds no sound files by their names, which end in ${ENDINGS}: name the files themselves instead, as one given by its name is told by its first bytes`);
+  // The help, the README and the skill's reference give the same endings.
+  const words = (text) => text.replace(/\s+/g, " ");
+  const own = (name) => words(fs.readFileSync(path.join(__dirname, "..", name), "utf8"));
+  assert.ok(words(run(["--help"]).stdout).includes(`its files whose names end in ${ENDINGS}, what a fit`));
+  assert.ok(own("README.md").includes(`gives the files in it whose names end in ${ENDINGS}, in name order`));
+  assert.ok(own("skills/voiceoverfit/references/fit.md").includes(`gives the fit its files whose names end in ${ENDINGS} (not .mka)`));
+});
 
 // One small file of each format of the table, made by the ffmpeg on PATH,
 // AMR and BW64 by hand, as few ffmpegs write them: [name, format told].
