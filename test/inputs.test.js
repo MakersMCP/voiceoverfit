@@ -38,6 +38,26 @@ test("a folder of line files takes a phone recorder's own files, and says which 
   assert.ok(own("skills/voiceoverfit/references/fit.md").includes(`gives the fit its files whose names end in ${ENDINGS} (not .mka)`));
 });
 
+test("a folder's lines are in the order a recorder numbers them: the one it gives no number is the first", (t) => {
+  // An iPhone's names, in English and in Turkish, Windows' own and a Mac's, a take of a number under ten and
+  // one over it, and files of one name that end differently.
+  const folders = [
+    ["New Recording.qta", "New Recording 2.qta", "New Recording 3.m4a", "New Recording 10.qta"],
+    ["Yeni Kayıt.m4a", "Yeni Kayıt 2.m4a", "Yeni Kayıt 11.m4a"],
+    ["Recording.m4a", "Recording (2).m4a", "Recording (10).m4a"],
+    ["Untitled.wav", "Untitled 2.wav", "Untitled 3.wav"],
+    ["line.mp3", "line-1.mp3", "line-2.mp3", "line-10.mp3"],
+    ["1.m4a", "1.wav", "2.wav", "10.wav"],
+  ];
+  const { voiceFiles } = lib("voice-fit");
+  for (const names of folders) {
+    const at = fs.mkdtempSync(path.join(dir, "order-"));
+    t.after(() => fs.rmSync(at, { recursive: true, force: true }));
+    for (const name of [...names].reverse()) fs.writeFileSync(path.join(at, name), "x");
+    assert.deepEqual(voiceFiles([at]).files.map((f) => path.basename(f)), names);
+  }
+});
+
 // One small file of each format of the table, made by the ffmpeg on PATH,
 // AMR and BW64 by hand, as few ffmpegs write them: [name, format told].
 function formats(at) {

@@ -52,15 +52,20 @@ const span = (t) => `${Math.ceil(r3(t) * 10) / 10} s`;
 // A time given as text, where frames count at `fps`, or seconds already.
 const toSeconds = (name, value, fps) => (typeof value === "string" ? parseTime(name, value, fps) : value);
 
-// The voice files: a folder's sound files in name order (2 before 10), or
-// the files given.
+// Name order, 2 before 10.
+const inOrder = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+
+// The voice files: a folder's sound files in name order, or the files given.
+// The names go without their endings: a recorder gives its first file no
+// number, and the blank of "New Recording 2.m4a" sorts before the period of
+// "New Recording.m4a".
 function voiceFiles(inputs) {
   if (inputs.length === 1 && fs.existsSync(inputs[0]) && fs.statSync(inputs[0]).isDirectory()) {
     const dir = path.resolve(inputs[0]);
     const files = fs
       .readdirSync(dir)
       .filter((f) => AUDIO.test(f) && !f.startsWith("."))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
+      .sort((a, b) => inOrder(path.parse(a).name, path.parse(b).name) || inOrder(a, b))
       .map((f) => path.join(dir, f));
     if (!files.length) throw new ArgumentError(`${inputs[0]} holds no sound files by their names, which end in ${ENDINGS.slice(0, -1).map((e) => `.${e}`).join(", ")} or .${ENDINGS.at(-1)}: name the files themselves instead, as one given by its name is told by its first bytes`);
     // Each line file by its whole path, which the system takes up to
