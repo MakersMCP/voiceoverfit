@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { INPUT, LAST_STANDS, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
 const { ArgumentError } = require("./errors");
-const { toPlain, tableOf, tableName } = require("./hdr");
+const { kindOf, toPlain, tableOf, tableName } = require("./hdr");
 
 // The rates most videos have, and the ones a grid may have: a rate over MOST
 // is divided and one under LEAST multiplied by a whole number, so each frame
@@ -195,8 +195,9 @@ function inside(cuts) {
 
 const RGB = /^(rgb|bgr|argb|abgr|rgba|bgra|gbr|0rgb|0bgr|rgb0|bgr0|pal8|ya8|gray)/;
 
-// What the picture's colors go through: { filters, hdr, full }, `hdr` "hlg" or
-// "pq" for a picture in HDR, else null, `full` whether it says that it takes
+// What the picture's colors go through: { filters, hdr, kind, full }, `hdr` "hlg" or
+// "pq" for a picture in HDR, else null, `kind` the table it is turned by, HDR in
+// Display P3 having its own (hdr.js), `full` whether it says that it takes
 // the full range. The limited range of a TV with a named matrix stays as it is
 // named; with none what it does not name is named as players take it, by the
 // height the picture is stored with. Full range and RGB are stored by the
@@ -208,6 +209,7 @@ function colorsOf(video) {
   const { pixFmt, colorSpace, colorPrimaries, colorTransfer, colorRange, height } = video;
   const rgb = RGB.test(pixFmt);
   const hdr = colorTransfer === "arib-std-b67" ? "hlg" : colorTransfer === "smpte2084" ? "pq" : null;
+  const kind = hdr && kindOf({ primaries: colorPrimaries, transfer: colorTransfer });
   const full = colorRange === "pc" || /^yuvj/.test(pixFmt);
   const says = (name) => Boolean(name) && !/^(unknown|reserved.*)$/.test(name);
   const named = says(colorSpace);
@@ -216,12 +218,12 @@ function colorsOf(video) {
   const as = (all) => `color_primaries=${all}:color_trc=${all}:colorspace=${all}:`;
   // The matrix, and of the other two what the video does not name.
   const own = (all) => `${says(colorPrimaries) ? "" : `color_primaries=${all}:`}${says(colorTransfer) ? "" : `color_trc=${all}:`}colorspace=${all}:`;
-  if (!rgb && !hdr && !full) return { filters: ["format=yuv420p", `setparams=${named ? "" : wide ? "colorspace=bt2020nc:" : own(usual)}range=tv`], hdr, full };
+  if (!rgb && !hdr && !full) return { filters: ["format=yuv420p", `setparams=${named ? "" : wide ? "colorspace=bt2020nc:" : own(usual)}range=tv`], hdr, kind, full };
   const matrix = wide ? "bt2020" : !named ? usual : /^(bt470bg|smpte170m)$/.test(colorSpace) ? "smpte170m" : "bt709";
   const read = `scale=flags=accurate_rnd${rgb ? "" : `:in_color_matrix=${matrix}:in_range=${full ? "pc" : "tv"}`}`;
-  const stored = `${hdr ? `${read},${toPlain(hdr)},scale=flags=accurate_rnd` : read}:out_color_matrix=bt709:out_range=tv`;
+  const stored = `${hdr ? `${read},${toPlain(kind)},scale=flags=accurate_rnd` : read}:out_color_matrix=bt709:out_range=tv`;
   // What came beside an HDR picture speaks of colors it no longer has.
-  return { filters: [stored, "format=yuv420p", `setparams=${hdr ? as("bt709") : own("bt709")}range=tv`, ...(hdr ? ["sidedata=mode=delete"] : [])], hdr, full };
+  return { filters: [stored, "format=yuv420p", `setparams=${hdr ? as("bt709") : own("bt709")}range=tv`, ...(hdr ? ["sidedata=mode=delete"] : [])], hdr, kind, full };
 }
 
 // The size the picture is encoded at: the one it is shown at, an odd side a
@@ -312,16 +314,16 @@ async function cutPicture(file, info, { cuts, grid, out, work, log = () => {} })
   const [n, d] = grid.rate;
   const frames = cuts.reduce((left, [a, b]) => left - (b - a), grid.frames);
   if (!(frames > 0)) throw new Error(`Could not cut the picture of ${name}: the cuts leave nothing of it`);
-  const { hdr } = colorsOf(video);
+  const { hdr, kind } = colorsOf(video);
   const size = sizeOf(video);
   const seconds = (frames * d) / n;
   log(`Encoding the picture anew, ${clock(seconds)} of ${size.width}x${size.height} at ${Math.round((100 * n) / d) / 100} frames a second`);
   const to = path.resolve(out);
-  const table = hdr ? path.join(work, tableName(hdr)) : null;
+  const table = hdr ? path.join(work, tableName(kind)) : null;
   const head = ["-v", "error", ...INPUT(path.resolve(file), ["-copyts", "-itsoffset", "1", "-reinit_filter:v", "0"]), "-filter_complex", graphOf(cuts, grid, info), "-map", "[v]"];
   const tail = ["-g", String(Math.round((2 * n) / d)), "-r", `${n}/${d}`, "-map_chapters", "-1", "-movflags", "+faststart", "-y", to];
   try {
-    if (table) fs.writeFileSync(table, tableOf(hdr));
+    if (table) fs.writeFileSync(table, tableOf(kind));
     let encoder = null;
     let first = null;
     for (const [codec, ...options] of encodersOf(size, grid.busiest)) {

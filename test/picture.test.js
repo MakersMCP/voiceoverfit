@@ -704,12 +704,17 @@ function shown([Y, U, V], matrix) {
 }
 
 // A plain color as BT.2100 stores it, white at 203 cd/m2: PQ, or HLG for a
-// screen of 1000 cd/m2.
-function inHdr(rgb, kind) {
+// screen of 1000 cd/m2, in the red, green and blue of BT.2020 or of Display P3.
+const FROM_709 = {
+  bt2020: [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.088, 0.8956]],
+  p3: [[0.8225, 0.1775, 0], [0.0332, 0.9668, 0], [0.0171, 0.0724, 0.9105]],
+};
+const LUMA = { bt2020: [0.2627, 0.678, 0.0593], p3: [0.229, 0.6917, 0.0793] };
+function inHdr(rgb, kind, of = "bt2020") {
   const light = rgb.map((n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4));
-  const wide = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.088, 0.8956]].map((row) => 203 * row.reduce((sum, k, i) => sum + k * light[i], 0));
+  const wide = FROM_709[of].map((row) => 203 * row.reduce((sum, k, i) => sum + k * light[i], 0));
   if (kind === "pq") return wide.map((n) => 255 * ((0.8359375 + 18.8515625 * (n / 10000) ** 0.1593017578125) / (1 + 18.6875 * (n / 10000) ** 0.1593017578125)) ** 78.84375);
-  const all = (0.2627 * wide[0] + 0.678 * wide[1] + 0.0593 * wide[2]) / 1000;
+  const all = LUMA[of].reduce((sum, k, i) => sum + k * wide[i], 0) / 1000;
   return wide.map((n) => {
     const e = all > 0 ? (n / 1000) * all ** (1 / 1.2 - 1) : 0;
     return 255 * (e <= 1 / 12 ? Math.sqrt(3 * e) : 0.17883277 * Math.log(12 * e - 0.28466892) + 0.55991073);
@@ -720,11 +725,12 @@ function inHdr(rgb, kind) {
 // `matrix` is what they are stored by (none for red, green and blue), `tags`
 // what the file says of its colors: range, matrix, transfer, primaries.
 // `animation` is a screen recorder's, which says nothing of them, in a MOV,
-// and `pixels` how much wider than high the video's pixels are.
-function patches(name, { width = 640, height = 360, pixels: shape = 1, matrix, full = false, hdr = null, animation = false, tags: [range = null, space = null, transfer = null, primaries = null] = [], colors: own = PATCHES }) {
+// `pixels` how much wider than high the video's pixels are, and `of` whose red,
+// green and blue an HDR one is stored in, where they are not BT.2020's.
+function patches(name, { width = 640, height = 360, pixels: shape = 1, matrix, full = false, hdr = null, of, animation = false, tags: [range = null, space = null, transfer = null, primaries = null] = [], colors: own = PATCHES }) {
   const file = path.join(dir, `colors-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${animation ? "mov" : "mkv"}`);
   const [pixels, raw] = hdr ? ["yuv420p10le", "yuv420p10le"] : matrix ? ["yuv420p", "yuv420p"] : [animation ? "rgb24" : "bgr0", "gbrp"];
-  const colors = own.map((rgb) => (matrix ? stored(hdr ? inHdr(rgb, hdr) : rgb, matrix, full) : [rgb[1], rgb[2], rgb[0]]).map((n) => Math.round(hdr ? 4 * n : n)));
+  const colors = own.map((rgb) => (matrix ? stored(hdr ? inHdr(rgb, hdr, of) : rgb, matrix, full) : [rgb[1], rgb[2], rgb[0]]).map((n) => Math.round(hdr ? 4 * n : n)));
   const plane = (w, h, i) => {
     const out = hdr ? new Uint16Array(w * h) : new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = colors[Math.floor((4 * x) / w) + 4 * Math.floor((3 * y) / h)][i];
@@ -773,6 +779,10 @@ test("the finished file says how its colors are stored and shows those of the vi
     ["red, green and blue of a P3 screen", { ...HD, tags: ["pc", null, "iec61966-2-1", "smpte432"] }, ["tv", "bt709", "iec61966-2-1", "smpte432"]],
     ["HLG", { ...HD, matrix: "bt2020nc", hdr: "hlg", tags: ["tv", "bt2020nc", "arib-std-b67", "bt2020"], colors: MAC.map(([rgb]) => rgb) }, T709, MAC.map(([, hlg]) => hlg)],
     ["PQ", { ...HD, matrix: "bt2020nc", hdr: "pq", tags: ["tv", "bt2020nc", "smpte2084", "bt2020"], colors: MAC.map(([rgb]) => rgb) }, T709, MAC.map(([, , pq]) => pq)],
+    ["HLG in Display P3", { ...HD, matrix: "bt2020nc", hdr: "hlg", of: "p3", tags: ["tv", "bt2020nc", "arib-std-b67", "smpte432"], colors: MAC.map(([rgb]) => rgb) }, T709, MAC.map(([, hlg]) => hlg)],
+    // As a Mac records its HDR screen. The red of the strong cyan is just black, where a color between two
+    // points of the table is off by the most steps, and by none that anybody sees.
+    ["PQ in Display P3", { ...HD, matrix: "bt2020nc", hdr: "pq", of: "p3", most: 11, tags: ["tv", "bt2020nc", "smpte2084", "smpte432"], colors: MAC.map(([rgb]) => rgb) }, T709, MAC.map(([, , pq]) => pq)],
   ]) {
     const file = patches(name, how);
     const made = await cut(file, [[2, 4]]);
@@ -788,7 +798,7 @@ test("the finished file says how its colors are stored and shows those of the vi
       const at = width * height + (y * width) / 2 + x;
       const got = shown([stdout[2 * y * width + 2 * x], stdout[at], stdout[at + (width * height) / 4]], says[1]);
       const by = got.map((n, k) => n - rgb[k]);
-      assert.ok(by.every((n) => Math.abs(n) <= 5), `${name}: ${rgb} came out as ${got.map(Math.round)}`);
+      assert.ok(by.every((n) => Math.abs(n) <= (how.most || 5)), `${name}: ${rgb} came out as ${got.map(Math.round)}`);
       return by;
     }).flat();
     // All of them a little brighter or darker is a fault no single one shows.
