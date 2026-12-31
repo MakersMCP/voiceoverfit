@@ -10,7 +10,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, markTail, probe, tracksSound, hearOnly, writeWav, loudness, wholeFrames } = require("./ffmpeg");
+const { RATE, markTail, probe, tracksSound, hearOnly, writeWav, loudness, wholeFrames, frameClock } = require("./ffmpeg");
 const { tracksWords, inWords, onTwoSides } = require("./tracks");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, vouchVideo, handleSum, besideWords, readScript, scriptOf, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
@@ -2039,8 +2039,8 @@ async function fitting(inputs, options) {
         // `stands`) stands to the end of mix.mp4 as well (see mux's `until`).
         const { stands } = videoInfo.video;
         log("Putting the mix under the picture");
-        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds, over: videoInfo.video.over, codec: videoInfo.video.codec, whole: () => wholeFrames(videoFile, videoInfo) });
-        mix.video = { file: "mix.mp4", ...(stands === null ? {} : { stands: standsNote(path.basename(videoFile), stands, seconds, put.held) }), picture: put.picture, lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null && !videoInfo.video.open ? null : seconds, over: videoInfo.video.over, codec: videoInfo.video.codec, untimed: videoInfo.video.untimed, whole: () => wholeFrames(videoFile, videoInfo), times: () => frameClock(videoFile, videoInfo) });
+        mix.video = { file: "mix.mp4", ...(stands === null ? {} : { stands: standsNote(path.basename(videoFile), stands, seconds, put.held) }), picture: put.picture, told: await copiedNote("mix.mp4", out.file("mix.mp4"), put, videoInfo, seconds), lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
       }
     }
 
@@ -2309,7 +2309,7 @@ async function fitting(inputs, options) {
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}), ...(options.soundTracks ? { soundTracks: tracksText(options.soundTracks) } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
-      notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...(mix && mix.video ? copiedNote("mix.mp4", mix.video, videoInfo) : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
+      notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...(mix && mix.video ? mix.video.told : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
     // The room tone of the voice.wav this fit wrote, as check's reading of it

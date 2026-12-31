@@ -1294,17 +1294,28 @@ test("a picture clean and fit copy that some players do not take is told of, wit
   };
   for (const [name, args] of [["clean", ["clean", old]], ["mix", [file, "--cues", "0", "--video", old, "--video-sound", "drop"]]]) {
     const { out, line, note } = made(name, args);
-    assert.ok(note && note.startsWith(`${name}.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture. This makes a copy that plays there: ffmpeg -i ${name}.mp4 `), note);
+    assert.ok(note && note.startsWith(`${name}.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture. In its folder, this makes a copy that plays there: ffmpeg -i ${name}.mp4 `), note);
     assert.ok(note.endsWith(line), line);
     const words = line.match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
     const copy = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
     assert.equal(copy.status, 0, copy.stderr);
     assert.match(spawnSync("ffmpeg", ["-hide_banner", "-i", path.join(out, `${name}-copy.mp4`)], { encoding: "utf8" }).stderr, /Video: h264 .*yuv420p[\s\S]*Audio: aac/);
   }
-  for (const [name, args] of [["clean-usual", ["clean", usual]], ["mix-usual", [file, "--cues", "0", "--video", usual, "--video-sound", "drop"]], ["clean-cut", ["clean", old, "--cut", "2-3"]]]) {
+  // ProRes, which an MP4 cannot hold, is encoded too.
+  const held = path.join(dir, "held.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=12", "-i", file, "-map", "0:v", "-map", "1:a", "-c:v", "prores_ks", "-c:a", "aac", held]);
+  for (const [name, args] of [["clean-usual", ["clean", usual]], ["mix-usual", [file, "--cues", "0", "--video", usual, "--video-sound", "drop"]], ["clean-cut", ["clean", old, "--cut", "2-3"]], ["clean-held", ["clean", held]], ["mix-held", [file, "--cues", "0", "--video", held, "--video-sound", "drop"]]]) {
     const { line, note } = made(name, args);
     assert.deepEqual([line, note], [undefined, undefined], name);
   }
+  // Of an H.264 how it is stored counts too. One in HDR gets no command, and that for one with
+  // two fields a frame makes whole frames of them.
+  const lines = made("clean-lines", ["clean", film("lines", ["-c:v", "libx264", "-pix_fmt", "yuv444p"])]);
+  assert.match(lines.note, /^clean\.mp4's picture is H\.264 in 4:4:4, copied as it was: Windows' own player shows no picture\. In its folder, this makes a copy that plays there: ffmpeg /);
+  const hdr = made("clean-hdr", ["clean", film("hdr", ["-vf", "format=yuv420p,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", "-c:v", "mpeg4", "-q:v", "6", "-movflags", "+write_colr"])]);
+  assert.deepEqual([hdr.note, hdr.line], ["clean.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture.", undefined]);
+  const fields = made("clean-fields", ["clean", film("fields", ["-vf", "format=yuv420p,setfield=tff", "-c:v", "mpeg2video", "-r", "25", "-q:v", "6", "-flags", "+ildct+ilme"])]);
+  assert.match(fields.note, / ffmpeg (?:-noautorotate )?-i clean\.mp4 -vf "bwdif=/);
 });
 
 test("a film whose file holds a cover picture before its own keeps its own in clean.mp4 and mix.mp4", () => {

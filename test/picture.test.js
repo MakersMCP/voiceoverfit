@@ -17,6 +17,7 @@ const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
 const media = require("../skills/voiceoverfit/scripts/lib/media");
 const { probe, decode } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
 const { toPlain, tableOf, tableName } = require("../skills/voiceoverfit/scripts/lib/hdr");
+const { COMMAND } = require("../skills/voiceoverfit/scripts/lib/players");
 const { statedEnd } = require("../skills/voiceoverfit/scripts/lib/tracks");
 const { asNine } = require("./fixtures/nine");
 
@@ -259,6 +260,143 @@ function saysLength(file, seconds) {
   fs.writeFileSync(file, bytes);
   return file;
 }
+
+// What a browser records of a page: a frame where something moved, here 97 of them 64 to 86
+// ms apart, under a voice, in a file that names no rate, with the length a web app wrote.
+const UNEVEN = "N*70+10*mod(N,3)+7*mod(N,5)";
+const PICTURED = ["-enc_time_base:v", "1:1000", ...EACH];
+const page = (name, codec) => {
+  const voice = take("page-voice.wav", { seconds: 7.5, spans: [[0.5, 3], [4, 6.5]], noise: 0.002 });
+  return saysLength(forgetsRate(film(name, { n: 97, input: ["-i", voice], output: [...BOTH, ...codec, "-vf", `settb=1/1000,setpts='${UNEVEN}'`, ...PICTURED] })), 7.5);
+};
+const timesOf = (file) => pictureOf(file).packets.map((p) => Number(p.pts_time));
+
+test("a picture that is encoded keeps each frame, and at its own time, as a browser records a page, whose file names no rate", () => {
+  // ffmpeg 4.4 and 6.1 made a thousand frames a second of it.
+  const file = page("page.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M", "-c:a", "libopus"]);
+  const out = path.join(dir, "page-clean");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const made = path.join(out, "clean.mp4");
+  assert.deepEqual(numbers(made), range(97));
+  // The picture starts where it did, but for the few milliseconds Opus states before its sound.
+  const [was, is] = [timesOf(file), timesOf(made)];
+  const late = is[0] - was[0];
+  assert.ok(Math.abs(late) < 0.03 && is.every((time, i) => Math.abs(time - was[i] - late) < 0.002), is.map((time, i) => Math.round(1000 * (time - was[i]))).join(" "));
+  // And one at a steady rate of an editor, which an MP4 cannot hold either, stays at it.
+  const steady = film("steady.mov", { n: 72, rate: "24000/1001", input: ["-i", take("page-voice.wav", { seconds: 7.5, spans: [[0.5, 3], [4, 6.5]], noise: 0.002 })], output: [...BOTH, "-c:v", "prores_ks", "-c:a", "pcm_s16le", "-t", "3"] });
+  const other = path.join(dir, "steady-clean");
+  assert.equal(run(["clean", steady, "--out", other]).status, 0);
+  const plain = pictureOf(path.join(other, "clean.mp4"));
+  assert.deepEqual([numbers(path.join(other, "clean.mp4")), plain.avg_frame_rate, plain.r_frame_rate], [range(72), "24000/1001", "24000/1001"]);
+});
+
+// The same of a page that stands still from 3 s on, of which Chrome writes a frame a second,
+// while the voice speaks until 7.9 s: 36 frames, the last at 7.07 s, in a file that states
+// neither its length nor that of its last frame.
+const STILL = "if(lt(N,32),93*N,3070+1000*(N-31))";
+const talk = (name, codec, sound = true) => {
+  const voice = take("still-voice.wav", { seconds: 8, spans: [[0.4, 3], [3.8, 7.9]], noise: 0.002 });
+  return forgetsRate(film(name, { n: 36, input: sound ? ["-i", voice] : [], output: [...(sound ? BOTH : ["-map", "0:v"]), ...codec, "-vf", `settb=1/1000,setpts='${STILL}'`, ...PICTURED] }));
+};
+// Where an MP4's last frame starts, and where the list of its edits ends its picture.
+const lastOf = (file) => {
+  const fd = fs.openSync(file);
+  try {
+    return { at: Number(pictureOf(file).packets.at(-1).pts_time), to: statedEnd(fd).until };
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+// How loud a file's sound is from one second to another, in dBFS.
+const levelIn = (file, from, to) => Number(/RMS level dB: (-?[\d.]+|-inf)/.exec(spawnSync("ffmpeg", ["-hide_banner", "-i", file, "-vn", "-af", `atrim=${from}:${to},astats=measure_perchannel=none`, "-f", "null", "-"], { encoding: "utf8" }).stderr)[1]);
+
+test("a browser's recording of a page that stands still at its end, while the voice goes on, keeps its last frames and the voice's last words in clean.mp4, the last frame held to the end of the sound", () => {
+  for (const [name, codec, how] of [["still.mkv", ["-g", "250", "-bf", "0", "-c:a", "aac"], "copied"], ["still.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M", "-c:a", "libopus"], "libx264"]]) {
+    const file = saysLength(talk(name, codec), 8);
+    const out = path.join(dir, `clean-${name}`);
+    const r = run(["clean", file, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const made = path.join(out, "clean.mp4");
+    const { format } = pictureOf(made);
+    assert.deepEqual([read(path.join(out, "clean.json")).video.picture, numbers(made)], [how, range(36)], name);
+    assert.ok(Math.abs(Number(format.duration) - 8) < 0.06, `${name}: ${format.duration} s`);
+    const last = lastOf(made);
+    assert.ok(Math.abs(last.at - 7.07) < 0.03 && (SETS ? Math.abs(last.to - 8) < 0.06 : last.to < 7.3), `${name}: from ${last.at} to ${last.to} s`);
+    assert.ok(levelIn(made, 7.3, 7.8) > -30, `${name}: the voice's last words are there, ${levelIn(made, 7.3, 7.8)} dB`);
+    const held = `The picture ends at 7.1\\d s and the sound runs on to 8.0\\d s: clean.mp4 holds its last frame to there.${SETS ? "" : " This ffmpeg has no way to write that into the file"}`;
+    assert.match(r.stdout, new RegExp(`Note    ${held}`), name);
+    assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`- ${held}`));
+    assert.equal(read(path.join(out, "clean.json")).video.ends, undefined);
+  }
+  // Cut, it is held after what stays.
+  const out = path.join(dir, "clean-still-cut");
+  const r = run(["clean", path.join(dir, "still.mkv"), "--cut", "3.1-3.6", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const [made, c] = [path.join(out, "clean.mp4"), read(path.join(out, "clean.json"))];
+  assert.ok(Math.abs(Number(pictureOf(made).format.duration) - c.length.after) < 0.03 && c.length.after > 7.3 && c.length.after < 7.7, `${pictureOf(made).format.duration} s of ${c.length.after}`);
+  assert.equal(numbers(made).at(-1), 35);
+  assert.ok(levelIn(made, 6.8, 7.3) > -30);
+  assert.match(r.stdout, /Note {4}clean\.mp4's picture ends at 6\.\d\d s and its sound runs on to 7\.\d\d s: its last frame is held to there\./);
+  if (SETS) assert.ok(Math.abs(lastOf(made).to - c.length.after) < 0.06, `${lastOf(made).to}`);
+  // Where all that goes lies past the picture, it is held for less.
+  const other = path.join(dir, "clean-still-less");
+  const less = run(["clean", path.join(dir, "still.mkv"), "--cut", "7.5-7.7", "--out", other]);
+  assert.equal(less.status, 0, less.stderr);
+  assert.match(less.stdout, /Note {4}All that was cut lies past the end of still\.mkv's picture, so that is as it was, and its last frame is held for less\./);
+  const after = read(path.join(other, "clean.json")).length.after;
+  assert.ok(after > 7.3 && after < 7.95 && Math.abs(Number(pictureOf(path.join(other, "clean.mp4")).format.duration) - after) < 0.03, `${after} s`);
+  assert.deepEqual(numbers(path.join(other, "clean.mp4")), range(36));
+});
+
+test("a recording whose file says nothing of its last frame ends after that frame, not where it starts: mix.mp4 has it", () => {
+  const line = take("still-line.wav", { seconds: 1.4, spans: [[0.2, 1.1]], noise: 0.002 });
+  for (const [name, codec] of [["mute.mkv", ["-g", "250", "-bf", "0"]], ["mute.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"]]]) {
+    const file = talk(name, codec, false);
+    const bytes = fs.readFileSync(file);
+    const at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+    bytes.writeUInt16BE(0xec89, at);
+    for (const word of ["DURATION", "Lavf"]) for (let i = bytes.indexOf(word); i >= 0; i = bytes.indexOf(word)) bytes.write("X", i);
+    fs.writeFileSync(file, bytes);
+    const out = path.join(dir, `mix-${name}`);
+    const r = run([line, "--cues", "0.5", "--video", file, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(numbers(path.join(out, "mix.mp4")), range(36), name);
+    const last = lastOf(path.join(out, "mix.mp4"));
+    // An ffmpeg that sets no length gives it a frame's.
+    assert.ok(Math.abs(last.at - 7.07) < 0.01 && last.to > (SETS ? 7.1 : 7.08) && last.to < 7.2, `${name}: from ${last.at} to ${last.to} s`);
+  }
+});
+
+test("a picture an AVI stores in another order than it is shown in is encoded, as an AVI has no times to show a copied one by", () => {
+  const voice = take("stored-voice.wav", { seconds: 6, spans: [[0.5, 2.5], [3.5, 5.5]], noise: 0.002 });
+  const file = film("stored.avi", { n: 180, input: ["-i", voice], output: [...BOTH, "-bf", "3", "-c:a", "pcm_s16le"] });
+  const line = take("stored-line.wav", { seconds: 2, spans: [[0.2, 1.8]] });
+  for (const [name, how, args] of [["clean.mp4", /clean\.mp4, its picture encoded again with libx264/, ["clean", file]], ["mix.mp4", /mix\.mp4.*encoded again/, [line, "--cues", "1", "--video", file, "--video-sound", "drop"]], ["clean.mp4", /its picture encoded anew/, ["clean", file, "--cut", "2.6-3.2"]]]) {
+    const out = path.join(dir, `stored-${args.length}-${name.slice(0, -4)}`);
+    const r = run([...args, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, how);
+    const made = path.join(out, name);
+    assert.ok(pictureOf(made).packets.some((p) => p.pts !== p.dts), "each frame is shown when it is stored");
+    const seen = numbers(made);
+    assert.ok(seen.every((n, i) => !i || n >= seen[i - 1]) && new Set(seen).size > (args.includes("--cut") ? 155 : 170), seen.join(" "));
+  }
+});
+
+test("the copy that the note on a copied picture gives keeps the frames of such a recording too", () => {
+  const file = page("page.mkv", ["-c:v", "mpeg4", "-q:v", "2", "-c:a", "aac"]);
+  const out = path.join(dir, "page-told");
+  const r = run(["clean", file, "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  const [, line] = COMMAND.exec((/^ {2}Note +(clean\.mp4's picture is .*)$/m.exec(r.stdout) || [])[1]);
+  const copy = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", ...line.match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""))], { cwd: out, encoding: "utf8" });
+  assert.equal(copy.status, 0, copy.stderr);
+  const [was, is, shown] = [timesOf(path.join(out, "clean.mp4")), timesOf(path.join(out, "clean-copy.mp4")), numbers(path.join(out, "clean-copy.mp4"))];
+  assert.deepEqual([...new Set(shown)], range(97));
+  // Each comes within half a place of 60 a second, the first from the start on.
+  assert.ok(range(97).every((n) => Math.abs(is[shown.indexOf(n)] - (n && was[n])) < (n ? 0.0095 : 0.03)), range(97).map((n) => Math.round(1000 * (is[shown.indexOf(n)] - was[n]))).join(" "));
+});
 
 // Whether an ffmpeg says how long a packet it copies stands: 4.4's setts has no
 // `duration`.

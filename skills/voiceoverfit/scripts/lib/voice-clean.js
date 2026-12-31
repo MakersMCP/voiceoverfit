@@ -8,7 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, MARK, markTail, markRead, ffmpeg, decode, probe, writeWav, wrote, wholeFrames } = require("./ffmpeg");
+const { RATE, MARK, markTail, markRead, ffmpeg, decode, probe, writeWav, wrote, wholeFrames, frameClock } = require("./ffmpeg");
 const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, humUnlooked, humUnheard, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, STEPS } = require("./clean");
 const { speech, nearRoom, spansOf, fitRoom, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, jointsOf, collect, mapper, unmapper, keptOf, unionOf, tempo, tighten } = require("./edit");
@@ -20,7 +20,7 @@ const { placeEdges, stepsIn, stepsAt, softEnds, heldOf, lessKept, onClock, PAST,
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
 const { wordsOf } = require("./text");
-const { cleanMarkdown, edgeNote, streamsLine, tracksNotes, otherTracks, tracksText, gapsNote, pictureEndNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
+const { cleanMarkdown, edgeNote, streamsLine, tracksNotes, otherTracks, tracksText, gapsNote, pictureEndNote, pictureHeldNote, clippingOf, unreadNote, r1, r2, r3, sec, dbfs, leveled, silentAsRecorded, list, linkNotes, STRETCH } = require("./report");
 const { ArgumentError } = require("./errors");
 const { releaseAll, GIVEN } = require("./media");
 const { toJson } = require("./json");
@@ -756,6 +756,10 @@ function carried(stretches, cuts) {
   return stretches.map((s) => ({ ...s, from: there(s.from), to: there(s.to) })).filter((s) => s.to - s.from > 1e-6);
 }
 
+// The longest a video's last frame is held under a sound that runs on past it, in seconds.
+// More is no recorder's, but an editor's, or a time gone wrong.
+const HELD_MOST = 5;
+
 // What stays of a take once the stretches asked out are gone, as a take of its
 // own: written into the work folder at the take's own rate and channels, so it
 // holds the very samples the take has, and read as the take was (`a`, see
@@ -857,14 +861,14 @@ function onVideoClock(words, late, on, { file, video }) {
 // sound starts (`late` seconds in), before its picture does (`early`), and in
 // between (`gaps`). Of a cut video every time is one of what was written, and
 // what a cut took is not named.
-function videoNotes({ name, cut, cuts, asked, late, early, gaps, length, tracks, streams }) {
+function videoNotes({ name, cut, cuts, held, asked, late, early, gaps, length, tracks, streams }) {
   const stays = (seconds) => (seconds > 0 ? carried([{ from: 0, to: seconds }], cuts).reduce((t, s) => t + s.to - s.from, 0) : 0);
   const [lateLeft, earlyLeft] = [stays(late), stays(early)];
   return [
     cut
       ? `Picture and sound were cut together, so times taken from ${name} as it was given, like those of a steps.json, a film's timeline, captions or a cues.json, no longer hold for clean.mp4, and voice.wav goes with clean.mp4, not with ${name}.`
       : cuts.length
-        ? `All that was cut lies past the end of ${name}'s picture, so voice.wav alone is shorter, and clean.mp4 has the picture as it was.`
+        ? `All that was cut lies past the end of ${name}'s picture, so ${held ? "that is as it was, and its last frame is held for less" : "voice.wav alone is shorter, and clean.mp4 has the picture as it was"}.`
         : asked
           ? "What was asked for cut nothing from this video: its pauses and its length stay, in step with the picture."
           : "Nothing was cut from this video: its pauses and its length stay, in step with the picture. --max-pause cuts its long pauses, --words its ums and uhs and --cut the stretches you name, out of picture and sound together.",
@@ -1412,19 +1416,24 @@ async function cleaning(input, options) {
     // the main thread, so a stop is heard meanwhile (see cues' writtenSumOf).
     const outputSum = await writtenSumOf(out.file("voice.wav"));
     let picture = null;
-    // Where clean.mp4 ends: with the picture, whatever the length of its
-    // sound, or for a still, with the clean sound. A sound that runs on past
-    // the picture is in voice.wav whole, and said so.
+    // Where clean.mp4 ends: with the picture, or for a still, with the clean
+    // sound. A sound that runs on past the picture for up to HELD_MOST seconds is in
+    // it whole, over the picture's last frame: a browser writes a frame a second of a
+    // screen that stands still, and a voice speaks on after the last one. One that
+    // runs on for longer is in voice.wav whole, and said so.
     // A cut video's picture ends sooner by the frames that went out of it, and
     // what its notes say of voice.wav is where the cuts left it.
     const cutFrames = gone.reduce((n, [from, to]) => n + to - from, 0);
     const pictureTo = cutVideo ? ((grid.frames - cutFrames) * grid.rate[1]) / grid.rate[0] : pictureEnd;
     const soundTo = isVideo && all.length ? raw.frames / RATE : a.duration;
-    const beyond = isVideo && soundTo > pictureTo + Math.max(0.1, frame) ? pictureTo : null;
+    const past = isVideo && soundTo > pictureTo + Math.max(0.1, frame);
+    const lastHeld = past && soundTo <= pictureTo + HELD_MOST;
+    const beyond = past && !lastHeld ? pictureTo : null;
+    const filmTo = still ? raw.frames / RATE : lastHeld ? soundTo : pictureTo;
     if (isVideo) {
       const after = carried(gaps, all).filter((g) => g.to - g.from > STEP / 2);
       if (beyond !== null) notes.push(pictureEndNote(beyond, soundTo, after, { cut: all.length > 0 }));
-      notes.splice(videoNotesAt, 0, ...videoNotes({ name, cut: cutVideo, cuts: all, asked: asksCuts(options), late, early, gaps: after, length: soundTo, tracks, streams }));
+      notes.splice(videoNotesAt, 0, ...videoNotes({ name, cut: cutVideo, cuts: all, held: lastHeld, asked: asksCuts(options), late, early, gaps: after, length: soundTo, tracks, streams }));
     }
     // A still's chapters mark times in the recording: once something is cut
     // before the end, or the tempo is raised, they no longer hold, and
@@ -1441,9 +1450,10 @@ async function cleaning(input, options) {
       const from = cutVideo ? out.tempFile("picture.mp4") : file;
       if (cutVideo) encoded = await pictures().cutPicture(file, info, { cuts: gone, grid, out: from, work: out.temp, log });
       log("Putting the clean sound back under the picture");
-      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, codec: cutVideo ? "" : info.video.codec, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, whole: () => wholeFrames(file, info) }) });
+      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: filmTo, until: lastHeld || (info.video.open && !cutVideo) ? filmTo : null, comment: mark, ceiling: -1, chapters, codec: cutVideo ? "" : info.video.codec, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, untimed: info.video.untimed && !cutVideo, whole: () => wholeFrames(file, info), times: () => frameClock(file, info) }) });
+      if (lastHeld) notes.push(pictureHeldNote(pictureTo, soundTo, picture.held, { cut: all.length > 0 }));
       if (cutVideo) fs.rmSync(from, { force: true });
-      else notes.push(...copiedNote("clean.mp4", picture, info));
+      else notes.push(...(await copiedNote("clean.mp4", out.file("clean.mp4"), picture, info, filmTo, lastHeld)));
     }
     // The room tone after, at the level it was brought to, as this clean
     // reads it in the same stretches of the cleaned take, before any cut;

@@ -1255,7 +1255,7 @@ async function probe(file, how = {}) {
     // The side data is asked for whole: ffprobe 4.4 knows no section
     // stream_side_data, and a list asked for by one field (rotation) comes
     // back empty from ffprobe 8.
-    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_fmt,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,nb_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
+    ({ stdout: said } = await ffprobeCall(["-v", "error", ...PROBED(at), "-show_entries", "format=duration,format_name,start_time:format_tags=comment:stream=index,codec_type,codec_name,sample_fmt,sample_rate,channels,channel_layout,duration,start_time,width,height,r_frame_rate,avg_frame_rate,time_base,nb_frames,has_b_frames,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries:stream_tags=DURATION:stream_side_data_list:stream_disposition=attached_pic:chapter=id", "-of", "json", media.inputName(at)], {
       missing: `voiceoverfit needs ffprobe, which comes with ffmpeg. ${HOW} Set FFPROBE_PATH when it sits somewhere else.`,
     }));
   } catch (err) {
@@ -1407,7 +1407,7 @@ async function probe(file, how = {}) {
     // stop a fifth of a second before its last packet, and one a Matroska
     // states runs from its clock's 0, also where all of it starts later.
     const loose = key !== "video" && heard.length > 1 && !/(^|,)mov(,|$)/.test(format.format_name || "");
-    if (s && (!own(s) || loose)) ends[key] = await packetEnd(at, s.index, zero);
+    if (s && (!own(s) || loose)) ends[key] = await packetEnd(at, s.index, zero, key === "video");
   }
   if (!(Number(format.duration) > 0)) duration = Math.max(duration, ...Object.values(ends).map((e) => e.end || 0));
   const fromPackets = (key, s) => (ends[key] && ends[key].end !== null ? Math.max(0, ends[key].end - offset(s)) : null);
@@ -1554,6 +1554,11 @@ async function probe(file, how = {}) {
           // that one stands.
           end: videoSeconds ? Math.min(duration || Infinity, offset(video) + videoSeconds) : duration,
           stands: standsOn ? ends.video.last : null,
+          // Whether nothing in the file says how long that frame stands (see packetEnd).
+          open: Boolean(ends.video && ends.video.open),
+          // Whether its frames are stored in another order than they are shown in and nothing
+          // says when each is shown, as in an AVI with B-frames.
+          untimed: /(?:^|,)avi(?:,|$)/.test(format.format_name || "") && Number(video.has_b_frames) > 0,
           over,
           // What a cut of the picture goes by (see picture.js): which stream
           // it is, its two rates as whole numbers, and how its frames are
@@ -1561,6 +1566,7 @@ async function probe(file, how = {}) {
           index: video.index,
           rFrameRate: pair(video.r_frame_rate),
           avgFrameRate: pair(video.avg_frame_rate),
+          timeBase: /^[1-9]\d*\/[1-9]\d*$/.test(video.time_base || "") ? video.time_base.replace("/", ":") : "",
           shown: shown(video),
           fieldOrder: video.field_order || "",
           pixFmt: video.pix_fmt || "",
@@ -1652,11 +1658,16 @@ const LAST_STANDS = 3600;
 // where the last of them starts, and `broken` whether ffprobe's reader of
 // Matroska and WebM said anything of the file, as it does of one that stops
 // before it is whole or whose bytes go wrong part way, and of no whole one.
-async function packetEnd(file, index, zero) {
+// The frames of a `picture` whose last one says nothing of how long it stands, as a
+// browser writes them, end a step after that one starts, the middle one of those from
+// frame to frame, a tenth of a second at most (`open`): ended where it starts, what was made
+// of the video was cut off before it.
+async function packetEnd(file, index, zero, picture = false) {
   const { stdout, stderr } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", media.inputName(file)]);
   let end = null;
   let last = null;
   let count = 0;
+  const shown = [];
   for (const line of stdout.toString("utf8").split("\n")) {
     // An empty field is no time, as on the line after the last packet,
     // which Number reads as 0: it was counted as one more packet, so a
@@ -1672,8 +1683,16 @@ async function packetEnd(file, index, zero) {
     count++;
     end = Math.max(end === null ? -Infinity : end, at - zero + (Number.isFinite(length) ? length : 0));
     last = Math.max(last === null ? -Infinity : last, at - zero);
+    shown.push(at - zero);
   }
-  return { end, last, count, broken: ownLines(stderr, [media.inputName(file)]).some((l) => /^\[[^\]]*matroska,webm @ [^\]]+\] /.test(l)) };
+  // ffprobe gives one of a file that names no rate a thousandth of a second.
+  const open = picture && count > 1 && end - last < 0.0015;
+  if (open) {
+    shown.sort((a, b) => a - b);
+    const steps = shown.slice(1).map((time, i) => time - shown[i]).sort((a, b) => a - b);
+    end = last + Math.min(0.1, steps[steps.length >> 1]);
+  }
+  return { end, last, count, open, broken: ownLines(stderr, [media.inputName(file)]).some((l) => /^\[[^\]]*matroska,webm @ [^\]]+\] /.test(l)) };
 }
 
 // How many packets a stream of a file has, counted up to `most`: ffprobe
@@ -1729,6 +1748,20 @@ async function eachPacket(file, index, take, from = 0) {
   });
   read(carry);
   return hidden;
+}
+
+// The options that leave each frame of a picture its own time where all of it is encoded, by
+// the clock it is stored with. None where each comes one step after the one before it of the
+// rate the file names, as ffmpeg by itself counts them at that one: of a browser's recording,
+// which names none, its versions 4.4 and 6.1 made a thousand frames a second.
+async function frameClock(file, { video }) {
+  const { index, timeBase, rFrameRate } = video;
+  const times = [];
+  await eachPacket(path.resolve(file), index, ({ at }) => times.push(at));
+  const shown = times.filter(Number.isFinite).sort((a, b) => a - b);
+  const step = rFrameRate ? rFrameRate[1] / rFrameRate[0] : 0;
+  if (!timeBase || shown.every((time, i) => !i || Math.abs(time - shown[i - 1] - step) <= Math.max(0.0011, step / 100))) return [];
+  return ["-enc_time_base:v", timeBase, ...(/^n?(?:[0-4]\.|5\.0\b)/.test((await ready()).version) ? ["-vsync", "vfr"] : ["-fps_mode:v", "vfr"])];
 }
 
 // What the frames of a picture need to be whole ones, as those of two fields each do, or
@@ -2044,4 +2077,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, START_MOST, ANALYZE, INPUT, noTurn, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields, wholeFrames };
+module.exports = { RATE, START_MOST, ANALYZE, INPUT, noTurn, frameClock, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields, wholeFrames };

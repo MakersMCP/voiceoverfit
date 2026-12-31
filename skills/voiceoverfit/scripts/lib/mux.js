@@ -7,10 +7,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, INPUT, ffmpeg, decode, loudness, wrote } = require("./ffmpeg");
+const { RATE, INPUT, ffmpeg, decode, eachPacket, loudness, wrote } = require("./ffmpeg");
 const { Raw, Sink } = require("./raw");
 const { rename } = require("./out");
-const { copiedWords } = require("./players");
+const { copiedWords, steadyIn } = require("./players");
 
 const sCurve = (u) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
 
@@ -252,13 +252,15 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // (see probe). The file's last packet, where that is another one, then lasts no longer
 // either, as whoever reads the file next takes the last picture's length from it.
 //
-// `whole` finds the filters a picture gets that has to be encoded (see wholeFrames): one of
-// two fields a frame, as a tape's, would show the lines of both for good.
+// `untimed` is a picture that is not copied, as nothing says when its frames are shown (see
+// probe). `whole` finds the filters a picture gets that has to be encoded (see wholeFrames): one of
+// two fields a frame, as a tape's, would show the lines of both for good. And `times` finds
+// the options that leave each of its frames its own time there (see frameClock).
 //
 // The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
 // one frame for ever where a sound begins behind silence (its issue 25580), as a voice
 // or a click does. ffmpeg 5 to 9.0 take this one by themselves.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, codec = "", whole = async () => "" }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, codec = "", untimed = false, whole = async () => "", times = async () => [] }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
@@ -283,6 +285,8 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   };
   let picture = null;
   try {
+    // A copy would show them in the order they are stored in.
+    if (untimed) throw new Error("its frames have no times to be shown at");
     await put(video, copy, 0);
     picture = "copied";
   } catch (err) {
@@ -306,9 +310,11 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
     // rechecks).
     const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${name}: ${e.message}`) : null);
     if (stopped(err)) throw stopped(err);
-    // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
-    const filters = await whole();
-    for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
+    // A picture codec an MP4 cannot carry (ProRes, some VP8), or one with no times: encode it.
+    const [filters, own] = [await whole(), await times()];
+    // MPEG-4 counts in no finer steps than 65535 a second.
+    const coarse = own.some((one) => Number(one.split(":")[1]) > 65535) ? [] : own;
+    for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", ...own], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p", ...own], ["mpeg4", "-q:v", "3", ...coarse]]) {
       try {
         await put(video, [...encoder, ...(filters ? ["-vf", filters] : [])], 0);
         picture = encoder[0];
@@ -322,29 +328,46 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   }
   // A file this run wrote, which it reads back to measure (see readError).
   wrote(out, "mov");
+  // Its sound put again under its own picture.
+  const again = async (gain) => {
+    const first = `${out}.first.mp4`;
+    rename(out, first);
+    wrote(first, "mov");
+    try {
+      await put(first, picture === "copied" ? copy : ["copy"], gain);
+      wrote(out, "mov");
+    } catch (err) {
+      throw new Error(`Could not put the sound under ${name}: ${err.message}`);
+    } finally {
+      fs.rmSync(first, { force: true });
+    }
+  };
+  // Copied by an ffmpeg that sets no length, a last frame whose file states none is there
+  // for no time at all, and no player shows it: read back from the MP4 it has a frame's.
+  if (until !== null && !held && picture === "copied") await again(0);
   if (ceiling === null) return { picture, held, lowered: 0 };
   const { lowered, peak } = await lowerUnder(
     ceiling,
     async () => (await loudness(out)).truePeak,
-    async (gain) => {
-      const first = `${out}.first.mp4`;
-      rename(out, first);
-      wrote(first, "mov");
-      try {
-        await put(first, picture === "copied" ? copy : ["copy"], gain);
-        wrote(out, "mov");
-      } catch (err) {
-        throw new Error(`Could not put the sound under ${name}: ${err.message}`);
-      } finally {
-        fs.rmSync(first, { force: true });
-      }
-    },
+    again,
   );
   return { picture, held, lowered: Math.round(lowered * 10) / 10, ...(Number.isFinite(peak) ? { truePeak: Math.round(peak * 10) / 10, ...(peak > ceiling ? { over: true } : {}) } : {}) };
 }
 
-// What to say of a picture mux() copied (`put`, what it gave) out of a video, by probe's
-// `info` of that: [the note], or [] where every player takes it, and where it was encoded.
-const copiedNote = (name, put, { video }) => (put.picture === "copied" ? [copiedWords(name, { codec: video.codec, pixFmt: video.pixFmt, transfer: video.colorTransfer, fields: video.fieldOrder })].filter(Boolean) : []);
+// What to say of a picture mux() copied (`put`, what it gave) into `out`, called `name` and
+// `seconds` long, out of a video, by probe's `info` of that: [the note], or [] where every
+// player takes it, and where it was encoded. The command of the copy goes by the times of the
+// frames too, which are read only where that copy is encoded, and by whether its last frame
+// is `held` to its end.
+async function copiedNote(name, out, put, { video }, seconds, held = video.stands !== null) {
+  if (put.picture !== "copied") return [];
+  const picture = { codec: video.codec, pixFmt: video.pixFmt, transfer: video.colorTransfer, fields: video.fieldOrder };
+  const words = copiedWords(name, picture);
+  if (!words.includes(" -vf ")) return words ? [words] : [];
+  const shown = [];
+  await eachPacket(out, 0, ({ at }) => shown.push(at));
+  const even = steadyIn(shown.filter(Number.isFinite));
+  return [even && !held ? words : copiedWords(name, { ...picture, even, until: seconds })];
+}
 
 module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux, copiedNote, lowerUnder, LOWER_TRIES, LOWER_MARGIN };
