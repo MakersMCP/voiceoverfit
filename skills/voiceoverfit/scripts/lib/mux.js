@@ -218,7 +218,13 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // `held` (see `until`), how many dB the sound was lowered and, with a ceiling,
 // the true peak of the MP4's sound as measured (`truePeak`), with `over` where
 // it still passes the ceiling. ffmpeg copies the video's chapters, which hold
-// on its timeline; with `chapters` off they are left out.
+// on its timeline; with `chapters` off they are left out. No other tag of the
+// video's goes along, such as its title or the place it was filmed: they are the
+// user's, or whoever's who made it, and the file goes out to people (the file's
+// and the streams' are named apart, as -map_metadata -1 alone takes the chapters'
+// names too). How its picture is turned to be shown is no tag, and stays. A
+// picture copied that is HEVC (`codec`) is tagged hvc1, the tag QuickTime, Safari
+// and iOS play.
 //
 // The sound's 0 is the start of the video's timeline, its earliest stream
 // (see probe), and a picture that starts later (`pictureAt` seconds into
@@ -250,11 +256,12 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
 // one frame for ever where a sound begins behind silence (its issue 25580), as a voice
 // or a click does. ffmpeg 5 to 9.0 take this one by themselves.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, whole = async () => "" }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, codec = "", whole = async () => "" }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
-  const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-map_metadata:g", "-1", "-map_metadata:s", "-1", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const copy = ["copy", ...(codec === "hevc" ? ["-tag:v", "hvc1"] : [])];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   const last = seconds.toFixed(6);
   const which = until !== null ? "eq(NEXT_DTS,NOPTS)" : over ? `lt(PTS*TB,${last})*gt((PTS+DURATION)*TB,${last})` : "";
@@ -274,7 +281,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   };
   let picture = null;
   try {
-    await put(video, ["copy"], 0);
+    await put(video, copy, 0);
     picture = "copied";
   } catch (err) {
     // The run's own WAV gone from where the run wrote it, as off Linux,
@@ -322,7 +329,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
       rename(out, first);
       wrote(first, "mov");
       try {
-        await put(first, ["copy"], gain);
+        await put(first, picture === "copied" ? copy : ["copy"], gain);
         wrote(out, "mov");
       } catch (err) {
         throw new Error(`Could not put the sound under ${name}: ${err.message}`);

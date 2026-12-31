@@ -1252,6 +1252,30 @@ test("a take whose sample rate changes part way, as two MP3s joined into one fil
   assert.equal(read(path.join(dir, "fit-joined", "cues.json")).lines.length, 4);
 });
 
+test("clean.mp4 and mix.mp4 hold none of the video's own tags, such as its title and the place it was filmed, but its chapters, and an HEVC picture has the tag Apple's players take", () => {
+  const { spawnSync } = require("node:child_process");
+  const hevc = /libx265/.test(spawnSync("ffmpeg", ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout);
+  const file = take("filmed-sound.wav", { noise: 0.004 });
+  const marks = path.join(dir, "filmed.txt");
+  fs.writeFileSync(marks, ";FFMETADATA1\ntitle=At home\nlocation=+41.0082+028.9784/\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=Two\n");
+  const film = path.join(dir, "filmed.mp4");
+  const coded = hevc ? ["-c:v", "libx265", "-x265-params", "log-level=none", "-tag:v", "hev1"] : ["-c:v", "libx264"];
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=12", "-i", file, "-i", marks, "-map", "0:v", "-map", "1:a", "-map_metadata", "2", "-map_chapters", "2", ...coded, "-pix_fmt", "yuv420p", "-c:a", "aac", film]);
+  const said = (at) => {
+    const { streams, chapters, format } = JSON.parse(spawnSync("ffprobe", ["-v", "error", "-show_streams", "-show_chapters", "-show_format", "-of", "json", at], { encoding: "utf8" }).stdout);
+    return { tag: streams.find((one) => one.codec_type === "video").codec_tag_string, chapters: chapters.map((one) => one.tags.title), title: format.tags.title, place: Object.entries(format.tags).flatMap(([name, value]) => (/location/i.test(name) || /41\.0082/.test(value) ? [name] : [])) };
+  };
+  const source = said(film);
+  assert.deepEqual([source.title, source.place.length > 0, source.tag], ["At home", true, hevc ? "hev1" : "avc1"]);
+  const holds = { tag: hevc ? "hvc1" : "avc1", chapters: ["One", "Two"], title: undefined, place: [] };
+  let r = run(["clean", film, "--out", path.join(dir, "clean-filmed")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(said(path.join(dir, "clean-filmed", "clean.mp4")), holds);
+  r = run([file, "--cues", "0", "--video", film, "--video-sound", "drop", "--out", path.join(dir, "fit-filmed")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(said(path.join(dir, "fit-filmed", "mix.mp4")), holds);
+});
+
 test("a video whose picture is one still frame is cleaned as a recording, with that picture over the clean sound in clean.mp4, and one whose picture ends before its sound says where clean.mp4 ends", () => {
   const file = take("podcast-sound.wav", { noise: 0.004 });
   const cover = path.join(dir, "cover.png");
