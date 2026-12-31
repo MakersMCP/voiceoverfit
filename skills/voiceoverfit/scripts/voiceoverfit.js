@@ -954,7 +954,7 @@ function fitSummary({ dir, result: c, folder, hum = null, given = false }) {
   if (c.mix) lines.push(at("Mix", `${c.video ? "mix.mp4 and mix.wav" : "mix.wav"} at ${c.loudness.mix.integrated} LUFS${c.music ? ", with the music from musicfit in music/" : ""}`));
   // The hum the cleaning found, as clean's summary gives it.
   if (hum) lines.push(at("Hum", hum));
-  if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`));
+  if (c.video && c.picture && c.picture !== "copied") lines.push(at("Video", `mix.mp4's picture encoded again with ${c.picture}, since ${c.source.videoFile}'s cannot be copied into an MP4 as it was`));
   if (c.video && c.mp4Over && Number.isFinite(c.mp4TruePeak)) lines.push(at("Mix", `mix.mp4's sound ${(c.mp4Lowered || 0).toFixed(1)} dB lower than mix.wav's, and its AAC's true peak still ${c.mp4TruePeak.toFixed(1)} dBTP, over -1 dBTP`));
   else if (c.video && c.mp4Lowered > 0) lines.push(at("Mix", `mix.mp4's sound ${c.mp4Lowered.toFixed(1)} dB lower than mix.wav's, so its AAC keeps the true peak under -1 dBTP`));
   if (c.videoSound && c.videoSound.left && c.videoSound.fitMix) lines.push(at("Mix", `without ${c.source.videoFile}'s own sound, an earlier fit's mix${c.videoSound.fitMix.video ? ` of ${c.videoSound.fitMix.video}` : ""}${c.videoSound.why === "voice" ? (c.source.fromVideoBy === "fit" ? " that holds this voice" : ", since the voice comes from it") : ""}: its picture alone is used`));

@@ -2430,7 +2430,7 @@ test("mix.mp4 says when its picture had to be encoded again, and its AAC sound k
   const c = read(path.join(out, "cues.json"));
   assert.notEqual(c.picture, "copied");
   if (c.picture === "libx264") assert.equal(probe(path.join(out, "mix.mp4")).video.codec_name, "h264");
-  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is \`prores\\.mov\` with that mix as its sound, its picture encoded again with ${c.picture}, since an MP4 cannot carry \`prores\\.mov\`'s as it was`));
+  assert.match(fs.readFileSync(path.join(out, "VOICE.md"), "utf8"), new RegExp(`\`mix\\.mp4\` is \`prores\\.mov\` with that mix as its sound, its picture encoded again with ${c.picture}, since \`prores\\.mov\`'s cannot be copied into an MP4 as it was`));
   assert.match(r.stdout, /Video    mix\.mp4's picture encoded again with/);
   // A loud mix over a hiss, where AAC lifts the peaks (by about 1 dB in
   // ffmpeg 8, half that in 4.4).

@@ -196,12 +196,12 @@ test("a gap in a cut video's sound is given where the cuts left it in voice.wav,
 });
 
 test("a cut video whose picture ends before its sound: clean.mp4 ends with the picture, voice.wav goes on, and both ends are given where the cuts left them", () => {
-  const short = numbered("short.mov", { sound: talk, seconds: 18 });
+  const short = numbered("short.mov", { sound: talk, seconds: 14.5 });
   const r = clean(short, [...PLAIN, "--max-pause", "1"]);
   const frames = framesOf(path.join(r.out, "clean.mp4"));
-  const before = at(r.c.cuts).reduce((t, [from, to]) => t + Math.max(0, Math.min(18, to) - Math.min(18, from)), 0);
-  assert.ok(Math.abs(frames.length / 30 - (18 - before)) < 0.002, `${frames.length} frames, ${before} s cut before 18 s`);
-  assert.equal(frames[frames.length - 1].n, 539);
+  const before = at(r.c.cuts).reduce((t, [from, to]) => t + Math.max(0, Math.min(14.5, to) - Math.min(14.5, from)), 0);
+  assert.ok(Math.abs(frames.length / 30 - (14.5 - before)) < 0.002, `${frames.length} frames, ${before} s cut before 14.5 s`);
+  assert.equal(frames[frames.length - 1].n, 434);
   assert.ok(Math.abs(r.c.video.ends - frames.length / 30) < 0.002, String(r.c.video.ends));
   assert.ok(Math.abs(r.x.length / RATE - (24 - r.c.pauses.removed)) < 0.02);
   const ends = `clean.mp4 ends with its picture at ${r.c.video.ends.toFixed(2)} s, and voice.wav runs on to ${r.c.length.after.toFixed(2)} s, with all of the sound that was not cut.`;
@@ -237,6 +237,24 @@ test("a cut video whose picture ends before its sound: clean.mp4 ends with the p
   assert.deepEqual([past.c.video.cut, past.c.cuts.length], [false, 1]);
   assert.equal(streamSum(short, "v"), streamSum(path.join(past.out, "clean.mp4"), "v"));
   assert.ok(past.c.notes.includes("All that was cut lies past the end of short.mov's picture, so voice.wav alone is shorter, and clean.mp4 has the picture as it was."), past.c.notes.join("\n"));
+});
+
+test("a cut video whose sound runs on past its picture for no more than 5 s once it is cut keeps all of it in clean.mp4, under the last frame, and a cut there is said to join under it", () => {
+  // Cut, its picture ends at 15.4 s and its sound at 19 s.
+  const r = clean(numbered("closing.mov", { sound: talk, seconds: 18 }), [...PLAIN, "--max-pause", "1"]);
+  const file = path.join(r.out, "clean.mp4");
+  const frames = framesOf(file);
+  const [shown, long] = [frames.length / 30, r.x.length / RATE];
+  assert.equal(frames[frames.length - 1].n, 539);
+  assert.ok(long - shown > 3 && long - shown < 5, `${shown} s of frames, ${long} s of sound`);
+  assert.ok(Math.abs(decode(file).length / RATE - long) < 0.03);
+  assert.deepEqual([r.c.video.ends, Math.abs(r.c.video.held - shown) < 0.002], [undefined, true]);
+  const note = `clean.mp4's picture ends at ${shown.toFixed(2)} s and its sound runs on to ${long.toFixed(2)} s: its last frame is held to there.`;
+  assert.ok(r.c.notes.some((one) => one.startsWith(note)), `${note}\n${r.c.notes.join("\n")}`);
+  assert.deepEqual(r.c.cuts.map((c) => c.shown), [undefined, undefined, undefined, false, false]);
+  const rows = r.md.split("\n").filter((l) => /^\| [\d.]+ s \| [\d.]+ s \|/.test(l)).map((l) => l.split(" | ").pop());
+  rows.forEach((said, i) => assert.match(said, i < 3 ? /^[\d.]+ s \|$/ : /^[\d.]+ s, under the last frame \|$/));
+  assert.doesNotMatch(r.md, /in `voice\.wav` alone/);
 });
 
 test("a cut video whose sound ends before its picture has silence under the rest, what is after the last word counts to the picture's end, and wave.png shows all of it", () => {

@@ -159,7 +159,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
     if (beds.length) intro.push(`\`mix.wav\` has the voice over ${list(beds)}, at ${lufs(c.loudness.mix.integrated)}.`);
     else intro.push(`\`mix.wav\` is the voice alone${c.videoSound && c.videoSound.left ? "" : `, as ffprobe finds no sound in ${c.source.videoFile}`}, at ${lufs(c.loudness.mix.integrated)}.`);
     if (c.video) {
-      const picture = !c.picture || c.picture === "copied" ? "its picture copied as it was" : `its picture encoded again with ${c.picture}, since an MP4 cannot carry ${c.source.videoFile}'s as it was`;
+      const picture = !c.picture || c.picture === "copied" ? "its picture copied as it was" : `its picture encoded again with ${c.picture}, since ${c.source.videoFile}'s cannot be copied into an MP4 as it was`;
       // A launch-film timeline names no video: it sits next to the film.
       const found = !c.source.videoFound ? "" : c.source.cueKind === "timeline" ? ` (next to ${c.source.cues}, its timeline)` : ` (the video ${c.source.cues} names)`;
       intro.push(`\`mix.mp4\` is ${c.source.videoFile} with that mix as its sound${found}, ${picture}.${mp4Peak(c.mp4Lowered || 0, c.mp4Over ? c.mp4TruePeak : null, "mix.wav")}`);

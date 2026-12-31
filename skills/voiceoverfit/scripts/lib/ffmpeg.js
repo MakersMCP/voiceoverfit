@@ -1556,9 +1556,10 @@ async function probe(file, how = {}) {
           stands: standsOn ? ends.video.last : null,
           // Whether nothing in the file says how long that frame stands (see packetEnd).
           open: Boolean(ends.video && ends.video.open),
-          // Whether its frames are stored in another order than they are shown in and nothing
-          // says when each is shown, as in an AVI with B-frames.
-          untimed: /(?:^|,)avi(?:,|$)/.test(format.format_name || "") && Number(video.has_b_frames) > 0,
+          // How many frames its decoder holds back where they are stored in another order than
+          // they are shown in and nothing says when each is shown, as in an AVI with B-frames,
+          // or 0. (ffprobe says one of every MPEG-2 there.)
+          untimed: /(?:^|,)avi(?:,|$)/.test(format.format_name || "") ? Number(video.has_b_frames) || 0 : 0,
           over,
           // What a cut of the picture goes by (see picture.js): which stream
           // it is, its two rates as whole numbers, and how its frames are
@@ -1660,8 +1661,9 @@ const LAST_STANDS = 3600;
 // before it is whole or whose bytes go wrong part way, and of no whole one.
 // The frames of a `picture` whose last one says nothing of how long it stands, as a
 // browser writes them, end a step after that one starts, the middle one of those from
-// frame to frame, a tenth of a second at most (`open`): ended where it starts, what was made
-// of the video was cut off before it.
+// frame to frame, and where ffprobe makes up a thousandth of a second for it, a tenth of a
+// second at most (`open`): ended where it starts, what was made of the video was cut off
+// before it.
 async function packetEnd(file, index, zero, picture = false) {
   const { stdout, stderr } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", String(index), "-show_entries", "packet=pts_time,dts_time,duration_time", "-of", "csv=p=0", media.inputName(file)]);
   let end = null;
@@ -1690,7 +1692,8 @@ async function packetEnd(file, index, zero, picture = false) {
   if (open) {
     shown.sort((a, b) => a - b);
     const steps = shown.slice(1).map((time, i) => time - shown[i]).sort((a, b) => a - b);
-    end = last + Math.min(0.1, steps[steps.length >> 1]);
+    const step = steps[steps.length >> 1];
+    end = last + (end > last ? Math.min(0.1, step) : step);
   }
   return { end, last, count, open, broken: ownLines(stderr, [media.inputName(file)]).some((l) => /^\[[^\]]*matroska,webm @ [^\]]+\] /.test(l)) };
 }

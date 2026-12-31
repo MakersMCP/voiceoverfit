@@ -1450,7 +1450,7 @@ async function cleaning(input, options) {
       const from = cutVideo ? out.tempFile("picture.mp4") : file;
       if (cutVideo) encoded = await pictures().cutPicture(file, info, { cuts: gone, grid, out: from, work: out.temp, log });
       log("Putting the clean sound back under the picture");
-      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: filmTo, until: lastHeld || (info.video.open && !cutVideo) ? filmTo : null, comment: mark, ceiling: -1, chapters, codec: cutVideo ? "" : info.video.codec, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, untimed: info.video.untimed && !cutVideo, whole: () => wholeFrames(file, info), times: () => frameClock(file, info) }) });
+      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: filmTo, until: lastHeld || (info.video.open && !cutVideo) ? filmTo : null, comment: mark, ceiling: -1, chapters, codec: cutVideo ? "" : info.video.codec, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, untimed: !cutVideo && info.video.untimed, whole: () => wholeFrames(file, info), times: () => frameClock(file, info) }) });
       if (lastHeld) notes.push(pictureHeldNote(pictureTo, soundTo, picture.held, { cut: all.length > 0 }));
       if (cutVideo) fs.rmSync(from, { force: true });
       else notes.push(...(await copiedNote("clean.mp4", out.file("clean.mp4"), picture, info, filmTo, lastHeld)));
@@ -1569,7 +1569,7 @@ async function cleaning(input, options) {
       file: "voice.wav",
       files: ["voice.wav", ...(timedWords ? ["clean-words.json"] : []), "clean.json", "wave.png", "VOICE.md", ...(info.video ? ["clean.mp4"] : [])],
       ...(timedWords ? { words: "clean-words.json" } : {}),
-      video: info.video ? { file: "clean.mp4", cut: cutVideo, ...(cutVideo ? { rate: encoded.rate, encoder: encoded.encoder, ...(encoded.hdr ? { hdr: encoded.hdr } : {}) } : {}), picture: cutVideo ? encoded.encoder : picture.picture, lowered: picture.lowered, ...(Number.isFinite(picture.truePeak) ? { truePeak: picture.truePeak } : {}), ...(picture.over ? { over: true } : {}), ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}) } : null,
+      video: info.video ? { file: "clean.mp4", cut: cutVideo, ...(cutVideo ? { rate: encoded.rate, encoder: encoded.encoder, ...(encoded.hdr ? { hdr: encoded.hdr } : {}) } : {}), picture: cutVideo ? encoded.encoder : picture.picture, lowered: picture.lowered, ...(Number.isFinite(picture.truePeak) ? { truePeak: picture.truePeak } : {}), ...(picture.over ? { over: true } : {}), ...(still ? { still: true } : {}), ...(beyond !== null ? { ends: r3(beyond) } : {}), ...(lastHeld ? { held: r3(pictureTo) } : {}) } : null,
       length: { before: r3(cutVideo ? end : whole.duration), after: r3(raw.frames / RATE) },
       channels: { input: a.info.audio.channels, sampleRate: a.info.audio.sampleRate, used: a.map.kind },
       loudness: {
@@ -1619,7 +1619,8 @@ async function cleaning(input, options) {
       // notches, the room and its hum alone at the ends sat 10 dB over it.
       // Each says where it joins in voice.wav (`at`, see joinOf), and one of
       // a cut video that lies past its picture's end that nothing of it was
-      // shown (`shown`).
+      // shown (`shown`): it joins in voice.wav alone, or under the last frame
+      // where that is held.
       cuts: all.map((c) => {
         const join = joinOf(c);
         const own = c.kind === "head" || c.kind === "tail" ? c.own : null;

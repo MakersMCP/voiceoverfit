@@ -815,7 +815,7 @@ const NOT_MEASURED = "The take's room tone is not measured.";
 // for VOICE.md and the summary.
 function pictureHow(video) {
   if (video.cut) return `encoded anew with ${video.encoder} at ${Math.round((100 * video.rate[0]) / video.rate[1]) / 100} frames a second, as a cut asks for${video.hdr ? ", its HDR colors turned into ordinary ones" : ""}`;
-  return video.picture === "copied" ? "copied as it was" : `encoded again with ${video.picture}, since an MP4 cannot carry it as it was`;
+  return video.picture === "copied" ? "copied as it was" : `encoded again with ${video.picture}, since it cannot be copied into an MP4 as it was`;
 }
 
 // `inLine`: a pause of 0.25 s or more lies inside a line of the fit's track
@@ -982,7 +982,7 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   }
   if (c.cuts.length) {
     lines.push(`Times in the ${cutVideo ? "video" : "take"} as it was given, and in the last column where the cut joins in \`voice.wav\`${cutVideo ? " and `clean.mp4`" : ""}.`, "", "| From | To | Length | What | Joins at |", "| --- | --- | --- | --- | --- |");
-    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${x.kind === "head" || x.kind === "tail" ? endCut(x) : x.kind === "asked" ? askedCut(x, c, moved) : { pause: "pause", filler: "filler" }[x.kind] || x.kind} | ${x.at === null ? "in the end that was cut off" : `${sec(x.at)}${x.shown === false ? ", in `voice.wav` alone" : ""}`} |`);
+    for (const x of c.cuts) lines.push(`| ${sec(x.from)} | ${sec(x.to)} | ${sec(x.seconds)} | ${x.kind === "head" || x.kind === "tail" ? endCut(x) : x.kind === "asked" ? askedCut(x, c, moved) : { pause: "pause", filler: "filler" }[x.kind] || x.kind} | ${x.at === null ? "in the end that was cut off" : `${sec(x.at)}${x.shown !== false ? "" : c.video.ends !== undefined ? ", in `voice.wav` alone" : c.video.held !== undefined ? ", under the last frame" : ""}`} |`);
     lines.push("");
   }
   if ((c.asked || []).length) {

@@ -351,8 +351,11 @@ test("a browser's recording of a page that stands still at its end, while the vo
 
 test("a recording whose file says nothing of its last frame ends after that frame, not where it starts: mix.mp4 has it", () => {
   const line = take("still-line.wav", { seconds: 1.4, spans: [[0.2, 1.1]], noise: 0.002 });
-  for (const [name, codec] of [["mute.mkv", ["-g", "250", "-bf", "0"]], ["mute.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"]]]) {
-    const file = talk(name, codec, false);
+  // Of a page that changes four times a second its last slide stands for as long as one does.
+  const slides = () => forgetsRate(film("slides.mkv", { n: 36, output: ["-map", "0:v", "-g", "250", "-bf", "0", "-vf", "settb=1/1000,setpts='N*250+11*mod(N*N,7)'", ...PICTURED] }));
+  const vp8 = ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"];
+  for (const [name, drawn, starts, least, most] of [["mute.mkv", () => talk("mute.mkv", ["-g", "250", "-bf", "0"], false), 7.07, 7.1, 7.2], ["mute.webm", () => talk("mute.webm", vp8, false), 7.07, 7.1, 7.2], ["slides.mkv", slides, 8.75, 8.99, 9.01]]) {
+    const file = drawn();
     const bytes = fs.readFileSync(file);
     const at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
     bytes.writeUInt16BE(0xec89, at);
@@ -364,11 +367,11 @@ test("a recording whose file says nothing of its last frame ends after that fram
     assert.deepEqual(numbers(path.join(out, "mix.mp4")), range(36), name);
     const last = lastOf(path.join(out, "mix.mp4"));
     // An ffmpeg that sets no length gives it a frame's.
-    assert.ok(Math.abs(last.at - 7.07) < 0.01 && last.to > (SETS ? 7.1 : 7.08) && last.to < 7.2, `${name}: from ${last.at} to ${last.to} s`);
+    assert.ok(Math.abs(last.at - starts) < 0.01 && last.to > (SETS ? least : starts + 0.01) && last.to < (SETS ? most : starts + 0.3), `${name}: from ${last.at} to ${last.to} s`);
   }
 });
 
-test("a picture an AVI stores in another order than it is shown in is encoded, as an AVI has no times to show a copied one by", () => {
+test("a picture an AVI stores in another order than it is shown in is encoded, as an AVI has no times to show a copied one by, and each of its frames comes at its own", () => {
   const voice = take("stored-voice.wav", { seconds: 6, spans: [[0.5, 2.5], [3.5, 5.5]], noise: 0.002 });
   const file = film("stored.avi", { n: 180, input: ["-i", voice], output: [...BOTH, "-bf", "3", "-c:a", "pcm_s16le"] });
   const line = take("stored-line.wav", { seconds: 2, spans: [[0.2, 1.8]] });
@@ -380,7 +383,39 @@ test("a picture an AVI stores in another order than it is shown in is encoded, a
     const made = path.join(out, name);
     assert.ok(pictureOf(made).packets.some((p) => p.pts !== p.dts), "each frame is shown when it is stored");
     const seen = numbers(made);
-    assert.ok(seen.every((n, i) => !i || n >= seen[i - 1]) && new Set(seen).size > (args.includes("--cut") ? 155 : 170), seen.join(" "));
+    if (args.includes("--cut")) assert.ok(seen.every((n, i) => !i || n >= seen[i - 1]) && new Set(seen).size > 155, seen.join(" "));
+    else {
+      assert.deepEqual(seen, range(180));
+      assert.ok(timesOf(made).every((at, n) => Math.abs(at - n / 30) < 0.002), timesOf(made).join(" "));
+    }
+  }
+  // MPEG-2 is said to be stored so where it is not, and one that begins after its sound does.
+  for (const [name, late, codec] of [["disc", 0, ["-c:v", "mpeg2video", "-q:v", "2"]], ["late", 5, ["-bf", "3"]]]) {
+    const other = film(`${name}.avi`, { n: 180 - late, input: ["-i", voice, ...(late ? ["-itsoffset", (late / 30).toFixed(4)] : [])], output: [...BOTH, ...codec, "-c:a", "pcm_s16le"] });
+    const out = path.join(dir, `stored-${name}`);
+    const r = run(["clean", other, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const made = path.join(out, "clean.mp4");
+    const [seen, at] = [numbers(made), timesOf(made)];
+    // One that begins later ends as many frames early as its decoder holds back, as the AVI
+    // says no other length.
+    const there = [...new Set(seen)];
+    assert.ok(there.every((n, i) => n === i) && there.length >= 180 - late - (late ? 2 : 0), `${name}: ${seen.join(" ")}`);
+    assert.ok(there.slice(1).every((n) => Math.abs(at[seen.indexOf(n)] - (n + late) / 30) < 0.002), `${name}: ${at.map((t) => Math.round(t * 30)).join(" ")}`);
+  }
+});
+
+test("the picture of clean.mp4 is stated to end with its sound where its last frame is held, also of an AVI and of one that stood still shortly before its end", { skip: spawnSync("ffmpeg", ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout.includes("duration") ? false : "this ffmpeg writes no such length" }, () => {
+  const voice = take("runs-on-voice.wav", { seconds: 8, spans: [[0.5, 2.5], [3.5, 7.5]], noise: 0.002 });
+  // 75 frames in 3 s, 3 s of stillness, and 3 frames more.
+  const still = ["-vf", "setpts='if(gte(N,75),PTS+3/TB,PTS)'", ...TIMED, "-c:a", "aac"];
+  for (const [name, made] of [["recorder.avi", { rate: "25", n: 175, output: [...BOTH, "-bf", "0", "-c:a", "pcm_s16le"] }], ["stood.mp4", { rate: "25", n: 78, output: [...BOTH, "-bf", "3", ...still] }]]) {
+    const out = path.join(dir, `ends-${name}`);
+    const r = run(["clean", film(name, { ...made, input: ["-i", voice] }), "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const { duration, format } = pictureOf(path.join(out, "clean.mp4"));
+    assert.ok(Math.abs(duration - 8) < 0.03 && Math.abs(format.duration - 8) < 0.05, `${name}: its picture ${duration} s, the file ${format.duration} s`);
+    assert.match(r.stdout, /its last frame is held to there|holds its last frame to there/);
   }
 });
 

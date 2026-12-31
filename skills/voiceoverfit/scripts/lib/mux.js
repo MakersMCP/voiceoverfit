@@ -252,15 +252,16 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // (see probe). The file's last packet, where that is another one, then lasts no longer
 // either, as whoever reads the file next takes the last picture's length from it.
 //
-// `untimed` is a picture that is not copied, as nothing says when its frames are shown (see
-// probe). `whole` finds the filters a picture gets that has to be encoded (see wholeFrames): one of
+// `untimed` is a picture that is not copied, as nothing says when its frames are shown, by
+// how many of them its decoder holds back (see probe): ffmpeg reads it as many frames late,
+// and `-t` cut as many off its end. `whole` finds the filters a picture gets that has to be encoded (see wholeFrames): one of
 // two fields a frame, as a tape's, would show the lines of both for good. And `times` finds
 // the options that leave each of its frames its own time there (see frameClock).
 //
 // The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
 // one frame for ever where a sound begins behind silence (its issue 25580), as a voice
 // or a click does. ffmpeg 5 to 9.0 take this one by themselves.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, codec = "", untimed = false, whole = async () => "", times = async () => [] }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, codec = "", untimed = 0, whole = async () => "", times = async () => [] }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
@@ -269,8 +270,12 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   const last = seconds.toFixed(6);
   const which = until !== null ? "eq(NEXT_DTS,NOPTS)" : over ? `lt(PTS*TB,${last})*gt((PTS+DURATION)*TB,${last})` : "";
-  const rest = until === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${over.toFixed(6)}/TB),DURATION)` : "DURATION";
-  const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-PTS,${rest})'`], []] : [[]];
+  // The packets of an AVI and of some MPEG-PS have no time to be shown at, but one to be
+  // decoded at. And no other packet ends past the film: of frames stored out of order, one
+  // that a still stretch follows can be stored last but a few.
+  const shown = "if(eq(PTS,NOPTS),DTS,PTS)";
+  const rest = until === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${over.toFixed(6)}/TB),DURATION)` : `min(DURATION,${last}/TB-${shown})`;
+  const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-${shown},${rest})'`], []] : [[]];
   let held = false;
   const put = async (from, encoder, gain) => {
     for (const hold of holds) {
@@ -311,7 +316,8 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
     const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${name}: ${e.message}`) : null);
     if (stopped(err)) throw stopped(err);
     // A picture codec an MP4 cannot carry (ProRes, some VP8), or one with no times: encode it.
-    const [filters, own] = [await whole(), await times()];
+    const early = untimed && `setpts='PTS-STARTPTS*lte(STARTPTS*TB*FRAME_RATE,${untimed})'`;
+    const [filters, own] = [[early, await whole()].filter(Boolean).join(","), await times()];
     // MPEG-4 counts in no finer steps than 65535 a second.
     const coarse = own.some((one) => Number(one.split(":")[1]) > 65535) ? [] : own;
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", ...own], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p", ...own], ["mpeg4", "-q:v", "3", ...coarse]]) {

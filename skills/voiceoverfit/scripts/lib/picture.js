@@ -171,13 +171,13 @@ async function gridOf(file, info, heard = 0) {
   const each = valueOf(rate);
   const nudge = nudgeOf(times, each);
   // The last frame has a place of its own too, where the file does not say how
-  // long it is shown, as one written while it recorded, or ends its picture
+  // long it is shown, as one written while it recorded (`open`), or ends its picture
   // before it, as ffprobe reckons the end of an MPEG-PS. A header that is wrong
   // can state days, all of which would be written: an end more than an hour
   // past the last frame counts only while the sound runs, as under a talk with
   // one picture.
   const last = times.length ? times[times.length - 1] : 0;
-  const stated = video.end <= Math.max(last + LAST_STANDS, heard + 1) ? video.end : 0;
+  const stated = !video.open && video.end <= Math.max(last + LAST_STANDS, heard + 1) ? video.end : 0;
   const end = Math.max(stated, last + 1 / Math.max(each, paceOf(times)));
   const interlaced = await twoFields(file, video);
   return { rate, frames: Math.max(1, Math.round((end + nudge) * each)), nudge, interlaced, busiest: busiestOf(at.map((t, i) => (Number.isFinite(t) ? t : i / each)), bytes) };
