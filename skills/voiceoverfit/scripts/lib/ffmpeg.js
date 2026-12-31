@@ -144,9 +144,15 @@ async function ready(limit = programs.LIMIT) {
   if (found && found.key === key) return found;
   const ffmpeg = await programs.find(FFMPEG, limit);
   const ffprobe = await programs.find(FFPROBE, limit);
-  found = { key, ffmpeg: ffmpeg.file, ffprobe: ffprobe.file };
+  found = { key, ffmpeg: ffmpeg.file, ffprobe: ffprobe.file, version: (/^ffmpeg version (\S+)/m.exec(ffmpeg.stdout) || [])[1] || "" };
   return found;
 }
+
+// The options that leave out a turn which a picture's frames alone name (see picture.js
+// cutPicture()). ffmpeg 6.1 builds the filter graph again, whatever -reinit_filter says, at
+// each frame that begins or ceases to name one: with a turn of 0 given for the whole
+// picture, every frame names that.
+const noTurn = async () => ["-noautorotate", ...(/^n?6\.1\b/.test((await ready()).version) ? ["-display_rotation", "0"] : [])];
 
 // A program as a call made before ready() starts it, as a test of one part
 // does: the whole path its setting gives, else the first by the name in
@@ -1520,6 +1526,9 @@ async function probe(file, how = {}) {
           // written as it records states nowhere.
           still: image || frames === 1,
           rotation,
+          // Whether the file says how its picture is turned or mirrored (see
+          // picture.js cutPicture()).
+          placed: (video.side_data_list || []).some((side) => side.rotation !== undefined || side.side_data_type === "Display Matrix"),
           duration: videoSeconds || duration,
           offset: offset(video),
           // Where the picture ends on the file's timeline, and where its last
@@ -1989,4 +1998,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, START_MOST, ANALYZE, INPUT, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };
+module.exports = { RATE, START_MOST, ANALYZE, INPUT, noTurn, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };

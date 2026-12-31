@@ -555,6 +555,12 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
     ffmpegOneOf(["-display_rotation", String(degrees), "-i", file, "-c", "copy", to], ["-i", file, "-c", "copy", "-metadata:s:v:0", `rotate=${degrees}`, to]);
     return to;
   };
+  // By a message in some of its frames, which players do not follow.
+  const said = (degrees) => {
+    const to = path.join(dir, `size-said-${degrees}.mp4`);
+    ffmpeg(["-i", plain, "-c", "copy", "-bsf:v", `h264_metadata=display_orientation=insert:rotate=${degrees}`, to]);
+    return to;
+  };
   const flat = as("size-flat.mp4", "scale=90:96,setsar=59/54");
   // ffmpeg cuts hidden edges off from 7.1 on; one before it knows of none.
   const hiding = showsPart(as("size-hiding.mp4", "null"), 128, 72);
@@ -568,6 +574,8 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
     ["odd sides", as("size-odd.mp4", "scale=161:97:flags=neighbor,format=yuv444p"), 160, 96, [50, 90, 130, 170]],
     ["hidden edges", hiding, ...(cuts ? [128, 72] : [160, 96]), [50, 90, 130, 170]],
     ["hidden edges, turned", turned(hiding, 90), ...(cuts ? [72, 128] : [96, 160]), [90, 170, 50, 130]],
+    ["turned by its frames alone", said(90), 160, 96, [50, 90, 130, 170]],
+    ["turned by its frames alone by an odd angle", said(45), 160, 96, [50, 90, 130, 170]],
   ]) {
     const made = await cut(file, [[3, 5]]);
     const { width: w, height: h, sample_aspect_ratio: pixels, side_data_list: beside, tags } = pictureOf(made.out);
@@ -583,6 +591,11 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
   ffmpeg(["-f", "concat", "-i", list, "-c", "copy", grows]);
   const made = await cut(grows, [[10, 20], [50, 55]]);
   assert.deepEqual([pictureOf(made.out).width, numbers(made.out)], [W, [...range(30), ...range(30)].filter((_, i) => !(i >= 10 && i < 20) && !(i >= 50 && i < 55))]);
+  // Each key frame names a turn here and no other does, and ffmpeg 6.1 begins its filters
+  // anew at each such change.
+  const named = path.join(dir, "size-named.mp4");
+  ffmpeg(["-i", film("size-keys.mp4", { n: 60, output: ["-g", "10"] }), "-c", "copy", "-bsf:v", "h264_metadata=display_orientation=insert:rotate=90", named]);
+  assert.deepEqual(numbers((await cut(named, [[10, 20], [50, 55]])).out), range(60).filter((i) => !(i >= 10 && i < 20) && !(i >= 50 && i < 55)));
 });
 
 // How much of a picture 160 wide and 96 high differs from row to row.

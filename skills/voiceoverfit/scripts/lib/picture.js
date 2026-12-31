@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { INPUT, LAST_STANDS, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
+const { INPUT, LAST_STANDS, noTurn, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
 const { ArgumentError } = require("./errors");
 const { kindOf, toPlain, tableOf, tableName } = require("./hdr");
 
@@ -245,6 +245,7 @@ function graphOf(cuts, grid, info) {
   // A frame goes to the place nearest to it: half a place later, then down.
   const half = grid.rate[1] / grid.rate[0] / 2;
   const chain = [
+    ...(video.placed ? [] : ["sidedata=mode=delete:type=DISPLAYMATRIX"]),
     "settb=AVTB",
     `setpts=PTS-(${(info.start + 1 - grid.nudge - half).toFixed(6)})/TB+1`,
     `scale=${video.shown.width}:${video.shown.height}${grid.interlaced ? ":interl=-1" : ""}${full ? ":in_range=pc:out_range=pc" : ""}`,
@@ -305,8 +306,12 @@ function clock(seconds) {
 // The input keeps its own times (-copyts), and a second is added to them, as
 // ffmpeg 4.4 moves those of a file read with no offset all the same. The
 // filters stay as they are where the picture changes on its way
-// (-reinit_filter), as new ones would count its frames from 0 again. ffmpeg
-// runs in the work folder, where it opens the table of an HDR picture by its
+// (-reinit_filter), as new ones would count its frames from 0 again. A turn
+// that the picture's frames name and the file does not, a message in an H.264
+// stream or the Exif of a motion JPEG, is left out, as players leave it out:
+// ffmpeg from 6.1 on follows it, and a damaged one in a recording of a TV
+// channel turns the picture by any angle. graphOf takes it off the frames, or
+// the new file would name it. ffmpeg runs in the work folder, where it opens the table of an HDR picture by its
 // bare name, so the other files are named by their whole paths.
 async function cutPicture(file, info, { cuts, grid, out, work, log = () => {} }) {
   const { video } = info;
@@ -320,7 +325,7 @@ async function cutPicture(file, info, { cuts, grid, out, work, log = () => {} })
   log(`Encoding the picture anew, ${clock(seconds)} of ${size.width}x${size.height} at ${Math.round((100 * n) / d) / 100} frames a second`);
   const to = path.resolve(out);
   const table = hdr ? path.join(work, tableName(kind)) : null;
-  const head = ["-v", "error", ...INPUT(path.resolve(file), ["-copyts", "-itsoffset", "1", "-reinit_filter:v", "0"]), "-filter_complex", graphOf(cuts, grid, info), "-map", "[v]"];
+  const head = ["-v", "error", ...INPUT(path.resolve(file), ["-copyts", "-itsoffset", "1", "-reinit_filter:v", "0", ...(video.placed ? [] : await noTurn())]), "-filter_complex", graphOf(cuts, grid, info), "-map", "[v]"];
   const tail = ["-g", String(Math.round((2 * n) / d)), "-r", `${n}/${d}`, "-map_chapters", "-1", "-movflags", "+faststart", "-y", to];
   try {
     if (table) fs.writeFileSync(table, tableOf(kind));
