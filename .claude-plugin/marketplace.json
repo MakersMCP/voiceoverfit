@@ -8,7 +8,7 @@
     {
       "name": "voiceoverfit",
       "description": "Cleans a voice recording or a text-to-speech take, places each line of the script on its step or scene so it ends before the next one, and writes voice.wav on the video's timeline with captions, cues.json (every line in seconds and frames) and the mix under the video. Also cuts long pauses, ums and named stretches out of a recording or a video, picture and sound together.",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "source": "./",
       "skills": ["./skills/voiceoverfit"],
       "author": {
