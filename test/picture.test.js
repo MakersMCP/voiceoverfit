@@ -598,9 +598,12 @@ test("the picture is stored at the size it is shown at: turned, its pixels squar
   assert.deepEqual(numbers((await cut(named, [[10, 20], [50, 55]])).out), range(60).filter((i) => !(i >= 10 && i < 20) && !(i >= 50 && i < 55)));
 });
 
+// The light of all the frames of a file, which the filters `lay` turn before.
+const light = (name, lay = "null") => spawnSync("ffmpeg", ["-v", "error", "-i", name, "-map", "0:v:0", "-vf", `${lay},format=gray`, ...EACH, "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 }).stdout;
+
 // How much of a picture 160 wide and 96 high differs from row to row.
 const comb = (name) => {
-  const { stdout } = spawnSync("ffmpeg", ["-v", "error", "-i", name, "-map", "0:v:0", "-vf", "format=gray", ...EACH, "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 });
+  const stdout = light(name);
   let off = 0;
   for (let k = 0; k < stdout.length; k++) if (k % (160 * 96) >= 160 && Math.abs(stdout[k] - stdout[k - 160]) > 60) off++;
   return off / (stdout.length / 160);
@@ -721,6 +724,48 @@ test("a picture whose two fields are pictures of their own has no comb either, a
     ffmpeg(["-i", ts, "-c", "copy", file]);
     const made = await cut(file, []);
     assert.ok(comb(made.out) < 0.1, `${ext}: ${comb(made.out)} pixels a row differ from the row above`);
+  }
+});
+
+test("whole pictures a film writes as interlaced stay as they are, the fields of an MPEG-4 are found by its frames, and those of a film its file turns as they lie in it", async () => {
+  const CODED = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-qp", "4", "-flags", "+ildct+ilme", "-x264-params", "tff=1"];
+  // Fine lines all over that move: how far each row is from the two beside it. Made whole
+  // once more, the picture would lose them.
+  const whole = path.join(dir, "whole-as-fields.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=320x180:r=25:start_scale=1.5:end_scale=0.3:end_pts=100", "-t", "2", ...CODED, whole]);
+  const fine = (file) => {
+    const y = light(file);
+    let off = 0;
+    for (let k = 0; k < y.length; k++) if (k % 57_600 >= 320 && k % 57_600 < 57_280) off += Math.abs(2 * y[k] - y[k - 320] - y[k + 320]);
+    return off / y.length;
+  };
+  const kept = await cut(whole, []);
+  assert.equal(kept.grid.interlaced, false);
+  const [was, is] = [whole, kept.out].map(fine);
+  assert.ok(Math.abs(is - was) < 0.1 * was, `${was}, then ${is}`);
+
+  // A bar that goes four pixels a field, in an MPEG-4 as older cameras wrote it: no ffprobe
+  // names its fields.
+  const bar = (i, y) => {
+    y.fill(60);
+    for (let r = 0; r < 96; r++) y.fill(220, r * 160 + 4 * (i % 25) + 20, r * 160 + 4 * (i % 25) + 40);
+  };
+  const fields = film("lies.mp4", { height: 96, rate: "50", n: 100, paint: bar, output: ["-vf", "interlace=scan=tff:lowpass=0", "-flags", "+ildct+ilme"] });
+  const older = path.join(dir, "older.avi");
+  ffmpeg(["-i", fields, "-c:v", "mpeg4", "-q:v", "2", "-flags", "+ildct+ilme", older]);
+  assert.ok(comb(older) > 4, `the film has a comb: ${comb(older)}`);
+  const made = await cut(older, []);
+  assert.ok(comb(made.out) < 0.1, `${comb(made.out)} pixels a row differ from the row above`);
+
+  // Turned a quarter either way and upside down it comes out as it does upright.
+  const upright = light((await cut(fields, [])).out);
+  for (const [turn, back] of [[90, "transpose=clock"], [180, "hflip,vflip"], [270, "transpose=cclock"]]) {
+    const file = path.join(dir, `lies-${turn}.mp4`);
+    ffmpegOneOf(["-display_rotation", String(turn), "-i", fields, "-c", "copy", file], ["-i", fields, "-c", "copy", "-metadata:s:v:0", `rotate=${turn}`, file]);
+    const y = light((await cut(file, [])).out, back);
+    assert.equal(y.length, upright.length);
+    const most = y.reduce((far, one, k) => Math.max(far, Math.abs(one - upright[k])), 0);
+    assert.ok(most < 40, `turned by ${turn} a point is off by ${most}`);
   }
 });
 

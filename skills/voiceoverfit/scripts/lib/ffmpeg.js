@@ -15,7 +15,8 @@ const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 const { writerOf } = require("./matroska");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder, Clock, filling } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, placed, ownSide, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder, Clock, filling } = require("./tracks");
+const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole } = require("./fields");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -1355,8 +1356,10 @@ async function probe(file, how = {}) {
       : null;
   if (heard.length > 1 && !how.unheard) {
     const levels = [];
-    for (const n of heard) {
-      const { integrated } = await loudness(at, { filter: `${onTwoSides(sounds[n])},${TO_METER}`, only: [n] }).catch(() => ({ integrated: NaN }));
+    const laid = heard.map((n) => ({ channels: sounds[n].channels, layout: sounds[n].channel_layout || "" }));
+    for (const [i, n] of heard.entries()) {
+      const names = placed(laid[i]);
+      const { integrated } = await loudness(at, { filter: `${names && `${names},`}${onTwoSides({ ...laid[i], own: ownSide(laid[i], laid) })},${TO_METER}`, only: [n] }).catch(() => ({ integrated: NaN }));
       levels.push(integrated === -Infinity ? null : integrated);
     }
     if (!levels.some(Number.isNaN)) tracks.levels = levels;
@@ -1536,6 +1539,8 @@ async function probe(file, how = {}) {
           // written as it records states nowhere.
           still: image || frames === 1,
           rotation,
+          // How far ffmpeg turns it with the clock, against which that counts.
+          clockwise: -rotation,
           // Whether the file says how its picture is turned or mirrored (see
           // picture.js cutPicture()).
           placed: (video.side_data_list || []).some((side) => side.rotation !== undefined || side.side_data_type === "Display Matrix"),
@@ -1723,16 +1728,21 @@ async function eachPacket(file, index, take, from = 0) {
   return hidden;
 }
 
-// Whether the first frame of a picture comes as two fields, as ffmpeg decodes
-// it; false where it cannot be read. ffprobe would be asked for the first
-// packet, which holds one field alone where the two are pictures of their own.
-async function twoFields(file, index) {
-  try {
-    const { stdout } = await ffmpeg(["-v", "error", ...INPUT(path.resolve(file)), "-map", `0:${index}`, "-vf", "trim=end_frame=1,select='not(eq(interlace_type,PROGRESSIVE))'", "-f", "framecrc", "-"]);
-    return /^0,/m.test(stdout.toString("utf8"));
-  } catch {
-    return false;
-  }
+// Whether the frames of a picture have to be made whole, as those of two fields
+// each do: by what the file says of them or the first of them shows, then by the
+// pictures themselves (fields.js). A look that fails tells nothing.
+async function twoFields(file, video) {
+  const look = async (level, how) => {
+    try {
+      const { stdout, stderr } = await ffmpeg(["-loglevel", level, "-nostats", "-noautorotate", ...INPUT(path.resolve(file)), "-map", `0:${video.index}`, ...how]);
+      return level === "info" ? stderr : stdout.toString("utf8");
+    } catch {
+      return "";
+    }
+  };
+  const named = fieldsNamed(video);
+  if (named === false || (named === null && !firstHasTwo(await look("error", FIRST)))) return false;
+  return !framesWhole(await look("info", LOOK));
 }
 
 // Where a video's file has no sound on its timeline: before its sound

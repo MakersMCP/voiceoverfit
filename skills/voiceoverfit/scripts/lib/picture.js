@@ -10,6 +10,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { INPUT, LAST_STANDS, noTurn, ffmpeg, eachPacket, twoFields, wrote, readError } = require("./ffmpeg");
+const { madeWhole } = require("./fields");
 const { ArgumentError } = require("./errors");
 const { kindOf, toPlain, tableOf, tableName } = require("./hdr");
 
@@ -178,9 +179,7 @@ async function gridOf(file, info, heard = 0) {
   const last = times.length ? times[times.length - 1] : 0;
   const stated = video.end <= Math.max(last + LAST_STANDS, heard + 1) ? video.end : 0;
   const end = Math.max(stated, last + 1 / Math.max(each, paceOf(times)));
-  // ffprobe 4.4 says nothing of the fields of an H.264 in an MP4 or a MOV, and
-  // none does where each field is a picture of its own.
-  const interlaced = video.fieldOrder ? /^(tt|bb|tb|bt)$/.test(video.fieldOrder) : video.codec === "h264" && (await twoFields(file, video.index));
+  const interlaced = await twoFields(file, video);
   return { rate, frames: Math.max(1, Math.round((end + nudge) * each)), nudge, interlaced, busiest: busiestOf(at.map((t, i) => (Number.isFinite(t) ? t : i / each)), bytes) };
 }
 
@@ -236,22 +235,23 @@ const sizeOf = ({ shown }) => ({ width: shown.width - (shown.width % 2), height:
 // late (see cutPicture). The scale stands there where the size stays too: a
 // picture that changes its size on the way, as a recorded call's does, is
 // brought to its first one. Full range is said to stay so there, as ffmpeg 4.4
-// takes it to the TV's by itself. The colors come last, so nothing is
+// takes it to the TV's by itself. The frames of an interlaced picture are made
+// whole with it (fields.js). The colors come last, so nothing is
 // converted that is cut.
 function graphOf(cuts, grid, info) {
   const { video } = info;
   const { width, height } = sizeOf(video);
   const { filters, full } = colorsOf(video);
+  const { width: wide, height: high } = video.shown;
+  const sized = (onSide) => `scale=${onSide ? `${high}:${wide}` : `${wide}:${high}`}${full ? ":in_range=pc:out_range=pc" : ""}`;
   // A frame goes to the place nearest to it: half a place later, then down.
   const half = grid.rate[1] / grid.rate[0] / 2;
   const chain = [
     ...(video.placed ? [] : ["sidedata=mode=delete:type=DISPLAYMATRIX"]),
     "settb=AVTB",
     `setpts=PTS-(${(info.start + 1 - grid.nudge - half).toFixed(6)})/TB+1`,
-    `scale=${video.shown.width}:${video.shown.height}${grid.interlaced ? ":interl=-1" : ""}${full ? ":in_range=pc:out_range=pc" : ""}`,
-    "setsar=1",
+    grid.interlaced ? madeWhole(video.clockwise, (onSide) => `${sized(onSide)}:interl=-1,setsar=1,`) : `${sized()},setsar=1`,
     ...(width === video.shown.width && height === video.shown.height ? [] : [`crop=${width}:${height}:0:0`]),
-    ...(grid.interlaced ? ["bwdif=mode=send_frame:parity=auto:deint=interlaced"] : []),
     // From the grid's first place on, so a picture that starts after the
     // sound has its first frame held from there, and its last to the end. fps
     // leaves the last frame out unless the picture ends in a later place, and

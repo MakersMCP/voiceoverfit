@@ -22,6 +22,7 @@ childProcess.spawn = (program, args, ...more) => {
 };
 const { dir, ffmpeg, runParams, take, read } = require("./helpers");
 const synth = require("./synth");
+const labels = require("./fixtures/chan");
 const lib = (name) => require(`../skills/voiceoverfit/scripts/lib/${name}`);
 const { probe, decode, decodeAll, soundGaps, INPUT, TIMELINE } = lib("ffmpeg");
 
@@ -193,6 +194,31 @@ test("two sound tracks a player plays together are both under the lines in mix.m
   // Together a little louder than the voice alone.
   assert.ok(Math.abs(report.videoSound.loudness - Number(said[2])) < 0.5, String(report.videoSound.loudness));
   assert.ok(fs.readFileSync(path.join(out, "VOICE.md"), "utf8").includes("both play together"));
+});
+
+test("of several tracks each channel is on its side, also where ffmpeg's converter has no place for it, and a left and a right one are one sound", () => {
+  // Each channel has a tone of its own, 300 Hz and on, in PCM, and the names given it.
+  const made = (name, tracks, names) => {
+    const file = path.join(dir, name);
+    let n = 0;
+    const tones = (count) => Array.from({ length: count }, () => `0.1*sin(2*PI*${300 * ++n}*t)`).join("|");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=4", ...tracks.flatMap(([count, said]) => ["-f", "lavfi", "-i", `aevalsrc=${tones(count)}:s=48000:d=4${said}`]), "-map", "0:v", ...tracks.flatMap((_, i) => ["-map", `${i + 1}:a`]), ...ENCODE, "-c:a", "pcm_s16le", "-disposition:a", "default", file]);
+    if (names) labels(file, names);
+    return file;
+  };
+  // On which sides each of `count` tones is, once the line has ended.
+  const where = (file, count) => Array.from({ length: count }, (_, n) => [0, 1].filter((side) => level(file, [300 * (n + 1)], 2.6, 3.5, side) > 0.02));
+  const pair = fit(made("pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]));
+  assert.deepEqual(where(pair.file, 2), [[0], [1]]);
+  // Two behind and nothing before them, beside a track in stereo.
+  const behind = fit(made("behind.mov", [[2, ":c=BL+BR"], [2, ""]]));
+  assert.deepEqual(where(behind.file, 4), [[0], [1], [0], [1]]);
+  assert.match(behind.notes[0], /1 \(stereo, -\d+\.\d LUFS\) and 2 \(stereo, -\d+\.\d LUFS\)/);
+  // What iMovie makes of a MiniDV tape, two of its four channels not in use, which ffmpeg
+  // before 7 takes for four in use.
+  const tape = made("tape.mov", [[4, ""], [1, ""]], [1, 2, 0, 0]);
+  const { stdout } = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", tape], { encoding: "utf8" });
+  if (/UNSD/.test(stdout)) assert.deepEqual(where(fit(tape).file, 5), [[0], [1], [], [], [0, 1]]);
 });
 
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {
