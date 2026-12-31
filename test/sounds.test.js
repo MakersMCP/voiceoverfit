@@ -210,6 +210,10 @@ test("of several tracks each channel is on its side, also where ffmpeg's convert
   const where = (file, count) => Array.from({ length: count }, (_, n) => [0, 1].filter((side) => level(file, [300 * (n + 1)], 2.6, 3.5, side) > 0.02));
   const pair = fit(made("pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]));
   assert.deepEqual(where(pair.file, 2), [[0], [1]]);
+  // One microphone on a recorder with two inputs: its voice on the left one, on the right next to nothing.
+  const hiss = path.join(dir, "pair-hiss.mov");
+  ffmpeg(["-i", path.join(dir, "pair.mov"), "-map", "0", "-c:v", "copy", "-c:a", "pcm_s16le", "-filter:a:1", "volume=-34dB", "-disposition:a", "default", hiss]);
+  assert.deepEqual(where(fit(hiss).file, 2), [[0, 1], []]);
   // Two behind and nothing before them, beside a track in stereo.
   const behind = fit(made("behind.mov", [[2, ":c=BL+BR"], [2, ""]]));
   assert.deepEqual(where(behind.file, 4), [[0], [1], [0], [1]]);
@@ -218,7 +222,27 @@ test("of several tracks each channel is on its side, also where ffmpeg's convert
   // before 7 takes for four in use.
   const tape = made("tape.mov", [[4, ""], [1, ""]], [1, 2, 0, 0]);
   const { stdout } = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", tape], { encoding: "utf8" });
-  if (/UNSD/.test(stdout)) assert.deepEqual(where(fit(tape).file, 5), [[0], [1], [], [], [0, 1]]);
+  if (/UNSD/.test(stdout)) {
+    assert.deepEqual(where(fit(tape).file, 5), [[0], [1], [], [], [0, 1]]);
+    // The same as the only track, at the level it has there, and a film's six in the order of
+    // editing programs: left, middle, right, the two at the sides, the bass.
+    const { file } = fit(made("only.mov", [[4, ""]], [1, 2, 0, 0]));
+    assert.deepEqual(where(file, 4), [[0], [1], [], []]);
+    for (const [side, hz] of [300, 600].entries()) assert.ok(Math.abs(level(file, [hz], 2.6, 3.5, side) - 0.1) < 0.01, `${hz} Hz is at ${level(file, [hz], 2.6, 3.5, side)}`);
+    assert.deepEqual(where(fit(made("six.mov", [[6, ":c=5.1"]], [1, 3, 2, 10, 11, 4])).file, 6), [[0], [0, 1], [1], [0], [1], []]);
+    // And a film's master, its six with a stereo mix of them beside.
+    assert.deepEqual(where(fit(made("master.mov", [[8, ""]], [1, 2, 3, 4, 5, 6, 38, 39])).file, 8), [[0], [1], [0, 1], [], [0], [1], [], []]);
+  }
+});
+
+test("a stretch is cut out of a video whose sound is two tracks, both of which go on after it", () => {
+  const { file: video } = narrated("cut-two.mp4");
+  const { report, file } = clean(video, { cut: ["5.2-6.1"] });
+  const gone = report.length.before - report.length.after;
+  assert.ok(gone > 0.7 && gone < 1, JSON.stringify(report.length));
+  // The tone is under the voice before the cut and after it.
+  for (const from of [0.8, 6.5]) assert.ok(level(file, [330], from, from + 1.4) > 0.03, `from ${from} on`);
+  assert.match(inNotes(report)[0], /both play together: 1 \(stereo, .* and 2 \(mono, /);
 });
 
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {

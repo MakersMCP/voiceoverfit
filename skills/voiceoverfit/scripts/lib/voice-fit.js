@@ -10,7 +10,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, markTail, probe, tracksSound, hearOnly, writeWav, loudness } = require("./ffmpeg");
+const { RATE, markTail, probe, tracksSound, hearOnly, writeWav, loudness, wholeFrames } = require("./ffmpeg");
 const { tracksWords, inWords, onTwoSides } = require("./tracks");
 const { analyse, edgeRead, changeBetween, levelChange, settings, heldPitch, cleanRun, denoised, humUnlooked, humUnheard, ONLY_SILENCE, fitLinesNote, STEPS, UNHEARD, EDGE_DROP } = require("./clean");
 const { readCues, vouchVideo, handleSum, besideWords, readScript, scriptOf, assign, parseTime, counts, wholeSumOf, writtenSumOf, FPS_LOW, FPS_HIGH } = require("./cues");
@@ -2039,7 +2039,7 @@ async function fitting(inputs, options) {
         // `stands`) stands to the end of mix.mp4 as well (see mux's `until`).
         const { stands } = videoInfo.video;
         log("Putting the mix under the picture");
-        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds, over: videoInfo.video.over });
+        const put = await mux(videoFile, out.file("mix.wav"), out.file("mix.mp4"), { seconds, comment: mark, ceiling: -1, start: videoInfo.start, pictureAt: videoInfo.video.offset, until: stands === null ? null : seconds, over: videoInfo.video.over, whole: () => wholeFrames(videoFile, videoInfo) });
         mix.video = { file: "mix.mp4", ...(stands === null ? {} : { stands: standsNote(path.basename(videoFile), stands, seconds, put.held) }), picture: put.picture, lowered: put.lowered, ...(Number.isFinite(put.truePeak) ? { truePeak: put.truePeak } : {}), ...(put.over ? { over: true } : {}) };
       }
     }

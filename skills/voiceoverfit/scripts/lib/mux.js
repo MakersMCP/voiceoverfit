@@ -244,10 +244,13 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // (see probe). The file's last packet, where that is another one, then lasts no longer
 // either, as whoever reads the file next takes the last picture's length from it.
 //
+// `whole` finds the filters a picture gets that has to be encoded (see wholeFrames): one of
+// two fields a frame, as a tape's, would show the lines of both for good.
+//
 // The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
 // one frame for ever where a sound begins behind silence (its issue 25580), as a voice
 // or a click does. ffmpeg 5 to 9.0 take this one by themselves.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0 }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0, whole = async () => "" }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
@@ -295,9 +298,10 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
     const stopped = (e) => (e && e.signal ? new Error(`Could not put the sound under ${name}: ${e.message}`) : null);
     if (stopped(err)) throw stopped(err);
     // A picture codec an MP4 cannot carry (ProRes, some VP8): encode it.
+    const filters = await whole();
     for (const encoder of [["libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"], ["h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p"], ["mpeg4", "-q:v", "3"]]) {
       try {
-        await put(video, encoder, 0);
+        await put(video, [...encoder, ...(filters ? ["-vf", filters] : [])], 0);
         picture = encoder[0];
         break;
       } catch (e) {

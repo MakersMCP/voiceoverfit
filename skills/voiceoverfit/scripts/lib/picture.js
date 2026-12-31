@@ -250,7 +250,7 @@ function graphOf(cuts, grid, info) {
     ...(video.placed ? [] : ["sidedata=mode=delete:type=DISPLAYMATRIX"]),
     "settb=AVTB",
     `setpts=PTS-(${(info.start + 1 - grid.nudge - half).toFixed(6)})/TB+1`,
-    grid.interlaced ? madeWhole(video.clockwise, (onSide) => `${sized(onSide)}:interl=-1,setsar=1,`) : `${sized()},setsar=1`,
+    grid.interlaced ? madeWhole(video.clockwise, { ...grid.interlaced, scaled: (onSide) => `${sized(onSide)}:interl=-1,setsar=1,` }) : `${sized()},setsar=1`,
     ...(width === video.shown.width && height === video.shown.height ? [] : [`crop=${width}:${height}:0:0`]),
     // From the grid's first place on, so a picture that starts after the
     // sound has its first frame held from there, and its last to the end. fps

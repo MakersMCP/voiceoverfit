@@ -740,7 +740,7 @@ test("whole pictures a film writes as interlaced stay as they are, the fields of
     return off / y.length;
   };
   const kept = await cut(whole, []);
-  assert.equal(kept.grid.interlaced, false);
+  assert.deepEqual(kept.grid.interlaced, { whole: true, order: null });
   const [was, is] = [whole, kept.out].map(fine);
   assert.ok(Math.abs(is - was) < 0.1 * was, `${was}, then ${is}`);
 
@@ -754,8 +754,14 @@ test("whole pictures a film writes as interlaced stay as they are, the fields of
   const older = path.join(dir, "older.avi");
   ffmpeg(["-i", fields, "-c:v", "mpeg4", "-q:v", "2", "-flags", "+ildct+ilme", older]);
   assert.ok(comb(older) > 4, `the film has a comb: ${comb(older)}`);
-  const made = await cut(older, []);
-  assert.ok(comb(made.out) < 0.1, `${comb(made.out)} pixels a row differ from the row above`);
+  // A HuffYUV, whose decoder says nothing of its frames, by what the file names.
+  const huff = path.join(dir, "huff.mkv");
+  ffmpeg(["-i", fields, "-c:v", "huffyuv", "-pix_fmt", "yuv422p", "-flags", "+ildct+ilme", huff]);
+  assert.ok(comb(huff) > 4, `the HuffYUV has a comb: ${comb(huff)}`);
+  for (const file of [older, huff]) {
+    const { out } = await cut(file, []);
+    assert.ok(comb(out) < 0.1, `${path.basename(file)}: ${comb(out)} pixels a row differ from the row above`);
+  }
 
   // Turned a quarter either way and upside down it comes out as it does upright.
   const upright = light((await cut(fields, [])).out);
@@ -766,6 +772,34 @@ test("whole pictures a film writes as interlaced stay as they are, the fields of
     assert.equal(y.length, upright.length);
     const most = y.reduce((far, one, k) => Math.max(far, Math.abs(one - upright[k])), 0);
     assert.ok(most < 40, `turned by ${turn} a point is off by ${most}`);
+  }
+  // Mirrored too. ffmpeg 4.4 has no such option, nor does it mirror a picture whose file says so.
+  for (const [flip, back] of [["-display_hflip", "hflip"], ["-display_vflip", "vflip"]]) {
+    const file = path.join(dir, `lies${flip}.mp4`);
+    if (spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-y", flip, "-i", fields, "-c", "copy", file]).status) continue;
+    const y = light((await cut(file, [])).out, back);
+    const most = y.reduce((far, one, k) => Math.max(far, Math.abs(one - upright[k])), 0);
+    assert.ok(most < 40, `with ${flip} a point is off by ${most}`);
+  }
+});
+
+test("a tape's picture, which no MP4 holds as it is, is made whole too where nothing of it is cut, in a clean and under a fit", () => {
+  const voice = take("tape-voice.wav", { seconds: 4, spans: [[0.5, 1.6], [2.2, 3.4]] });
+  const tape = path.join(dir, "tape.avi");
+  // A bar as high as the picture that goes eight pixels a field.
+  ffmpeg(["-f", "lavfi", "-i", "color=c=0x303030:s=720x576:r=50:d=4", "-f", "lavfi", "-i", "color=c=white:s=40x576:r=50:d=4", "-i", voice, "-filter_complex", "[0][1]overlay=x=mod(400*t\\,660),format=yuv420p,interlace=scan=bff:lowpass=0,setsar=16/15[v]", "-map", "[v]", "-map", "2:a", "-r", "25", "-c:v", "dvvideo", "-c:a", "pcm_s16le", tape]);
+  const lines = (file) => {
+    const y = light(file);
+    let off = 0;
+    for (let k = 0; k < y.length; k++) if (k % 414_720 >= 720 && Math.abs(y[k] - y[k - 720]) > 60) off++;
+    return off / (y.length / 720);
+  };
+  assert.ok(lines(tape) > 4, `the tape has a comb: ${lines(tape)}`);
+  for (const [name, args] of [["clean.mp4", ["clean", tape]], ["mix.mp4", [voice, "--cues", "0", "--video", tape, "--video-sound", "drop"]]]) {
+    const out = path.join(dir, `tape-${name}-out`);
+    const r = run([...args, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(lines(path.join(out, name)) < 0.1, `${name}: ${lines(path.join(out, name))} pixels a row differ from the row above`);
   }
 });
 

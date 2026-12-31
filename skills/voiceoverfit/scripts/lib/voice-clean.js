@@ -8,7 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, MARK, markTail, markRead, ffmpeg, decode, probe, writeWav, wrote } = require("./ffmpeg");
+const { RATE, MARK, markTail, markRead, ffmpeg, decode, probe, writeWav, wrote, wholeFrames } = require("./ffmpeg");
 const { analyse, edgeRead, raisedBetween, levelChange, louderEnds, oneRoomAtEnds, settings, cleanRun, denoised, inLinePause, humUnlooked, humUnheard, UNHEARD, NO_PAUSE, NO_ROOM_READ, ONLY_SILENCE, fitLinesNote, STEPS } = require("./clean");
 const { speech, nearRoom, spansOf, fitRoom, louderNear, ownQuiet, STEP, HOP, PAUSE_UNDER_VOICE, NEAR_VOICE } = require("./scan");
 const { applyCuts, jointsOf, collect, mapper, unmapper, keptOf, unionOf, tempo, tighten } = require("./edit");
@@ -784,7 +784,8 @@ async function withoutAsked(a, { cuts, end, grid = null, fit = null, out }) {
     as: name,
     silences,
     fit: fit && fit.lines ? { ...fit, lines: carried(fit.lines, cuts) } : fit,
-    info: { ...info, start: 0, duration, video: null, audio: { ...info.audio, offset: 0, duration } },
+    // What stays is one sound, also of several tracks.
+    info: { ...info, start: 0, duration, video: null, audio: { ...info.audio, several: undefined, place: 0, offset: 0, duration } },
   });
 }
 
@@ -1440,7 +1441,7 @@ async function cleaning(input, options) {
       const from = cutVideo ? out.tempFile("picture.mp4") : file;
       if (cutVideo) encoded = await pictures().cutPicture(file, info, { cuts: gone, grid, out: from, work: out.temp, log });
       log("Putting the clean sound back under the picture");
-      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over }) });
+      picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, whole: () => wholeFrames(file, info) }) });
       if (cutVideo) fs.rmSync(from, { force: true });
     }
     // The room tone after, at the level it was brought to, as this clean

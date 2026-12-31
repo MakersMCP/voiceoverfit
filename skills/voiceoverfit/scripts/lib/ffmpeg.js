@@ -15,8 +15,8 @@ const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 const { writerOf } = require("./matroska");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, placed, ownSide, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder, Clock, filling } = require("./tracks");
-const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole } = require("./fields");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, placed, ownSide, lopsided, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder, Clock, filling } = require("./tracks");
+const { fieldsFound, linesTurned, madeWhole } = require("./fields");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -1354,6 +1354,8 @@ async function probe(file, how = {}) {
     streams.some((s) => s.codec_type === "audio") && sounds.length > 1 && (wanted || read.length > 1)
       ? { of: read.length, heard: heard.map((n) => ({ track: n + 1, channels: sounds[n].channels })), levels: null, empty: numbers(empty), others: numbers(read.filter((n) => !heard.includes(n) && !empty.includes(n))), asked: Boolean(wanted) }
       : null;
+  // Those of a left and a right track that go to both sides, as one holds next to nothing.
+  const onBoth = new Set();
   if (heard.length > 1 && !how.unheard) {
     const levels = [];
     const laid = heard.map((n) => ({ channels: sounds[n].channels, layout: sounds[n].channel_layout || "" }));
@@ -1363,6 +1365,7 @@ async function probe(file, how = {}) {
       levels.push(integrated === -Infinity ? null : integrated);
     }
     if (!levels.some(Number.isNaN)) tracks.levels = levels;
+    for (const one of lopsided(laid, levels)) onBoth.add(heard[laid.indexOf(one)]);
     const loud = heard.filter((n, i) => levels[i] !== null);
     heard = loud.length ? loud : heard.slice(0, 1);
     audio = sounds[heard[0]];
@@ -1468,7 +1471,7 @@ async function probe(file, how = {}) {
   // end of the last.
   const lasting = heard.map((n) => {
     const s = sounds[n];
-    return { place: n, index: s.index, codec: s.codec, sampleRate: Number(s.sample_rate) || 0, channels: s.channels, layout: s.channel_layout || "", from: soundsAt.get(n), to: offset(s) + (fromPackets(n, s) || own(s) || Math.max(0, duration - offset(s))) };
+    return { place: n, index: s.index, codec: s.codec, sampleRate: Number(s.sample_rate) || 0, channels: s.channels, layout: s.channel_layout || "", both: onBoth.has(n), from: soundsAt.get(n), to: offset(s) + (fromPackets(n, s) || own(s) || Math.max(0, duration - offset(s))) };
   });
   const several = heard.length > 1 ? lasting : null;
   // A still picture says nothing of how long the sound is.
@@ -1539,8 +1542,8 @@ async function probe(file, how = {}) {
           // written as it records states nowhere.
           still: image || frames === 1,
           rotation,
-          // How far ffmpeg turns it with the clock, against which that counts.
-          clockwise: -rotation,
+          // How far ffmpeg turns its lines with the clock, against which that counts.
+          clockwise: linesTurned(video.side_data_list, -rotation),
           // Whether the file says how its picture is turned or mirrored (see
           // picture.js cutPicture()).
           placed: (video.side_data_list || []).some((side) => side.rotation !== undefined || side.side_data_type === "Display Matrix"),
@@ -1728,22 +1731,24 @@ async function eachPacket(file, index, take, from = 0) {
   return hidden;
 }
 
-// Whether the frames of a picture have to be made whole, as those of two fields
-// each do: by what the file says of them or the first of them shows, then by the
-// pictures themselves (fields.js). A look that fails tells nothing.
-async function twoFields(file, video) {
-  const look = async (level, how) => {
+// What the frames of a picture need to be whole ones, as those of two fields each do, or
+// null: by what the file says of them or the first of them show, then by the pictures
+// themselves (fields.js). A look that fails tells nothing.
+const twoFields = (file, video) =>
+  fieldsFound(video, async (how, level) => {
     try {
       const { stdout, stderr } = await ffmpeg(["-loglevel", level, "-nostats", "-noautorotate", ...INPUT(path.resolve(file)), "-map", `0:${video.index}`, ...how]);
-      return level === "info" ? stderr : stdout.toString("utf8");
+      return `${stdout}\n${stderr}`;
     } catch {
       return "";
     }
-  };
-  const named = fieldsNamed(video);
-  if (named === false || (named === null && !firstHasTwo(await look("error", FIRST)))) return false;
-  return !framesWhole(await look("info", LOOK));
-}
+  });
+
+// The filters that make each frame of a video's picture a whole one, or "" where it is.
+const wholeFrames = async (file, { video }) => {
+  const interlaced = await twoFields(file, video);
+  return interlaced ? madeWhole(video.clockwise, interlaced) : "";
+};
 
 // Where a video's file has no sound on its timeline: before its sound
 // starts, and in each gap between two of its packets, as when a recording
@@ -1840,7 +1845,7 @@ async function decode(file, { channels = 1, rate = RATE, filter = "", seek = nul
 // (`peaks`, as the scan reads them, see scan) could add up to past it, and
 // with no peaks known each side's gains are scaled to add up to one (pan's
 // "<"). "" for one or two channels.
-const SIDES = { FL: [1, 0], FR: [0, 1], FC: [0.7071, 0.7071], LFE: [0, 0], LFE2: [0, 0], BL: [0.7071, 0], BR: [0, 0.7071], SL: [0.7071, 0], SR: [0, 0.7071], BC: [0.5, 0.5], FLC: [1, 0], FRC: [0, 1], DL: [1, 0], DR: [0, 1], WL: [0.7071, 0], WR: [0, 0.7071], SDL: [0.7071, 0], SDR: [0, 0.7071], TC: [0.5, 0.5], TFL: [0.7071, 0], TFC: [0.5, 0.5], TFR: [0, 0.7071], TBL: [0.7071, 0], TBC: [0.5, 0.5], TBR: [0, 0.7071], TSL: [0.7071, 0], TSR: [0, 0.7071] };
+const SIDES = { FL: [1, 0], FR: [0, 1], BOTH: [1, 1], FC: [0.7071, 0.7071], LFE: [0, 0], LFE2: [0, 0], BL: [0.7071, 0], BR: [0, 0.7071], SL: [0.7071, 0], SR: [0, 0.7071], BC: [0.5, 0.5], FLC: [1, 0], FRC: [0, 1], DL: [1, 0], DR: [0, 1], WL: [0.7071, 0], WR: [0, 0.7071], SDL: [0.7071, 0], SDR: [0, 0.7071], TC: [0.5, 0.5], TFL: [0.7071, 0], TFC: [0.5, 0.5], TFR: [0, 0.7071], TBL: [0.7071, 0], TBC: [0.5, 0.5], TBR: [0, 0.7071], TSL: [0.7071, 0], TSR: [0, 0.7071] };
 // ffmpeg's layouts of three channels or more, by the names ffprobe gives
 // them, with their channels in order.
 const LAYOUTS = {
@@ -1875,9 +1880,21 @@ const LAYOUTS = {
   "7.1.2": "FL FR FC LFE BL BR SL SR TFL TFR",
   "7.1.4": "FL FR FC LFE BL BR SL SR TFL TFR TBL TBR",
 };
-// The channels of a file's layout, by their names, where it is one of
-// those above with as many channels as the file has; else null.
-const layoutNames = (audio) => (audio && LAYOUTS[audio.layout] && LAYOUTS[audio.layout].split(" ").length === audio.channels ? LAYOUTS[audio.layout].split(" ") : null);
+// The channels of a file's layout, by their names, where it says one with as many
+// channels as the file has; else null. One ffmpeg has no name for is told channel by
+// channel, as a film's six in the order left, middle, right. And of one it cannot
+// mix, as the four of a MiniDV tape, each has the name of its place in placed(), one that
+// is marked as not in use the bass's, and one that is heard on both sides BOTH.
+function layoutNames(audio) {
+  if (!audio || !(audio.channels > 2)) return null;
+  const [, from, to] = /=map=(\S+):channel_layout=(\S+)$/.exec(placed(audio)) || [];
+  const at = from ? from.split("|").map(Number) : [];
+  const laid = (n) => (at.indexOf(n) < 0 ? "LFE" : at.indexOf(n) === at.lastIndexOf(n) ? to.split("+")[at.indexOf(n)] : "BOTH");
+  const known = LAYOUTS[audio.layout] ? LAYOUTS[audio.layout].split(" ") : channelsOf(audio.layout);
+  // A stereo mix of the others beside them, as a film's master has it, would be heard twice.
+  const names = from ? Array.from({ length: audio.channels }, (_, n) => laid(n)) : known && known.map((name) => (/^D[LR]$/.test(name) ? "LFE" : name));
+  return names && names.length === audio.channels && names.every((name) => SIDES[name]) ? names : null;
+}
 // Whether a file of more than two channels has them all averaged into two,
 // with no layout to say which is which (see toStereo).
 const averaged = (audio) => Boolean(audio && audio.channels > 2 && !layoutNames(audio));
@@ -2022,4 +2039,4 @@ async function writeWav(source, file, { channels = 1, rate = RATE, stereo = fals
   wrote(file, "wav");
 }
 
-module.exports = { RATE, START_MOST, ANALYZE, INPUT, noTurn, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields };
+module.exports = { RATE, START_MOST, ANALYZE, INPUT, noTurn, tracksSound, hearOnly, toStereo, averaged, MARK, markTail, markRead, TIMELINE, HOW, FFMPEG, FFPROBE, ready, ffmpeg, ffmpegStream, ffmpegPath, versionOf, ffprobePath, probe, soundGaps, soundFrom, readSound, soundStream, decode, decodeAll, loudness, writeWav, wrote, floatReader, readError, lastLine, ownLines, summaryOf, namesOf, firstSound, LAST_STANDS, eachPacket, twoFields, wholeFrames };
