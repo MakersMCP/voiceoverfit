@@ -47,7 +47,7 @@ test("a folder's lines are in the order a recorder numbers them: the one it give
     ["Recording.m4a", "Recording (2).m4a", "Recording (10).m4a"],
     ["Untitled.wav", "Untitled 2.wav", "Untitled 3.wav"],
     ["line.mp3", "line-1.mp3", "line-2.mp3", "line-10.mp3"],
-    ["1.m4a", "1.wav", "2.wav", "10.wav"],
+    ["1.m4a", "1.WAV", "2.wav", "10.wav"],
   ];
   const { voiceFiles } = lib("voice-fit");
   for (const names of folders) {
