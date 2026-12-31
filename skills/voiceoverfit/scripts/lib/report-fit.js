@@ -4,7 +4,7 @@
 // fit, for people and coding agents.
 
 const path = require("path");
-const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, params, RUNS, launchCheck, scriptInWords, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
+const { sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, noted, named, params, RUNS, launchCheck, scriptInWords, words, list, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, roomSentence, silenceAfter, afterCell, checkedAfter, roomPartAfter, edgeWay, isEdgeNote, roomChange, mp4Peak, fitSilenceSaid } = require("./report");
 
 // Whether the steps a run names hold a noise reduction that ran, rather
 // than one left out for leaving a loud room as it was (see clean's denoised).
@@ -340,7 +340,7 @@ function fitMarkdown(fit, { roomDigital = Number.isFinite(fit.room) && fit.room 
   const notes = edgeSaid ? c.notes.filter((n) => !isEdgeNote(n)) : c.notes;
   if (notes.length) {
     lines.push("## Notes", "");
-    for (const n of notes) lines.push(`- ${prose(n)}`);
+    for (const n of notes) lines.push(`- ${noted(n)}`);
     lines.push("");
   }
   lines.push("## Using it", "");

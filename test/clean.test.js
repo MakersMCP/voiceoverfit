@@ -1276,6 +1276,37 @@ test("clean.mp4 and mix.mp4 hold none of the video's own tags, such as its title
   assert.deepEqual(said(path.join(dir, "fit-filmed", "mix.mp4")), holds);
 });
 
+test("a picture clean and fit copy that some players do not take is told of, with the command of a copy they take, and one in H.264, or encoded for a cut, is not", () => {
+  const { spawnSync } = require("node:child_process");
+  const file = take("told-sound.wav", { noise: 0.004 });
+  const film = (name, codec) => {
+    const at = path.join(dir, `${name}.mp4`);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=12", "-i", file, "-map", "0:v", "-map", "1:a", ...codec, "-c:a", "aac", at]);
+    return at;
+  };
+  const [old, usual] = [film("told", ["-c:v", "mpeg4", "-q:v", "6"]), film("untold", ["-c:v", "libx264", "-pix_fmt", "yuv420p"])];
+  const made = (name, args) => {
+    const out = path.join(dir, `made-${name}`);
+    const r = run([...args, "--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    const [, line] = /`(ffmpeg -i [^`]+)`/.exec(fs.readFileSync(path.join(out, "VOICE.md"), "utf8")) || [];
+    return { out, line, note: (/^ {2}Note +((?:clean|mix)\.mp4's picture is .*)$/m.exec(r.stdout) || [])[1] };
+  };
+  for (const [name, args] of [["clean", ["clean", old]], ["mix", [file, "--cues", "0", "--video", old, "--video-sound", "drop"]]]) {
+    const { out, line, note } = made(name, args);
+    assert.ok(note && note.startsWith(`${name}.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture. This makes a copy that plays there: ffmpeg -i ${name}.mp4 `), note);
+    assert.ok(note.endsWith(line), line);
+    const words = line.match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
+    const copy = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
+    assert.equal(copy.status, 0, copy.stderr);
+    assert.match(spawnSync("ffmpeg", ["-hide_banner", "-i", path.join(out, `${name}-copy.mp4`)], { encoding: "utf8" }).stderr, /Video: h264 .*yuv420p[\s\S]*Audio: aac/);
+  }
+  for (const [name, args] of [["clean-usual", ["clean", usual]], ["mix-usual", [file, "--cues", "0", "--video", usual, "--video-sound", "drop"]], ["clean-cut", ["clean", old, "--cut", "2-3"]]]) {
+    const { line, note } = made(name, args);
+    assert.deepEqual([line, note], [undefined, undefined], name);
+  }
+});
+
 test("a film whose file holds a cover picture before its own keeps its own in clean.mp4 and mix.mp4", () => {
   const { spawnSync } = require("node:child_process");
   const file = take("covered-sound.wav", { noise: 0.004 });

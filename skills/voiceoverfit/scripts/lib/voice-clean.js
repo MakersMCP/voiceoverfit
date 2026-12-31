@@ -15,7 +15,7 @@ const { applyCuts, jointsOf, collect, mapper, unmapper, keptOf, unionOf, tempo, 
 const { normalize } = require("./level");
 const { Sink, CHUNK } = require("./raw");
 const { readWords, isFiller, fillerOf, isEnglish } = require("./words");
-const { mux } = require("./mux");
+const { mux, copiedNote } = require("./mux");
 const { placeEdges, stepsIn, stepsAt, softEnds, heldOf, lessKept, onClock, PAST, LEAST } = require("./stretches");
 const { slug, claim, defaultDir, stage, jobOf, earlierRun, NAMES: OUT_NAMES } = require("./out");
 const { cleanWave } = require("./draw");
@@ -1443,6 +1443,7 @@ async function cleaning(input, options) {
       log("Putting the clean sound back under the picture");
       picture = await mux(from, out.file("voice.wav"), out.file("clean.mp4"), { name, seconds: still ? raw.frames / RATE : pictureTo, comment: mark, ceiling: -1, chapters, codec: cutVideo ? "" : info.video.codec, ...(still || cutVideo ? {} : { start: info.start, pictureAt: info.video.offset, over: info.video.over, whole: () => wholeFrames(file, info) }) });
       if (cutVideo) fs.rmSync(from, { force: true });
+      else notes.push(...copiedNote("clean.mp4", picture, info));
     }
     // The room tone after, at the level it was brought to, as this clean
     // reads it in the same stretches of the cleaned take, before any cut;

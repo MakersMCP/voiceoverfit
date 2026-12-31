@@ -8,6 +8,7 @@ const { fillerOf } = require("./words");
 const { wordsOf, partOf, terminal, oneLine } = require("./text");
 const { tracksWords, inWords, lateWords } = require("./tracks");
 const { toJson } = require("./json");
+const { COMMAND } = require("./players");
 // cues.js takes oneLine from this file as it loads, so this file takes its
 // typed() when a report is written, not as it loads. So does stretches.js,
 // which takes cues.js.
@@ -120,6 +121,8 @@ function asText(text) {
 // own, and as text (see asText), with no white space first, which four
 // spaces after a list's dash would make code of.
 const prose = (text) => asText(oneLine(text).replace(/^\s+/, ""));
+// A note, the command of a copy at its end (see players.js) as code, to be copied as it stands.
+const noted = (text) => text.split(COMMAND).map((part, i) => (i % 2 ? `\`${part}\`` : prose(part))).join("");
 // That a name the user gave is a link out of its own folder, and what it led
 // to, by its name alone, for the summary, the dry run and the reports (see
 // led's ledTo): [the note] for each such file of `given`, by its path or,
@@ -957,7 +960,7 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   if (clip) notes.push(clip);
   if (notes.length) {
     lines.push("## Notes", "");
-    for (const n of notes) lines.push(`- ${prose(n)}`);
+    for (const n of notes) lines.push(`- ${noted(n)}`);
     lines.push("");
   }
   const cutVideo = Boolean(c.video && c.video.cut);
@@ -990,4 +993,4 @@ function cleanMarkdown(given, { inLine = false, after: roomAfter = given.room.af
   return lines.join("\n") + "\n";
 }
 
-module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, clippedIn, streamsLine, tracksNotes, otherTracks, tracksText, TRACKS_OF_NONE, standsNote, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };
+module.exports = { r1, r2, r3, sec, lufs, dbtp, dbfs, otherHum, leveled, silentAsRecorded, plural, prose, noted, named, asText, fromStart, params, RUNS, LAUNCH_FILM, launchCheck, SCRIPT_MOST, scriptInWords, fitParams, linkNotes, words, terminal, oneLine, list, times, LIMITS, ROOM_CHANGES, ROOM_CHANGES_FILES, NOT_READ, NOT_MEASURED, STRETCH, GAP_INTO, pausedFor, pausedInLines, clippingLine, clippingOf, clippedIn, streamsLine, tracksNotes, otherTracks, tracksText, TRACKS_OF_NONE, standsNote, gapsNote, pictureEndNote, cleanMarkdown, askedEdges, longestCuts, stretchesSaid, pictureHow, roomSentence, silenceAfter, afterCell, checkedAfter, unreadNote, roomPartAfter, edgeNote, edgeWay, isEdgeNote, EDGE_READ, roomChange, changesSaid, linesSaid, leftOf, leftSaid, mp4Peak, fitSilenceSaid };

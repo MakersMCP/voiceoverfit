@@ -10,6 +10,7 @@ const path = require("node:path");
 const { RATE, INPUT, ffmpeg, decode, loudness, wrote } = require("./ffmpeg");
 const { Raw, Sink } = require("./raw");
 const { rename } = require("./out");
+const { copiedWords } = require("./players");
 
 const sCurve = (u) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
 
@@ -342,4 +343,8 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   return { picture, held, lowered: Math.round(lowered * 10) / 10, ...(Number.isFinite(peak) ? { truePeak: Math.round(peak * 10) / 10, ...(peak > ceiling ? { over: true } : {}) } : {}) };
 }
 
-module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux, lowerUnder, LOWER_TRIES, LOWER_MARGIN };
+// What to say of a picture mux() copied (`put`, what it gave) out of a video, by probe's
+// `info` of that: [the note], or [] where every player takes it, and where it was encoded.
+const copiedNote = (name, put, { video }) => (put.picture === "copied" ? [copiedWords(name, { codec: video.codec, pixFmt: video.pixFmt, transfer: video.colorTransfer, fields: video.fieldOrder })].filter(Boolean) : []);
+
+module.exports = { ducking, muting, duck, videoLoudness, addVideoSound, bedOf, mixDown, mux, copiedNote, lowerUnder, LOWER_TRIES, LOWER_MARGIN };

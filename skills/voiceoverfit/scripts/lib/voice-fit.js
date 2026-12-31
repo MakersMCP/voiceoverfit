@@ -23,7 +23,7 @@ const { keptOf, unionOf } = require("./edit");
 const { Raw } = require("./raw");
 const { speech, spansOf, humPieces, pieceOf, clockOf, downmixOf, notNumbers, notNumbersError, roomUnderHum, STEP, RISE, STEP_UP, UNDER_ROOM, PAUSE_UNDER_VOICE, nearRoom, nearSilence, NEAR_VOICE } = require("./scan");
 const { percentile } = require("./dsp");
-const { videoLoudness, addVideoSound, bedOf, mux } = require("./mux");
+const { videoLoudness, addVideoSound, bedOf, mux, copiedNote } = require("./mux");
 const { runMusicfit, command } = require("./musicfit");
 const { madeBy, fitMix, fitOwnVoice, primeOwnVoice, mixBeds, madeOn, fromFit, laidLinesOf, primeSums, fitAbove, fitFromCues, roomReadOf, frameRate } = require("./voice-check");
 const { slug, claim, defaultDir, stage, identity, jobOf, earlierRun, NAMES: OUT_NAMES, PATH_MOST } = require("./out");
@@ -2309,7 +2309,7 @@ async function fitting(inputs, options) {
       settings: { lead: options.lead, gap: options.gap, maxSpeed: options.maxSpeed, duck: options.duck, ...(skip.includes("pauses") ? { pauses: "kept" } : {}), ...(options.soundTracks ? { soundTracks: tracksText(options.soundTracks) } : {}) },
       // The note on words near a steady sound that stays comes after the one
       // that says the room is loud.
-      notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
+      notes: [...p.notes, ...(mix && mix.video && mix.video.stands ? [mix.video.stands] : []), ...(mix && mix.video ? copiedNote("mix.mp4", mix.video, videoInfo) : []), ...splitNotes, ...takeNotes(takes, takeNames, clean), ...(edgeFiles.length ? [edgeFilesNote(lines.filter((l) => l.take.edge && l.source).map((l) => labels[l.n - 1]))] : []), ...(edgesNear ? [edgesNear] : []), ...streamNotes],
       warnings,
     };
     // The room tone of the voice.wav this fit wrote, as check's reading of it
