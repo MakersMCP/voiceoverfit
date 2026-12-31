@@ -239,13 +239,15 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // shown at, which moves the frames of a picture with B-frames. ffmpeg 4.4's
 // setts sets no length: then the picture does end before the sound (`held` is
 // false), and Chrome shows its last frame until the sound is over. A picture
-// whose own length goes `over` the end (see probe) is given the time to there
-// too, as the file would say that it stands for seconds after the sound.
+// whose own length goes past the end is given the time to there too, as the file
+// would say that it stands for seconds after the sound: `over` is how long it stands
+// (see probe). The file's last packet, where that is another one, then lasts no longer
+// either, as whoever reads the file next takes the last picture's length from it.
 //
 // The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
 // one frame for ever where a sound begins behind silence (its issue 25580), as a voice
 // or a click does. ffmpeg 5 to 9.0 take this one by themselves.
-async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = false }) {
+async function mux(video, wav, out, { name = path.basename(video), seconds, comment = "", ceiling = null, chapters = true, start = 0, pictureAt = 0, until = null, over = 0 }) {
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
@@ -253,7 +255,8 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   const last = seconds.toFixed(6);
   const which = until !== null ? "eq(NEXT_DTS,NOPTS)" : over ? `lt(PTS*TB,${last})*gt((PTS+DURATION)*TB,${last})` : "";
-  const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-PTS,DURATION)'`], []] : [[]];
+  const rest = until === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${over.toFixed(6)}/TB),DURATION)` : "DURATION";
+  const holds = which ? [["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(${which},${until === null ? last : until.toFixed(6)}/TB-PTS,${rest})'`], []] : [[]];
   let held = false;
   const put = async (from, encoder, gain) => {
     for (const hold of holds) {

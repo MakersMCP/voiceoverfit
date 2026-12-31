@@ -15,7 +15,7 @@ const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 const { writerOf } = require("./matroska");
-const { statedSound, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -1275,7 +1275,7 @@ async function probe(file, how = {}) {
   if (sounds.length > 1) for (const one of sounds) if (unsure(one)) one.undecoded = await undecodedIn(at, one.index);
   const wanted = how.tracks || null;
   if (wanted) refuseTracks(path.basename(file), wanted, sounds);
-  const says = sounds.length > 1 && /(^|,)mov(,|$)/.test(format.format_name || "") ? soundStated(at) : null;
+  const says = sounds.length > 1 && /(^|,)mov(,|$)/.test(format.format_name || "") ? indexSays(statedSound, at) : null;
   let heard = wanted || heardOf(sounds, says);
   let audio = sounds[heard[0]];
   const subtitles = streams.filter((s) => s.codec_type === "subtitle").length;
@@ -1428,28 +1428,29 @@ async function probe(file, how = {}) {
   // line laid on them was cut off as past the video's end. One hours later is a
   // time gone wrong. The length beside a packet is the time until the next one is
   // decoded there: the last picture can be followed by one shown before it, and has
-  // seconds beside it that are no time of its own. The file's last packet alone has
-  // its own, and the last picture stands no longer. `over` says that its own went on.
+  // seconds beside it that are no time of its own (see tracks' lastStands). `over`,
+  // where those go past the picture's end, is how long it is shown.
   const rate = video ? ratio(video.avg_frame_rate) || ratio(video.r_frame_rate) : 0;
   let shownFor = own(video);
-  let over = false;
+  let over = 0;
   if (video && Number(video.duration) > 0 && rate > 0 && /(^|,)mov(,|$)/.test(format.format_name || "")) {
     const stated = offset(video) + shownFor;
-    let [last, says, tail] = [-Infinity, 0, 0];
+    let [last, says, tail, before] = [-Infinity, 0, 0, false];
     const take = (packet) => {
       const starts = packet.at - zero;
       tail = packet.length;
+      before = starts < last;
       if (starts > last) [last, says] = [starts, packet.length];
     };
     // A list that cannot be read leaves the length as it is stated.
-    await eachPacket(at, video.index, take, Math.max(0, zero + stated - 1)).catch(() => {});
+    const hidden = await eachPacket(at, video.index, take, Math.max(0, zero + stated - 1)).catch(() => false);
     if (last > stated - 0.0005 && last <= stated + LAST_STANDS) {
-      const stands = tail > 0 ? Math.min(says, tail) : says;
-      const ends = last + (stands > 0 ? stands : 1 / rate);
-      over = says > stands;
+      const ends = last + (lastStands({ at: zero + last, own: says, tail, before: before && !hidden }, indexSays(statedEnd, at)) || 1 / rate);
       shownFor = ends - offset(video);
       duration = Math.max(duration, ends);
     }
+    const end = offset(video) + shownFor;
+    if (last < end && last + says > end + 0.05) over = end - last;
   }
   const videoSeconds = shownFor || fromPackets("video", video);
   // Where each track heard is on the file's timeline, and of several the one
@@ -1568,15 +1569,15 @@ function refuseTracks(name, wanted, sounds) {
   if (unread.length) throw new ArgumentError(`--sound-tracks asks for ${numbers(unread)}, which this ffmpeg does not read in ${name}`);
 }
 
-// What the index of an MP4 or a MOV says of its sound tracks (see tracks'
-// statedSound), or null, read through the run's own hold of the file, where
-// it has one.
-function soundStated(file) {
+// What the index of an MP4 or a MOV says of its tracks, as `reader` takes it from
+// there (tracks' statedSound and statedEnd), or null, read through the run's own
+// hold of the file, where it has one.
+function indexSays(reader, file) {
   const held = media.heldHandle(file);
   let fd = null;
   try {
     fd = held ? held.fd : fs.openSync(file, "r");
-    return statedSound(fd);
+    return reader(fd);
   } catch {
     // Read by ffprobe a moment ago, and gone or closed to this user since.
     return null;
@@ -1676,15 +1677,19 @@ async function packetsUpTo(file, index, most) {
 // (its presentation time, else its decoding time, as packetEnd has it), when
 // it is decoded, how long it lasts, all in seconds and NaN where nothing says
 // it, and its bytes. One
-// an MP4 has cut off by its list of edits is no part of it and left out. With
-// `from`, a second of that clock, those from the key frame before it on.
+// an MP4 has cut off by its list of edits is no part of it and left out: whether
+// the file ends with such a one is what comes back. With `from`, a second of that
+// clock, those from the key frame before it on.
 async function eachPacket(file, index, take, from = 0) {
   let carry = "";
+  let hidden = false;
   const read = (line) => {
     const [pts, dts, length, size, flags = ""] = line.split(",");
     // A line that is no packet's, as the empty one ffprobe 4.4 puts after a
     // packet with side data, gives no size.
-    if (!/^\d+$/.test(size || "") || flags.includes("D")) return;
+    if (!/^\d+$/.test(size || "")) return;
+    hidden = flags.includes("D");
+    if (hidden) return;
     const [shown, decoded, lasts] = [pts, dts, length].map((v) => (v ? Number(v) : NaN));
     take({ at: Number.isFinite(shown) ? shown : decoded, decoded, length: lasts, size: Number(size) });
   };
@@ -1696,6 +1701,7 @@ async function eachPacket(file, index, take, from = 0) {
     },
   });
   read(carry);
+  return hidden;
 }
 
 // Whether the first frame of a picture comes as two fields, as ffmpeg decodes

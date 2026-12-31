@@ -1,7 +1,8 @@
 "use strict";
 
-// Which sound tracks of a video a player gives together, and their one sound
-// (tracks.js). The file is the same in every kit that has it, as tracks.js is.
+// Which sound tracks of a video a player gives together, and their one sound, and
+// how long its last picture stands (tracks.js). The file is the same in every kit
+// that has it, as tracks.js is.
 
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
@@ -10,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const LIB = [["skills", require("../package.json").name, "scripts", "lib"], ["src"]].map((at) => path.join(__dirname, "..", ...at)).find((dir) => fs.existsSync(path.join(dir, "tracks.js")));
-const { statedSound, heardOf, tracksAsked, tracksWords, inWords, onTwoSides, TO_METER, asOne, soundEnd, lateWords, readable, unsure, noDecoder } = require(path.join(LIB, "tracks.js"));
+const { statedSound, statedEnd, lastStands, heardOf, tracksAsked, tracksWords, inWords, onTwoSides, TO_METER, asOne, soundEnd, lateWords, readable, unsure, noDecoder } = require(path.join(LIB, "tracks.js"));
 
 const missing = ["ffmpeg", "ffprobe"].some((tool) => spawnSync(tool, ["-version"]).error) && !process.env.CI ? "ffmpeg is not installed" : false;
 const folder = (t) => {
@@ -29,7 +30,7 @@ const box = (name, body, { long = false, open = false } = {}) => {
   return Buffer.concat([head, body]);
 };
 const numbers = (...list) => Buffer.concat(list.map((n) => { const four = Buffer.alloc(4); four.writeUInt32BE(n); return four; }));
-const trak = (kind, { on = true, group = 0, version = 0, times = [[100, 1024]] } = {}) => {
+const trak = (kind, { on = true, group = 0, version = 0, times = [[100, 1024]], edits = null } = {}) => {
   const tkhd = Buffer.alloc(version ? 96 : 84);
   tkhd[0] = version;
   tkhd[3] = on ? 7 : 6;
@@ -44,14 +45,16 @@ const trak = (kind, { on = true, group = 0, version = 0, times = [[100, 1024]] }
   mdhd[0] = version;
   mdhd.writeUInt32BE(48_000, version ? 20 : 12);
   const table = times ? [box("stbl", Buffer.concat([box("stsd", Buffer.alloc(16)), box("stts", numbers(0, times.length, ...times.flat()))]))] : [];
-  return box("trak", Buffer.concat([box("edts", Buffer.alloc(8)), box("tkhd", tkhd), box("mdia", Buffer.concat([box("mdhd", mdhd), box("hdlr", hdlr), box("minf", Buffer.concat([box("hdlr", inner), ...table]))]))]));
+  // Where the edits of it stand: how long each lasts, in the movie's clock, and from where.
+  const elst = edits && box("elst", Buffer.concat([numbers(version << 24, edits.length), ...edits.map(([lasts, from]) => (version ? numbers(0, lasts, 0, from, 65_536) : numbers(lasts, from, 65_536)))]));
+  return box("trak", Buffer.concat([box("edts", elst || Buffer.alloc(8)), box("tkhd", tkhd), box("mdia", Buffer.concat([box("mdhd", mdhd), box("hdlr", hdlr), box("minf", Buffer.concat([box("hdlr", inner), ...table]))]))]));
 };
-const stated = (dir, bytes) => {
+const stated = (dir, bytes, reader = statedSound) => {
   const file = path.join(dir, "made");
   fs.writeFileSync(file, bytes);
   const fd = fs.openSync(file);
   try {
-    return statedSound(fd);
+    return reader(fd);
   } finally {
     fs.closeSync(fd);
   }
@@ -80,6 +83,60 @@ test("an MP4's index says of each sound track whether it is on and which others 
   // a file made of nothing but boxes.
   assert.equal(stated(dir, Buffer.concat([head, Buffer.from([0, 0, 0, 3, 102, 114, 101, 101]), moov()])), null);
   assert.equal(stated(dir, Buffer.concat([Buffer.concat(Array.from({ length: 30_000 }, () => box("free", Buffer.alloc(0)))), moov()])), null);
+});
+
+test("an MP4's index says how long the last picture it stores stands and where the picture ends, which ffmpeg says beside no packet", (t) => {
+  const dir = folder(t);
+  // Its movie's clock counts a thousand to the second.
+  const mvhd = Buffer.alloc(100);
+  mvhd.writeUInt32BE(1000, 12);
+  const index = (...tracks) => box("moov", Buffer.concat([box("mvhd", mvhd), ...tracks]));
+  const end = (bytes, nth) => stated(dir, bytes, (fd) => statedEnd(fd, nth));
+  // Five pictures, stored for 0.8, 0.8, 1.2, 2.8 and 0.04 s and shown from half a second on, for 12.
+  const times = [[2, 38_400], [1, 57_600], [1, 134_400], [1, 1_920]];
+  const film = trak("vide", { times, edits: [[500, 0xffffffff], [12_000, 38_400]] });
+  assert.deepEqual(end(index(trak("soun"), film)), { lasts: 0.04, until: 12.5 });
+  const other = trak("vide", { version: 1, times: [[3, 24_000]], edits: [[1500, 0]] });
+  assert.deepEqual([end(index(film, other)), end(index(film, other), 1), end(index(film, other), 2)], [{ lasts: 0.04, until: 12.5 }, { lasts: 0.5, until: 1.5 }, null]);
+  // A list of edits is not always there, nor does one say where it ends that has an edit of
+  // no length, or is not all there; nor is there a last row that names a picture and a length.
+  const short = (name, bytes) => {
+    bytes.writeUInt32BE(9, bytes.indexOf(name) + 8);
+    return bytes;
+  };
+  for (const [bytes, said] of [
+    [index(trak("vide", { times })), { lasts: 0.04, until: null }],
+    [index(trak("vide", { times, edits: [] })), { lasts: 0.04, until: null }],
+    [index(trak("vide", { times, edits: [[12_000, 0], [0, 0]] })), { lasts: 0.04, until: null }],
+    [short("elst", index(film)), { lasts: 0.04, until: null }],
+    [short("stts", index(film)), { lasts: null, until: 12.5 }],
+    ...[null, [], [[1, 1_920], [0, 1_920]], [[1, 1_920], [1, 0]]].map((few) => [index(trak("vide", { times: few })), { lasts: null, until: null }]),
+  ]) assert.deepEqual(end(bytes), said);
+  // Nothing is said by a file without a picture, that goes on in fragments, or that has no index.
+  assert.equal(end(index(trak("soun"))), null);
+  assert.equal(end(index(film, box("mvex", Buffer.alloc(0)))), null);
+  assert.equal(end(box("mdat", Buffer.alloc(50))), null);
+});
+
+test("the last picture stands no longer than the last one stored, nor past the end of the edits, whatever ffmpeg says beside it", () => {
+  const late = { at: 11.96, own: 2.8, tail: 0.04, before: true };
+  const said = { lasts: 0.04, until: 12 };
+  const stands = (packet, index) => {
+    const seconds = lastStands({ ...late, ...packet }, index);
+    return seconds && Math.round(seconds * 1e6) / 1e6;
+  };
+  assert.deepEqual([
+    // As ffmpeg gives it up to 9.0, and from 9.1 on, with the index and without.
+    stands({}, said), stands({}, null), stands({ tail: 7.16 }, said), stands({ tail: 7.16 }, null),
+    // Where each picture's own time was known as the file was written, the edits alone say it.
+    stands({ tail: 7.16 }, { lasts: 7.16, until: 12 }), stands({ tail: 7.16 }, { lasts: 7.16, until: null }),
+    // A last one stored that is the last one shown says its own time.
+    stands({ own: 0.04, before: false }, { lasts: 0.02, until: 12 }),
+    // Edits that end a tick before it is over, or before it comes, take nothing off, and cut one short.
+    stands({ own: 0.04 }, { lasts: 0.04, until: 11.9985 }), stands({}, { lasts: 0.04, until: 5.64 }), stands({ own: 0.04 }, { lasts: 0.04, until: 11.98 }),
+    // Nothing beside it: the edits say it, or nothing does.
+    stands({ own: 0, tail: NaN }, { lasts: null, until: 12 }), stands({ own: NaN, tail: 0 }, null),
+  ], [0.04, 0.04, 0.04, 2.8, 0.04, 2.8, 0.04, 0.04, 0.04, 0.02, 0.04, null]);
 });
 
 test("the index says how long a sound track is and the longest pause in it, and nothing of one whose times it does not hold", (t) => {

@@ -17,6 +17,8 @@ const { claim, stage } = require("../skills/voiceoverfit/scripts/lib/out");
 const media = require("../skills/voiceoverfit/scripts/lib/media");
 const { probe, decode } = require("../skills/voiceoverfit/scripts/lib/ffmpeg");
 const { toPlain, tableOf, tableName } = require("../skills/voiceoverfit/scripts/lib/hdr");
+const { statedEnd } = require("../skills/voiceoverfit/scripts/lib/tracks");
+const { asNine } = require("./fixtures/nine");
 
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 
@@ -372,21 +374,36 @@ test("an MP4 whose frames go on past the length it states for them runs to the l
   // The last of a few frames, seconds apart, stands for no longer than one of the
   // recording's: the file has that beside it, or, where a frame shown before it is
   // stored after it, the 2.8 s until that one is decoded. ffmpeg 4.4 takes 0.4 s for
-  // any of them. mix.mp4 says of its picture that it ends there too.
-  for (const [name, frames, end, order] of [["past-few", [0, 50, 110, 150, 220, 260, 330, 375], 15.04, ["-bf", "3"]], ["past-late", [0, 20, 50, 120, 299], 12, ["-bf", "1", "-x264-params", "b-adapt=0"]]]) {
-    const few = film(`${name}.mp4`, { rate: "25", n: frames.at(-1) + 1, output: [...order, "-vf", `select='${frames.map((n) => `eq(n,${n})`).join("+")}'`, ...EACH] });
-    assert.ok(Number(pictureOf(few).duration) < end - 0.05, name);
-    const { video } = await probe(few);
-    assert.ok(video.end > end - 0.001 && video.end < end + 0.38, `${name}: ${video.end}`);
+  // any of them, and 9.1 has 7.16 s beside the one stored last, the time until the next
+  // one is shown. mix.mp4 says of its picture that it ends there too, and of the one
+  // stored last that it stands no longer, by which its length is read.
+  const five = [0, 20, 50, 120, 299];
+  const late = ["-bf", "1", "-x264-params", "b-adapt=0"];
+  const picked = (name, frames, order) => film(`${name}.mp4`, { rate: "25", n: frames.at(-1) + 1, output: [...order, "-vf", `select='${frames.map((n) => `eq(n,${n})`).join("+")}'`, ...EACH] });
+  const fits = (name, few, frames, end, env = process.env) => {
     const out = path.join(dir, `${name}-out`);
-    const r = run([one, "--cues", "0.2", "--video", few, "--out", out]);
+    const r = run([one, "--cues", "0.2", "--video", few, "--out", out], { env });
     assert.equal(r.status, 0, r.stderr);
     const made = path.join(out, "mix.mp4");
     assert.deepEqual(numbers(made), frames, name);
-    const bytes = fs.readFileSync(made);
-    const says = bytes.readUInt32BE(bytes.indexOf("elst") + 12) / bytes.readUInt32BE(bytes.indexOf("mvhd") + 16);
-    assert.ok(Math.abs(says - video.end) < 0.03, `${name}: ${says} of ${video.end}`);
+    const { length } = read(path.join(out, "cues.json"));
+    assert.ok(length > end - 0.001 && length < end + 0.38, `${name}: ${length}`);
+    const fd = fs.openSync(made);
+    const { lasts, until } = statedEnd(fd);
+    fs.closeSync(fd);
+    assert.ok(Math.abs(until - length) < (SETS ? 0.03 : 0.38) && lasts < 0.41, `${name}: ${lasts} to ${until} of ${length}`);
+  };
+  for (const [name, frames, end, order] of [["past-few", [0, 50, 110, 150, 220, 260, 330, 375], 15.04, ["-bf", "3"]], ["past-late", five, 12, late]]) {
+    const few = picked(name, frames, order);
+    assert.ok(Number(pictureOf(few).duration) < end - 0.05, name);
+    fits(name, few, frames, end);
+    fits(`${name}-nine`, few, frames, end, asNine(dir));
   }
+  // One whose every picture says how long it stands, made again by ffmpeg, has those
+  // times beside its packets, on any version.
+  const again = path.join(dir, "past-again.mp4");
+  ffmpeg(["-i", picked("past-each", five, ["-bf", "0"]), ...EACH, "-c:v", "libx264", "-qp", "4", ...late, again]);
+  fits("past-again", again, five, 12);
   // What an editor cut off without coding it again stays off, and so does a frame
   // that comes hours later.
   const cutOff = film("past-cut.mp4", { rate: "25", n: 100, output: ["-bf", "2", "-g", "100"] });
