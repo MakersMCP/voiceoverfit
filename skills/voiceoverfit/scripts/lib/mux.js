@@ -224,7 +224,8 @@ async function lowerUnder(ceiling, measure, encode, tries = LOWER_TRIES) {
 // and the streams' are named apart, as -map_metadata -1 alone takes the chapters'
 // names too). How its picture is turned to be shown is no tag, and stays. A
 // picture copied that is HEVC (`codec`) is tagged hvc1, the tag QuickTime, Safari
-// and iOS play.
+// and iOS play. The picture is the first that is no cover (`V`), as a file can hold
+// its cover first.
 //
 // The sound's 0 is the start of the video's timeline, its earliest stream
 // (see probe), and a picture that starts later (`pictureAt` seconds into
@@ -260,7 +261,7 @@ async function mux(video, wav, out, { name = path.basename(video), seconds, comm
   // Cut to no length, ffmpeg writes a file with nothing in it.
   if (!(seconds > 0)) throw new Error(`${name} has no length to put the sound under`);
   const clock = (from) => (from === video && pictureAt > 0.0005 ? ["-copyts", "-itsoffset", (0.000001 - (Number(start) || 0)).toFixed(6)] : []);
-  const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:v:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-map_metadata:g", "-1", "-map_metadata:s", "-1", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
+  const head = (from) => ["-v", "error", ...INPUT(from, clock(from)), ...INPUT(wav), "-map", "0:V:0", "-map", "1:a:0", ...(chapters ? [] : ["-map_chapters", "-1"]), "-map_metadata:g", "-1", "-map_metadata:s", "-1", "-t", seconds.toFixed(3), "-metadata", `comment=${comment}`];
   const copy = ["copy", ...(codec === "hevc" ? ["-tag:v", "hvc1"] : [])];
   const sound = (gain) => ["-af", gain ? `volume=${gain.toFixed(2)}dB,apad` : "apad", "-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-ar", String(RATE), "-ac", "2", "-movflags", "+faststart", "-y", out];
   const last = seconds.toFixed(6);

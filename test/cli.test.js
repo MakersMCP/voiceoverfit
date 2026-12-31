@@ -2049,7 +2049,7 @@ test("off Linux, where the run reaches its hidden folder by its name, a folder s
   fs.mkdirSync(plant);
   fs.writeFileSync(path.join(plant, "planted.txt"), "the other user's\n");
   const mark = path.join(dir, "mux-swapped-mark.txt");
-  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swaphidden.js"), CLI, voice, "--cues", "0,3", "--video", video, "--out", path.join(at, "vo")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_HOME: at, SWAP_PLANT: plant, SWAP_MARK: mark, SWAP_WHEN: "0:v:0" } });
+  const r = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures", "darwin.js"), "--require", path.join(__dirname, "fixtures", "swaphidden.js"), CLI, voice, "--cues", "0,3", "--video", video, "--out", path.join(at, "vo")], { cwd: dir, encoding: "utf8", timeout: 300000, env: { ...process.env, SWAP_HOME: at, SWAP_PLANT: plant, SWAP_MARK: mark, SWAP_WHEN: "0:V:0" } });
   assert.ok(fs.existsSync(mark), `the swap was made: ${r.stderr}`);
   assert.equal(r.status, 1, r.stderr);
   assert.ok(r.stderr.includes("voiceoverfit: Could not put the sound under demo.mp4: the mix.wav this run wrote to put under it is no longer where the run wrote it"), r.stderr);

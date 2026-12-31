@@ -1276,6 +1276,37 @@ test("clean.mp4 and mix.mp4 hold none of the video's own tags, such as its title
   assert.deepEqual(said(path.join(dir, "fit-filmed", "mix.mp4")), holds);
 });
 
+test("a film whose file holds a cover picture before its own keeps its own in clean.mp4 and mix.mp4", () => {
+  const { spawnSync } = require("node:child_process");
+  const file = take("covered-sound.wav", { noise: 0.004 });
+  const cover = path.join(dir, "covered.jpg");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=red:s=120x120:d=1", "-frames:v", "1", cover]);
+  const last = path.join(dir, "covered-last.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=12", "-i", file, "-i", cover, "-map", "0:v", "-map", "1:a", "-map", "2:v", "-c:v:0", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:v:1", "copy", "-disposition:v:1", "attached_pic", last]);
+  // An Android phone writes what a file says of itself, where a cover stands too, ahead of
+  // its tracks, ffmpeg behind them: moved there in the index, which is the file's last box.
+  const all = fs.readFileSync(last);
+  const boxes = (from, to) => {
+    const found = [];
+    for (let i = from; i + 8 <= to; i += all.readUInt32BE(i)) found.push({ type: all.toString("latin1", i + 4, i + 8), bytes: all.subarray(i, i + all.readUInt32BE(i)), at: i });
+    return found;
+  };
+  const index = boxes(0, all.length).at(-1);
+  assert.equal(index.type, "moov");
+  const inside = boxes(index.at + 8, all.length);
+  const early = (type) => ["mvhd", "udta"].includes(type);
+  const film = path.join(dir, "covered.mp4");
+  fs.writeFileSync(film, Buffer.concat([all.subarray(0, index.at + 8), ...inside.filter((box) => early(box.type)).map((box) => box.bytes), ...inside.filter((box) => !early(box.type)).map((box) => box.bytes)]));
+  const pictures = (at) => JSON.parse(spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name,width", "-of", "json", at], { encoding: "utf8" }).stdout).streams.map((one) => `${one.codec_name} ${one.width}`);
+  assert.deepEqual(pictures(film), ["mjpeg 120", "h264 160"]);
+  let r = run(["clean", film, "--out", path.join(dir, "clean-covered")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(pictures(path.join(dir, "clean-covered", "clean.mp4")), ["h264 160"]);
+  r = run([file, "--cues", "0", "--video", film, "--video-sound", "drop", "--out", path.join(dir, "fit-covered")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(pictures(path.join(dir, "fit-covered", "mix.mp4")), ["h264 160"]);
+});
+
 test("a video whose picture is one still frame is cleaned as a recording, with that picture over the clean sound in clean.mp4, and one whose picture ends before its sound says where clean.mp4 ends", () => {
   const file = take("podcast-sound.wav", { noise: 0.004 });
   const cover = path.join(dir, "cover.png");

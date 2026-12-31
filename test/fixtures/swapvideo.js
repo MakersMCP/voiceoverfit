@@ -5,7 +5,7 @@
 // work but asking its version or its help, where none is set), renames
 // SWAP_FROM over SWAP_TO, as another user who can write a shared folder
 // might while the run works, so a test sees whether the run still reads the
-// file it told and hashed. SWAP_WHEN 0:v:0 swaps it right before the call
+// file it told and hashed. SWAP_WHEN 0:V:0 swaps it right before the call
 // that puts the video's picture into mix.mp4, after every look by its name.
 
 const fs = require("node:fs");
