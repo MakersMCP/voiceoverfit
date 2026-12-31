@@ -98,6 +98,41 @@ function clean(voice, more = {}, name = path.basename(voice)) {
   return { out, report, file: path.join(out, "voice.wav"), notes: inNotes(report) };
 }
 
+test("a video's sound that lacks a few packets, or has a few too many, stays beside the picture, alone and as one of two, and what it lacks is told", () => {
+  // A tone for a second, then a voice half a second into the next part, which begins some
+  // hundredths of a second after the tone's end, or before it.
+  const part = (name, sound) => {
+    ffmpeg(["-f", "lavfi", "-i", `aevalsrc=${sound}`, "-c:a", "aac", "-b:a", "128k", path.join(dir, name)]);
+    return `file '${path.join(dir, name)}'`;
+  };
+  const [a, b] = [part("hole-a.m4a", "0.2*sin(2*PI*300*t):s=48000:d=1"), part("hole-b.m4a", "0.25*sin(2*PI*1000*t)*gte(t\\,0.5):s=48000:d=2.5")];
+  const begin = (file, more = []) => {
+    const r = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:a:0", ...more, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 28 });
+    assert.equal(r.status, 0, String(r.stderr));
+    return new Float32Array(new Uint8Array(r.stdout).buffer).findIndex((v, i) => i > 48000 * 1.2 && Math.abs(v) > 0.1) / 48000;
+  };
+  for (const [begins, told] of [[1.08, /^The sound has a gap of 0\.06 s at 1\.02 s, where the file holds no sound; voice\.wav has silence there, so what comes after stays in step with the picture\.$/], [0.96, null]]) {
+    const list = path.join(dir, `hole-${begins}.txt`);
+    fs.writeFileSync(list, [a, `duration ${begins}`, b].join("\n"));
+    const film = path.join(dir, `hole-${begins}.mp4`);
+    const sources = ["-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=4", "-f", "concat", "-safe", "0", "-i", list];
+    ffmpeg([...sources, "-map", "0:v", "-map", "1:a", ...ENCODE, "-c:a", "copy", film]);
+    // Where the voice is by the times of its packets, and where ffmpeg has it that lets a
+    // tenth of a second go.
+    const [held, loose] = [":min_hard_comp=0.001", ""].map((most) => begin(film, ["-af", `aresample=48000:async=1:first_pts=0${most}`]));
+    assert.ok(Math.abs(held - loose) > 0.03, `${held}, ${loose}`);
+    const { file, report } = clean(film);
+    assert.ok(Math.abs(begin(file) - held) < 0.004, `${begin(file)}, not ${held}`);
+    const gaps = report.notes.filter((note) => /holds no sound/.test(note));
+    if (told) assert.match(gaps[0], told);
+    assert.equal(gaps.length, told ? 1 : 0, gaps.join("\n"));
+    const pair = path.join(dir, `hole-two-${begins}.mp4`);
+    ffmpeg([...sources, "-f", "lavfi", "-i", "aevalsrc=0.01*sin(2*PI*300*t):s=48000:d=4", "-map", "0:v", "-map", "1:a", "-map", "2:a", ...ENCODE, "-c:a:0", "copy", "-c:a:1", "aac", "-disposition:a", "default", pair]);
+    const one = clean(pair, { "sound-tracks": "1,2" });
+    assert.ok(Math.abs(begin(one.file) - held) < 0.004, `${begin(one.file)}, not ${held}, of two`);
+  }
+});
+
 test("a track whose times jump, as in a damaged file, is read as far as the picture goes, alone too, and no silence of that length is written", async () => {
   // By hours, and by the minutes a computer slept.
   for (const video of [two("jump.mp4", { jump: 7200 }), two("jump-11.mp4", { jump: 660 })]) {

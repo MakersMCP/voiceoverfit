@@ -1,7 +1,7 @@
 "use strict";
 
-// Which sound tracks of a video a player gives together, and their one sound, and
-// how long its last picture stands (tracks.js). The file is the same in every kit
+// Which sound tracks of a video a player gives together, and their one sound, how one
+// on one side alone comes to both, and how long its last picture stands (tracks.js). The file is the same in every kit
 // that has it, as tracks.js is.
 
 const assert = require("node:assert/strict");
@@ -11,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const LIB = [["skills", require("../package.json").name, "scripts", "lib"], ["src"]].map((at) => path.join(__dirname, "..", ...at)).find((dir) => fs.existsSync(path.join(dir, "tracks.js")));
-const { statedSound, statedEnd, lastStands, heardOf, tracksAsked, tracksWords, inWords, onTwoSides, TO_METER, asOne, soundEnd, lateWords, readable, unsure, noDecoder } = require(path.join(LIB, "tracks.js"));
+const { statedSound, statedEnd, lastStands, heardOf, tracksAsked, tracksWords, inWords, SIDES, sidesSaid, Sides, sideOf, onBoth, HELD, toBoth, sideWords, onTwoSides, Clock, TO_METER, asOne, soundEnd, lateWords, readable, unsure, noDecoder } = require(path.join(LIB, "tracks.js"));
 
 const missing = ["ffmpeg", "ffprobe"].some((tool) => spawnSync(tool, ["-version"]).error) && !process.env.CI ? "ffmpeg is not installed" : false;
 const folder = (t) => {
@@ -275,6 +275,11 @@ test("as many tracks as an editor's file can have are added as two are, which is
   const got = new Float32Array(new Uint8Array(bytes).buffer);
   assert.equal(got.length, 2 * 0.5 * 48000);
   for (const side of [0, 1]) assert.ok(Math.abs(level(got, 1000, 0.05, 0.45, side) - 0.8) < 0.01, `side ${side}: ${level(got, 1000, 0.05, 0.45, side)}`);
+  // One alone, as where it only has to come to both sides.
+  const single = execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-filter_complex", asOne(many.slice(3, 4), { start: 0.1, seconds: 0.3 }), "-map", "[one]", "-c:a", "pcm_f32le", "-f", "f32le", "-"], { maxBuffer: 1 << 24 });
+  const own = new Float32Array(new Uint8Array(single).buffer);
+  assert.equal(own.length, 2 * 0.3 * 48000);
+  for (const side of [0, 1]) assert.ok(Math.abs(level(own, 1000, 0.05, 0.25, side) - 0.02) < 0.001, `side ${side}`);
 });
 
 test("the one sound begins at 0 at the second it was asked from, as long as it was asked, a hole in a track stays one, and a time that jumps hours on is no silence to hold", { skip: missing }, (t) => {
@@ -308,6 +313,99 @@ test("the one sound begins at 0 at the second it was asked from, as long as it w
   const jump = read(make("hours.mkv", 36_000), 0.25, 1.5);
   assert.equal(jump.samples.length, usual.samples.length);
   assert.ok(jump.held < 3 * usual.held, `${jump.held} held, and ${usual.held} without the jump`);
+});
+
+test("a sound on one side alone, and one whose sides take each other away, is told by four levels", () => {
+  const none = -Infinity;
+  for (const [what, levels, side] of [
+    ["the right side is empty", [-20.2, none, -26.2, -26.2], "left"],
+    ["an open input hisses on the left one", [-73.5, -20.2, -26.2, -26.2], "right"],
+    ["a codec left something on the right one", [-20.6, -109.5, -26.6, -26.6], "left"],
+    ["20 dB apart", [-20, -40, -25.2, -26.9], "left"],
+    ["not quite", [-20, -39.9, -25.2, -26.9], null],
+    ["the same on both", [-20.2, -20.2, -20.2, -76.9], null],
+    ["one is the other upside down", [-20.2, -20.2, -69.1, -20.2], "against"],
+    ["20 dB under", [-20, -20, -40, -20], "against"],
+    ["not quite", [-20, -20, -39.9, -20], null],
+    ["two sounds that have nothing in common", [-20, -21, -23.5, -23.5], null],
+    ["a quiet voice", [-66, none, -72, -72], "left"],
+    ["nothing is heard", [none, none, none, none], null],
+    ["an empty recording's hiss, on one side", [-73, none, -79, -79], null],
+  ]) assert.equal(sideOf(levels), side, what);
+  assert.equal(sideWords("left", "the sound", "The files have it on both."), "The sound is on the left side alone, as a microphone on one input of an audio interface is recorded. The files have it on both.");
+  assert.equal(sideWords("right", "sound track 2", "The video has it on both."), "Sound track 2 is on the right side alone, as a microphone on one input of an audio interface is recorded. The video has it on both.");
+  assert.equal(sideWords("against", "the sound", "The files have it on both."), "The two sides of the sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker little or nothing of it is heard. The files have it on both.");
+});
+
+test("the four levels are the same by ffmpeg and out of the samples, and such a sound comes to both sides as loud as it was on its own", { skip: missing }, (t) => {
+  const dir = folder(t);
+  const voice = "0.25*sin(2*PI*1000*t)";
+  const sound = (name, left, right) => {
+    const file = path.join(dir, name);
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `aevalsrc=${left}|${right}:s=48000:d=2`, "-c:a", "pcm_f32le", file]);
+    return file;
+  };
+  const read = (file, filter) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-nostdin", "-i", file, ...(filter ? ["-af", filter] : []), "-ac", "2", "-f", "f32le", "-"], { maxBuffer: 1 << 26 });
+    assert.equal(r.status, 0, String(r.stderr));
+    return new Float32Array(new Uint8Array(r.stdout).buffer);
+  };
+  const levels = (samples) => new Sides().take(samples).levels();
+  // A tone under the voice, the same on both sides, is there afterwards too.
+  const tone = "0.01*sin(2*PI*400*t)";
+  for (const [name, left, right, side] of [
+    ["left.wav", voice, "0", "left"],
+    ["right.wav", `0.05*${voice}`, voice, "right"],
+    ["against.wav", `${voice}+${tone}`, `-${voice}+${tone}`, "against"],
+    ["both.wav", voice, `0.5*${voice}`, null],
+  ]) {
+    const file = sound(name, left, right);
+    const said = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-i", file, "-af", SIDES, "-f", "null", "-"], { encoding: "utf8" });
+    assert.equal(said.status, 0, said.stderr);
+    const samples = read(file);
+    const [asked, counted] = [sidesSaid(said.stderr), levels(samples)];
+    assert.equal(asked.length, 4, said.stderr);
+    for (const [n, level] of asked.entries()) assert.ok(level === counted[n] || Math.abs(level - counted[n]) < 0.01 || Math.max(level, counted[n]) < -120, `${name}: ${asked} by ffmpeg, ${counted} out of the samples`);
+    assert.deepEqual([sideOf(asked), sideOf(counted)], [side, side], name);
+    // As many at a time as come, it is the same.
+    const pieces = new Sides();
+    for (let at = 0; at < samples.length; at += 9998) pieces.take(samples, at, Math.min(samples.length, at + 9998));
+    assert.deepEqual(pieces.levels(), counted);
+    const made = read(file, onTwoSides({ channels: 2, side }));
+    const now = levels(made);
+    if (side) toBoth(samples, side);
+    assert.ok(made.length === samples.length && made.every((v, i) => Math.abs(v - samples[i]) < 1e-6), `${name}: the samples are ffmpeg's`);
+    if (side) assert.ok(now.slice(0, 3).every((level) => Math.abs(level + 15.05) < 0.5), `${name}: ${now}`);
+    else assert.ok(Math.abs(now[0] - now[1] - 6.02) < 0.01, `${name}: ${now}`);
+    if (side === "against") assert.ok(made.every((v, i) => i % 2 || Math.abs(v - 0.25 * Math.sin((2 * Math.PI * 1000 * i) / 96000) - 0.01 * Math.sin((2 * Math.PI * 400 * i) / 96000)) < 1e-4), `${name}: the tone is there`);
+  }
+  assert.deepEqual(levels(new Float32Array(0)), [-Infinity, -Infinity, -Infinity, -Infinity]);
+});
+
+test("a sound that is on both sides beside one on one side alone is not cut off at full scale, whatever the file keeps it in", { skip: missing }, (t) => {
+  const dir = folder(t);
+  // A quiet voice on the left, and a bell of three tenths of a second on both.
+  const bell = "0.8*sin(2*PI*600*t)*gte(t\\,1)*lt(t\\,1.3)";
+  const peak = (samples, from, to) => samples.subarray(2 * 48000 * from, 2 * 48000 * to).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  for (const codec of ["pcm_s16le", "pcm_s24le", "flac"]) {
+    const file = path.join(dir, `${codec}.mkv`);
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `aevalsrc=0.2*sin(2*PI*1000*t)+${bell}|${bell}:s=48000:d=3`, "-c:a", codec, file]);
+    const read = (filter) => {
+      const r = spawnSync("ffmpeg", ["-v", "error", "-nostdin", "-i", file, "-af", filter, "-f", "f32le", "-"], { maxBuffer: 1 << 26 });
+      assert.equal(r.status, 0, String(r.stderr));
+      return new Float32Array(new Uint8Array(r.stdout).buffer);
+    };
+    const both = read(onBoth("left"));
+    assert.ok(peak(both, 1, 1.3) > 1.7, `${codec}: ${peak(both, 1, 1.3)}`);
+    // Held, it is as long, no moment of it is over full scale, and the rest is as it was,
+    // a thousandth of a second later.
+    const held = read(`${onBoth("left")},${HELD}`);
+    assert.equal(held.length, both.length);
+    assert.ok(peak(held, 0, 3) < 0.895, `${codec}: ${peak(held, 0, 3)}`);
+    for (const [from, to] of [[0, 0.99], [1.45, 2.9]]) {
+      for (let i = 2 * Math.round(48000 * from); i < 2 * 48000 * to; i += 2) assert.ok(Math.abs(held[i + 94] - both[i]) < 1e-4, `${codec}: ${i}`);
+    }
+  }
 });
 
 test("a meter hears a sound shorter than the four tenths of a second it reads at a time, and one behind the last whole tenth", { skip: missing }, () => {
@@ -374,4 +472,65 @@ test("a run is told which tracks to hear by their numbers, and says which it hea
   assert.equal(tracksWords([{ track: 1, channels: 0 }, two[1], { track: 4, channels: 2 }], [-20, null, -30]), "1 (-20.0 LUFS), 2 (mono, silent) and 4 (stereo, -30.0 LUFS)");
   assert.equal(tracksWords([{ track: 5, channels: 0 }]), "5");
   assert.equal(inWords([3]), 3);
+});
+
+// A sound of `n` packets of 1,024 samples at 48 kHz whose times are moved at some of
+// them, { place: seconds }, and `told` as a file would say them.
+const LONG = 1024 / 48000;
+function clocked(n, moved = {}, told = (at) => at, { codec = "aac", rate = 48000, lasts = LONG } = {}) {
+  const clock = new Clock({ codec, rate });
+  let by = 0;
+  for (let i = 0; i < n; i++) clock.take(told(i * LONG + (by += moved[i] || 0), i), lasts);
+  return clock.fill();
+}
+const thousandths = (at) => Math.round(at * 1000) / 1000;
+
+test("a sound with a hole or an overlap in it is put right there, and one without as ffmpeg does it by itself", () => {
+  assert.equal(clocked(2000), null);
+  for (const by of [0.0453, 0.085, 0.0213, -0.0213, 0.006]) assert.equal(clocked(2000, { 900: by }), 0.005, `${by}`);
+  assert.equal(clocked(2000, { 1: 0.045 }), 0.005, "a hole behind the first packet");
+  assert.equal(clocked(2000, { 300: -0.0213, 301: -0.0014, 620: -0.0013, 900: -0.0133, 1200: 0.0131 }), 0.005, "clips joined as they are");
+  // What ffmpeg puts right by itself stays with it.
+  assert.equal(clocked(2000, { 900: 1.2 }), null);
+  assert.equal(clocked(2000, { 900: 1.2, 1500: 0.03 }), 0.005);
+});
+
+test("a file that counts in thousandths of a second is read the same way", () => {
+  assert.equal(clocked(20_000, {}, thousandths, { lasts: 0.021 }), null);
+  assert.equal(clocked(20_000, { 900: 0.0427 }, thousandths, { lasts: 0.021 }), 0.005);
+});
+
+test("a sound whose times waver or drift is put right only by more than that", () => {
+  const wavers = (most) => (at, i) => at + most * Math.sin(i * 2.4);
+  assert.equal(clocked(2000, {}, wavers(0.002)), null);
+  assert.equal(clocked(2000, { 900: 0.08 }, wavers(0.002)), 0.005);
+  assert.equal(clocked(2000, { 900: 0.08 }, wavers(0.008)), 0.02);
+  assert.equal(clocked(2000, { 900: 0.08 }, wavers(0.03)), null);
+  // One sample in ten thousand too slow, a hundredth of a second in two minutes.
+  assert.equal(clocked(20_000, {}, (at) => at * 1.0001), null);
+});
+
+test("nothing is told by packets that do not all hold as much, or by too few", () => {
+  assert.equal(clocked(2000, { 900: 0.08 }, undefined, { codec: "pcm_s16le" }), null);
+  assert.equal(clocked(2000, { 900: 0.08 }, undefined, { codec: "vorbis" }), null);
+  assert.equal(clocked(2000, { 900: 0.08 }, undefined, { rate: 0 }), null);
+  assert.equal(clocked(2, { 1: 0.08 }), null);
+});
+
+test("the clock is read from what framecrc writes, wherever a chunk of it ends", () => {
+  const rows = Array.from({ length: 400 }, (_, i) => `0, ${i * 1024 + (i > 200 ? 3000 : 0)}, ${i * 1024 + (i > 200 ? 3000 : 0)}, ${i === 200 ? 4024 : 1024}, 512, 0x0badcafe`);
+  const text = Buffer.from(["#software: Lavf60.16.100", "#tb 0: 1/48000", "#media_type 0: audio", "#codec_id 0: aac", "#sample_rate 0: 48000", "#channel_layout_name 0: stereo", ...rows].join("\n"));
+  for (const size of [7, 4096, text.length]) {
+    const clock = new Clock();
+    for (let i = 0; i < text.length; i += size) clock.read(text.subarray(i, i + size));
+    assert.equal(clock.fill(), 0.005);
+    assert.equal(clock.at.length, 400);
+    assert.equal(clock.long(), LONG);
+  }
+});
+
+test("of several tracks each is laid on its clock by its own", () => {
+  const graph = asOne([{ index: 1, channels: 2, fill: 0.005 }, { index: 2, channels: 1 }], { seconds: 5 });
+  assert.match(graph, /\[0:1\][^;]*aresample=48000:async=1:first_pts=0:min_hard_comp=0\.005,/);
+  assert.match(graph, /\[0:2\][^;]*aresample=48000:async=1:first_pts=0,/);
 });

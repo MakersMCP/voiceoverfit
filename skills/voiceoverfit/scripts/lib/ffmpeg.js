@@ -15,7 +15,7 @@ const programs = require("./programs");
 const { programPath, placesOf, runnable, isBare } = require("./program");
 const media = require("./media");
 const { writerOf } = require("./matroska");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder, Clock, filling } = require("./tracks");
 
 const RATE = 48000;
 // The comment a run writes on a track that sits on a video's timeline, so
@@ -73,7 +73,8 @@ function markRead(comment) {
 }
 // A video's sound read on the video's own timeline: silence where the sound
 // starts after the picture, or has a gap, so that a second into the sound is
-// a second into the picture. It is the second of two ffmpegs (see soundFrom).
+// a second into the picture. It is the second of two ffmpegs (see soundFrom),
+// and one track's `fill` says how small a gap it fills (see tracks' Clock).
 const TIMELINE = "aresample=async=1:first_pts=0";
 const INSTALL = "brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg";
 const HOW = `Install it (${INSTALL}) or set FFMPEG_PATH to it.`;
@@ -651,7 +652,7 @@ const NO_SEEK = new Set();
 // their full paths (see soundFrom).
 const WMA_SOUND = new Set();
 // Which of each file's sound tracks are heard, as probe() last read the file,
-// by its full path: { place }, the one of them, counted from 0, or, of
+// by its full path: { place, fill }, the one of them, counted from 0, or, of
 // several that are heard as one, { several, zero, end }: those tracks, where
 // the file's clock starts and where the last of them ends on its timeline. One of
 // several whose times jump hours on is read up to its `till` there, also by itself.
@@ -665,7 +666,7 @@ function heardOnly(full, only) {
   const some = (heard.several || []).filter(({ place }) => only.includes(place));
   return some.length > 1 ? { ...heard, several: some } : alone(some[0] || { place: only[0] });
 }
-const alone = ({ place, till }) => ({ place, ...(till !== undefined ? { till } : {}) });
+const alone = ({ place, till, fill = null }) => ({ place, fill, ...(till !== undefined ? { till } : {}) });
 function soundFrom(file, { timeline = false, seek = null, length = null, until = null, steady = false, only = null } = {}) {
   // true is a clock that starts at 0.
   const clock = timeline === true ? 0 : timeline;
@@ -735,7 +736,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   const wma = !onTimeline && WMA_SOUND.has(full);
   const picture = PICTURE_AT.get(full) || 0;
   const from = at === null ? null : at - EARLY < Math.max(picture, lead) || (!onTimeline && NO_SEEK.has(full)) || wma ? 0 : at - EARLY;
-  const { place = 0, several = null, zero: begins = 0, end = 0, till = Infinity } = heardOnly(full, only);
+  const { place = 0, several = null, zero: begins = 0, end = 0, till = Infinity, fill = null } = heardOnly(full, only);
   const span = at !== null && length !== null ? ["-t", (Number(length) + at - from).toFixed(6)] : length !== null ? ["-t", String(several ? Number(length) + lead : length)] : [];
   const seeks = from !== null && from > 0;
   const input = [...(seeks ? ["-ss", from.toFixed(6)] : []), ...span];
@@ -774,7 +775,7 @@ function soundFrom(file, { timeline = false, seek = null, length = null, until =
   // input, and a meter's lines are read in what it prints (see loudness).
   const first = ffmpegStream(["-v", "error", ...(onTimeline ? ["-copyts"] : []), ...opened, "-map", track, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", ...(af ? ["-af", af] : []), ...(until !== null ? ["-t", Number(until).toFixed(6)] : []), "-c:a", "pcm_f32le", "-f", format, "pipe:1"]);
   // `at`, for a refusal, is the stretch as it was asked for.
-  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? TIMELINE : "", first, at: seek !== null ? Number(seek) : null, format };
+  return { input: [...(onTimeline ? ["-copyts"] : []), "-f", format, "-i", "pipe:0", "-map", "0:a:0"], head: onTimeline ? `${TIMELINE}${filling({ fill })}` : "", first, at: seek !== null ? Number(seek) : null, format };
 }
 
 // The speaker positions a WAV header's channel mask names, bit by bit, by
@@ -1467,21 +1468,30 @@ async function probe(file, how = {}) {
     return { place: n, index: s.index, codec: s.codec, sampleRate: Number(s.sample_rate) || 0, channels: s.channels, layout: s.channel_layout || "", from: soundsAt.get(n), to: offset(s) + (fromPackets(n, s) || own(s) || Math.max(0, duration - offset(s))) };
   });
   const several = heard.length > 1 ? lasting : null;
+  // A still picture says nothing of how long the sound is.
+  const shows = video && !image && frames > 1 && videoSeconds > 0 ? offset(video) + videoSeconds : null;
   // A file can state less of a track than it holds, as of one whose recorder paused, so
-  // the packets after that say where it ends.
-  for (const one of several || []) {
+  // the packets after that say where it ends. All of a video's say how its sound is kept
+  // beside the picture where it lacks some (tracks' Clock).
+  for (const one of several || shows !== null ? lasting : []) {
+    const clock = new Clock({ codec: one.codec, rate: one.sampleRate });
     let last = 0;
-    await eachPacket(at, one.index, (packet) => (last = Math.max(last, packet.at - zero + (packet.length > 0 ? packet.length : 0))), Math.max(0, zero + one.to - 1)).catch(() => {});
-    if (last > one.to + 0.1) one.to = last;
+    const take = (packet) => {
+      last = Math.max(last, packet.at - zero + (packet.length > 0 ? packet.length : 0));
+      if (shows !== null) clock.take(packet.at, packet.length);
+    };
+    const all = await eachPacket(at, one.index, take, shows !== null ? 0 : Math.max(0, zero + one.to - 1)).then(() => true, () => false);
+    if (several && last > one.to + 0.1) one.to = last;
+    one.fill = all ? clock.fill() : null;
   }
   // One whose times jump to long after the picture and the others is read as far as those
-  // go. A still picture says nothing of how long the sound is.
-  const shows = video && !image && frames > 1 && videoSeconds > 0 ? offset(video) + videoSeconds : null;
+  // go.
   const { end: soundTill, late } = several ? soundEnd(lasting.map(({ place, from, to }) => ({ begin: from, end: to, pause: says && says.length === sounds.length ? says[place].pause : null })), shows) : { late: [] };
   for (const n of late) lasting[n].to = lasting[n].till = soundTill;
   if (late.length) tracks.late = { tracks: late.map((n) => lasting[n].place + 1), till: soundTill };
   const audioSeconds = several ? soundTill - soundAt : own(audio) || fromPackets(heard[0], audio);
   if (several) HEARD.set(at, { several, zero, end: soundAt + audioSeconds });
+  else if (lasting.length) HEARD.set(at, { place: heard[0], fill: lasting[0].fill });
   const tags = format.tags || {};
   // The size the picture is shown at: without the edges the file hides, as an
   // iPhone's Live Photo does, which ffmpeg cuts off from 7.1 on and its ffprobe
@@ -1728,13 +1738,12 @@ async function twoFields(file, index) {
 // Where a video's file has no sound on its timeline: before its sound
 // starts, and in each gap between two of its packets, as when a recording
 // dropped a stretch. Read on the timeline those stretches are silence that
-// is not the room. A gap under 0.1 s is not filled on the timeline (as
-// aresample's async does not), so it is not one here either. Of several
-// tracks heard as one a gap is where none of them holds sound.
+// is not the room. Of several tracks heard as one a gap is where none of
+// them holds sound.
 async function soundGaps(file, info) {
   if (!info.audio || !info.video) return [];
-  const { several, place = 0, offset } = info.audio;
-  if (!several) return trackGaps(file, info, { place, from: offset });
+  const { several, offset } = info.audio;
+  if (!several) return trackGaps(file, info, { ...info.audio, from: offset });
   const end = offset + info.audio.duration;
   let gaps = [{ from: 0, to: end }];
   for (const track of several) {
@@ -1742,21 +1751,26 @@ async function soundGaps(file, info) {
     if (end > track.to) own.push({ from: track.to, to: end });
     gaps = gaps.flatMap((a) => own.map((b) => ({ from: Math.max(a.from, b.from), to: Math.min(a.to, b.to) }))).filter((g) => g.to > g.from);
   }
-  return gaps.filter((g) => g.to - g.from > (g.from ? 0.1 : 0.005));
+  return gaps.filter((g) => g.to - g.from > 0.005);
 }
 
-// The same of one of its tracks, whose sound starts at `from`.
-async function trackGaps(file, info, { place, from }) {
+// The same of one of its tracks, whose sound starts at `from`. An MP4 states a
+// packet before a gap as long as till the next one, so how much sound a packet
+// holds is told by the others, where they all hold as much (tracks' Clock).
+async function trackGaps(file, info, { place = 0, from, codec, sampleRate }) {
   const gaps = [];
   if (from > 0.005) gaps.push({ from: 0, to: from });
   const { stdout } = await ffprobeCall(["-v", "error", ...PROBED(file), "-select_streams", `a:${place}`, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", media.inputName(path.resolve(file))]);
+  const packets = stdout.toString("utf8").split("\n").filter(Boolean).map((line) => line.split(",").map(Number)).filter(([at]) => Number.isFinite(at));
+  const clock = new Clock({ codec, rate: sampleRate });
+  for (const [at, length] of packets) clock.take(at, length);
+  const long = clock.long();
+  const least = clock.fill() ?? 0.1;
   let end = null;
-  for (const line of stdout.toString("utf8").split("\n")) {
-    const [at, length] = line.split(",").map(Number);
-    if (!Number.isFinite(at)) continue;
+  for (const [at, length] of packets) {
     const t = at - (info.start || 0);
-    if (end !== null && t - end > 0.1) gaps.push({ from: end, to: t });
-    end = Math.max(end === null ? -Infinity : end, t + (Number.isFinite(length) ? length : 0));
+    if (end !== null && t - end > least) gaps.push({ from: end, to: t });
+    end = Math.max(end === null ? -Infinity : end, t + (long ?? (Number.isFinite(length) ? length : 0)));
   }
   return gaps;
 }
