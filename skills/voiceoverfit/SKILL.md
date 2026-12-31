@@ -110,7 +110,7 @@ A report can leave these out. Look for them, and ask the user to listen where yo
 - A soft word can go with a pause: when the user hears one cut, clean again with `--max-pause 0`, which keeps every pause.
 - A video exported from an editor with an earlier fit's mix in it keeps that narration under the new lines: ask for the video without it, or pass `--video-sound drop`.
 - A video whose picture starts more than 100 s after its sound, or past the file's first 100 MB, can be taken to start both at once, and what is made of it can be out of step: ask for its sound as a file of its own, or for a fit for a video whose picture starts sooner. A sound that starts so late can be read as full of gaps, as no voice or as no sound at all, though the video holds it: `references/clean.md` says what to ask for.
-- On ffmpeg 4.4 a MOV whose channels lie in an order of its own, as a 5.1 in film order, is read as if they lay in ffmpeg's, its centre on the right side alone: ask for it with mono or stereo sound.
+- On ffmpeg 4.4 to 6.1 a MOV whose channels lie in an order of its own, as a 5.1 in film order, is read as if they lay in ffmpeg's, its centre on the right side alone: ask for it with mono or stereo sound.
 - Clicks in the music after a fit with `--music` can come from samples of the track that are not numbers: a check of a float WAV track refuses such a file and says where the first of them is. Run none of a check's fixes on music.
 
 ## What it cannot do

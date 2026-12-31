@@ -408,10 +408,9 @@ function channelMap(s) {
   if (s.channels === 1) return { kind: "mono", pan: "", levels: s.levels.sum, found: null, note: null };
   const stereo = s.stereo || "aformat=channel_layouts=stereo";
   if (s.summed) {
-    // A layout ffprobe gives that voiceoverfit has no mixdown for, as a 5.1
-    // in the order a MOV can keep it, is a layout all the same, where the
-    // note said the file had none (v12 fourth round, items 2 and 14 of the
-    // v12 third rechecks).
+    // A layout ffprobe gives that voiceoverfit has no mixdown for, as 22.2,
+    // is a layout all the same, where the note said the file had none (v12
+    // fourth round, items 2 and 14 of the v12 third rechecks).
     const found = s.unmixed ? `The file has ${s.summed} channels in a layout voiceoverfit has no mixdown for, so all of them were read as one.` : `The file has ${s.summed} channels and no layout that says which is which, so all of them were read as one.`;
     return { kind: "both", pan: "pan=mono|c0=0.5*c0+0.5*c1", stereo, levels: s.levels.sum, found, note: found, summed: s.summed, ...(s.unmixed ? { unmixed: true } : {}) };
   }

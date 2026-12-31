@@ -70,7 +70,7 @@ What a clean does with a loud or a changing room, music, hum and an odd video, a
 ## Files of more than two channels
 
 - A file of more than two channels with no channel layout, or one voiceoverfit has no mixdown for, has all of them read as one, and a note says so; the clipping of any file of more than two channels is read on each channel as recorded, and the note names the channel clipped.
-- On ffmpeg 4.4, a MOV laid out in an order of its own is read as if its channels were in ffmpeg's own order. Of a take of two channels laid out as LFE and FC, check hears only what its LFE holds, so one whose voice is in its FC alone is called silent by check and refused by clean and a fit as holding no voice; a 5.1 in film order has its centre taken for the right channel, so one whose voice is on its centre is said to carry it on the right channel alone: ask for such a file as mono or as stereo with its channels as left and right, or run it on ffmpeg 8 or 9.
+- On ffmpeg 4.4 to 6.1, a MOV laid out in an order of its own is read as if its channels were in ffmpeg's own order. Of a take of two channels laid out as LFE and FC, check hears only what its LFE holds, so one whose voice is in its FC alone is called silent by check and refused by clean and a fit as holding no voice; a 5.1 in film order has its centre taken for the right channel, so one whose voice is on its centre is said to carry it on the right channel alone: ask for such a file as mono or as stereo with its channels as left and right, or run it on ffmpeg 8 or 9.
 
 ## A fit's mix
 

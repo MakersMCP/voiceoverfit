@@ -1874,11 +1874,16 @@ const LAYOUTS = {
   "7.1(wide)": "FL FR FC LFE BL BR FLC FRC",
   "7.1(wide-side)": "FL FR FC LFE FLC FRC SL SR",
   "5.1.2": "FL FR FC LFE BL BR TFL TFR",
+  "5.1.2(back)": "FL FR FC LFE BL BR TFL TFR",
   octagonal: "FL FR FC BL BR BC SL SR",
   cube: "FL FR BL BR TFL TFR TBL TBR",
   "5.1.4": "FL FR FC LFE BL BR TFL TFR TBL TBR",
   "7.1.2": "FL FR FC LFE BL BR SL SR TFL TFR",
   "7.1.4": "FL FR FC LFE BL BR SL SR TFL TFR TBL TBR",
+  "7.2.3": "FL FR FC LFE BL BR SL SR TFL TFR TBC LFE2",
+  "9.1.4": "FL FR FC LFE BL BR FLC FRC SL SR TFL TFR TBL TBR",
+  "9.1.6": "FL FR FC LFE BL BR FLC FRC SL SR TFL TFR TBL TBR TSL TSR",
+  hexadecagonal: "FL FR FC BL BR BC SL SR TFL TFC TFR TBL TBC TBR WL WR",
 };
 // The channels of a file's layout, by their names, where it says one with as many
 // channels as the file has; else null. One ffmpeg has no name for is told channel by

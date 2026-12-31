@@ -2356,24 +2356,58 @@ test("a file of three channels with a plain header, no layout to say which is wh
 });
 
 
-test("a file of more than two channels in a layout voiceoverfit has no mixdown for, as four laid out as BL, BR, SL and SR, has all of them read as one, and check's channels row and clean's note say it is in such a layout, where they said it had none that says which is which (v12 fourth round, items 2 and 14 of the v12 third rechecks)", () => {
+test("every layout of more than two channels this ffmpeg has a name for, but 22.2 with its three at the bottom, is brought to two by the names of its channels, each on its side", () => {
+  const { spawnSync } = require("node:child_process");
+  const { averaged, toStereo } = require(path.join(path.dirname(CLI), "lib", "ffmpeg.js"));
+  const side = (name) => (/^LFE/.test(name) ? "none" : /^(?:FLC|.*L)$/.test(name) ? "left" : /^(?:FRC|.*R)$/.test(name) ? "right" : "both");
+  const said = spawnSync("ffmpeg", ["-hide_banner", "-layouts"], { encoding: "utf8" }).stdout.split(/Standard channel layouts/)[1];
+  const lots = [...said.matchAll(/^(\S+)\s+([A-Z0-9]+(?:\+[A-Z0-9]+){2,})\r?$/gm)].map(([, layout, names]) => [layout, names.split("+")]);
+  assert.ok(lots.length >= 20, said);
+  for (const [layout, names] of lots) {
+    const file = { channels: names.length, layout };
+    assert.equal(averaged(file), names.includes("BFC"), layout);
+    if (averaged(file)) continue;
+    const [left, right] = toStereo(file).split("|").slice(1).map((sum) => new Set([...sum.matchAll(/\*c(\d+)/g)].map((m) => Number(m[1]))));
+    assert.deepEqual(names.map((_, i) => (left.has(i) && right.has(i) ? "both" : left.has(i) ? "left" : right.has(i) ? "right" : "none")), names.map(side), layout);
+  }
+});
+
+// CHECK.md's line on how the loudness was read.
+const loudnessHow = (out) => /^- Loudness and peaks with ffmpeg's EBU R128 meter;[^\n]*$/m.exec(fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8"))[0];
+
+test("a file of more than two channels in a layout voiceoverfit has no mixdown for, as 22.2, has all of them read as one, and check's channels row and clean's note say it is in such a layout, where they said it had none that says which is which (v12 fourth round, items 2 and 14 of the v12 third rechecks)", (t) => {
   const voice = take("unmixed-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
-  const file = path.join(dir, "unmixed-four.wav");
-  ffmpeg(["-i", voice, "-filter_complex", "[0:a]asplit=4[a][b][c][d];[a][b][c][d]join=inputs=4:channel_layout=BL+BR+SL+SR", file]);
+  const file = path.join(dir, "unmixed-many.mka");
+  ffmpeg(["-i", voice, "-af", `pan=22.2|${Array.from({ length: 24 }, (_, i) => `c${i}=c0`).join("|")}`, "-c:a", "wavpack", file]);
+  const known = require("node:child_process").spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", file], { encoding: "utf8" }).stdout.trim() === "22.2";
+  if (!known) return t.skip("this ffmpeg reads no layout off a file of 24 channels, as 4.4 does not");
   const r = run(["check", file, "--out", path.join(dir, "unmixed-check")]);
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
-  assert.equal(read(path.join(dir, "unmixed-check", "check.json")).checks.find((c) => c.key === "channels").found, "4 channels in a layout voiceoverfit has no mixdown for: all of them read as one");
+  assert.equal(read(path.join(dir, "unmixed-check", "check.json")).checks.find((c) => c.key === "channels").found, "24 channels in a layout voiceoverfit has no mixdown for: all of them read as one");
   // CHECK.md says how its loudness was read, as that average, where it said
   // the downmix's beside a channels row that said all of them were read as
-  // one; a 5.1 in ffmpeg's own order is its downmix by that layout (v12 fifth
-  // round, item 11 of the v12 fourth rechecks).
-  const how = (out) => /^- Loudness and peaks with ffmpeg's EBU R128 meter;[^\n]*$/m.exec(fs.readFileSync(path.join(dir, out, "CHECK.md"), "utf8"))[0];
-  assert.match(how("unmixed-check"), /while the loudness is that of the average of all of its channels\./);
+  // one (v12 fifth round, item 11 of the v12 fourth rechecks).
+  assert.match(loudnessHow("unmixed-check"), /while the loudness is that of the average of all of its channels\./);
+  const note = "The file has 24 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one.";
+  const c = run(["clean", file, "--out", path.join(dir, "unmixed-clean")]);
+  assert.equal(c.status, 0, c.stderr);
+  assert.ok(read(path.join(dir, "unmixed-clean", "clean.json")).notes.includes(note), note);
+  assert.ok(fs.readFileSync(path.join(dir, "unmixed-clean", "VOICE.md"), "utf8").includes(note));
+});
+
+test("a file laid out channel by channel, as four as BL, BR, SL and SR, is brought to two by their names, and its loudness is the downmix's, as a 5.1's is and that of a stereo take whose voice is on one channel alone", () => {
+  const voice = take("mixed-voice.wav", { seconds: 6, spans: [[0.5, 2.6], [3.3, 5.6]], noise: 0.002 });
+  const four = path.join(dir, "unmixed-four.wav");
+  ffmpeg(["-i", voice, "-filter_complex", "[0:a]asplit=4[a][b][c][d];[a][b][c][d]join=inputs=4:channel_layout=BL+BR+SL+SR", four]);
+  const r4 = run(["check", four, "--out", path.join(dir, "unmixed-check-four")]);
+  assert.ok(r4.status === 0 || r4.status === 1, r4.stderr);
+  assert.equal(read(path.join(dir, "unmixed-check-four", "check.json")).checks.find((c) => c.key === "channels").found, "4 channels at 48000 Hz");
+  assert.match(loudnessHow("unmixed-check-four"), /while the loudness is the downmix's\./);
   const s51 = path.join(dir, "unmixed-s51.wav");
   ffmpeg(["-i", voice, "-filter_complex", "[0:a]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1", s51]);
   const r51 = run(["check", s51, "--out", path.join(dir, "unmixed-check-s51")]);
   assert.ok(r51.status === 0 || r51.status === 1, r51.stderr);
-  assert.match(how("unmixed-check-s51"), /while the loudness is the downmix's\./);
+  assert.match(loudnessHow("unmixed-check-s51"), /while the loudness is the downmix's\./);
   // A stereo take whose voice is on one channel alone: its channels row
   // warns and gives that channel (its `used`), and the loudness is the
   // downmix's, where a gate on any `used` gave it as the average of all of
@@ -2386,11 +2420,7 @@ test("a file of more than two channels in a layout voiceoverfit has no mixdown f
   const rc = read(path.join(dir, "unmixed-check-right", "check.json")).checks.find((x) => x.key === "channels");
   assert.equal(rc.status, "warn");
   assert.match(rc.found, /^Only the right channel carries the voice/);
-  assert.match(how("unmixed-check-right"), /while the loudness is the downmix's\./);
-  const c = run(["clean", file, "--out", path.join(dir, "unmixed-clean")]);
-  assert.equal(c.status, 0, c.stderr);
-  assert.ok(read(path.join(dir, "unmixed-clean", "clean.json")).notes.includes("The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one."));
-  assert.match(fs.readFileSync(path.join(dir, "unmixed-clean", "VOICE.md"), "utf8"), /The file has 4 channels in a layout voiceoverfit has no mixdown for, so all of them were read as one\./);
+  assert.match(loudnessHow("unmixed-check-right"), /while the loudness is the downmix's\./);
 });
 
 test("a file of three channels with no layout has them averaged into two wherever it is read: one voice on three microphones near full scale is not read as clipped, clean's voice.wav of it has no flat top and check reads it as speech, its loudness the one microphone's, and a clip in one channel of a file at its own rate is found (A30, the fifth fix round)", () => {
