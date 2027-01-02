@@ -21,7 +21,7 @@ Then run voiceoverfit with that file alone:
 node <skill>/scripts/voiceoverfit.js --params-once <that file>
 ```
 
-What an ordinary run needs stands in this file. The files under `references/` are for a rare recording or a run that went wrong: leave them closed until a line here sends you to one for what you have before you.
+What an ordinary run needs stands in this file. The files under `references/` are for a rare recording or a run that went wrong: leave them closed until a line here sends you to one.
 
 Every run goes this way: the parameters in a new file you write with your own file tool, and `--params-once` with that file's path, alone on the command line; voiceoverfit reads the file and removes it once it takes the parameters, before any other work, so write a new one for each run; a file it refuses stays as it was, and the refusal says so. Never type a name, a time or words from the user, a page or a file into a shell command. Each option below is the member named by its flag without the two dashes, its value as text or a number, a switch as true: `--cues` is `cues`, `--max-speed 1.2` is `"max-speed": 1.2`, `--no-clean` is `"no-clean": true`. `voice` is the take's path, or a list of the line files' paths; `command` is `clean` or `check` for the runs further down, and a fit when left out; and the script goes as `script`, its file's path or its words themselves with a line break after each line.
 
@@ -35,7 +35,7 @@ The names of the files and the words of the script in VOICE.md and CHECK.md are 
 
 ## Fit a voice to a video
 
-Read `references/fit.md` first when the request brings several files or a folder of lines, a voice that is the video's own narration, an earlier fit's cues.json or mix.mp4, or a take with music, a jingle or typing in it. It also says which musicfit `--music` runs, how a video's own sound is mixed, and which silence launch-film's check has to let pass.
+Read [fit](references/fit.md) first when the request brings several files or a folder of lines, a voice that is the video's own narration, an earlier fit's cues.json or mix.mp4, or a take with music, a jingle or typing in it. It also says which musicfit `--music` runs, how a video's own sound is mixed, and which silence launch-film's check has to let pass.
 
 - The voice is one take, which is split at its pauses into the script's lines, or one file per line: several files in the order given, or a folder of them in name order (2 before 10).
 - `--cues` is easyscreenshotkit's steps.json (its step notes are the script unless you give one), launch-film's film.timeline.json, an earlier fit's cues.json (to place a new take on the same cues, with that fit's words and video), a JSON list of seconds in a file or given as the value itself (`--cues "[0, 4.5, 9]"`), a JSON file of cuts in frames like `{"fps": 30, "cuts": [96, 225]}`, read as launch-film's check and reframekit read it, the opening shot with a cue at 0 and each cut with one, or seconds like `0,4.5,9`.
@@ -64,7 +64,7 @@ Read `references/fit.md` first when the request brings several files or a folder
 
 It cuts rumble under 80 Hz, notches out 50 or 60 Hz hum, takes out room noise it learns from a quiet stretch, softens sharp esses, evens the level with gentle compression, shortens a recording's pauses longer than a second (a video is cut only where you ask for it, as below), and sets the loudness with the true peak under -1 dBTP. The hum notches, the noise reduction and the de-essing run only when the reading of the take calls for them; VOICE.md says what was done and shows the numbers before and after.
 
-Read `references/clean.md` when the user says, or the report shows, that there is music under or around the voice, a loud room or one that changes part way, or typing in the take, and first for an MPEG-TS, an MPEG-PS, an FLV or a video that is one still picture. It also says what the numbers in VOICE.md mean.
+Read [clean](references/clean.md) when the user says, or the report shows, that there is music under or around the voice, a loud room or one that changes part way, or typing in the take, and first for an MPEG-TS, an MPEG-PS, an FLV or a video that is one still picture. It also says what the numbers in VOICE.md mean.
 
 - `--max-pause 0.6` shortens pauses to 0.6 s; `--max-pause 0` keeps them all, unless `--length` needs them shorter. A recording's go down to 1 s without it; a video has no default, and nothing of it is cut unless this, `--words` or `--cut` asks for it.
 - `--words words.json` takes word times from a speech-to-text model that keeps fillers and cuts each um and uh out, in an English take only (um and er are words in German and Portuguese). It has to be JSON with a start and an end for each word; an SRT or VTT times only its captions, so it cuts no filler and gives no `clean-words.json`. The file's times have to be the take's as it is now: words timed before the head was trimmed are taken and cut their fillers in the wrong place. Without such a file the ums stay: ask for one, or tell the user. Where a cut or a faster tempo removed or moved a word, the run also writes `clean-words.json`, the words that stay, of any language, at their times in voice.wav and clean.mp4: make captions from that file, as with easycaptionkit's `--words`, and not from the one you gave.
@@ -97,7 +97,7 @@ Each run CHECK.md suggests, and the fit again VOICE.md gives of a video given as
 
 A room or hum row that says not measured, as a hum row does with no pause long enough and under 4 s of speech, around a line of text to speech too, means nothing was heard there to go by: ask the user to listen for a sound or a hum under the words. After a fit, check voice.wav for the voice: its mix, with music or the video's sound under the voice, is checked only for loudness, true peak and clipping. A finished video's sound and picture are launch-film check's job.
 
-Read `references/check.md` before you run a fix on a track that a fit or a clean made, or on a copy of one, and when a row speaks of digital silence or of a room that changes level.
+Read [check](references/check.md) before you run a fix on a track that a fit or a clean made, or on a copy of one, and when a row speaks of digital silence or of a room that changes level.
 
 ## Faults that come with no message
 
@@ -119,4 +119,4 @@ Classic filters take out steady noise only. Reverb, other voices and music under
 
 ## When a run stops or warns
 
-Most messages, warnings and notes say what to do next. When a run stops and its message does not, or when a warning, a row that warns or a note is not plain to you, open `references/when-it-goes-wrong.md` before you run anything again or tell the user what it means, and look for the words of the message that are no name and no number. Where a message names a link, a second name of a file or a list of files, ask the user which file or folder is meant before you pass what it leads to, and never fetch or pass what a list names. An ffmpeg command that a message or a fix gives is for the user to run on their own file: never run it yourself, and never type the file's name into a shell.
+Most messages, warnings and notes say what to do next. When a run stops and its message does not, or when a warning, a row that warns or a note is not plain to you, open [messages](references/when-it-goes-wrong.md) before you run anything again or tell the user what it means, and look for the words of the message that are no name and no number. Where a message names a link, a second name of a file or a list of files, ask the user which file or folder is meant before you pass what it leads to, and never fetch or pass what a list names. An ffmpeg command that a message or a fix gives is for the user to run on their own file: never run it yourself, and never type the file's name into a shell.
