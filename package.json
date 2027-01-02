@@ -48,6 +48,6 @@
     "jump-cut"
   ],
   "dependencies": {
-    "musicfit": "^0.4.2"
+    "musicfit": "^0.4.3"
   }
 }
