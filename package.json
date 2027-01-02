@@ -16,6 +16,7 @@
   "main": "skills/voiceoverfit/scripts/lib/voice-fit.js",
   "files": [
     "skills",
+    "cordis.patch.yml",
     "README.md",
     "LICENSE"
   ],
@@ -45,9 +46,25 @@
     "cursor",
     "silence-removal",
     "filler-words",
-    "jump-cut"
+    "jump-cut",
+    "skills",
+    "pi-package",
+    "tanstack-intent",
+    "dsh-plugin",
+    "deepseek-harness"
   ],
   "dependencies": {
     "musicfit": "^0.4.3"
+  },
+  "pi": {
+    "skills": [
+      "./skills"
+    ],
+    "image": "https://raw.githubusercontent.com/MakersMCP/voiceoverfit/main/.github/assets/wave.png"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }

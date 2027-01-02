@@ -1,0 +1,8 @@
+- insert:
+    - id: voiceoverfit
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: voiceoverfit
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js process.getBuiltinModule('node:module').createRequire(baseUrl + 'package.json').resolve('voiceoverfit/package.json').replace(/package\.json$/, 'skills')

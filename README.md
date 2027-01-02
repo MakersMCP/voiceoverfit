@@ -149,6 +149,18 @@ copilot plugin marketplace add MakersMCP/voiceoverfit
 copilot plugin install voiceoverfit@voiceoverfit
 ```
 
+In Pi it is one package:
+
+```bash
+pi install npm:voiceoverfit
+```
+
+In DeepSeek Harness it is a plugin of a profile, here of `web`:
+
+```bash
+dsh plugin --profile web add voiceoverfit
+```
+
 In Gemini CLI it installs as an extension, which brings the skill:
 
 ```bash
